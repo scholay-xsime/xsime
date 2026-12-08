@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/scholay-xsime/xsime/server/internal/account"
+	"github.com/scholay-xsime/xsime/server/internal/aigateway"
 )
 
 // Version is the server release; overridden at build time with -ldflags.
@@ -20,7 +21,8 @@ const ProtocolVersion = 1
 type Options struct {
 	Origin     string
 	TrustProxy bool
-	Account    *account.Service // nil when the account module is off
+	Account    *account.Service   // nil when the account module is off
+	AI         *aigateway.Gateway // nil when the AI module is off; needs Account
 }
 
 // ClientIP returns the caller's address. Behind a reverse proxy it takes the
@@ -47,13 +49,18 @@ func New(opt Options) http.Handler {
 	mux := http.NewServeMux()
 
 	// Capability discovery: clients show only what this server provides.
+	ai := map[string]any{"enabled": false}
+	if opt.AI != nil && opt.Account != nil {
+		// base_path is an OpenAI-compatible base URL relative to the origin.
+		ai = map[string]any{"enabled": true, "base_path": aigateway.BasePath, "models": opt.AI.ModelIDs()}
+	}
 	discovery, _ := json.Marshal(map[string]any{
 		"protocol": ProtocolVersion,
 		"version":  Version,
 		"origin":   opt.Origin,
 		"modules": map[string]any{
 			"account": map[string]any{"enabled": opt.Account != nil, "methods": []string{"email_code"}},
-			"ai":      map[string]any{"enabled": false},
+			"ai":      ai,
 			"relay":   map[string]any{"enabled": false},
 			"storage": map[string]any{"enabled": false},
 			"push":    map[string]any{"enabled": false},
@@ -70,6 +77,12 @@ func New(opt Options) http.Handler {
 
 	if opt.Account != nil {
 		opt.Account.Routes(mux, ClientIP(opt.TrustProxy))
+		if opt.AI != nil {
+			opt.AI.Routes(mux, func(w http.ResponseWriter, r *http.Request) (string, bool) {
+				p, ok := opt.Account.AuthenticateRequest(w, r)
+				return p.AccountID, ok
+			})
+		}
 	}
 	return logging(mux)
 }
@@ -78,6 +91,10 @@ type statusWriter struct {
 	http.ResponseWriter
 	status int
 }
+
+// Unwrap lets http.ResponseController reach the connection for flushing and
+// per-request deadlines.
+func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 func (w *statusWriter) WriteHeader(code int) {
 	w.status = code

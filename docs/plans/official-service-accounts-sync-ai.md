@@ -331,6 +331,8 @@ App 内提供注销入口（App Store 要求）。注销后服务端删除该账
 
 进度（2026-12-08）：S1 的服务端部分已写成，位于 [server/](../../server/README.md)，设备身份协议见 [docs/protocols/identity.md](../protocols/identity.md)。已在 Linux 上通过自动测试和 Docker 容器冒烟测试；未做的有：真实 SMTP 发信与到达率、反向代理加证书的完整部署、数据库迁移演练、macOS 与 iOS 客户端。未提交。
 
+S2 的服务端部分（AI 网关、计量、额度、限速）也已写成，说明见 [server/README.md](../../server/README.md#内置-ai-网关)。用假的上游通过了自动测试；未做的有：接真实上游、客户端的官方 Provider、额度数字（决策 6）和上游选择（决策 5）。
+
 粗估均为经验估计。加密审查通过前不公开发布同步功能；代码合入、真机验收和公开发布分别记录。
 
 ## 验收要点

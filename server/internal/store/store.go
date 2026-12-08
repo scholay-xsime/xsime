@@ -63,6 +63,16 @@ var migrations = [][]string{
 			consumed INTEGER NOT NULL DEFAULT 0)`,
 		`CREATE INDEX email_codes_expires ON email_codes(expires_at)`,
 	},
+	{
+		// Token counts per account and calendar month (UTC). No request content.
+		`CREATE TABLE ai_usage (
+			account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+			period TEXT NOT NULL,
+			requests INTEGER NOT NULL DEFAULT 0,
+			input_tokens INTEGER NOT NULL DEFAULT 0,
+			output_tokens INTEGER NOT NULL DEFAULT 0,
+			PRIMARY KEY (account_id, period)) WITHOUT ROWID`,
+	},
 }
 
 type DB struct{ sql *sql.DB }
@@ -465,4 +475,40 @@ func (d *DB) Purge(ctx context.Context, now int64) (int64, error) {
 		return 0, err
 	}
 	return n, tx.Commit()
+}
+
+// ---- AI usage ----
+
+type AIUsage struct {
+	Requests     int64
+	InputTokens  int64
+	OutputTokens int64
+}
+
+// AIUsage returns an account's usage in one period ("2006-01"); zero when none.
+func (d *DB) AIUsage(ctx context.Context, accountID, period string) (AIUsage, error) {
+	var u AIUsage
+	err := d.sql.QueryRowContext(ctx,
+		`SELECT requests, input_tokens, output_tokens FROM ai_usage WHERE account_id = ? AND period = ?`,
+		accountID, period).Scan(&u.Requests, &u.InputTokens, &u.OutputTokens)
+	if errors.Is(err, sql.ErrNoRows) {
+		return AIUsage{}, nil
+	}
+	return u, err
+}
+
+// AddAIUsage records one finished request.
+func (d *DB) AddAIUsage(ctx context.Context, accountID, period string, input, output int64) error {
+	_, err := d.sql.ExecContext(ctx,
+		`INSERT INTO ai_usage (account_id, period, requests, input_tokens, output_tokens) VALUES (?, ?, 1, ?, ?)
+		 ON CONFLICT (account_id, period) DO UPDATE SET requests = requests + 1,
+		 input_tokens = input_tokens + excluded.input_tokens, output_tokens = output_tokens + excluded.output_tokens`,
+		accountID, period, input, output)
+	return err
+}
+
+// PruneAIUsage drops usage rows for periods before the given one.
+func (d *DB) PruneAIUsage(ctx context.Context, before string) error {
+	_, err := d.sql.ExecContext(ctx, `DELETE FROM ai_usage WHERE period < ?`, before)
+	return err
 }
