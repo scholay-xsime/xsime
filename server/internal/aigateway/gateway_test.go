@@ -432,6 +432,45 @@ func TestLogsCarryNoContent(t *testing.T) {
 	}
 }
 
+func TestExtraBodyWinsOverClient(t *testing.T) {
+	e := newEnv(t, func(o *aigateway.Options) {
+		o.ExtraBody = map[string]json.RawMessage{
+			"thinking_budget": json.RawMessage(`256`), "temperature": json.RawMessage(`0.1`),
+			// These three are the gateway's own and cannot be replaced.
+			"model": json.RawMessage(`"other"`), "messages": json.RawMessage(`[]`), "stream": json.RawMessage(`true`),
+		}
+	})
+	e.upstream = func(w http.ResponseWriter, _ *http.Request, _ map[string]any) { reply(w, 1, 1) }
+	if res, b := e.do("POST", "/v1/ai/chat/completions", "a1", chatBody(map[string]any{"temperature": 0.9})); res.StatusCode != 200 {
+		t.Fatalf("%d %s", res.StatusCode, b)
+	}
+	got := e.seen[0]
+	if got["thinking_budget"] != float64(256) || got["temperature"] != 0.1 || got["model"] != "vendor-small" ||
+		got["stream"] != false || len(got["messages"].([]any)) != 1 {
+		t.Fatalf("forwarded %v", got)
+	}
+}
+
+// The server's general write timeout is shorter than a model reply. The
+// gateway extends it per request; this runs it behind a server that has one.
+func TestStreamOutlivesServerWriteTimeout(t *testing.T) {
+	e := newEnv(t, nil)
+	e.upstream = func(w http.ResponseWriter, _ *http.Request, _ map[string]any) {
+		sse(w, deltaA)
+		time.Sleep(1500 * time.Millisecond)
+		sse(w, deltaB, "[DONE]")
+	}
+	e.gw.Close()
+	e.gw = httptest.NewUnstartedServer(e.gw.Config.Handler)
+	e.gw.Config.WriteTimeout = 500 * time.Millisecond
+	e.gw.Start()
+	e.now = time.Now() // deadlines are set on the real clock
+	res, b := e.do("POST", "/v1/ai/chat/completions", "a1", chatBody(map[string]any{"stream": true}))
+	if res.StatusCode != 200 || !bytes.Contains(b, []byte("世界")) || !bytes.Contains(b, []byte("[DONE]")) {
+		t.Fatalf("stream cut short: %d %q", res.StatusCode, b)
+	}
+}
+
 func TestParseModels(t *testing.T) {
 	got, err := aigateway.ParseModels(" fast = vendor-small , smart ")
 	if err != nil || len(got) != 2 || got[0] != (aigateway.Model{ID: "fast", Upstream: "vendor-small"}) ||

@@ -72,6 +72,7 @@ func run(log *slog.Logger) error {
 			MonthlyTokens: cfg.AIMonthlyTokens, MaxOutputTokens: cfg.AIMaxOutputTokens,
 			MaxRequestBytes: cfg.AIMaxRequestBytes, RequestsPerMinute: cfg.AIRequestsPerMin,
 			Concurrency: cfg.AIConcurrency, Timeout: time.Duration(cfg.AITimeoutSeconds) * time.Second,
+			ExtraBody: cfg.AIExtraBody,
 		})
 	}
 

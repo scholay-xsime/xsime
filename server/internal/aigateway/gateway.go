@@ -43,6 +43,10 @@ type Options struct {
 	RequestsPerMinute int
 	Concurrency       int // requests in flight per account
 	Timeout           time.Duration
+	// ExtraBody is merged into every upstream request and wins over what the
+	// client sent. It carries provider-specific cost controls, such as a cap
+	// on thinking tokens, which max_tokens does not bound on every provider.
+	ExtraBody map[string]json.RawMessage
 }
 
 // UsageStore is the part of the store the gateway needs.
@@ -300,8 +304,14 @@ func (g *Gateway) chat(w http.ResponseWriter, r *http.Request, account string) {
 	if !capped {
 		out["max_tokens"] = g.opt.MaxOutputTokens
 	}
+	for k, v := range g.opt.ExtraBody {
+		out[k] = v
+	}
+	out["model"] = upstreamModel
+	out["messages"] = in["messages"]
 	var stream bool
 	json.Unmarshal(in["stream"], &stream)
+	out["stream"] = stream
 	clientWantsUsage := false
 	if stream {
 		var so struct {
