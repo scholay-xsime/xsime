@@ -378,6 +378,11 @@ final class CaptureInspectorScroll: NSScrollView {
 final class CaptureDragImageView: NSImageView, NSDraggingSource {
     var file: URL?
     var clicked: ((NSEvent) -> Void)?
+    /// A result card fades while its file is in the air and leaves once the
+    /// drop lands. `false` means the drop was refused or cancelled.
+    var dragBegan: (() -> Void)?
+    var dragEnded: ((Bool) -> Void)?
+    private var dragging = false
     /// Crop to fill the frame instead of fitting inside it. Captures arrive
     /// in every shape — a wide strip, a tall window, a small region — and
     /// fitting them into one box letterboxes each one differently, so a
@@ -415,12 +420,18 @@ final class CaptureDragImageView: NSImageView, NSDraggingSource {
         if let clicked { clicked(event) } else { super.mouseDown(with: event) }
     }
     override func mouseDragged(with event: NSEvent) {
-        guard let file else { return }
+        guard let file, !dragging else { return }
         let item = NSDraggingItem(pasteboardWriter: file as NSURL)
         item.setDraggingFrame(bounds, contents: image)
+        dragging = true
         beginDraggingSession(with: [item], event: event, source: self)
+        dragBegan?()
     }
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .copy }
+    func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        dragging = false
+        dragEnded?(!operation.isEmpty)
+    }
 }
 
 /// File promises keep export rendering off the main thread and freeze the

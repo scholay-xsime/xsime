@@ -9,11 +9,39 @@ final class CaptureResultPanel: CapturePanel {
     private(set) var previewGeneration = UUID()
     private(set) var dismissed = false
     let previewStatus = CaptureUI.label("正在载入预览…", size: 12)
+    /// Auto-close counts only while nothing holds the card: not under the
+    /// pointer, and not while its file is being dragged out. Closing then
+    /// would take the card from under the hand and release the file lease
+    /// before the drop reads it.
+    private var autoCloseSeconds: TimeInterval = 0
+    private var autoCloseWork: DispatchWorkItem?
+    private var holds: Set<String> = []
 
     init(record: CaptureRecord, size: NSSize) {
         self.record = record
         super.init(size: size, key: false)
         excludedFromCapture = true
+    }
+
+    func startAutoClose(after seconds: TimeInterval) {
+        autoCloseSeconds = seconds
+        rescheduleAutoClose()
+    }
+
+    func setHold(_ reason: String, _ active: Bool) {
+        if active { holds.insert(reason) } else { holds.remove(reason) }
+        rescheduleAutoClose()
+    }
+
+    var isHeld: Bool { !holds.isEmpty }
+    var autoClosePending: Bool { autoCloseWork != nil }
+
+    private func rescheduleAutoClose() {
+        autoCloseWork?.cancel(); autoCloseWork = nil
+        guard autoCloseSeconds > 0, holds.isEmpty, !dismissed else { return }
+        let work = DispatchWorkItem { [weak self] in self?.close() }
+        autoCloseWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + autoCloseSeconds, execute: work)
     }
 
     func beginPreview() -> UUID {
@@ -41,6 +69,7 @@ final class CaptureResultPanel: CapturePanel {
     override func close() {
         guard !dismissed else { return }
         dismissed = true
+        autoCloseWork?.cancel(); autoCloseWork = nil
         previewGeneration = UUID()
         previewLoad?.cancel()
         super.close()

@@ -10,6 +10,16 @@ enum CapturePreferences {
     static func overlaysOnLeft(_ defaults: UserDefaults = .standard) -> Bool {
         defaults.object(forKey: "capture.overlay.left") as? Bool ?? true
     }
+    /// A screenshot is nearly always taken to be pasted somewhere, so it is
+    /// on the pasteboard as soon as it exists. Off keeps the pasteboard alone.
+    static func copiesAfterCapture(_ defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: "capture.after.copy") as? Bool ?? true
+    }
+    /// Recognised text goes straight to the pasteboard; the text panel is for
+    /// people who want to read or route it first.
+    static func showsRecognizedTextPanel(_ defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: "capture.ocr.panel") as? Bool ?? false
+    }
 }
 
 @MainActor
@@ -181,7 +191,9 @@ final class CaptureCoordinator {
 
     func setResultOverlaysSuspended(_ suspended: Bool) {
         overlaysSuspended = suspended
-        if suspended { overlays.values.forEach { $0.orderOut(nil) } }
+        // A hidden card gets no mouseExited; drop the hover hold or it would
+        // never auto-close again.
+        if suspended { overlays.values.forEach { $0.setHold("hover", false); $0.orderOut(nil) } }
         else { layoutOverlays() }
     }
 
@@ -229,7 +241,14 @@ final class CaptureCoordinator {
     func begin(_ mode: String, delay: Int = 0, ratio: CGFloat? = nil, size: CGSize? = nil, freeze: Bool = true,
                requestedAt: TimeInterval? = nil) {
         guard PluginRegistry.shared.isEnabled(CapsuleModuleID.capture.pluginKey) else { return }
-        guard !sessionProtected, !IsSecureEventInputEnabled() else { return }
+        guard !sessionProtected, !IsSecureEventInputEnabled() else {
+            // Locked or asleep there is nobody to tell. A password field
+            // alone leaves the user wondering why the shortcut died.
+            if protectionReasons.subtracting([.secureInput]).isEmpty {
+                ClipboardCopyToast.notice("密码输入期间无法截图", symbolName: "lock.fill")
+            }
+            return
+        }
         if countdown != nil { cancelSelection(generation); return }
         guard !CapturePermissionGuide.shared.presentExisting(), !preparingCapture else { return }
         // The explicit capture uses ScreenCaptureKit's real permission gate.
@@ -543,7 +562,16 @@ final class CaptureCoordinator {
             let result = Result { try CaptureStore.shared.get().importImage(image, kind: kind, source: source, incomplete: incomplete) }
             DispatchQueue.main.async {
                 switch result {
-                case .success(let record): self.showOverlay(record); if recognize { self.ocr(record) }
+                case .success(let record):
+                    self.showOverlay(record)
+                    if recognize { self.ocr(record) }
+                    else if kind == .image, CapturePreferences.copiesAfterCapture() {
+                        // The card stays: it is still the way to save, pin,
+                        // annotate or drag the same capture.
+                        self.copy(record) { outcome in
+                            if case .success = outcome { ClipboardCopyToast.show("截图已复制到剪贴板", symbolName: "camera.viewfinder") }
+                        }
+                    }
                 case .failure(let error): CaptureUI.error(error)
                 }
             }
@@ -576,6 +604,22 @@ final class CaptureCoordinator {
             preview.imageScaling = .scaleProportionallyUpOrDown
             preview.imageAlignment = .alignCenter
             preview.file = store.url(record)
+            // Double-click annotates; a plain click still starts a drag.
+            preview.clicked = { [weak self, weak panel] event in
+                guard event.clickCount == 2, let panel else { return }
+                self?.edit(panel.record, dismissing: panel)
+            }
+            preview.dragBegan = { [weak panel] in
+                panel?.setHold("drag", true)
+                panel?.animator().alphaValue = 0.35
+            }
+            preview.dragEnded = { [weak panel] accepted in
+                guard let panel else { return }
+                // The receiving app has the file: the card has done its job.
+                if accepted { panel.close(); return }
+                panel.animator().alphaValue = 1
+                panel.setHold("drag", false)
+            }
             CaptureUI.fill(preview, in: body, inset: 0)
             // Every card is the same rectangle. An NSImageView reports its
             // image's size as its intrinsic size, so without these the card
@@ -603,18 +647,19 @@ final class CaptureCoordinator {
             controls.copyButton.onClick = { [weak self, weak panel] in
                 if let panel { self?.copy(panel.record, dismissing: panel) }
             }
-            controls.saveButton.onClick = { [weak self, weak panel] in if let panel { self?.export(panel.record) } }
+            controls.saveButton.onClick = { [weak self, weak panel] in if let panel { self?.export(panel.record, dismissing: panel) } }
             controls.closeButton.onClick = { [weak panel] in panel?.close() }
             controls.pinButton.isHidden = record.kind.capsuleKind == .video
-            controls.pinButton.onClick = { [weak self, weak panel] in if let panel { self?.pin(panel.record) } }
-            controls.editButton.onClick = { [weak self, weak panel] in if let panel { self?.edit(panel.record) } }
+            controls.pinButton.onClick = { [weak self, weak panel] in if let panel { self?.pin(panel.record, dismissing: panel) } }
+            controls.editButton.onClick = { [weak self, weak panel] in if let panel { self?.edit(panel.record, dismissing: panel) } }
             if record.kind.capsuleKind == .video {
                 controls.editButton.image = NSImage(systemSymbolName: "play.fill", accessibilityDescription: "播放")
                 controls.editButton.toolTip = "播放"; controls.editButton.setAccessibilityLabel("播放")
             }
             controls.alphaValue = 0
             CaptureUI.fill(controls, in: body, inset: 0)
-            body.onHover = { [weak controls] inside in
+            body.onHover = { [weak controls, weak panel] inside in
+                panel?.setHold("hover", inside)
                 NSAnimationContext.runAnimationGroup { context in
                     context.duration = 0.12
                     controls?.animator().alphaValue = inside ? 1 : 0
@@ -648,8 +693,7 @@ final class CaptureCoordinator {
                     + "origin=\(Int(panel.frame.minX)),\(Int(panel.frame.minY))")
             }
             queue.async { _ = try? store.prune() }
-            let seconds = UserDefaults.standard.double(forKey: "capture.overlay.seconds")
-            if seconds > 0 { DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak panel] in panel?.close() } }
+            panel.startAutoClose(after: UserDefaults.standard.double(forKey: "capture.overlay.seconds"))
         } catch { CaptureUI.error(error) }
     }
 
@@ -780,11 +824,14 @@ final class CaptureCoordinator {
             catch { DispatchQueue.main.async { CaptureUI.error(error) } }
         }
     }
-    func export(_ record: CaptureRecord) {
+    /// A stack card passes itself and leaves once the file is written.
+    func export(_ record: CaptureRecord, dismissing overlay: CaptureResultPanel? = nil) {
+        // The save dialog takes the pointer away; the card must outlive it.
+        overlay?.setHold("save", true)
         let dialog = NSSavePanel(); dialog.nameFieldStringValue = record.title + "." + URL(fileURLWithPath: record.output).pathExtension
-        dialog.begin { response in
-            guard response == .OK, let destination = dialog.url else { return }
-            self.queue.async {
+        dialog.begin { [weak overlay] response in
+            guard response == .OK, let destination = dialog.url else { overlay?.setHold("save", false); return }
+            self.queue.async { [weak overlay] in
                 do {
                     let store = try CaptureStore.shared.get(); guard store.acquire(record.id) else { throw CaptureError.message("资产正在清理") }; defer { store.release(record.id) }
                     let source = store.url(try store.record(record.id))
@@ -792,9 +839,24 @@ final class CaptureCoordinator {
                     try FileManager.default.copyItem(at: source, to: temporary)
                     if FileManager.default.fileExists(atPath: destination.path) { _ = try FileManager.default.replaceItemAt(destination, withItemAt: temporary) }
                     else { try FileManager.default.moveItem(at: temporary, to: destination) }
-                } catch { DispatchQueue.main.async { CaptureUI.error(error) } }
+                    DispatchQueue.main.async { [weak overlay] in
+                        if overlay?.record.id == record.id { overlay?.close() }
+                    }
+                } catch { DispatchQueue.main.async { [weak overlay] in overlay?.setHold("save", false); CaptureUI.error(error) } }
             }
         }
+    }
+    /// Opening from a stack card retires the card: the editor is now the
+    /// surface for this capture, and `restoreOverlay` brings the card back.
+    func edit(_ record: CaptureRecord, dismissing overlay: CaptureResultPanel) {
+        guard !sessionProtected, !IsSecureEventInputEnabled() else { return }
+        edit(record)
+        // Video and GIF open a player, not an editor; their card stays.
+        if editors[record.id] != nil, overlay.record.id == record.id { overlay.close() }
+    }
+    func pin(_ record: CaptureRecord, dismissing overlay: CaptureResultPanel) {
+        pin(record)
+        if pins[record.id] != nil, overlay.record.id == record.id { overlay.close() }
     }
     func edit(_ record: CaptureRecord) {
         guard !sessionProtected, !IsSecureEventInputEnabled() else { return }
@@ -854,9 +916,23 @@ final class CaptureCoordinator {
                 var updated = try store.record(record.id)
                 let text = try CaptureEngine.recognize(CaptureImageIO.read(store.url(updated)))
                 updated.text = text; try store.update(updated)
-                DispatchQueue.main.async { if !self.sessionProtected { self.showText(text) } }
+                DispatchQueue.main.async { if !self.sessionProtected { self.deliverRecognizedText(text) } }
             } catch { DispatchQueue.main.async { CaptureUI.error(error) } }
         }
+    }
+    /// Recognised text is wanted on the pasteboard, not in another window to
+    /// click through. An empty result must not wipe what was there.
+    private func deliverRecognizedText(_ text: String) {
+        guard !IsSecureEventInputEnabled() else { return }
+        let found = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if found {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+            ClipboardCopyToast.show("识别文字已复制到剪贴板", symbolName: "text.viewfinder")
+        } else {
+            ClipboardCopyToast.notice("未识别到文字或二维码", symbolName: "text.viewfinder")
+        }
+        if found, CapturePreferences.showsRecognizedTextPanel() { showText(text) }
     }
     func showText(_ text: String) {
         guard !sessionProtected, !IsSecureEventInputEnabled() else { return }
@@ -866,7 +942,7 @@ final class CaptureCoordinator {
         let scroll = NSScrollView(); scroll.documentView = view; scroll.hasVerticalScroller = true
         scroll.widthAnchor.constraint(equalToConstant: 530).isActive = true; scroll.heightAnchor.constraint(equalToConstant: 250).isActive = true
         let actions = CaptureUI.row([
-            CaptureButton("复制文字") { guard !IsSecureEventInputEnabled() else { return }; NSPasteboard.general.clearContents(); NSPasteboard.general.setString(view.string, forType: .string) },
+            CaptureButton("复制文字") { guard !IsSecureEventInputEnabled(), !view.string.isEmpty else { return }; NSPasteboard.general.clearContents(); NSPasteboard.general.setString(view.string, forType: .string); ClipboardCopyToast.show("已复制到剪贴板") },
             CaptureButton("存为笔记") { do { _ = try CapsuleWindowRepository().save(CapsuleWindowDraft(kind: .note, title: String(view.string.prefix(40)), content: view.string)) } catch { CaptureUI.error(error) } },
             CaptureButton("送入 Buffer") { [weak panel] in let value = view.string; panel?.close(); BufferWindowController.shared.importCaptureText(value) },
             CaptureButton("关闭") { [weak panel] in panel?.close() }
@@ -906,16 +982,20 @@ final class CaptureCoordinator {
         recorder?.showSettings()
     }
     func showOptions() {
-        let panel = CapturePanel(size: NSSize(width: 480, height: 270))
+        let panel = CapturePanel(size: NSSize(width: 480, height: 340))
+        let autoCopy = NSButton(checkboxWithTitle: "截图后自动复制到剪贴板", target: nil, action: nil); autoCopy.state = CapturePreferences.copiesAfterCapture() ? .on : .off
+        let textPanel = NSButton(checkboxWithTitle: "取字后显示文字面板（文字始终会复制）", target: nil, action: nil); textPanel.state = CapturePreferences.showsRecognizedTextPanel() ? .on : .off
         let left = NSButton(checkboxWithTitle: "浮层放在屏幕左下角", target: nil, action: nil); left.state = CapturePreferences.overlaysOnLeft() ? .on : .off
         let seconds = NSTextField(string: String(Int(UserDefaults.standard.double(forKey: "capture.overlay.seconds"))))
         let scale = NSSlider(value: UserDefaults.standard.object(forKey: "capture.overlay.scale") as? Double ?? 1, minValue: 0.8, maxValue: 1.5, target: nil, action: nil)
         let restore = CaptureButton("应用") { [weak panel] in
             UserDefaults.standard.set(left.state == .on, forKey: "capture.overlay.left")
+            UserDefaults.standard.set(autoCopy.state == .on, forKey: "capture.after.copy")
+            UserDefaults.standard.set(textPanel.state == .on, forKey: "capture.ocr.panel")
             UserDefaults.standard.set(max(0, seconds.doubleValue), forKey: "capture.overlay.seconds"); panel?.close()
             UserDefaults.standard.set(scale.doubleValue, forKey: "capture.overlay.scale")
         }
-        CaptureUI.fill(CaptureUI.column([CaptureUI.label("捕获设置", size: 16), left, CaptureUI.row([CaptureUI.label("浮层自动关闭（秒，0 为保持）"), seconds]), CaptureUI.row([CaptureUI.label("预览大小"), scale]), CaptureUI.label("临时历史：30 天 / 10 GB · 收藏不清理"), CaptureUI.row([restore, CaptureButton("解锁贴图") { self.pins.values.forEach { $0.ignoresMouseEvents = false } }, CaptureButton("关闭所有贴图") { Array(self.pins.values).forEach { $0.close() } }])]), in: panel.contentView!)
+        CaptureUI.fill(CaptureUI.column([CaptureUI.label("捕获设置", size: 16), autoCopy, textPanel, left, CaptureUI.row([CaptureUI.label("浮层自动关闭（秒，0 为保持）"), seconds]), CaptureUI.row([CaptureUI.label("预览大小"), scale]), CaptureUI.label("临时历史：30 天 / 10 GB · 收藏不清理"), CaptureUI.row([restore, CaptureButton("解锁贴图") { self.pins.values.forEach { $0.ignoresMouseEvents = false } }, CaptureButton("关闭所有贴图") { Array(self.pins.values).forEach { $0.close() } }])]), in: panel.contentView!)
         keepPanel(panel); panel.present()
     }
 }
