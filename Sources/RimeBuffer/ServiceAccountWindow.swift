@@ -10,6 +10,26 @@ import SwiftUI
 struct ServiceAccountView: View {
     @ObservedObject var model: ServiceAccountModel
     @State private var removing: ServiceDevice?
+    /// The 犀术AI route ordinary text generation uses now, if it uses one.
+    @State private var aiRoute: UUID?
+    @State private var aiError: String?
+
+    /// Keeps the 犀术AI entry in the Provider catalog in line with the signed-in service.
+    private func syncBuiltInAI() {
+        guard model.aiChecked else { return } // unknown while offline: leave the catalog alone
+        do {
+            try MacBuiltInAI.sync(offer: model.ai)
+            aiError = nil
+        } catch { aiError = error.localizedDescription }
+        readAIRoute()
+    }
+
+    private func readAIRoute() {
+        let store = AITextConnectorSelectionStore.shared
+        let selected = try? store.selectedProviderRouteReference()
+        aiRoute = selected?.profileID == BuiltInAI.providerID && store.selectedKind == .openAICompatible
+            ? selected?.routeID : nil
+    }
 
     var body: some View {
         Form {
@@ -28,6 +48,8 @@ struct ServiceAccountView: View {
         .disabled(model.busy)
         .frame(minWidth: 460, minHeight: 420)
         .task { await model.load() }
+        .onChange(of: model.aiChecked) { _ in syncBuiltInAI() }
+        .onChange(of: model.ai) { _ in syncBuiltInAI() }
         .alert("移除这台设备？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
             Button("移除", role: .destructive) { if let device = removing { Task { await model.remove(device) } } }
             Button("取消", role: .cancel) { }
@@ -77,6 +99,35 @@ struct ServiceAccountView: View {
                 Button("撤销注销，保留账号") { Task { await model.keepAccount() } }
             }
         }
+        if let ai = model.ai {
+            Section {
+                ForEach(ai.models, id: \.self) { name in
+                    let route = MacBuiltInAI.routeID(for: name)
+                    HStack {
+                        Text(name)
+                        Spacer()
+                        if aiRoute == route {
+                            Text("正在使用").foregroundStyle(.secondary)
+                        } else {
+                            Button("用作文本 AI") {
+                                AITextConnectorSelectionStore.shared.selectProviderRoute(
+                                    profileID: BuiltInAI.providerID, routeID: route)
+                                readAIRoute()
+                            }
+                        }
+                    }
+                }
+                if let usage = model.aiUsage {
+                    LabeledContent("本月用量", value: usage.limitTokens > 0
+                        ? "\(usage.usedTokens.formatted()) / \(usage.limitTokens.formatted())，\(usage.resetsAt.formatted(date: .abbreviated, time: .omitted)) 重置"
+                        : "\(usage.usedTokens.formatted()) tokens")
+                }
+                if let aiError { Text(aiError).foregroundStyle(.red) }
+            } header: { Text(MacBuiltInAI.displayName) } footer: {
+                Text("犀术AI 不需要 API Key，用量计在账号上。它不是端到端加密的：你主动提交给 AI 的文本会发到这个服务，再转给它使用的模型提供方。不会自动发送打字记录或剪贴板。选用后，它也会出现在设置的 Provider 列表里；退出登录后自动移除。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+        }
         Section("设备") {
             ForEach(model.devices) { device in
                 HStack {
@@ -118,8 +169,7 @@ struct ServiceAccountView: View {
 final class ServiceAccountWindowController: NSWindowController {
     @MainActor
     convenience init() {
-        let account = ServiceAccount(store: KeychainServiceSecretStore(), platform: "macos")
-        let model = ServiceAccountModel(account: account,
+        let model = ServiceAccountModel(account: MacBuiltInAI.account,
                                         deviceName: Host.current().localizedName ?? "Mac")
         let window = NSWindow(contentViewController: NSHostingController(rootView: ServiceAccountView(model: model)))
         window.title = "服务与账号"

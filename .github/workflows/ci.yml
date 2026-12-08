@@ -723,6 +723,7 @@ jobs:
             chord-settings-smoke
             input-telemetry-smoke
             user-lexicon-smoke
+            built-in-ai-smoke
           )
           for smoke in "${SMOKES[@]}"; do
             echo "::group::$smoke"

@@ -1,4 +1,5 @@
 import Foundation
+import RimesCore
 
 /// Dispatches ordinary Buffer AI generation through a saved Provider route.
 ///
@@ -12,6 +13,7 @@ final class AIProviderProfileTextProvider: AITextProvider {
     private let selectionStore: AITextConnectorSelectionStore
     private let catalogStore: AIProviderProfileCatalogStore
     private let sessionConfigurationFactory: () -> URLSessionConfiguration
+    private let builtInAccount: () -> ServiceAccount
 
     init(
         selectionStore: AITextConnectorSelectionStore = .shared,
@@ -26,8 +28,10 @@ final class AIProviderProfileTextProvider: AITextProvider {
             configuration.timeoutIntervalForResource = AITextRuntimeLimits.defaultTimeout
             configuration.waitsForConnectivity = false
             return configuration
-        }
+        },
+        builtInAccount: @escaping () -> ServiceAccount = { MacBuiltInAI.account }
     ) {
+        self.builtInAccount = builtInAccount
         self.selectionStore = selectionStore
         self.catalogStore = catalogStore
         self.sessionConfigurationFactory = sessionConfigurationFactory
@@ -67,31 +71,42 @@ final class AIProviderProfileTextProvider: AITextProvider {
                 throw AIProviderProfileStoreError.missingRoute
             }
             let resolved = try resolvedTextRoute(reference)
-            let configuration = OpenAICompatibleConfiguration(
-                baseURL: resolved.route.endpointOverride ?? resolved.profile.baseURL,
-                // A route's selected model is part of the frozen profile
-                // revision. Do not accept a later free-form preference here.
-                model: resolved.route.modelID ?? "",
-                apiKey: resolved.apiKey ?? ""
-            )
-            let urlRequest = try AITextOpenAIRequestBuilder.makeRequest(
-                configuration: configuration,
-                sourceText: request.sourceText,
-                preparedPrompt: request.preparedPrompt,
-                outputContract: request.outputContract,
-                maximumAlternativeGuessCount: request.maximumAlternativeGuessCount
-            )
-            let operation = AITextOpenAIStreamOperation(
-                request: urlRequest,
-                diagnosticRequestID: request.requestID,
-                outputContract: request.outputContract,
-                maximumAlternativeGuessCount: request.maximumAlternativeGuessCount,
-                sessionConfiguration: sessionConfigurationFactory(),
-                onEvent: onEvent,
-                completion: completion
-            )
-            operation.start()
-            return operation
+            let makeConfiguration = sessionConfigurationFactory
+            let start: (String) throws -> any AITextCancellable = { apiKey in
+                let configuration = OpenAICompatibleConfiguration(
+                    baseURL: resolved.route.endpointOverride ?? resolved.profile.baseURL,
+                    // A route's selected model is part of the frozen profile
+                    // revision. Do not accept a later free-form preference here.
+                    model: resolved.route.modelID ?? "",
+                    apiKey: apiKey
+                )
+                let urlRequest = try AITextOpenAIRequestBuilder.makeRequest(
+                    configuration: configuration,
+                    sourceText: request.sourceText,
+                    preparedPrompt: request.preparedPrompt,
+                    outputContract: request.outputContract,
+                    maximumAlternativeGuessCount: request.maximumAlternativeGuessCount
+                )
+                let operation = AITextOpenAIStreamOperation(
+                    request: urlRequest,
+                    diagnosticRequestID: request.requestID,
+                    outputContract: request.outputContract,
+                    maximumAlternativeGuessCount: request.maximumAlternativeGuessCount,
+                    sessionConfiguration: makeConfiguration(),
+                    onEvent: onEvent,
+                    completion: completion
+                )
+                operation.start()
+                return operation
+            }
+            // 犀术AI has no stored key: it takes the account's access token, which
+            // may need refreshing first, so the request starts a moment later.
+            if resolved.profile.id == BuiltInAI.providerID {
+                return BuiltInAIDeferredRequest(account: builtInAccount(), start: start) { message in
+                    completion(.failure(.invalidConfiguration(message)))
+                }
+            }
+            return try start(resolved.apiKey ?? "")
         } catch let error as AIProviderProfileStoreError {
             completion(.failure(.invalidConfiguration(error.localizedDescription)))
             return AITextNoopCancellation()

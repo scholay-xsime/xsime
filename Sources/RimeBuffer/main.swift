@@ -948,6 +948,12 @@ if CommandLine.arguments.contains("scholay-plugin-smoke") {
 if CommandLine.arguments.contains("scholay-academic-smoke") {
     exit(runScholayAcademicSmokeTest() ? 0 : 1)
 }
+if CommandLine.arguments.contains("built-in-ai-e2e") {
+    exit(runBuiltInAIEndToEnd() ? 0 : 1)
+}
+if CommandLine.arguments.contains("built-in-ai-smoke") {
+    exit(runBuiltInAIProviderSmokeTest() ? 0 : 1)
+}
 if CommandLine.arguments.contains("provider-profiles-smoke") {
     exit(runAIProviderProfilesSmokeTest() ? 0 : 1)
 }
