@@ -1,0 +1,3 @@
+{$XSIME_DOMAIN} {
+	reverse_proxy xsime:8080
+}

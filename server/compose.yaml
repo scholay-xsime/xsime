@@ -1,0 +1,30 @@
+# Copy .env.example to .env, fill it in, then: docker compose up -d
+services:
+  xsime:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      XSIME_ORIGIN: https://${XSIME_DOMAIN}
+      # Caddy is the only client of this container, so its X-Forwarded-For is trusted.
+      XSIME_TRUST_PROXY: "on"
+    volumes:
+      - xsime-data:/data
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      XSIME_DOMAIN: ${XSIME_DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    depends_on:
+      - xsime
+
+volumes:
+  xsime-data:
+  caddy-data:
