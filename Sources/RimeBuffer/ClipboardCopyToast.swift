@@ -8,7 +8,7 @@ import Cocoa
 /// clipboard content, which keeps it safe to show while the history itself is
 /// protected.
 enum ClipboardCopyToast {
-    private static let width: CGFloat = 208
+    private static let minimumWidth: CGFloat = 208
     private static let height: CGFloat = 34
     private static let bottomInset: CGFloat = 96
     private static let holdDuration: TimeInterval = 1.05
@@ -20,9 +20,34 @@ enum ClipboardCopyToast {
 
     /// `anchor` is a window that stays open, such as the rail after a save;
     /// the toast then sits just above it instead of over its content.
+    /// A notice explains why nothing else happened, so it has to be readable:
+    /// it stays three times as long as a confirmation.
+    static let noticeDuration: TimeInterval = 3.2
+
+    /// The capsule grows with its message. A fixed width let the longer
+    /// explanations ("未获辅助功能权限…") spill outside the background.
+    static func fittingWidth(for message: String, screenWidth: CGFloat) -> CGFloat {
+        let text = ceil((message as NSString).size(withAttributes: [
+            .font: NSFont.systemFont(ofSize: 12, weight: .medium),
+        ]).width)
+        // 16 pt padding each side, 14 pt icon, 7 pt gap.
+        return min(max(minimumWidth, text + 16 * 2 + 14 + 7),
+                   max(minimumWidth, screenWidth - 40))
+    }
+
+    /// Says why a shortcut did nothing. Same surface as a confirmation, held
+    /// long enough to read.
+    static func notice(_ message: String,
+                       symbolName: String = "exclamationmark.circle",
+                       above anchor: NSRect? = nil) {
+        show(message, symbolName: symbolName, above: anchor,
+             duration: noticeDuration)
+    }
+
     static func show(_ message: String = "已复制到剪贴板",
                      symbolName: String = "doc.on.clipboard",
-                     above anchor: NSRect? = nil) {
+                     above anchor: NSRect? = nil,
+                     duration: TimeInterval? = nil) {
         dispatchPrecondition(condition: .onQueue(.main))
         // The pointer's screen is where the user is looking; the clipboard
         // window itself has already gone by the time this runs.
@@ -34,6 +59,9 @@ enum ClipboardCopyToast {
         dismiss()
         generation &+= 1
         let currentGeneration = generation
+        let width = fittingWidth(for: message,
+                                 screenWidth: screen.visibleFrame.width)
+        let holdDuration = duration ?? Self.holdDuration
 
         let frame = anchor.map {
             NSRect(x: $0.midX - width / 2, y: $0.maxY + 12, width: width, height: height)
@@ -65,6 +93,7 @@ enum ClipboardCopyToast {
         let chrome = NSView(frame: NSRect(origin: .zero, size: frame.size))
         chrome.wantsLayer = true
         chrome.layer?.cornerRadius = height / 2
+        chrome.layer?.masksToBounds = true
         chrome.layer?.backgroundColor = RimeUI.workbenchChrome.cgColor
         chrome.layer?.borderColor = RimeUI.borderStrong.cgColor
         chrome.layer?.borderWidth = 1
@@ -81,6 +110,9 @@ enum ClipboardCopyToast {
         let label = NSTextField(labelWithString: message)
         label.font = .systemFont(ofSize: 12, weight: .medium)
         label.textColor = RimeUI.textPrimary
+        label.lineBreakMode = .byTruncatingTail
+        label.setContentCompressionResistancePriority(.defaultLow,
+                                                      for: .horizontal)
         label.translatesAutoresizingMaskIntoConstraints = false
 
         let row = NSStackView(views: [icon, label])
@@ -92,6 +124,8 @@ enum ClipboardCopyToast {
         NSLayoutConstraint.activate([
             row.centerXAnchor.constraint(equalTo: chrome.centerXAnchor),
             row.centerYAnchor.constraint(equalTo: chrome.centerYAnchor),
+            row.widthAnchor.constraint(lessThanOrEqualTo: chrome.widthAnchor,
+                                       constant: -24),
         ])
         toast.contentView = chrome
         panel = toast

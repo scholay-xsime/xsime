@@ -236,6 +236,9 @@ final class ClipboardHistoryWindowController: NSObject, NSWindowDelegate {
     private var screenLocked = false
     private var sleeping = false
     private var hiddenForSession = false
+    /// Sees presses delivered to other applications only; RIMES' own windows
+    /// (the rail, its editor, the candidate list) never reach it.
+    private var outsideClickMonitor: Any?
     private var presentationIntent = false
     private var presentationTargetToken: FocusToken?
     private weak var presentationTargetController: RIMESController?
@@ -335,6 +338,12 @@ final class ClipboardHistoryWindowController: NSObject, NSWindowDelegate {
         guard !sessionProtectionActive, !secureInputAtInvocation else {
             syncCaptureState(secureInputEnabled: secureInputAtInvocation)
             IMELog.write("clipboard window show blocked by protection")
+            // A locked or sleeping session shows nothing. Secure input alone
+            // leaves the user at the screen wondering why the shortcut died.
+            if !sessionProtectionActive {
+                ClipboardCopyToast.notice("密码输入期间 Capsule 不可用",
+                                          symbolName: "lock.fill")
+            }
             return
         }
 
@@ -347,9 +356,11 @@ final class ClipboardHistoryWindowController: NSObject, NSWindowDelegate {
         consumedKeyCodes.removeAll()
         MainActor.assumeIsolated {
             pane.resetSearch()
+            pane.selectNewestRecentItem()
             pane.setStandaloneSearchEnabled(mode == .standalonePasteboard)
         }
         capsuleLibrary.reload()
+        installOutsideClickMonitor()
 
         let initialTarget: FocusLease?
         switch mode {
@@ -450,6 +461,7 @@ final class ClipboardHistoryWindowController: NSObject, NSWindowDelegate {
         }
         panel.orderOut(nil)
         panel.acceptsKeyInput = false
+        removeOutsideClickMonitor()
         if standaloneFocusRegistered {
             StandaloneWindowFocusCoordinator.shared.windowWillClose(panel)
             standaloneFocusRegistered = false
@@ -689,6 +701,15 @@ final class ClipboardHistoryWindowController: NSObject, NSWindowDelegate {
             consumedKeyCodes.insert(event.keyCode)
             IMELog.write("clipboard route=rime key=\(event.keyCode) (plain search text)")
             return .routeToRime
+        }
+        // The rail owns the keyboard while it is up. A command the surface
+        // does not implement must not fall through to the host: ⌘↩ would send
+        // the chat message behind the rail, ⌘A/⌘Z/⌘⌫ would edit its text.
+        if Self.isUnownedCommandEvent(event) {
+            consumedKeyCodes.insert(event.keyCode)
+            IMELog.write("clipboard route=swallow key=\(event.keyCode) "
+                + "modifiers=\(intentModifiers.rawValue)")
+            return .handledBySurface
         }
         // DIAGNOSTIC: the gate opened, the surface declined the key, and it is
         // not plain text either — so it reaches the host instead of the search.
@@ -1037,6 +1058,9 @@ final class ClipboardHistoryWindowController: NSObject, NSWindowDelegate {
                             + "presentable=\(self.captureState().allowsContentPresentation) "
                             + "archives=\(archives?.count ?? -1) items=\(items.count)"
                     )
+                    if self.isVisible {
+                        self.showActivationNotice("这条内容读取失败，未粘贴")
+                    }
                     return
                 }
                 IMELog.write(
@@ -1132,6 +1156,10 @@ final class ClipboardHistoryWindowController: NSObject, NSWindowDelegate {
                         IMELog.write(
                             "clipboard archive restore rejected by live protection"
                         )
+                        if !self.sessionProtectionActive {
+                            self.showActivationNotice("密码输入期间无法粘贴",
+                                                      symbolName: "lock.fill")
+                        }
                         return
                     }
                     let writtenChangeCount = try merged.write(
@@ -1145,6 +1173,11 @@ final class ClipboardHistoryWindowController: NSObject, NSWindowDelegate {
                         )
                     }
                     self.syncCaptureState()
+                    if !closesAfterWrite {
+                        // ⌘C and the hover Copy button keep the rail open;
+                        // without a word the user cannot tell it worked.
+                        self.showCapsuleToast("已复制到剪贴板")
+                    }
                     if closesAfterWrite {
                         // Recorded before the window closes: afterwards the
                         // front application is whatever macOS restored, which
@@ -1168,6 +1201,7 @@ final class ClipboardHistoryWindowController: NSObject, NSWindowDelegate {
                         "clipboard archive restore failed: "
                             + error.localizedDescription
                     )
+                    self.showActivationNotice("剪贴板写入失败，请重试")
                 }
             }
         }
@@ -1486,6 +1520,38 @@ final class ClipboardHistoryWindowController: NSObject, NSWindowDelegate {
         }
     }
 
+    /// A press anywhere outside the rail dismisses it, as with any transient
+    /// panel. Deferred one turn so the click still lands in the host first.
+    private func installOutsideClickMonitor() {
+        guard outsideClickMonitor == nil else { return }
+        outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(
+            matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        ) { [weak self] _ in
+            DispatchQueue.main.async {
+                guard let self, self.isVisible,
+                      !self.panel.frame.contains(NSEvent.mouseLocation) else { return }
+                IMELog.write("clipboard window dismissed by outside click")
+                self.hide()
+            }
+        }
+    }
+
+    private func removeOutsideClickMonitor() {
+        if let outsideClickMonitor { NSEvent.removeMonitor(outsideClickMonitor) }
+        outsideClickMonitor = nil
+    }
+
+    private func showActivationNotice(
+        _ message: String,
+        symbolName: String = "exclamationmark.circle"
+    ) {
+        ClipboardCopyToast.notice(
+            message,
+            symbolName: symbolName,
+            above: isVisible ? panel.frame : nil
+        )
+    }
+
     private func showCapsuleToast(_ message: String) {
         ClipboardCopyToast.show(
             message,
@@ -1796,6 +1862,14 @@ final class ClipboardHistoryWindowController: NSObject, NSWindowDelegate {
     /// search field has an unfinished Rime preedit. The eventual successful
     /// activation closes the panel and retires that preedit; a failed activation
     /// remains owned by the surface so Return never leaks into the host field.
+    /// A keyDown carrying ⌘, ⌃ or ⌥ that the surface declined.
+    static func isUnownedCommandEvent(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown else { return false }
+        return !event.modifierFlags
+            .intersection(.deviceIndependentFlagsMask)
+            .intersection([.command, .control, .option]).isEmpty
+    }
+
     static func shouldRouteSearchCompositionEventToRime(
         _ event: NSEvent,
         compositionActive: Bool

@@ -108,6 +108,7 @@ final class CapsuleCardPasswordView: NSView {
         observers.forEach { $0.0.removeObserver($0.1) }
     }
 
+    private weak var shieldedWindow: NSWindow?
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     func focus() { verifier.focus() }
@@ -148,6 +149,8 @@ final class CapsuleCardPasswordView: NSView {
         copyButton.isHidden = true
         verifiedIcon.isHidden = true
         isRevealed = false
+        CapsuleSecretScreenShield.end(shieldedWindow)
+        shieldedWindow = nil
         onConceal?()
     }
 
@@ -163,6 +166,9 @@ final class CapsuleCardPasswordView: NSView {
                 conceal(); return
             }
             verifier.removeFromSuperview()
+            // Before the plaintext is drawn, so no frame of it is capturable.
+            shieldedWindow = window
+            CapsuleSecretScreenShield.begin(window)
             let content = CapsulePasswordCanvas(text: text)
             let scroll = NSScrollView()
             scroll.drawsBackground = false

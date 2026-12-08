@@ -1551,7 +1551,22 @@ final class CapsulePaneViewController: NSViewController,
     private var newPasswordEditable = true
     private var previousPasswordFields: [NSTextField] = []
     private var passwordRevealButton: NSButton?
-    private var passwordRevealState = CapsulePasswordRevealState()
+    private var passwordRevealState = CapsulePasswordRevealState() {
+        didSet {
+            // The editor window is uncapturable for exactly as long as a
+            // stored password is shown in the clear.
+            guard passwordRevealState.isPlaintextVisible
+                    != oldValue.isPlaintextVisible else { return }
+            if passwordRevealState.isPlaintextVisible {
+                shieldedWindow = view.window
+                CapsuleSecretScreenShield.begin(shieldedWindow)
+            } else {
+                CapsuleSecretScreenShield.end(shieldedWindow)
+                shieldedWindow = nil
+            }
+        }
+    }
+    private weak var shieldedWindow: NSWindow?
     var passwordClipboardWriter: (String) -> Bool = { CapsulePasswordClipboard.write($0) }
     private var passwordRevealTimer: Timer?
     private var passwordChallengeGeneration: UInt64 = 0

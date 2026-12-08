@@ -356,6 +356,40 @@ enum CapsuleInteractionSmoke {
             captureCopy.performClick(nil)
             captureCard.mouseExited(with: plainKey)
             try require(captureCopies == 1 && captureCopy.isHidden, "capture copy dispatches once and hides on exit")
+            // A command the rail does not implement stays with the rail; it
+            // must not reach the host behind it (⌘↩ would send a chat message).
+            func key(_ code: Int, _ modifiers: NSEvent.ModifierFlags, _ characters: String = "") throws -> NSEvent {
+                guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0,
+                                                   windowNumber: 0, context: nil, characters: characters,
+                                                   charactersIgnoringModifiers: characters, isARepeat: false,
+                                                   keyCode: UInt16(code)) else { throw Failure("key event creation") }
+                return event
+            }
+            for (event, name) in [(try key(kVK_Return, [.command]), "⌘↩"), (try key(kVK_Return, [.option]), "⌥↩"),
+                                  (try key(kVK_ANSI_A, [.command], "a"), "⌘A"), (try key(kVK_Delete, [.command]), "⌘⌫")] {
+                try require(ClipboardHistoryWindowController.isUnownedCommandEvent(event), "\(name) would leak to the host")
+            }
+            try require(!ClipboardHistoryWindowController.isUnownedCommandEvent(try key(kVK_Return, [.shift]))
+                        && !ClipboardHistoryWindowController.isUnownedCommandEvent(try key(kVK_LeftArrow, [])),
+                        "Shift and plain navigation are not commands")
+            let longNotice = ClipboardCopyToast.fittingWidth(
+                for: ClipboardActivationFeedback.message(for: .blockedWithoutAccessibility), screenWidth: 1440)
+            try require(ClipboardCopyToast.fittingWidth(for: "已复制", screenWidth: 1440) == 208
+                        && longNotice > 300 && longNotice <= 1400, "toast grows to hold its longest message")
+            try require(ClipboardCopyToast.fittingWidth(for: String(repeating: "长", count: 400), screenWidth: 500) == 460,
+                        "toast stays on screen")
+            // A window is uncapturable for as long as any secret in it is shown.
+            let shieldWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 80, height: 60),
+                                        styleMask: [.borderless], backing: .buffered, defer: true)
+            shieldWindow.isReleasedWhenClosed = false
+            CapsuleSecretScreenShield.begin(shieldWindow)
+            CapsuleSecretScreenShield.begin(shieldWindow)
+            CapsuleSecretScreenShield.end(shieldWindow)
+            try require(shieldWindow.sharingType == .none, "a window still showing one secret stays uncapturable")
+            CapsuleSecretScreenShield.end(shieldWindow)
+            try require(shieldWindow.sharingType == .readOnly && !CapsuleSecretScreenShield.isShielding(shieldWindow),
+                        "concealing the last secret restores capture")
+            shieldWindow.close()
             print("capsule-interaction-smoke: PASS")
             return true
         } catch {
