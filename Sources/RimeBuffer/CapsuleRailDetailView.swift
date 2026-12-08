@@ -43,6 +43,7 @@ final class CapsuleRailDetailView: NSView {
     private var observers: [NSObjectProtocol] = []
     private var workspaceObservers: [NSObjectProtocol] = []
     private(set) var isUnlocked: Bool
+    private weak var shieldedWindow: NSWindow?
     private var ended = false
     private var contentHeight: CGFloat = 0
 
@@ -178,6 +179,8 @@ final class CapsuleRailDetailView: NSView {
         rowViews.forEach { $0.scrub() }
         rowViews = []
         isUnlocked = false
+        CapsuleSecretScreenShield.end(shieldedWindow)
+        shieldedWindow = nil
         onClose?()
     }
 
@@ -191,6 +194,9 @@ final class CapsuleRailDetailView: NSView {
             guard !ended, presentationAllowed() else { close(); return }
             verifier?.removeFromSuperview()
             isUnlocked = true
+            // Before the rows are drawn, so no frame of them is capturable.
+            shieldedWindow = window
+            CapsuleSecretScreenShield.begin(window)
             showRows(CapsuleEntryGrammar.sections(body: body))
             window?.makeFirstResponder(self)
             onUnlock?()

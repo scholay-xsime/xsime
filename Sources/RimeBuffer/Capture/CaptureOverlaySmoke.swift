@@ -197,6 +197,27 @@ enum CaptureOverlaySmoke {
         try require(replacement != nil && replacement !== restored && replacement?.dismissed == false
                     && coordinator.overlays[copyRecord.id] === replacement,
                     "late copy completion must not dismiss a replacement card")
-        print("capture-overlay-smoke: OK (stable identity, refresh, hidden restore, compaction, overflow, preview generations, copy dismissal/failure/history/replacement, capture exclusions)")
+        // Auto-close waits while the card is under the pointer or its file
+        // is in the air; a refused drop keeps the card, an accepted one ends it.
+        guard let held = replacement else { throw CaptureError.message("overlay: replacement card missing") }
+        held.setHold("hover", true)
+        held.startAutoClose(after: 0.05)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        try require(!held.dismissed && !held.autoClosePending, "a hovered card must not auto-close")
+        held.preview.dragBegan?()
+        held.setHold("hover", false)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        try require(!held.dismissed && held.isHeld, "a card being dragged must not auto-close")
+        held.startAutoClose(after: 0)
+        held.preview.dragEnded?(false)
+        try require(!held.dismissed && !held.isHeld, "a refused drop keeps the card")
+        held.preview.dragBegan?()
+        held.preview.dragEnded?(true)
+        try require(held.dismissed && coordinator.overlays[copyRecord.id] == nil, "an accepted drop dismisses the card")
+        coordinator.restoreOverlay()
+        guard let timed = coordinator.overlays[copyRecord.id] else { throw CaptureError.message("overlay: restored card missing") }
+        timed.startAutoClose(after: 0.05)
+        try wait { timed.dismissed }
+        print("capture-overlay-smoke: OK (stable identity, refresh, hidden restore, compaction, overflow, preview generations, copy dismissal/failure/history/replacement, capture exclusions, hover/drag holds, drop dismissal)")
     }
 }

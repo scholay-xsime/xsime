@@ -330,6 +330,16 @@ final class ClipboardHistoryPaneView: NSView, NSTextFieldDelegate {
         }
     }
 
+    /// Each summon starts at the newest clip. Reopening where the last visit
+    /// stopped — thirty cards in — hid the thing just copied.
+    func selectNewestRecentItem() {
+        guard selectedTab == .recent, let newest = filteredItems.first else { return }
+        selectionAnchorID = newest.id
+        _ = model.select(id: newest.id)
+        scrollView.contentView.scroll(to: .zero)
+        scrollView.reflectScrolledClipView(scrollView.contentView)
+    }
+
     func setStandaloneSearchEnabled(_ enabled: Bool) {
         guard standaloneSearchEnabled != enabled else {
             if enabled { standaloneSearchField.stringValue = query }
@@ -2194,7 +2204,7 @@ private final class ClipboardHistoryCardButton: NSButton {
         sourceLabel.lineBreakMode = .byTruncatingTail
         sourceIconView.imageScaling = .scaleProportionallyDown
         sourceIconView.isHidden = true
-        timeLabel.font = .monospacedSystemFont(ofSize: 9, weight: .regular)
+        timeLabel.font = .systemFont(ofSize: 10, weight: .regular)
         timeLabel.alignment = .right
         previewLabel.font = .systemFont(ofSize: 12)
         previewLabel.maximumNumberOfLines = 4
@@ -2576,7 +2586,9 @@ private final class ClipboardHistoryCardButton: NSButton {
         }
         editButton.isHidden = !selectedItem
         copyButton.isHidden = !allowsHoverCopy || !hovered || passwordContent != nil
-        timeLabel.isHidden = true
+        // The top-right corner also holds the edit button (selected card)
+        // and the saved marker; the age shows whenever neither is there.
+        timeLabel.isHidden = selectedItem || inCapsule
         savedMarker.isHidden = !inCapsule
         savedMarker.contentTintColor = selectedItem ? RimeUI.accentBlue : RimeUI.textMuted
         editButton.contentTintColor = RimeUI.textPrimary
@@ -2595,10 +2607,10 @@ private final class ClipboardHistoryCardButton: NSButton {
 
     private static func relativeTimestamp(_ date: Date) -> String {
         let seconds = max(0, Int(Date().timeIntervalSince(date)))
-        if seconds < 60 { return "NOW" }
-        if seconds < 3_600 { return "\(seconds / 60)M" }
-        if seconds < 86_400 { return "\(seconds / 3_600)H" }
-        return "\(seconds / 86_400)D"
+        if seconds < 60 { return "刚刚" }
+        if seconds < 3_600 { return "\(seconds / 60) 分钟前" }
+        if seconds < 86_400 { return "\(seconds / 3_600) 小时前" }
+        return "\(seconds / 86_400) 天前"
     }
 
     private static func boundedPreview(_ text: String, maximumCharacters: Int) -> String {
