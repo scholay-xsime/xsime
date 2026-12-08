@@ -66,6 +66,10 @@ struct HomeView: View {
                     NavigationLink { StatusSkinsView() } label: { Label(L("宠物轮换", "Pet rotation"), systemImage: "pawprint") }
                 }
                 Section {
+                    if ServiceFeature.isEnabled() {
+                        NavigationLink { ServiceAccountView() } label: { Label(L("服务与账号", "Service & account"), systemImage: "person.crop.circle") }
+                            .accessibilityIdentifier("settings.home.service")
+                    }
                     NavigationLink { DataManagementView() } label: { Label(L("数据管理", "Data management"), systemImage: "externaldrive") }
                     NavigationLink { StoreUpdateView() } label: { Label(L("检查更新", "Software update"), systemImage: "arrow.down.circle") }
                     NavigationLink(L("隐私与第三方许可", "Privacy & licenses")) { PrivacyView() }
