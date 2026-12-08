@@ -57,6 +57,7 @@ docker compose build --build-arg GOPROXY=https://goproxy.cn,direct
 | `XSIME_AI_RPM` | `20` | 每个账号每分钟的请求数。 |
 | `XSIME_AI_CONCURRENCY` | `2` | 每个账号同时进行的请求数。 |
 | `XSIME_AI_TIMEOUT_SECONDS` | `300` | 单个请求的最长时间。 |
+| `XSIME_AI_EXTRA_BODY` | 空 | 一个 JSON 对象，里面的字段加进每个上游请求，并覆盖客户端送来的同名字段。用来放上游特有的成本控制，例如 `{"thinking_budget":1024}`。 |
 
 ## 接口
 
@@ -109,6 +110,8 @@ docker compose build --build-arg GOPROXY=https://goproxy.cn,direct
 - **额度**：按账号、按自然月（UTC）。用完后返回 429，`code` 为 `quota_exceeded`，带 `resets_at`。检查在请求开始时做，所以最后一次请求可以略微超出。
 - **限速**：超过每分钟请求数返回 429 `rate_limited`；同时进行的请求超限返回 429 `too_many_concurrent_requests`。
 - **上游出错**：上游的错误正文不转给客户端（里面可能有部署者的账号信息），只有 400 类“请求被拒”的说明会原样转回。上游 429 对客户端是 503 `upstream_busy`，其余是 502 `upstream_error`。
+- **思考的开销要单独限制**。在硅基流动上实测（2026-12-08，Qwen3.6-27B，思考开启），`max_tokens` 设为 1024 时一次“你好”仍然产生 2066 个输出 token、耗时 51 秒：思考部分不受 `max_tokens` 约束，但照样计费。用 `XSIME_AI_EXTRA_BODY={"thinking_budget":256}` 之后同一请求是 285 个 token、7 秒。各家的字段名不同，上线前按所选上游的文档设置并实测。
+- **对外模型名最好带上系列名**（如 `deepseek-…`、`qwen-…`）。客户端按模型名判断该用哪家的思考开关写法。
 - **回复长度**：客户端用了 `max_tokens` 或 `max_completion_tokens` 的哪一个，网关就保留哪一个并压到上限；都没给时补 `max_tokens`。上游只认 `max_completion_tokens` 的话，需要客户端显式带上。
 
 出错格式与 OpenAI 一致：`{"error":{"code":"…","type":"…","message":"…"}}`。
