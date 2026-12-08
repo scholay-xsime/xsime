@@ -1,0 +1,5 @@
+data
+.env
+*.md
+compose.yaml
+Caddyfile
