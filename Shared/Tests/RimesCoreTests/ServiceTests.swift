@@ -409,6 +409,17 @@ final class ServiceAccountTests: XCTestCase {
     }
 }
 
+private actor FirstByte {
+    private var firstText: Date?, sawReasoning = false
+    func note(reasoning: Bool, text: Bool) {
+        if reasoning { sawReasoning = true }
+        if text, firstText == nil { firstText = Date() }
+    }
+    func summary(since start: Date) -> String {
+        "first text at \(firstText.map { String(format: "%.1f", $0.timeIntervalSince(start)) } ?? "-")s, reasoning shown: \(sawReasoning)"
+    }
+}
+
 /// Runs against a real xsime-server when XSIME_E2E_URL is set. XSIME_E2E_CODE_CMD is a shell
 /// command that prints the server log (XSIME_MAIL=log), from which the code is read.
 final class ServiceEndToEndTests: XCTestCase {
@@ -447,12 +458,12 @@ final class ServiceEndToEndTests: XCTestCase {
         // The keyboard's own request, with the access token where an API key would go. A test
         // server is plain HTTP on loopback, which a provider address may not be, so the request
         // is built for an HTTPS stand-in and pointed back at the server.
-        func request(model: String, token: String) throws -> URLRequest {
+        func request(model: String, token: String, extra: [String: Any]? = nil) throws -> URLRequest {
             var standIn = provider
             standIn.baseURL = "https://stand-in.invalid/v1/ai"
             standIn.model = model
             var request = try AIRequest.make(provider: standIn, key: token, source: "你好", instruction: AIPrompt.ask,
-                                             consent: standIn.consentIdentity, extra: AIThinking.off.attempts(model: model)[0])
+                                             consent: standIn.consentIdentity, extra: extra ?? AIThinking.off.attempts(model: model)[0])
             request.url = URL(string: offer.baseURL + "/chat/completions")
             return request
         }
@@ -463,6 +474,39 @@ final class ServiceEndToEndTests: XCTestCase {
 
         var usage = try await account.authorized { client, token in try await client.aiUsage(token: token) }
         XCTAssertGreaterThan(usage.usedTokens, 0)
+
+        // With XSIME_E2E_AI=models: every offered model, thinking off and on, stepping through
+        // the spellings the way the keyboard does when a service rejects one.
+        if env["XSIME_E2E_AI"] == "models" {
+            for model in offer.models {
+                for level in [AIThinking.off, .medium] {
+                    let attempts = level.attempts(model: model)
+                    var outcome = "no attempt accepted"
+                    for (index, extra) in attempts.enumerated() {
+                        let started = Date(), first = FirstByte()
+                        let before = try await account.authorized { client, token in try await client.aiUsage(token: token) }
+                        do {
+                            let text = try await AIClient().generate(try request(model: model, token: token, extra: extra)) { text, reasoning in
+                                await first.note(reasoning: !reasoning.isEmpty, text: !text.isEmpty)
+                            }
+                            let after = try await account.authorized { client, token in try await client.aiUsage(token: token) }
+                            let seen = await first.summary(since: started)
+                            outcome = "attempt \(index) \(extra.keys.sorted()) ok, \(text.count) chars, \(seen), "
+                                + "total \(String(format: "%.1f", Date().timeIntervalSince(started)))s, tokens +\(after.usedTokens - before.usedTokens)"
+                            XCTAssertGreaterThan(after.usedTokens, before.usedTokens, "\(model) was not metered")
+                            break
+                        } catch CoreError.response(let code) where (code == 400 || code == 422) && index < attempts.count - 1 {
+                            continue
+                        } catch {
+                            outcome = "attempt \(index) \(extra.keys.sorted()) failed: \(error)"
+                            XCTFail("\(model) \(level): \(error)")
+                            break
+                        }
+                    }
+                    print("E2E-AI \(model) thinking=\(level.rawValue): \(outcome)")
+                }
+            }
+        }
 
         func status(_ request: URLRequest) async -> Int {
             do { _ = try await AIClient().generate(request) { _, _ in }; return 200 }
