@@ -24,6 +24,9 @@ final class KeyboardViewController: UIInputViewController {
     private let engine = MobileEngine()
     private lazy var delivery = ProxyTextDelivery(controller: self) { [weak self] in self?.onscreen ?? false }
     private let store = ConfigurationStore(), secrets = KeychainStore()
+    private lazy var serviceAccount = ServiceAccount.sharedOnDevice()
+    private var builtInToken: (token: String, expiresAt: Date)?
+    private var builtInTokenTask: Task<Void, Never>?
     private var resultPluginAuthorization: String?
     private var officialPlugins = try? MobileOfficialPlugins.makeStore()
     // Presentation only. Refresh with the menu/lifecycle, never on each key.
@@ -2708,7 +2711,7 @@ final class KeyboardViewController: UIInputViewController {
             case .success(let output):
                 guard output.revision == revision else { return }; self.buffer.finish(output.text, id: id, blocks: output.blocks)
             case .failure(let error):
-                self.buffer.cancel(); self.reveal.stop(); self.caption.stop(); self.revealGeneration = nil; self.lastRunFailed = true; self.status.text = (error as? LocalizedError)?.errorDescription ?? L("请求未完成，原文已保留", "Request failed; source preserved")
+                self.buffer.cancel(); self.reveal.stop(); self.caption.stop(); self.revealGeneration = nil; self.lastRunFailed = true; self.status.text = self.builtInAIFailure(error) ?? (error as? LocalizedError)?.errorDescription ?? L("请求未完成，原文已保留", "Request failed; source preserved")
             }
             self.metrics.sampleMemory(); self.metrics.save(); self.render()
         })
@@ -2758,8 +2761,16 @@ final class KeyboardViewController: UIInputViewController {
         }
         #endif
         do {
-            let key = try secrets.read(provider.id)
-            guard !key.isEmpty else { status.text = L("请在 App 中保存 API Key", "Save your API Key in the app"); return }
+            let key: String
+            if provider.id == BuiltInAI.providerID {
+                // The built-in AI has no API key: it takes the account's access token, which
+                // lasts an hour. Fetch (and refresh) it first, then come back through the checks above.
+                guard let token = builtInToken, token.expiresAt.timeIntervalSinceNow > 90 else { fetchBuiltInToken(then: plugin); return }
+                key = token.token
+            } else {
+                key = try secrets.read(provider.id)
+                guard !key.isEmpty else { status.text = L("请在 App 中保存 API Key", "Save your API Key in the app"); return }
+            }
             cancelRequest(); buffer.invalidateResult(); status.text = ""
             // Text art is forced onto its grid, one row per block, so rows sent one by one keep the frame.
             let art = preferences.art
@@ -2770,6 +2781,31 @@ final class KeyboardViewController: UIInputViewController {
             run(AITextPlugin(id: plugin.gateID, title: plugin.title, provider: provider, key: key, consent: identity, instruction: instruction,
                              thinking: preferences.thinking, shape: shape), delay: 0)
         } catch { status.text = (error as? CoreError)?.localizedDescription ?? L("无法读取 AI 配置", "Unable to read AI configuration") }
+    }
+    private func fetchBuiltInToken(then plugin: KeyboardPlugin) {
+        builtInTokenTask?.cancel(); status.text = ""
+        builtInTokenTask = Task { [weak self] in
+            guard let account = self?.serviceAccount else { return }
+            do {
+                let token = try await account.accessToken()
+                guard let self, !Task.isCancelled else { return }
+                // A token that is already about to expire would send us round again.
+                guard token.expiresAt.timeIntervalSinceNow > 90 else { throw ServiceError.badResponse }
+                self.builtInToken = token; self.generate(plugin)
+            } catch {
+                guard let self, !Task.isCancelled else { return }
+                self.builtInToken = nil
+                self.status.text = (error as? ServiceError)?.isUnauthorized == true
+                    ? BuiltInAI.message(status: 401, chinese: L("zh", "en") == "zh")
+                    : L("无法连接犀术AI 的服务，请稍后再试", "Could not reach the XSIME AI service. Try again shortly")
+            }
+        }
+    }
+    /// Built-in AI failures get their own wording: the status says what the user can do.
+    private func builtInAIFailure(_ error: Error) -> String? {
+        guard config.provider?.id == BuiltInAI.providerID, case CoreError.response(let code) = error else { return nil }
+        if code == 401 { builtInToken = nil }
+        return BuiltInAI.message(status: code, chinese: L("zh", "en") == "zh")
     }
     private func isCurrentConsent(_ pending: PendingAIConsent) -> Bool {
         onscreen && bufferEnabled && canRunAI && selectedPlugin == pending.plugin && config.provider == pending.provider

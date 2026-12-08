@@ -23,6 +23,9 @@ private final class FakeServer: ServiceTransport, @unchecked Sendable {
     var origin = "https://svc.test"
     var accountEnabled = true
     var refreshFails = false
+    var aiModels: [String]?
+    /// Makes a refresh slow enough for two callers to overlap.
+    var refreshDelay: UInt64 = 0
     private(set) var access = "xa_1"
     private(set) var refresh = "xr_1"
     private(set) var refreshCalls = 0
@@ -33,7 +36,10 @@ private final class FakeServer: ServiceTransport, @unchecked Sendable {
     /// Invalidates the current access token without the client knowing.
     func expireAccessToken() { lock.withLock { access = "xa_revoked" } }
 
-    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) { handle(request) }
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        if refreshDelay > 0, request.url!.path == "/v1/auth/refresh" { try await Task.sleep(nanoseconds: refreshDelay) }
+        return handle(request)
+    }
 
     private func reply(_ request: URLRequest, _ status: Int, _ json: [String: Any]) -> (Data, HTTPURLResponse) {
         (try! JSONSerialization.data(withJSONObject: json),
@@ -55,8 +61,13 @@ private final class FakeServer: ServiceTransport, @unchecked Sendable {
         let bearer = request.value(forHTTPHeaderField: "Authorization")?.replacingOccurrences(of: "Bearer ", with: "")
         switch request.url!.path {
         case "/.well-known/xsime-server":
+            var ai: [String: Any] = ["enabled": false]
+            if let aiModels { ai = ["enabled": true, "base_path": "/v1/ai", "models": aiModels] }
             return reply(request, 200, ["protocol": 1, "version": "test", "origin": origin,
-                                        "modules": ["account": ["enabled": accountEnabled, "methods": ["email_code"]]]])
+                                        "modules": ["account": ["enabled": accountEnabled, "methods": ["email_code"]], "ai": ai]])
+        case "/v1/ai/usage":
+            guard bearer == access else { return failure(request, 401, "unauthorized") }
+            return reply(request, 200, ["period": "2026-12", "used_tokens": 1200, "limit_tokens": 1_000_000, "resets_at": 1_798_761_600])
         case "/v1/auth/email/start":
             let email = (body["email"] as! String).trimmingCharacters(in: .whitespaces).lowercased()
             return reply(request, 200, ["challenge_id": "ch_1", "challenge": challenge.base64URL, "email": email, "expires_in": 600])
@@ -293,6 +304,96 @@ final class ServiceAccountTests: XCTestCase {
         XCTAssertEqual(server.refreshCalls, 1, "the second process must not refresh again")
     }
 
+    /// Two processes whose tokens expire together must not both present the refresh token:
+    /// the service would end the session. The lock file makes the second wait and adopt.
+    func testRefreshLockSerializesProcesses() async throws {
+        let server = FakeServer(), store = MemoryStore(), clock = Clock()
+        let lock = FileManager.default.temporaryDirectory.appendingPathComponent("refresh-\(UUID()).lock")
+        defer { try? FileManager.default.removeItem(at: lock) }
+        let app = ServiceAccount(store: store, platform: "ios", transport: server, refreshLock: lock, now: { clock.now })
+        let keyboard = ServiceAccount(store: store, platform: "ios", transport: server, refreshLock: lock, now: { clock.now })
+        try await signIn(app)
+        clock.advance(3590)
+        server.refreshDelay = 300_000_000
+
+        async let first = app.accessToken()
+        async let second = keyboard.accessToken()
+        let tokens = try await [first.token, second.token]
+        XCTAssertEqual(tokens, ["xa_2", "xa_2"])
+        XCTAssertEqual(server.refreshCalls, 1)
+        let saved = await app.credentials()
+        XCTAssertEqual(saved?.refreshToken, "xr_2")
+    }
+
+    func testAccessTokenRefreshesNearExpiry() async throws {
+        let server = FakeServer(), clock = Clock(), account = make(server, clock: clock)
+        do { _ = try await account.accessToken(); XCTFail("token without a session") } catch let error as ServiceError {
+            XCTAssertTrue(error.isUnauthorized)
+        }
+        try await signIn(account)
+        var token = try await account.accessToken()
+        XCTAssertEqual(token.token, "xa_1")
+        clock.advance(3590)
+        token = try await account.accessToken()
+        XCTAssertEqual(token.token, "xa_2")
+        XCTAssertEqual(token.expiresAt, clock.now.addingTimeInterval(3600))
+    }
+
+    func testBuiltInAIOfferAndUsage() async throws {
+        let server = FakeServer(), account = make(server)
+        let signedOut = try await account.builtInAI()
+        XCTAssertNil(signedOut)
+        try await signIn(account)
+        let none = try await account.builtInAI()
+        XCTAssertNil(none)
+
+        server.aiModels = ["fast", "smart"]
+        let offer = try await account.builtInAI()
+        XCTAssertEqual(offer, ServiceAIOffer(baseURL: "https://svc.test/v1/ai", models: ["fast", "smart"]))
+        let usage = try await account.authorized { client, token in try await client.aiUsage(token: token) }
+        XCTAssertEqual(usage.usedTokens, 1200)
+        XCTAssertEqual(usage.limitTokens, 1_000_000)
+    }
+
+    func testBuiltInProviderFollowsTheService() throws {
+        let own = ProviderConfiguration(name: "Mine", baseURL: "https://api.example.com/v1", model: "m")
+        var providers = [ProviderConfiguration](), selected: UUID?, consents = [String]()
+        let offer = ServiceAIOffer(baseURL: "https://svc.test/v1/ai", models: ["fast", "smart"])
+
+        // First appearance: added, and selected only because nothing else was.
+        XCTAssertTrue(BuiltInAI.sync(offer: offer, name: "Built-in", providers: &providers, selected: &selected, consents: &consents))
+        XCTAssertEqual(providers.map(\.id), [BuiltInAI.providerID])
+        XCTAssertEqual(providers[0].model, "fast")
+        XCTAssertEqual(selected, BuiltInAI.providerID)
+        XCTAssertEqual(providers[0].consentIdentity, "https://svc.test/v1/ai/chat/completions")
+        XCTAssertFalse(BuiltInAI.sync(offer: offer, name: "Built-in", providers: &providers, selected: &selected, consents: &consents))
+
+        // The user's model choice survives while the service still offers it.
+        providers[0].model = "smart"
+        consents = [providers[0].consentIdentity, own.consentIdentity]
+        XCTAssertFalse(BuiltInAI.sync(offer: offer, name: "Built-in", providers: &providers, selected: &selected, consents: &consents))
+        XCTAssertTrue(BuiltInAI.sync(offer: .init(baseURL: offer.baseURL, models: ["fast"]), name: "Built-in",
+                                     providers: &providers, selected: &selected, consents: &consents))
+        XCTAssertEqual(providers[0].model, "fast")
+        XCTAssertEqual(consents.count, 2, "same address keeps its consent")
+
+        // A different address needs consent again; the user's own provider is untouched.
+        providers.insert(own, at: 0)
+        XCTAssertTrue(BuiltInAI.sync(offer: .init(baseURL: "https://other.test/v1/ai", models: ["fast"]), name: "Built-in",
+                                     providers: &providers, selected: &selected, consents: &consents))
+        XCTAssertEqual(consents, [own.consentIdentity])
+
+        // Signed out or no longer offered: removed, selection falls back to the user's own.
+        XCTAssertTrue(BuiltInAI.sync(offer: nil, name: "Built-in", providers: &providers, selected: &selected, consents: &consents))
+        XCTAssertEqual(providers, [own])
+        XCTAssertEqual(selected, own.id)
+        XCTAssertFalse(BuiltInAI.sync(offer: nil, name: "Built-in", providers: &providers, selected: &selected, consents: &consents))
+
+        // Present but not selected when the user already uses their own provider.
+        XCTAssertTrue(BuiltInAI.sync(offer: offer, name: "Built-in", providers: &providers, selected: &selected, consents: &consents))
+        XCTAssertEqual(selected, own.id)
+    }
+
     func testSignOutClearsSessionEvenOffline() async throws {
         let server = FakeServer(), account = make(server)
         try await signIn(account)
@@ -323,6 +424,65 @@ final class ServiceEndToEndTests: XCTestCase {
         let line = try XCTUnwrap(log.split(separator: "\n").last { $0.contains(email) && $0.contains("code is") })
         let match = try XCTUnwrap(line.range(of: #"code is: (\d{6})"#, options: .regularExpression))
         return String(line[match].suffix(6))
+    }
+
+    /// Needs a server started with XSIME_AI=on. Set XSIME_E2E_AI=1 to run.
+    func testBuiltInAIAgainstRealServer() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let address = env["XSIME_E2E_URL"], env["XSIME_E2E_CODE_CMD"] != nil, env["XSIME_E2E_AI"] != nil else {
+            throw XCTSkip("set XSIME_E2E_URL, XSIME_E2E_CODE_CMD and XSIME_E2E_AI to run")
+        }
+        let email = "ai-\(UUID().uuidString.prefix(8).lowercased())@example.com"
+        let account = ServiceAccount(store: MemoryStore(), platform: "macos")
+        let challenge = try await account.startSignIn(address: address, email: email)
+        try await account.completeSignIn(address: address, challenge: challenge, code: try latestCode(for: email), deviceName: "E2E AI")
+
+        let found = try await account.builtInAI()
+        let offer = try XCTUnwrap(found)
+        XCTAssertEqual(offer.baseURL, address + "/v1/ai")
+        var providers = [ProviderConfiguration](), selected: UUID?, consents = [String]()
+        BuiltInAI.sync(offer: offer, name: "XSIME AI", providers: &providers, selected: &selected, consents: &consents)
+        let provider = try XCTUnwrap(providers.first)
+
+        // The keyboard's own request, with the access token where an API key would go. A test
+        // server is plain HTTP on loopback, which a provider address may not be, so the request
+        // is built for an HTTPS stand-in and pointed back at the server.
+        func request(model: String, token: String) throws -> URLRequest {
+            var standIn = provider
+            standIn.baseURL = "https://stand-in.invalid/v1/ai"
+            standIn.model = model
+            var request = try AIRequest.make(provider: standIn, key: token, source: "你好", instruction: AIPrompt.ask,
+                                             consent: standIn.consentIdentity, extra: AIThinking.off.attempts(model: model)[0])
+            request.url = URL(string: offer.baseURL + "/chat/completions")
+            return request
+        }
+        let token = try await account.accessToken().token
+        let reply = try await AIClient().generate(try request(model: provider.model, token: token)) { _, _ in }
+        XCTAssertFalse(reply.isEmpty)
+        print("built-in AI replied with \(reply.count) characters")
+
+        var usage = try await account.authorized { client, token in try await client.aiUsage(token: token) }
+        XCTAssertGreaterThan(usage.usedTokens, 0)
+
+        func status(_ request: URLRequest) async -> Int {
+            do { _ = try await AIClient().generate(request) { _, _ in }; return 200 }
+            catch CoreError.response(let code) { return code } catch { return -1 }
+        }
+        let unknownModel = await status(try request(model: "not-offered", token: token))
+        XCTAssertEqual(unknownModel, 404)
+        let badToken = await status(try request(model: provider.model, token: "xa_wrong"))
+        XCTAssertEqual(badToken, 401)
+
+        // With XSIME_E2E_AI=quota the server's allowance is small enough to run out.
+        if env["XSIME_E2E_AI"] == "quota" {
+            var last = 200
+            for _ in 0..<8 where last == 200 { last = await status(try request(model: provider.model, token: token)) }
+            XCTAssertEqual(last, 429)
+            XCTAssertNotNil(BuiltInAI.message(status: last, chinese: true))
+            usage = try await account.authorized { client, token in try await client.aiUsage(token: token) }
+            XCTAssertGreaterThanOrEqual(usage.usedTokens, usage.limitTokens)
+        }
+        await account.signOut()
     }
 
     func testFullFlowAgainstRealServer() async throws {

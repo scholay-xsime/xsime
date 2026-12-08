@@ -24,6 +24,10 @@ public struct ServiceDiscovery: Decodable, Equatable {
     public struct Module: Decodable, Equatable {
         public var enabled: Bool
         public var methods: [String]?
+        /// Built-in AI: an OpenAI-compatible base path under the origin, and the models offered.
+        public var basePath: String?
+        public var models: [String]?
+        enum CodingKeys: String, CodingKey { case enabled, methods, basePath = "base_path", models }
     }
     public var `protocol`: Int
     public var version: String
@@ -140,6 +144,14 @@ public struct ServiceClient: Sendable {
                                message: error?["message"] as? String ?? "")
         }
         return json
+    }
+
+    /// This month's built-in AI usage for the signed-in account.
+    public func aiUsage(token: String) async throws -> ServiceAIUsage {
+        let json = try await request("GET", "v1/ai/usage", token: token)
+        guard let used = json["used_tokens"] as? Int, let limit = json["limit_tokens"] as? Int,
+              let resets = json["resets_at"] as? Double else { throw ServiceError.badResponse }
+        return ServiceAIUsage(usedTokens: used, limitTokens: limit, resetsAt: Date(timeIntervalSince1970: resets))
     }
 
     /// Reads what this server offers and checks that it identifies as the address in use:

@@ -142,13 +142,16 @@ struct ProvidersView: View {
         List {
             Section {
                 ForEach(model.value.providers) { p in
-                    Button { editing = p } label: { HStack { VStack(alignment:.leading) { Text(p.name); Text(p.model).font(.caption).foregroundStyle(.secondary) }; Spacer(); if model.value.selectedProvider == p.id { Image(systemName:"checkmark.circle.fill") } } }
-                    .swipeActions { Button(role:.destructive) { do { try KeychainStore().delete(p.id); model.value.providers.removeAll { $0.id == p.id }; if model.value.selectedProvider == p.id { model.value.selectedProvider = nil }; model.save() } catch { model.error = error.localizedDescription } } label: { Label("Delete",systemImage:"trash") } }
+                    Button { if p.id == BuiltInAI.providerID { model.value.selectedProvider = p.id; model.save() } else { editing = p } } label: { HStack { VStack(alignment:.leading) { Text(p.name); Text(p.model).font(.caption).foregroundStyle(.secondary) }; Spacer(); if model.value.selectedProvider == p.id { Image(systemName:"checkmark.circle.fill") } } }
+                    .swipeActions { if p.id != BuiltInAI.providerID { Button(role:.destructive) { do { try KeychainStore().delete(p.id); model.value.providers.removeAll { $0.id == p.id }; if model.value.selectedProvider == p.id { model.value.selectedProvider = nil }; model.save() } catch { model.error = error.localizedDescription } } label: { Label("Delete",systemImage:"trash") } } }
                 }
                 Button { editing = ProviderConfiguration() } label: { Label(L("添加服务", "Add service"),systemImage:"plus") }
             } footer: {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(L("已选 AI 服务用于快问快答、AI 润色、AI 作诗和 AI 字符画。Apple 本地翻译使用本机语言包，单独在“Apple 本地翻译语言包”中准备。", "The selected AI service powers Quick Q&A, AI Polish, AI Poem and AI Text Art. Apple on-device translation uses language packs prepared separately under Apple translation languages."))
+                    if model.value.providers.contains(where: { $0.id == BuiltInAI.providerID }) {
+                        Text(L("“犀术AI”来自已登录的服务，不需要 API Key；点一下即选用，模型和发送许可在“服务与账号”里设置，退出登录后自动移除。", "XSIME AI comes from the service you are signed in to and needs no API key. Tap to select it; its model and sending permission are under Service & account, and it is removed when you sign out."))
+                    }
                     Text(L("使用自己的 API Key。支持采用通用接口格式的 HTTPS AI 服务。Key 仅保存在本设备 Keychain。", "Bring your own API key. Supports HTTPS AI services using a general-purpose interface format. Keys stay in this device's Keychain."))
                 }
             }
