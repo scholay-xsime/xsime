@@ -133,6 +133,8 @@ func normalizeEmail(raw string) (string, error) {
 type Challenge struct {
 	ID        string
 	Challenge []byte
+	// Email is the normalised address. Clients sign this exact string.
+	Email     string
 	ExpiresIn int
 }
 
@@ -161,7 +163,7 @@ func (s *Service) sendCode(ctx context.Context, email, purpose, accountID string
 		s.db.DeleteEmailCode(ctx, c.ID)
 		return Challenge{}, fmt.Errorf("%w: %v", errMail, err)
 	}
-	return Challenge{ID: c.ID, Challenge: c.Challenge, ExpiresIn: int(codeTTL.Seconds())}, nil
+	return Challenge{ID: c.ID, Challenge: c.Challenge, Email: email, ExpiresIn: int(codeTTL.Seconds())}, nil
 }
 
 // StartLogin emails a sign-in code. Signing in and signing up are the same

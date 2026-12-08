@@ -60,6 +60,14 @@ if let status = AIProviderProfileCLI.handleIfRequested(
     exit(Int32(status))
 }
 
+// The optional service account window runs as its own process, before any
+// input-method or librime startup, so it never becomes a second input method.
+if let status = ServiceAccountCommand.handleIfRequested(
+    arguments: CommandLine.arguments
+) {
+    exit(status)
+}
+
 // Installer reconciliation deliberately runs each TIS mutation/verification
 // in a fresh process. Handle those private phases before any smoke, AppKit,
 // IMK, or librime bootstrap.
