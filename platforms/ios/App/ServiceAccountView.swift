@@ -5,8 +5,7 @@ import UIKit
 extension ServiceAccountModel {
     /// The app and the keyboard share the session through the shared keychain group.
     static func makeForApp() -> ServiceAccountModel {
-        let group = (Bundle.main.object(forInfoDictionaryKey: "RIMESKeychainGroup") as? String).flatMap { $0.contains("$(") ? nil : $0 }
-        let account = ServiceAccount(store: KeychainServiceSecretStore(accessGroup: group), platform: "ios")
+        let account = ServiceAccount.sharedOnDevice()
         return ServiceAccountModel(account: account, deviceName: UIDevice.current.name)
     }
 }
@@ -14,10 +13,36 @@ extension ServiceAccountModel {
 /// Optional sign-in to an official or self-hosted service. Typing never depends on it.
 struct ServiceAccountView: View {
     @StateObject private var model = ServiceAccountModel.makeForApp()
+    @EnvironmentObject private var settings: SettingsModel
     @State private var confirmingSignOut = false
     @State private var removing: ServiceDevice?
 
     private var zh: Bool { Locale.preferredLanguages.first?.hasPrefix("zh") == true }
+
+    private func updateSettings(_ change: (inout AppConfiguration) -> Void) {
+        var next = settings.value
+        change(&next)
+        settings.value = next
+        settings.save()
+    }
+
+    /// Keeps the built-in AI entry in the provider list in line with the signed-in service.
+    private func syncBuiltInAI() {
+        guard model.aiChecked else { return } // unknown while offline: leave the list alone
+        var next = settings.value
+        if BuiltInAI.sync(offer: model.ai, name: L("犀术AI", "XSIME AI"), providers: &next.providers,
+                          selected: &next.selectedProvider, consents: &next.consents) {
+            settings.value = next
+            settings.save()
+        }
+    }
+
+    private func usageText(_ usage: ServiceAIUsage) -> String {
+        let used = usage.usedTokens.formatted()
+        guard usage.limitTokens > 0 else { return used + " tokens" }
+        return used + " / " + usage.limitTokens.formatted() + L("，", ", ")
+            + L("\(usage.resetsAt.formatted(date: .abbreviated, time: .omitted)) 重置", "resets \(usage.resetsAt.formatted(date: .abbreviated, time: .omitted))")
+    }
 
     var body: some View {
         Form {
@@ -36,6 +61,8 @@ struct ServiceAccountView: View {
         .navigationTitle(L("服务与账号", "Service & account"))
         .disabled(model.busy)
         .task { await model.load() }
+        .onChange(of: model.aiChecked) { _, _ in syncBuiltInAI() }
+        .onChange(of: model.ai) { _, _ in syncBuiltInAI() }
         .alert(L("退出登录？", "Sign out?"), isPresented: $confirmingSignOut) {
             Button(L("退出登录", "Sign out"), role: .destructive) { Task { await model.signOut() } }
             Button(L("取消", "Cancel"), role: .cancel) { }
@@ -112,6 +139,32 @@ struct ServiceAccountView: View {
                         Button(L("移除", "Remove"), role: .destructive) { removing = device }.buttonStyle(.borderless)
                     }
                 }
+            }
+        }
+        if let ai = model.ai, let provider = settings.value.providers.first(where: { $0.id == BuiltInAI.providerID }) {
+            Section {
+                Picker(L("模型", "Model"), selection: Binding(get: { provider.model }, set: { choice in
+                    updateSettings { value in
+                        if let index = value.providers.firstIndex(where: { $0.id == BuiltInAI.providerID }) { value.providers[index].model = choice }
+                    }
+                })) { ForEach(ai.models, id: \.self) { Text($0).tag($0) } }
+                if let usage = model.aiUsage { LabeledContent(L("本月用量", "Used this month"), value: usageText(usage)) }
+                Toggle(L("用作键盘的 AI 服务", "Use as the keyboard's AI service"), isOn: Binding(
+                    get: { settings.value.selectedProvider == BuiltInAI.providerID },
+                    set: { on in updateSettings { value in
+                        value.selectedProvider = on ? BuiltInAI.providerID : value.providers.first { $0.id != BuiltInAI.providerID }?.id
+                    } }))
+                    .accessibilityIdentifier("service.ai.use")
+                Toggle(L("允许将主动提交的 Buffer 文本发送到此服务", "Allow explicitly submitted Buffer text to be sent to this service"), isOn: Binding(
+                    get: { settings.value.consents.contains(provider.consentIdentity) },
+                    set: { on in updateSettings { value in
+                        value.consents.removeAll { $0 == provider.consentIdentity }
+                        if on { value.consents.append(provider.consentIdentity) }
+                    } }))
+                    .accessibilityIdentifier("service.ai.consent")
+            } header: { Text(L("犀术AI", "XSIME AI")) } footer: {
+                Text(L("犀术AI 不需要 API Key，用量计在账号上。它不是端到端加密的：你主动提交的文本会发到这个服务，再转给它使用的模型提供方。不会自动发送打字记录、宿主全文或剪贴板。",
+                       "XSIME AI needs no API key; usage counts against the account. It is not end-to-end encrypted: text you explicitly submit goes to this service, which forwards it to its model provider. No typing history, host documents or clipboard are sent automatically."))
             }
         }
         Section {

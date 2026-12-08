@@ -91,10 +91,16 @@ public actor ServiceAccount {
     private let now: @Sendable () -> Date
     private var cached: ServiceCredentials?
     private var refreshing: Task<ServiceCredentials, Error>?
+    private let refreshLock: URL?
 
+    /// `refreshLock` is a file both the app and the keyboard extension can open. Holding a lock
+    /// on it while refreshing keeps the two from presenting the same refresh token at once,
+    /// which the service treats as theft and answers by ending the session.
     public init(store: ServiceSecretStore, platform: String,
                 transport: ServiceTransport = URLSessionServiceTransport(),
+                refreshLock: URL? = nil,
                 now: @escaping @Sendable () -> Date = Date.init) {
+        self.refreshLock = refreshLock
         self.store = store
         self.platform = platform
         self.transport = transport
@@ -189,6 +195,8 @@ public actor ServiceAccount {
     private func refreshed(from stale: ServiceCredentials) async throws -> ServiceCredentials {
         if let refreshing { return try await refreshing.value }
         let task = Task { () throws -> ServiceCredentials in
+            let lock = await Self.acquire(self.refreshLock)
+            defer { if let lock { flock(lock, LOCK_UN); close(lock) } }
             // Another process may already have rotated the tokens. Reusing a rotated refresh
             // token ends the session on the server, so adopt the stored ones instead.
             if let stored = self.credentials(), stored.refreshToken != stale.refreshToken { return stored }
@@ -205,6 +213,42 @@ public actor ServiceAccount {
         refreshing = task
         defer { refreshing = nil }
         return try await task.value
+    }
+
+    /// Waits for the cross-process refresh lock. Best effort: when the file cannot be opened
+    /// (a keyboard without Full Access) or the wait runs out, the refresh goes ahead unlocked.
+    private static func acquire(_ url: URL?) async -> Int32? {
+        guard let url else { return nil }
+        let fd = open(url.path, O_CREAT | O_RDWR, 0o600)
+        guard fd >= 0 else { return nil }
+        for _ in 0..<100 {
+            if flock(fd, LOCK_EX | LOCK_NB) == 0 { return fd }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        close(fd)
+        return nil
+    }
+
+    /// A valid access token for a request made outside `ServiceClient`, refreshed first when
+    /// it is about to expire.
+    public func accessToken() async throws -> (token: String, expiresAt: Date) {
+        guard var current = credentials() else {
+            throw ServiceError(status: 401, code: "signed_out", message: "")
+        }
+        if current.accessExpiresAt.timeIntervalSince(now()) < Self.refreshMargin {
+            current = try await refreshed(from: current)
+        }
+        return (current.accessToken, current.accessExpiresAt)
+    }
+
+    /// The built-in AI the signed-in service offers, or nil when it has none.
+    public func builtInAI() async throws -> ServiceAIOffer? {
+        guard let current = credentials() else { return nil }
+        let client = try ServiceClient(address: current.address, transport: transport)
+        guard let module = try await client.discovery().modules["ai"], module.enabled,
+              let path = module.basePath, path.hasPrefix("/"), let models = module.models, !models.isEmpty
+        else { return nil }
+        return ServiceAIOffer(baseURL: client.origin + path, models: models)
     }
 
     /// Runs `operation` with a valid access token, refreshing it first when it is about to

@@ -31,6 +31,11 @@ public final class ServiceAccountModel: ObservableObject {
     @Published public private(set) var credentials: ServiceCredentials?
     @Published public private(set) var devices: [ServiceDevice] = []
     @Published public private(set) var deletionPendingUntil: Date?
+    /// The service's built-in AI, when it has one, and this month's usage.
+    @Published public private(set) var ai: ServiceAIOffer?
+    @Published public private(set) var aiUsage: ServiceAIUsage?
+    /// True once the service has been asked what it offers in this session.
+    @Published public private(set) var aiChecked = false
     /// Set while a deletion confirmation code is awaited.
     @Published public private(set) var deletionChallengeID: String?
     @Published public var deletionCode = ""
@@ -62,6 +67,9 @@ public final class ServiceAccountModel: ObservableObject {
 
     private func showSignedOut() {
         credentials = nil
+        ai = nil
+        aiUsage = nil
+        aiChecked = true
         devices = []
         deletionPendingUntil = nil
         deletionChallengeID = nil
@@ -89,6 +97,9 @@ public final class ServiceAccountModel: ObservableObject {
             let info = try await account.authorized { client, token in try await client.account(token: token) }
             devices = try await account.authorized { client, token in try await client.devices(token: token) }
             deletionPendingUntil = info.deletionPendingUntil
+            ai = try await account.builtInAI()
+            aiChecked = true
+            aiUsage = ai == nil ? nil : try? await account.authorized { client, token in try await client.aiUsage(token: token) }
         }
     }
 

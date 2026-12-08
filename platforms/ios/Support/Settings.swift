@@ -63,6 +63,16 @@ final class ConfigurationStore: ConfigurationStorage {
         var excluded = file; var values = URLResourceValues(); values.isExcludedFromBackup = true; try? excluded.setResourceValues(values)
     }
 }
+extension ServiceAccount {
+    /// The service session shared by the app and the keyboard: one keychain group for the
+    /// tokens, and a lock file in the App Group so the two never refresh at the same moment.
+    static func sharedOnDevice() -> ServiceAccount {
+        let group = (Bundle.main.object(forInfoDictionaryKey: "RIMESKeychainGroup") as? String).flatMap { $0.contains("$(") ? nil : $0 }
+        let lock = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: ConfigurationStore.groupID)?
+            .appendingPathComponent("service-refresh.lock")
+        return ServiceAccount(store: KeychainServiceSecretStore(accessGroup: group), platform: "ios", refreshLock: lock)
+    }
+}
 final class KeychainStore: ProviderSecretStore {
     private func query(_ id: UUID) -> [String: Any] {
         var q: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
