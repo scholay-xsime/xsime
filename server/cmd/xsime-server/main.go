@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/scholay-xsime/xsime/server/internal/account"
+	"github.com/scholay-xsime/xsime/server/internal/aigateway"
 	"github.com/scholay-xsime/xsime/server/internal/config"
 	"github.com/scholay-xsime/xsime/server/internal/mail"
 	"github.com/scholay-xsime/xsime/server/internal/server"
@@ -58,7 +60,19 @@ func run(log *slog.Logger) error {
 		opt.Account = account.New(db, sender, account.Options{
 			Origin: cfg.Origin, Secret: cfg.Secret, MaxDevices: cfg.MaxDevices,
 		})
-		go purgeLoop(ctx, log, opt.Account)
+		go purgeLoop(ctx, log, opt.Account, db)
+	}
+	if cfg.AIEnabled {
+		models, err := aigateway.ParseModels(cfg.AIModels)
+		if err != nil {
+			return fmt.Errorf("XSIME_AI_MODELS: %w", err)
+		}
+		opt.AI = aigateway.New(db, aigateway.Options{
+			UpstreamURL: cfg.AIUpstreamURL, UpstreamKey: cfg.AIUpstreamKey, Models: models,
+			MonthlyTokens: cfg.AIMonthlyTokens, MaxOutputTokens: cfg.AIMaxOutputTokens,
+			MaxRequestBytes: cfg.AIMaxRequestBytes, RequestsPerMinute: cfg.AIRequestsPerMin,
+			Concurrency: cfg.AIConcurrency, Timeout: time.Duration(cfg.AITimeoutSeconds) * time.Second,
+		})
 	}
 
 	srv := &http.Server{
@@ -73,7 +87,7 @@ func run(log *slog.Logger) error {
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()
 	log.Info("listening", "addr", cfg.Listen, "origin", cfg.Origin, "version", server.Version,
-		"account", cfg.AccountEnabled)
+		"account", cfg.AccountEnabled, "ai", cfg.AIEnabled)
 
 	select {
 	case err := <-errc:
@@ -89,7 +103,7 @@ func run(log *slog.Logger) error {
 }
 
 // purgeLoop carries out due account deletions and clears expired rows.
-func purgeLoop(ctx context.Context, log *slog.Logger, a *account.Service) {
+func purgeLoop(ctx context.Context, log *slog.Logger, a *account.Service, db *store.DB) {
 	t := time.NewTicker(time.Hour)
 	defer t.Stop()
 	for {
@@ -97,6 +111,10 @@ func purgeLoop(ctx context.Context, log *slog.Logger, a *account.Service) {
 			log.Error("purge failed", "err", err)
 		} else if n > 0 {
 			log.Info("accounts deleted", "count", n)
+		}
+		// Usage counts are kept for a year.
+		if err := db.PruneAIUsage(ctx, time.Now().UTC().AddDate(-1, 0, 0).Format("2006-01")); err != nil {
+			log.Error("usage prune failed", "err", err)
 		}
 		select {
 		case <-ctx.Done():

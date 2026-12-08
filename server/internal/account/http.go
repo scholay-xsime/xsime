@@ -60,22 +60,31 @@ func challengeJSON(c Challenge) map[string]any {
 	}
 }
 
+// AuthenticateRequest resolves the bearer token of a request. When it fails it
+// writes the error response itself and returns false. Other modules use it to
+// require a signed-in account.
+func (s *Service) AuthenticateRequest(w http.ResponseWriter, r *http.Request) (Principal, bool) {
+	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok {
+		writeError(w, r, errUnauthorized)
+		return Principal{}, false
+	}
+	p, err := s.Authenticate(r.Context(), token)
+	if err != nil {
+		writeError(w, r, err)
+		return Principal{}, false
+	}
+	return p, true
+}
+
 // Routes registers the account API. clientIP extracts the caller's address for
 // rate limiting.
 func (s *Service) Routes(mux *http.ServeMux, clientIP func(*http.Request) string) {
 	authed := func(h func(http.ResponseWriter, *http.Request, Principal)) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
-			token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-			if !ok {
-				writeError(w, r, errUnauthorized)
-				return
+			if p, ok := s.AuthenticateRequest(w, r); ok {
+				h(w, r, p)
 			}
-			p, err := s.Authenticate(r.Context(), token)
-			if err != nil {
-				writeError(w, r, err)
-				return
-			}
-			h(w, r, p)
 		}
 	}
 
