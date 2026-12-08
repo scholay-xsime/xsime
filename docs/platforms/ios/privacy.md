@@ -79,13 +79,75 @@ sending consent, or disable Full Access while continuing offline typing and Buff
 Uninstalling does not guarantee Keychain deletion; delete configured providers first
 and revoke the key at the provider when needed.
 
+## Optional service account and 犀术AI (not yet released)
+
+This section describes a feature that is built but switched off in release builds. It
+takes effect, and moves into the public privacy page, in the release that turns it on.
+The steps for that release are in
+[service-accounts-20261208.md](../../../platforms/ios/AppStore/release-preparation/service-accounts-20261208.md).
+
+### 中文
+
+**账号是可选的。** 不登录时没有账户，输入法的全部本地功能照常可用。可以登录官方服务，
+也可以登录自己部署的服务；以下说的“服务”指你填写地址的那一个。
+
+登录时发给服务的有：邮箱地址、这台设备的名称和系统类型、设备的两把公钥（由此得出设备
+ID）、一次性验证码。服务保存：邮箱、设备记录、设备最近一次使用的时间、登录令牌的哈希
+（不存令牌本身）。来源地址只在内存里用于限速，不写入数据库，服务程序的日志也不记录
+来源地址、邮箱和令牌。输入内容、词库和设置不会上传。
+
+登录令牌保存在本设备 Keychain，由 App 和键盘共用。可以在“服务与账号”里查看和移除
+已登录的设备、退出登录、注销账号。注销需要邮件确认码；确认后所有设备立即退出，账号及
+其设备、会话和用量记录在 7 天后删除，7 天内重新登录可以撤销。
+
+**犀术AI 是可选的，而且不是端到端加密的。** 它由登录的服务提供。同意接收方并主动提交
+后，当前 Buffer 文本、所选操作的指令和模型名发到该服务，服务换上自己的凭据转给模型
+提供方，回复原路返回。服务不保存也不记录请求和回复的正文，不把账号告诉模型提供方；
+只按账号记录每个月的请求次数和 token 数，用于额度，保留一年。模型提供方能看到正文，
+其保留和训练政策适用。不会自动发送宿主文档全文、剪贴板或后台打字记录。自己配置的
+AI 服务不受影响，仍按上文“AI 功能可选”一段处理。
+
+### English
+
+**Accounts are optional.** Without signing in there is no account and every local feature
+works. You can sign in to the official service or to one you host; "the service" below is
+whichever address you entered.
+
+Signing in sends the service your email address, this device's name and platform, the
+device's two public keys (its device ID is derived from them) and the one-time code. The
+service stores the email, the device record, when the device was last used, and hashes of
+the session tokens, not the tokens. The caller's address is used in memory for rate
+limiting only; it is not written to the database, and the server program does not log
+addresses, emails or tokens. Typed text, dictionaries and settings are not uploaded.
+
+Session tokens stay in this device's Keychain, shared by the app and the keyboard. Under
+Service & account you can list and remove signed-in devices, sign out, or delete the
+account. Deletion needs a code sent by email; once confirmed, every device is signed out
+and the account with its devices, sessions and usage records is deleted after 7 days.
+Signing in again within those 7 days cancels it.
+
+**犀术AI (XSIME AI) is optional, and it is not end-to-end encrypted.** It is provided by the
+service you are signed in to. After you consent to the recipient and explicitly submit,
+the current Buffer text, the selected operation's instruction and the model name go to the
+service, which forwards them to its model provider under its own credential and relays the
+reply. The service does not store or log request or reply text and does not tell the model
+provider which account asked. It records only request and token counts per account and
+month, for the allowance, kept for a year. The model provider sees the text, and its
+retention and training policy applies. Host documents, clipboard contents and background
+keystrokes are not sent automatically. Providers you configure yourself are unaffected and
+remain as described under "AI is optional" above.
+
 ## Packaged privacy declarations
 
 The [privacy manifest](../../../platforms/ios/Resources/PrivacyInfo.xcprivacy)
 declares **Other User Content** and **User ID**, used for app functionality,
 linked to the user and not used for tracking. These declarations cover optional
 BYOK requests: selected text is transmitted, and the provider credential identifies
-an API account. Ordinary local typing does not create a collection event; optional
+an API account. It also declares **Email Address**, **Device ID** and **Other Usage
+Data**, with the same purpose and linkage, for the optional service account: the
+sign-in email, the device identifier derived from the device's public key, and the
+monthly AI request and token counts. These three are declared ahead of the feature
+being switched on; release builds do not collect them until then. Ordinary local typing does not create a collection event; optional
 AI must not be described as keeping all data on the device.
 
 ## Local translation and preferences

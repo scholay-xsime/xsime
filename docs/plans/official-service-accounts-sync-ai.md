@@ -331,7 +331,7 @@ App 内提供注销入口（App Store 要求）。注销后服务端删除该账
 
 进度（2026-12-08）：S1 的服务端部分已写成，位于 [server/](../../server/README.md)，设备身份协议见 [docs/protocols/identity.md](../protocols/identity.md)。已在 Linux 上通过自动测试和 Docker 容器冒烟测试；未做的有：真实 SMTP 发信与到达率、反向代理加证书的完整部署、数据库迁移演练、macOS 与 iOS 客户端。未提交。
 
-S2 的服务端部分（AI 网关、计量、额度、限速）也已写成，说明见 [server/README.md](../../server/README.md#内置-ai-网关)。用假的上游通过了自动测试，并经硅基流动实测了 DeepSeek-V4.1-Flash 和 Qwen3.6-27B（流式、用量上报、思考开关）。iOS 端的官方 Provider（界面名“犀术AI”）已写成。未做的有：macOS 端、额度数字（决策 6）；上游方向为 DeepSeek 或 Qwen 系列（决策 5，具体型号未定）。
+S2 的服务端部分（AI 网关、计量、额度、限速）也已写成，说明见 [server/README.md](../../server/README.md#内置-ai-网关)。用假的上游通过了自动测试，并经硅基流动实测了 DeepSeek-V4.1-Flash 和 Qwen3.6-27B（流式、用量上报、思考开关）。iOS 端的官方 Provider（界面名“犀术AI”）已写成。macOS 端也已写成。隐私文案的 App 内部分和隐私清单已更新，线上隐私页和商店隐私标签的改法写在 [上线步骤](../../platforms/ios/AppStore/release-preparation/service-accounts-20261208.md)里，要等服务地址、模型提供方和运营者信息定下来才能发布。未做的有：额度数字（决策 6）；上游方向为 DeepSeek 或 Qwen 系列（决策 5，具体型号未定）。
 
 粗估均为经验估计。加密审查通过前不公开发布同步功能；代码合入、真机验收和公开发布分别记录。
 
