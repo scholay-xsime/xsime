@@ -3,6 +3,7 @@ package config
 
 import (
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	netmail "net/mail"
@@ -41,6 +42,7 @@ type Config struct {
 	AIRequestsPerMin  int
 	AIConcurrency     int
 	AITimeoutSeconds  int
+	AIExtraBody       map[string]json.RawMessage
 }
 
 func env(key, def string) string {
@@ -111,6 +113,11 @@ func Load() (*Config, error) {
 		c.AIUpstreamKey = strings.TrimSpace(os.Getenv("XSIME_AI_UPSTREAM_KEY"))
 		if c.AIModels = env("XSIME_AI_MODELS", ""); c.AIModels == "" {
 			return nil, errors.New("XSIME_AI_MODELS: list the models to offer, e.g. fast=provider-model-name")
+		}
+		if raw := strings.TrimSpace(os.Getenv("XSIME_AI_EXTRA_BODY")); raw != "" {
+			if err := json.Unmarshal([]byte(raw), &c.AIExtraBody); err != nil {
+				return nil, errors.New("XSIME_AI_EXTRA_BODY: expected a JSON object of request fields, e.g. {\"thinking_budget\":1024}")
+			}
 		}
 		var n int64
 		for _, f := range []struct {
