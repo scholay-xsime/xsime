@@ -103,7 +103,7 @@ docker compose build --build-arg GOPROXY=https://goproxy.cn,direct
 
 - **只转发，不保存**。请求和回复的正文不落盘、不进日志。日志里每个请求一行：模型、输入和输出的 token 数、状态码、耗时，没有账号。
 - **不是端到端加密**。网关转发时能看到明文，上游模型服务也能看到。部署者要向用户说明用的是哪家上游。
-- **只转发列出的字段**：`messages`、`stream`、`temperature`、`top_p`、`stop`、`presence_penalty`、`frequency_penalty`、`response_format`、`seed`、`tools`、`tool_choice`、`max_tokens`、`max_completion_tokens`。其余字段（包括 `user`、`n`）丢弃，不向上游透露是哪个账号。
+- **只转发列出的字段**：`messages`、`stream`、`temperature`、`top_p`、`stop`、`presence_penalty`、`frequency_penalty`、`response_format`、`seed`、`tools`、`tool_choice`、`max_tokens`、`max_completion_tokens`，以及控制思考的 `thinking`、`enable_thinking`、`reasoning_effort`（各家写法不同，原样转给上游）。其余字段（包括 `user`、`n`）丢弃，不向上游透露是哪个账号。
 - **模型名**：客户端只能用 `XSIME_AI_MODELS` 里的对外名，网关换成上游名再转发。
 - **计量**：按上游返回的 `usage` 记账；流式请求由网关加上 `stream_options.include_usage`，客户端没要的话这条用量事件不会转给客户端。上游不报用量时按正文字节数除以 3 估算。客户端中途断开也会记账。
 - **额度**：按账号、按自然月（UTC）。用完后返回 429，`code` 为 `quota_exceeded`，带 `resets_at`。检查在请求开始时做，所以最后一次请求可以略微超出。

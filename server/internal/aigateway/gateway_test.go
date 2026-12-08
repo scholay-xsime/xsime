@@ -169,6 +169,7 @@ func TestChatForwardsAndMeters(t *testing.T) {
 	e.upstream = func(w http.ResponseWriter, _ *http.Request, _ map[string]any) { reply(w, 12, 30) }
 	res, b := e.do("POST", "/v1/ai/chat/completions", "a1", chatBody(map[string]any{
 		"max_tokens": 99999, "temperature": 0.3, "user": "someone", "n": 4, "logit_bias": map[string]int{"1": 1},
+		"thinking": map[string]string{"type": "disabled"}, "enable_thinking": false, "reasoning_effort": "low",
 	}))
 	if res.StatusCode != 200 || !bytes.Contains(b, []byte("hello")) {
 		t.Fatalf("%d %s", res.StatusCode, b)
@@ -176,6 +177,10 @@ func TestChatForwardsAndMeters(t *testing.T) {
 	got := e.seen[0]
 	if got["model"] != "vendor-small" || got["max_tokens"] != float64(256) || got["temperature"] != 0.3 {
 		t.Fatalf("forwarded %v", got)
+	}
+	if th, _ := got["thinking"].(map[string]any); th["type"] != "disabled" || got["enable_thinking"] != false ||
+		got["reasoning_effort"] != "low" {
+		t.Fatalf("thinking controls not forwarded: %v", got)
 	}
 	for _, k := range []string{"user", "n", "logit_bias", "stream_options"} {
 		if _, ok := got[k]; ok {

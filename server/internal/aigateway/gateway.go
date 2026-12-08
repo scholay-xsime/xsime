@@ -180,6 +180,9 @@ func (g *Gateway) release(account string) {
 var forwarded = []string{
 	"messages", "stream", "temperature", "top_p", "stop", "presence_penalty", "frequency_penalty",
 	"response_format", "seed", "tools", "tool_choice", "max_tokens", "max_completion_tokens",
+	// How much the model thinks; providers spell it differently (DeepSeek and
+	// GLM use thinking, Qwen enable_thinking, OpenAI reasoning_effort).
+	"thinking", "enable_thinking", "reasoning_effort",
 }
 
 type usage struct {
