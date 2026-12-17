@@ -23,6 +23,7 @@ final class NineKeyPunctuationList: UIView {
         scroll.delaysContentTouches = false
         if #available(iOS 26, *) {
             scroll.topEdgeEffect.isHidden = true; scroll.bottomEdgeEffect.isHidden = true
+            scroll.leftEdgeEffect.isHidden = true; scroll.rightEdgeEffect.isHidden = true
         }
         addSubview(scroll)
         accessibilityIdentifier = "keyboard.nineKey.punctuation"
@@ -77,6 +78,6 @@ final class NineKeyPunctuationList: UIView {
         scroll.contentSize = CGSize(width: cap.width, height: row * CGFloat(buttons.count))
     }
     override func draw(_ rect: CGRect) {
-        KeycapStyle.draw(in: bounds, pressed: false, theme: theme, legacy: legacyKey)
+        KeycapStyle.draw(in: bounds, pressed: false, theme: theme, functional: true, legacy: legacyKey)
     }
 }

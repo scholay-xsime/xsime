@@ -1505,7 +1505,7 @@ final class KeyboardViewController: UIInputViewController {
             shortcuts.theme = theme; shortcuts.legacyKey = legacy
             candidateStrip.expandCap.theme = theme; candidateStrip.expandCap.legacyKey = legacy
         }
-        symbolsKey.setTitle(surface.numeric ? (symbolPage ? "123" : "#+=") : L("符号", "#+="), for: .normal)
+        symbolsKey.setTitle(surface.numeric ? (symbolPage ? "123" : "#+=") : "符号", for: .normal)
         numbers.setTitle(surface.numeric ? (usesNineKeyEngine && !directEnglish ? "拼音" : "ABC") : "123", for: .normal)
         // The Space bar carries no word; it shows the input mode in grey at its lower right.
         // Nine-key Space follows the reference: a microphone glyph and a superscript 0.
@@ -1673,12 +1673,14 @@ final class KeyboardViewController: UIInputViewController {
         var extra: ExtraScheme?
         var panel: Bool
         var skin: SkinState?
+        /// The candidate row's corner keys are fitted to the container when words appear or go.
+        var candidates: Bool
     }
     private var laidOutState: LayoutState?
     private func layoutState(rows: [(UIView, CGFloat)]) -> LayoutState {
         LayoutState(rows: rows.map { "\(ObjectIdentifier($0.0).hashValue):\($0.1)" }, width: view.bounds.width,
                     status: status.text, buffer: bufferEnabled, defaultBuffer: isDefaultBuffer, run: runButton.isHidden,
-                    extra: activeExtra, panel: panelOpen, skin: skinState)
+                    extra: activeExtra, panel: panelOpen, skin: skinState, candidates: candidateStrip.count > 0)
     }
     private func resize() {
         updateHeight()

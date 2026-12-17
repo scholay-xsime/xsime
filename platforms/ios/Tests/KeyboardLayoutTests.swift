@@ -1664,6 +1664,7 @@ func L(_ zh: String, _ en: String) -> String { RIMES.L(zh, en) }
         XCTAssertTrue(preset.accessibilityActivate())
         XCTAssertEqual(controller.layoutProxy.insertions, ["😀", "😀"])
     }
+    /// Renders the nine-key keyboard, idle and composing, in light and dark for review next to the reference.
     /// The nine-key layout follows docs/plans/assets/nine-key-reference.webp:
     /// punctuation | 3×3 letters | ⌫ 重输 换行, then 符号 | 123 space 中/英 | 换行.
     func testNineKeyGeometryFollowsTheReferenceProportions() throws {
@@ -1748,6 +1749,22 @@ func L(_ zh: String, _ en: String) -> String { RIMES.L(zh, en) }
             XCTAssertEqual(surface.developmentFullRedraws, full, "\(layout): a keystroke redrew every cap")
             XCTAssertEqual(surface.developmentInvalidatedKeys - touched, 2 * (keys.count - 1), "\(layout): press and release each redraw one cap")
             XCTAssertGreaterThanOrEqual(controller.developmentSkippedLayouts - skipped, keys.count - 1, "\(layout): a keystroke relaid out the whole keyboard")
+            // Committing empties the strip; the next composition reuses its buttons instead of building new ones.
+            let strip = controller.layoutViews.candidates, shown = strip.buttons.count
+            XCTAssertGreaterThan(shown, 0)
+            controller.developmentEnter(); strip.update([]); window.layoutIfNeeded()
+            XCTAssertTrue(strip.buttons.isEmpty)
+            let made = strip.developmentButtonsMade
+            for key in keys { surface.developmentOrdinaryGesture(key: key, duration: 0.05, dy: 0); window.layoutIfNeeded() }
+            XCTAssertEqual(strip.buttons.count, shown, "\(layout)")
+            XCTAssertEqual(strip.developmentButtonsMade, made, "\(layout): a new composition built new candidate buttons")
+            XCTAssertTrue(strip.buttons.allSatisfy { !$0.isHidden }, "\(layout)")
+            // A reused button reports the index it is shown at, not the one it was built for.
+            var chosen: Int?
+            let onSelect = strip.onSelect; strip.onSelect = { chosen = $0 }
+            strip.buttons.last?.sendActions(for: .touchUpInside)
+            XCTAssertEqual(chosen, strip.buttons.count - 1, "\(layout)")
+            strip.onSelect = onSelect
         }
     }
     private func host(width: CGFloat = 393) -> (UIWindow, KeyboardViewController) {
