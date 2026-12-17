@@ -116,7 +116,7 @@
     "plugins/lexicon-review/plugin.json": "0fba669c6e67319e106c703b31c17bf9606dd09a820c60b8240a33ccec5de59d",
     "plugins/mailbox.chat/plugin.json": "6f3f9391c59d6edb8251494b098638335a68f60a467e7ff843a7bf705217e1e5",
     "plugins/mailbox.inbox/plugin.json": "91801be8a90c5e39657e807b5220c518998e4c8ad774da240857b604582fbd9d",
-    "plugins/mailbox.mail/plugin.json": "04ff6b708e6e889b1128ac9e34d2ef418238574419612e80cbbf5a5b5b5efd84",
+    "plugins/mailbox.mail/plugin.json": "a69a533eaec3a240102b5bba3dfe2e15a6b97dbc3d175258e971217bcf3b6474",
     "plugins/mailbox.terminal/plugin.json": "21bd7f24002fde11d19972abe74c88fc2f7946a05ac5f22ed7e9f4db3a909088",
     "plugins/morse/plugin.json": "feae95bc9d84f222853dc195174847f709d3b60caa8492458255d66978909870",
     "plugins/music/plugin.json": "a9e722f63a54261976494547edb0a570290c4ec2963f7d13dfddfcc82fc51071",
@@ -130,6 +130,6 @@
     "source-map.json": "6dcf116604f17b3aa689f23a05ea504f8df09b435a7775ed0a2671d97bd7b2dc"
   },
   "repository": "https://github.com/scholay-xsime/xsime-plugins",
-  "revision": "21f66aad869d3c92f7fc08d348137546c63939e3",
+  "revision": "bf57d2ec0c58cedaba525e3fc1a8db4bae32f9a8",
   "schemaVersion": 1
 }

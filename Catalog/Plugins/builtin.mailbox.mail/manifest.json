@@ -1,7 +1,6 @@
 {
   "capabilities": [
-    "mailbox.navigate",
-    "network.client"
+    "mailbox.navigate"
   ],
   "contribution": {
     "options": {

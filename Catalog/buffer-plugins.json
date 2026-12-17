@@ -181,7 +181,7 @@
       "defaultInstalled": true,
       "defaultEnabled": true,
       "downloadAssetName": "preset-plugin-builtin.mailbox.mail-1.1.0.json",
-      "sha256": "6c5c00ee1b672b825107bfad2e6e8b974a8c7a0c8bf6469a6597f60caedb679a"
+      "sha256": "0d62e9b096d4c2ceca97b6b594064a2128d88ca1532c9fd649d03ced1ae8b4b9"
     },
     {
       "id": "builtin.mailbox.terminal",
