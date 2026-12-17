@@ -1,0 +1,245 @@
+{
+  "purpose": "public-mail-core-fixtures",
+  "schemaVersion": 1,
+  "source": "Ported from MailMIMESmoke in Sources/RimeBuffer/Mailbox/Mail/MailProbe.swift (branch claude/mailbox-mail); extra cases cover sending.",
+  "words": [
+    {
+      "name": "rfc2047 base64 utf8",
+      "input": "=?UTF-8?B?5L2g5aW9?=",
+      "expected": "你好"
+    },
+    {
+      "name": "rfc2047 gb2312",
+      "input": "=?gb2312?B?xOO6ww==?=",
+      "expected": "你好"
+    },
+    {
+      "name": "rfc2047 q adjacent",
+      "input": "=?utf-8?Q?Hello_=E4=B8=96?= =?utf-8?Q?=E7=95=8C?=",
+      "expected": "Hello 世界"
+    },
+    {
+      "name": "rfc2047 mixed",
+      "input": "Re: =?UTF-8?B?5L2g5aW9?= ok",
+      "expected": "Re: 你好 ok"
+    },
+    {
+      "name": "rfc2231 language in word",
+      "input": "=?UTF-8*zh?B?5L2g5aW9?=",
+      "expected": "你好"
+    },
+    {
+      "name": "malformed word kept",
+      "input": "=?UTF-8?X?abc?= x",
+      "expected": "=?UTF-8?X?abc?= x"
+    }
+  ],
+  "displayNames": [
+    {
+      "name": "display name",
+      "input": "=?UTF-8?B?5byg5LiJ?= <zhang@example.com>",
+      "displayName": "张三",
+      "address": "zhang@example.com"
+    },
+    {
+      "name": "quoted display name",
+      "input": "\"Li Si\" <li@example.org>",
+      "displayName": "Li Si",
+      "address": "li@example.org"
+    },
+    {
+      "name": "bare address",
+      "input": "bare@example.net",
+      "displayName": "bare@example.net",
+      "address": "bare@example.net"
+    }
+  ],
+  "dates": [
+    {
+      "name": "date with comment",
+      "input": "Tue, 15 Dec 2026 10:20:30 +0800 (CST)",
+      "unix": 1797301230
+    },
+    {
+      "name": "internaldate",
+      "input": "15-Dec-2026 10:20:30 +0000",
+      "unix": 1797330030
+    },
+    {
+      "name": "no weekday, zone name",
+      "input": "1 Jan 2026 00:00:00 GMT",
+      "unix": 1767225600
+    },
+    {
+      "name": "two-digit year, no seconds",
+      "input": "Mon, 3 Feb 26 07:05 -0500",
+      "unix": 1770120300
+    },
+    {
+      "name": "garbage",
+      "input": "not a date",
+      "unix": null
+    }
+  ],
+  "parameters": [
+    {
+      "name": "rfc2231 filename",
+      "input": "attachment; filename*=UTF-8''%E6%8A%A5%E5%91%8A.pdf",
+      "main": "attachment",
+      "values": {
+        "filename": "报告.pdf"
+      }
+    },
+    {
+      "name": "rfc2231 continuation",
+      "input": "attachment; filename*0*=UTF-8''%E6%8A%A5; filename*1=.pdf",
+      "main": "attachment",
+      "values": {
+        "filename": "报.pdf"
+      }
+    },
+    {
+      "name": "quoted boundary",
+      "input": "multipart/mixed; boundary=\"a;b\"; charset=utf-8",
+      "main": "multipart/mixed",
+      "values": {
+        "boundary": "a;b",
+        "charset": "utf-8"
+      }
+    }
+  ],
+  "messages": [
+    {
+      "name": "multipart gbk plain",
+      "raw": "From: =?UTF-8?B?5byg5LiJ?= <zhang@example.com>\r\nSubject: =?UTF-8?B?5rWL6K+V?=\r\nContent-Type: multipart/mixed; boundary=\"outer\"\r\n\r\npreamble\r\n--outer\r\nContent-Type: multipart/alternative; boundary=inner\r\n\r\n--inner\r\nContent-Type: text/plain; charset=gbk\r\nContent-Transfer-Encoding: base64\r\n\r\nxOO6w6OsysC95w==\r\n--inner\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>ignored</p>\r\n--inner--\r\n--outer\r\nContent-Type: application/pdf; name=\"a.pdf\"\r\nContent-Disposition: attachment; filename=\"=?UTF-8?B?5oql5ZGKLnBkZg==?=\"\r\nContent-Transfer-Encoding: base64\r\n\r\nJVBERi0=\r\n--outer--",
+      "text": "你好，世界",
+      "attachments": [
+        "报告.pdf"
+      ],
+      "wasHTML": false
+    },
+    {
+      "name": "html to text",
+      "raw": "Content-Type: text/html; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n<html><head><style>p{color:red}</style></head><body><p>=E9=AA=8C=E8=AF=81=E7=A0=81&nbsp;123456</p><br>=\r\nsecond&amp;line<script>alert(1)</script></body></html>",
+      "text": "验证码 123456\n\nsecond&line",
+      "attachments": [],
+      "wasHTML": true
+    },
+    {
+      "name": "truncated multipart",
+      "raw": "Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nhello partial",
+      "text": "hello partial",
+      "attachments": [],
+      "wasHTML": false
+    }
+  ],
+  "fetch": [
+    {
+      "name": "fetch envelope",
+      "response": "* 3 FETCH (UID 42 FLAGS (\\Seen \\Answered) INTERNALDATE \"15-Dec-2026 10:20:30 +0000\" RFC822.SIZE 1234 BODY[HEADER.FIELDS (FROM SUBJECT)] {33}\r\nSubject: =?UTF-8?B?5rWL6K+V?=\r\n\r\n)\r\n",
+      "uid": 42,
+      "size": 1234,
+      "flags": [
+        "\\Seen",
+        "\\Answered"
+      ],
+      "subject": "测试",
+      "internalDate": 1797330030
+    }
+  ],
+  "literals": [
+    {
+      "name": "literal length",
+      "line": "* 1 FETCH (BODY[] {120}\r\n",
+      "length": 120
+    },
+    {
+      "name": "literal plus",
+      "line": "A1 APPEND x {7+}\r\n",
+      "length": 7
+    },
+    {
+      "name": "no literal",
+      "line": "* OK done\r\n",
+      "length": null
+    }
+  ],
+  "quote": [
+    {
+      "name": "quote",
+      "input": "a\"b\\c",
+      "expected": "\"a\\\"b\\\\c\""
+    }
+  ],
+  "mx": [
+    {
+      "name": "mx aliyun enterprise",
+      "hosts": [
+        "mxw.mxhichina.com."
+      ],
+      "provider": "aliyun-qiye"
+    },
+    {
+      "name": "mx exmail",
+      "hosts": [
+        "mxbiz1.qq.com",
+        "mx1.exmail.qq.com"
+      ],
+      "provider": "exmail"
+    },
+    {
+      "name": "mx workspace",
+      "hosts": [
+        "aspmx.l.google.com"
+      ],
+      "provider": "gmail"
+    },
+    {
+      "name": "mx suffix boundary",
+      "hosts": [
+        "notgoogle.com"
+      ],
+      "provider": null
+    }
+  ],
+  "addresses": [
+    {
+      "name": "address domain qq",
+      "address": "someone@QQ.com",
+      "provider": "qq"
+    },
+    {
+      "name": "address domain 163",
+      "address": "a@163.com",
+      "provider": "163"
+    },
+    {
+      "name": "unknown domain",
+      "address": "a@example.com",
+      "provider": null
+    }
+  ],
+  "dnsNames": [
+    {
+      "name": "dns name",
+      "labels": [
+        "mxw",
+        "mxhichina",
+        "com"
+      ],
+      "expected": "mxw.mxhichina.com"
+    }
+  ],
+  "utf7": [
+    {
+      "name": "netease sent folder",
+      "input": "&XfJT0ZAB-",
+      "expected": "已发送"
+    },
+    {
+      "name": "ampersand",
+      "input": "A&-B",
+      "expected": "A&B"
+    }
+  ]
+}

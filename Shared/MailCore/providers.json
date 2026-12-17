@@ -1,0 +1,106 @@
+{
+  "purpose": "public-mail-provider-presets",
+  "schemaVersion": 1,
+  "providers": [
+    {
+      "id": "qq",
+      "name": "QQ 邮箱",
+      "domains": ["qq.com", "vip.qq.com", "foxmail.com"],
+      "imap": {"host": "imap.qq.com", "port": 993},
+      "smtp": {"host": "smtp.qq.com", "port": 465},
+      "passwordHelp": "QQ 邮箱网页 → 设置 → 账号 → POP3/IMAP/SMTP 服务 → 开启 IMAP/SMTP，按提示生成授权码。",
+      "mxSuffixes": [],
+      "smtpSavesSent": false
+    },
+    {
+      "id": "163",
+      "name": "网易 163",
+      "domains": ["163.com"],
+      "imap": {"host": "imap.163.com", "port": 993},
+      "smtp": {"host": "smtp.163.com", "port": 465},
+      "passwordHelp": "163 邮箱网页 → 设置 → POP3/SMTP/IMAP → 开启 IMAP/SMTP 服务，新增授权密码。",
+      "mxSuffixes": [],
+      "smtpSavesSent": false
+    },
+    {
+      "id": "126",
+      "name": "网易 126",
+      "domains": ["126.com"],
+      "imap": {"host": "imap.126.com", "port": 993},
+      "smtp": {"host": "smtp.126.com", "port": 465},
+      "passwordHelp": "126 邮箱网页 → 设置 → POP3/SMTP/IMAP → 开启 IMAP/SMTP 服务，新增授权密码。",
+      "mxSuffixes": [],
+      "smtpSavesSent": false
+    },
+    {
+      "id": "yeah",
+      "name": "网易 yeah",
+      "domains": ["yeah.net"],
+      "imap": {"host": "imap.yeah.net", "port": 993},
+      "smtp": {"host": "smtp.yeah.net", "port": 465},
+      "passwordHelp": "yeah.net 邮箱网页 → 设置 → POP3/SMTP/IMAP → 开启 IMAP/SMTP 服务，新增授权密码。",
+      "mxSuffixes": [],
+      "smtpSavesSent": false
+    },
+    {
+      "id": "sina",
+      "name": "新浪邮箱",
+      "domains": ["sina.com", "sina.cn", "vip.sina.com"],
+      "imap": {"host": "imap.sina.com", "port": 993},
+      "smtp": {"host": "smtp.sina.com", "port": 465},
+      "passwordHelp": "新浪邮箱网页 → 设置 → 客户端 POP/IMAP/SMTP → 开启 IMAP/SMTP 服务，生成授权码。",
+      "mxSuffixes": [],
+      "smtpSavesSent": false
+    },
+    {
+      "id": "gmail",
+      "name": "Gmail",
+      "domains": ["gmail.com", "googlemail.com"],
+      "imap": {"host": "imap.gmail.com", "port": 993},
+      "smtp": {"host": "smtp.gmail.com", "port": 465},
+      "passwordHelp": "Google 账户开启两步验证后，在 myaccount.google.com/apppasswords 生成 16 位应用专用密码。中国大陆需要代理。",
+      "mxSuffixes": ["google.com", "googlemail.com"],
+      "smtpSavesSent": true
+    },
+    {
+      "id": "aliyun",
+      "name": "阿里邮箱",
+      "domains": ["aliyun.com"],
+      "imap": {"host": "imap.aliyun.com", "port": 993},
+      "smtp": {"host": "smtp.aliyun.com", "port": 465},
+      "passwordHelp": "阿里邮箱网页 → 设置 → POP3/SMTP 和 IMAP/SMTP → 开启 IMAP；开启了三方客户端安全密码时，填该专用密码。",
+      "mxSuffixes": [],
+      "smtpSavesSent": false
+    },
+    {
+      "id": "aliyun-qiye",
+      "name": "阿里企业邮箱",
+      "domains": [],
+      "imap": {"host": "imap.qiye.aliyun.com", "port": 993},
+      "smtp": {"host": "smtp.qiye.aliyun.com", "port": 465},
+      "passwordHelp": "阿里企业邮箱网页 → 设置 → 账号与安全 → 账号安全 → 三方客户端安全密码 → 生成新密码，填这个专用密码（未开启时用登录密码）。",
+      "mxSuffixes": ["mxhichina.com", "qiye.aliyun.com"],
+      "smtpSavesSent": false
+    },
+    {
+      "id": "exmail",
+      "name": "腾讯企业邮箱",
+      "domains": [],
+      "imap": {"host": "imap.exmail.qq.com", "port": 993},
+      "smtp": {"host": "smtp.exmail.qq.com", "port": 465},
+      "passwordHelp": "腾讯企业邮箱网页 → 设置 → 客户端设置 → 开启 IMAP/SMTP；绑定了微信时到 设置 → 账户绑定 → 客户端专用密码 生成新密码。",
+      "mxSuffixes": ["exmail.qq.com"],
+      "smtpSavesSent": false
+    },
+    {
+      "id": "qiye163",
+      "name": "网易企业邮箱",
+      "domains": [],
+      "imap": {"host": "imap.qiye.163.com", "port": 993},
+      "smtp": {"host": "smtp.qiye.163.com", "port": 465},
+      "passwordHelp": "网易企业邮箱网页 → 设置 → 客户端设置 → 开启 IMAP/SMTP；开启了客户端授权密码时填该密码。",
+      "mxSuffixes": ["mxmail.netease.com", "qiye.163.com"],
+      "smtpSavesSent": false
+    }
+  ]
+}
