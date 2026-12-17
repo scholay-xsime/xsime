@@ -5,6 +5,7 @@ import UIKit
 import RimesCore
 import UniformTypeIdentifiers
 import Translation
+import os
 
 final class KeyboardViewController: UIInputViewController {
     #if KEYBOARD_LAYOUT_TESTS
@@ -169,12 +170,15 @@ final class KeyboardViewController: UIInputViewController {
     private var syncingCustomLayout = false
     private let customGlobeSpacer = UIView()
     private let customEmojiKey = KeycapButton(), customBufferKey = KeycapButton()
-    private let symbolsKey = KeycapButton(), separatorKey = KeycapButton(), spellingKey = KeycapButton(), punctuationKey = KeycapButton()
+    private let symbolsKey = KeycapButton(), resetKey = KeycapButton()
+    /// The nine-key left column: a scrolling list of Chinese marks.
+    private let punctuationList = NineKeyPunctuationList()
     private let spellingStrip = NineKeySpellingStrip()
-    private var spellingChoicesOpen = false
     private var symbolPage = false
-    /// The nine-key punctuation key shows its marks in the candidate row until one is chosen.
+    /// The nine-key 1 (@#) key shows its symbols in the candidate row until one is chosen.
     private var punctuationOpen = false
+    /// Offered in the candidate row by the nine-key 1 (@#) key. The Chinese marks are in the left column.
+    static let nineKeySymbols = ["@", "#", ".", "/", "-", "_", ":", "~", "*", "&", "%", "+", "=", "$"]
     /// No key has been typed since the number page opened from letters.
     private var numberPageFresh = false
     private lazy var nineKeySpelling: NineKeyPinyin = {
@@ -190,8 +194,7 @@ final class KeyboardViewController: UIInputViewController {
         var values = Dictionary(uniqueKeysWithValues: customFunctions.compactMap { key, value in
             StandardKeyControl(rawValue: key.rawValue).map { ($0, value) }
         })
-        values[.symbols] = symbolsKey; values[.separator] = separatorKey
-        values[.spelling] = spellingKey; values[.punctuation] = punctuationKey
+        values[.symbols] = symbolsKey; values[.punctuation] = punctuationList; values[.reset] = resetKey
         return values
     }
     private var usesNineKeyEngine: Bool {
@@ -283,6 +286,10 @@ final class KeyboardViewController: UIInputViewController {
     private var awaitingProvisionalHeight = false
     /// Extra height requested while the host settles its first frame.
     private var heightNudge: CGFloat = 0
+    /// Where `updateHeight` last took its width from; "screen" means the view and container had no width yet.
+    private var heightWidthSource = "view"
+    private var heightDiagnostic = KeyboardHeightDiagnostic()
+    private static let heightLog = Logger(subsystem: "org.scholay.rimes.ios.keyboard", category: "height")
     private static let heightNudgeDuration: TimeInterval = 0.25
     /// When viewDidLoad prepared the first presentation; nil once it was used.
     private var preparedAt: TimeInterval?
@@ -585,19 +592,18 @@ final class KeyboardViewController: UIInputViewController {
             if !self.surface.numeric { self.numberPageFresh = true }
             self.surface.numeric = true; self.symbolPage.toggle(); self.render()
         }
-        configure(separatorKey, "分隔") { [weak self] in
-            guard let self, self.usesNineKey, !self.engine.rawInput.isEmpty, !self.engine.rawInput.hasSuffix("'") else { return }
-            self.type("'")
+        configure(resetKey, "重输") { [weak self] in
+            guard let self, self.usesNineKey, !self.engine.rawInput.isEmpty else { return }
+            self.surface.cancel(); self.engine.clear(); self.snapshot = .init(); self.render()
         }
-        configure(spellingKey, "选拼音") { [weak self] in
-            guard let self else { return }; self.spellingChoicesOpen.toggle(); self.punctuationOpen = false; self.render()
-        }
-        configure(punctuationKey, "，。?!") { [weak self] in
+        resetKey.accessibilityLabel = L("重输", "Clear input")
+        punctuationList.onSelect = { [weak self] mark in
             guard let self, self.usesNineKey else { return }
-            self.punctuationOpen.toggle(); self.spellingChoicesOpen = false; self.collapseCandidates(); self.render()
+            self.surface.feedback.send(.press); self.punctuationOpen = false; self.collapseCandidates()
+            self.insertAlternate(mark)
         }
-        punctuationKey.accessibilityLabel = L("中文标点", "Chinese punctuation")
-        for (id, button) in [("symbols", symbolsKey), ("separator", separatorKey), ("spelling", spellingKey), ("punctuation", punctuationKey)] {
+        punctuationList.accessibilityLabel = L("中文标点", "Chinese punctuation")
+        for (id, button) in [("symbols", symbolsKey), ("reset", resetKey)] {
             button.accessibilityIdentifier = "keyboard.nineKey.\(id)"
         }
         status.font = .systemFont(ofSize: 13); status.numberOfLines = 3
@@ -873,7 +879,7 @@ final class KeyboardViewController: UIInputViewController {
             value = config.keyboardChord.outputEncoding == .ziranma ? .ziranma : .pinyin
         }
         cancelDeletes()
-        spellingChoicesOpen = false; symbolPage = false; punctuationOpen = false
+        symbolPage = false; punctuationOpen = false
         engine.clear(); snapshot = .init(); chordPreview = ""; surface.cancel()
         var selectedImported = false
         importedKeyboardLayouts = nil; importedNineKeyEngine = false
@@ -1051,6 +1057,7 @@ final class KeyboardViewController: UIInputViewController {
     private func type(_ text: String, chord: Bool = false) {
         let start = ProcessInfo.processInfo.systemUptime; defer { metrics.processed(since: start) }
         guard onscreen else { return }; status.text = ""
+        if text == "1" && usesNineKey { nineKeyOne(); return }
         // Chinese number-page keys already show what they type, so they bypass the engine.
         if surface.numeric && (chineseNumberPages || usesNineKeyEngine) { typeOnNumberPage(text); return }
         if directEnglish || surface.shifted {
@@ -1083,9 +1090,18 @@ final class KeyboardViewController: UIInputViewController {
     /// A mark from the nine-key strip settles the composition first, like an alternate.
     private func choosePunctuation(_ index: Int) {
         punctuationOpen = false
-        guard PunctuationLayout.strip.indices.contains(index), onscreen,
+        guard Self.nineKeySymbols.indices.contains(index), onscreen,
               currentDocument == DocumentIdentity.read(textDocumentProxy) else { render(); return }
-        insertAlternate(PunctuationLayout.strip[index])
+        insertAlternate(Self.nineKeySymbols[index])
+    }
+    /// Nine-key 1: while composing it separates syllables; otherwise its symbols open in the candidate row.
+    private func nineKeyOne() {
+        guard onscreen else { return }
+        if !engine.rawInput.isEmpty {
+            if !engine.rawInput.hasSuffix("'") { type("'") }
+            return
+        }
+        punctuationOpen = true; collapseCandidates(); render()
     }
     private func insertAlternate(_ text: String) {
         guard onscreen, currentDocument == DocumentIdentity.read(textDocumentProxy) else { return }
@@ -1362,20 +1378,18 @@ final class KeyboardViewController: UIInputViewController {
         syncCustomLayout()
         surface.chineseNumberPages = chineseNumberPages
         if !usesNineKey { punctuationOpen = false }
-        punctuationKey.isSelected = punctuationOpen
         var spellings = usesNineKey ? nineKeySpelling.choices(for: engine.rawInput) : []
         if let best = engine.candidateReadings.first?.split(separator: " ").first.map(String.init),
            let index = spellings.firstIndex(of: best) { spellings.remove(at: index); spellings.insert(best, at: 0) }
         spellingStrip.update(spellings)
-        spellingStrip.isHidden = !usesNineKey || !spellingChoicesOpen || spellings.isEmpty
-        spellingKey.isEnabled = usesNineKey && !spellings.isEmpty
-        spellingKey.isSelected = !spellingStrip.isHidden
+        // Nine-key spellings show in their own strip above the candidates whenever there is a choice to make.
+        spellingStrip.isHidden = !usesNineKey || spellings.isEmpty
         if onscreen {
             if bufferEnabled { delivery.discardMarkedText() }
             else if let target = currentDocument { delivery.updateMarkedText(compositionText, target: target) }
         }
-        candidateStrip.showsChineseMarks = punctuationOpen
-        candidateStrip.update(punctuationOpen ? PunctuationLayout.strip : showingAssociations ? associations : snapshot.candidates,
+        candidateStrip.showsChineseMarks = false
+        candidateStrip.update(punctuationOpen ? Self.nineKeySymbols : showingAssociations ? associations : snapshot.candidates,
                               comments: punctuationOpen || showingAssociations || usesNineKey ? [] : engine.candidateReadings,
                               context: punctuationOpen ? "punctuation" : showingAssociations ? "associations" : "composition:\(snapshot.preedit)")
         if activeExtra != nil {
@@ -1464,6 +1478,7 @@ final class KeyboardViewController: UIInputViewController {
             gapPlaceholder.backgroundColor = .clear; gapPlaceholder.ink = theme.palette.ink
             panel.backgroundColor = theme.palette.background
             handPreview.theme = theme
+            punctuationList.theme = theme; punctuationList.legacyKey = legacy
             for (action, view) in standardFunctions {
                 guard let button = view as? KeycapButton else { continue }
                 // Nine-key and QWERTY share one function-key style.
@@ -1472,7 +1487,8 @@ final class KeyboardViewController: UIInputViewController {
                 // Sizes measured against Apple's keyboard (iOS 26.5, 3x): its labels are smaller than 18 pt.
                 let nativeSize: CGFloat = switch action {
                 case .numbers: 15
-                case .symbols: 13
+                case .symbols: usesNineKey ? 16 : 13
+                case .reset, .language where usesNineKey: 16
                 case .enter, .space: 16
                 default: 18
                 }
@@ -1489,12 +1505,14 @@ final class KeyboardViewController: UIInputViewController {
             shortcuts.theme = theme; shortcuts.legacyKey = legacy
             candidateStrip.expandCap.theme = theme; candidateStrip.expandCap.legacyKey = legacy
         }
-        symbolsKey.setTitle(symbolPage ? "123" : "#+=", for: .normal)
+        symbolsKey.setTitle(surface.numeric ? (symbolPage ? "123" : "#+=") : "符号", for: .normal)
         numbers.setTitle(surface.numeric ? (usesNineKeyEngine && !directEnglish ? "拼音" : "ABC") : "123", for: .normal)
         // The Space bar carries no word; it shows the input mode in grey at its lower right.
-        spaceKey.setImage(nil, for: .normal); spaceKey.setTitle(nil, for: .normal)
+        // Nine-key Space follows the reference: a microphone glyph and a superscript 0.
+        spaceKey.setImage(usesNineKey && surface.usesStandardLayout ? UIImage(systemName: "mic") : nil, for: .normal); spaceKey.setTitle(nil, for: .normal)
         spaceKey.accessibilityLabel = L("空格", "Space")
-        spaceKey.modeLabel = inputModeName
+        spaceKey.cornerHint = usesNineKey && surface.usesStandardLayout ? "0" : ""
+        spaceKey.modeLabel = usesNineKey && surface.usesStandardLayout ? "" : inputModeName
     }
     private func renderHandPreview() {
         let preview = surface.handPreview
@@ -1643,10 +1661,38 @@ final class KeyboardViewController: UIInputViewController {
                 (spellingStrip, 34),
                 (surface, writingRoom + (customHeight ?? standardHeight ?? KeyboardGeometry.height(layout: surface.chordLayout, chord: surface.chordMode, numeric: surface.numeric, emoji: surface.emojiMode, landscape: landscape, width: max(1, width - 10), profile: surface.profile))), (bottom, landscape ? 34 : 40)].filter { !$0.0.isHidden }
     }
+    /// Everything `viewDidLayoutSubviews` places views from. A keystroke that changes none
+    /// of it (most of them) needs no pass over the whole keyboard; see #184.
+    private struct LayoutState: Equatable {
+        var rows: [String]
+        var width: CGFloat
+        var status: String?
+        var buffer: Bool
+        var defaultBuffer: Bool
+        var run: Bool
+        var extra: ExtraScheme?
+        var panel: Bool
+        var skin: SkinState?
+        /// The candidate row's corner keys are fitted to the container when words appear or go.
+        var candidates: Bool
+    }
+    private var laidOutState: LayoutState?
+    private func layoutState(rows: [(UIView, CGFloat)]) -> LayoutState {
+        LayoutState(rows: rows.map { "\(ObjectIdentifier($0.0).hashValue):\($0.1)" }, width: view.bounds.width,
+                    status: status.text, buffer: bufferEnabled, defaultBuffer: isDefaultBuffer, run: runButton.isHidden,
+                    extra: activeExtra, panel: panelOpen, skin: skinState, candidates: candidateStrip.count > 0)
+    }
     private func resize() {
         updateHeight()
-        view.setNeedsLayout()
+        let changed = layoutState(rows: layoutRows(width: view.bounds.width)) != laidOutState
+        if changed { view.setNeedsLayout() }
+        #if DEBUG
+        if !changed { developmentSkippedLayouts += 1 }
+        #endif
     }
+    #if DEBUG
+    private(set) var developmentSkippedLayouts = 0
+    #endif
     private func contentHeight(width: CGFloat) -> CGFloat {
         let rows = layoutRows(width: width)
         return rows.reduce(CGFloat(10)) { $0 + $1.1 } + CGFloat(max(0, rows.count - 1)) * 4 - (compactTypingKeys ? 3 : 0)
@@ -1655,9 +1701,11 @@ final class KeyboardViewController: UIInputViewController {
         guard height != nil else { return }
         // Keep UIKit's original input view: replacing it loses the remote host
         // resize behavior. Compute content height even before bounds are assigned.
-        let width = [view.bounds.width, view.superview?.bounds.width ?? 0,
-                     view.window?.windowScene?.screen.bounds.width ?? UIScreen.main.bounds.width]
-            .first { $0.isFinite && $0 > 0 } ?? 320
+        let candidates: [(String, CGFloat)] = [("view", view.bounds.width), ("container", view.superview?.bounds.width ?? 0),
+                     ("screen", view.window?.windowScene?.screen.bounds.width ?? UIScreen.main.bounds.width)]
+        let measured = candidates.first { $0.1.isFinite && $0.1 > 0 } ?? ("default", 320)
+        heightWidthSource = measured.0
+        let width = measured.1
         let desired = contentHeight(width: width) + heightNudge
         if height.constant != desired {
             height.constant = desired
@@ -1757,7 +1805,26 @@ final class KeyboardViewController: UIInputViewController {
         applyExtraScheme()
         metrics.laidOut(width: view.bounds.width, height: view.bounds.height, requestedHeight: height.constant,
             containerHeight: Double(view.superview?.bounds.height ?? 0), topInset: Double(rows.first?.0.frame.minY ?? 0))
+        diagnoseHeight(topInset: Double(rows.first?.0.frame.minY ?? 0))
+        laidOutState = layoutState(rows: rows)
     }
+    /// Logs (never text) whenever the laid-out or container height differs from the requested one.
+    private func diagnoseHeight(topInset: Double) {
+        guard let container = view.superview?.bounds.height else { return }
+        let sample = KeyboardHeightDiagnostic.Sample(
+            requested: Double(height.constant), laidOut: Double(view.bounds.height), container: Double(container),
+            topInset: topInset, width: Double(view.bounds.width), widthSource: heightWidthSource,
+            landscape: view.bounds.width > 600, buffer: bufferEnabled && !bufferPanel.isHidden,
+            candidates: !candidatePanel.isHidden, expanded: expanded, spellings: !spellingStrip.isHidden,
+            heightNudge: Double(heightNudge), extra: activeExtra?.rawValue ?? (panelOpen ? "settings" : "none"),
+            provisional: awaitingProvisionalHeight, recoveries: gapRecoveryAttempts)
+        if let message = heightDiagnostic.report(sample) {
+            Self.heightLog.notice("\(message, privacy: .public)")
+            lastHeightMismatch = message
+        }
+    }
+    /// The last height mismatch reported, for tests and development builds.
+    private(set) var lastHeightMismatch: String?
     /// The keys at either end of the top row sit in the container's rounded corners;
     /// their outer corner follows the container's so neither pokes into the curve.
     private func fitCornerKeys(topRow: UIView?) {
@@ -1798,7 +1865,7 @@ final class KeyboardViewController: UIInputViewController {
         } else if surface.usesStandardLayout, let mode = surface.standardMode {
             let actions = Set(StandardKeyboardGeometry.make(width: max(1, surface.bounds.width), mode: mode, landscape: view.bounds.width > 600, numericNineGrid: preferences.numericNineGrid).controls.keys)
             for (action, button) in standardFunctions { button.isHidden = !actions.contains(action) }
-            bottomLanguage.setTitle(usesNineKey ? "ABC" : (directEnglish ? "中" : "英"), for: .normal)
+            bottomLanguage.setTitle(usesNineKey ? "中/英" : (directEnglish ? "中" : "英"), for: .normal)
         }
     }
     /// Space hold starts caret movement only when nothing is being composed.

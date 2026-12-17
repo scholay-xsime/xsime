@@ -80,3 +80,44 @@ import Darwin
         #endif
     }
 }
+
+/// Reports a keyboard whose laid-out or container height differs from the height it asked for:
+/// the oversized gap above the keys. Records layout state only, never text or host identity.
+struct KeyboardHeightDiagnostic {
+    struct Sample: Equatable {
+        var requested: Double
+        var laidOut: Double
+        var container: Double
+        var topInset: Double
+        var width: Double
+        /// Which width `updateHeight` measured with: view, container or screen (the fallback while bounds are zero).
+        var widthSource: String
+        var landscape: Bool
+        var buffer: Bool
+        var candidates: Bool
+        var expanded: Bool
+        var spellings: Bool
+        var heightNudge: Double
+        var extra: String
+        var provisional: Bool
+        var recoveries: Int
+    }
+    /// Half a point either way is rounding, not a gap.
+    static let tolerance = 0.5
+    private(set) var last: Sample?
+    static func mismatched(_ sample: Sample) -> Bool {
+        abs(sample.laidOut - sample.requested) > tolerance || sample.container - sample.requested > tolerance
+    }
+    /// The message to log for `sample`, or nil when the heights agree or nothing changed since the last report.
+    mutating func report(_ sample: Sample) -> String? {
+        guard Self.mismatched(sample) else { last = nil; return nil }
+        guard sample != last else { return nil }
+        last = sample
+        func f(_ value: Double) -> String { String(format: "%.1f", value) }
+        return "height mismatch requested=\(f(sample.requested)) laidOut=\(f(sample.laidOut)) container=\(f(sample.container)) "
+            + "topInset=\(f(sample.topInset)) width=\(f(sample.width)) widthSource=\(sample.widthSource) "
+            + "orientation=\(sample.landscape ? "landscape" : "portrait") buffer=\(sample.buffer) candidates=\(sample.candidates) "
+            + "expanded=\(sample.expanded) spellings=\(sample.spellings) heightNudge=\(f(sample.heightNudge)) "
+            + "extra=\(sample.extra) provisional=\(sample.provisional) recoveries=\(sample.recoveries)"
+    }
+}

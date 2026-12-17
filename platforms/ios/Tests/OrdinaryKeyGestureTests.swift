@@ -109,14 +109,15 @@ import RimesCore
         keyboard.developmentSwipeSymbols(true)
         keyboard.developmentOrdinaryAppearance(layout: .nineKey)
         keyboard.developmentType("64426"); window.layoutIfNeeded()
+        // Nine-key marks live in the left column; sliding up a key types its digit.
         keyboard.layoutViews.keys.developmentOrdinaryGesture(key: "2", duration: 0.4)
         await keyboard.developmentWaitForDelivery()
-        XCTAssertEqual(keyboard.layoutProxy.native.text, "你好，"); XCTAssertTrue(keyboard.developmentRaw.isEmpty)
+        XCTAssertEqual(keyboard.layoutProxy.native.text, "你好2"); XCTAssertTrue(keyboard.developmentRaw.isEmpty)
         keyboard.developmentChoose(.english); window.layoutIfNeeded()
         keyboard.layoutViews.keys.developmentOrdinaryGesture(key: "d", duration: 0.4)
-        XCTAssertEqual(keyboard.layoutProxy.native.text, "你好，?")
+        XCTAssertEqual(keyboard.layoutProxy.native.text, "你好2?")
         keyboard.layoutViews.keys.developmentOrdinaryGesture(key: "q", duration: 0.4) { keyboard.developmentHostResigned() }
-        XCTAssertEqual(keyboard.layoutProxy.native.text, "你好，?", "Retired host must not receive a late alternate")
+        XCTAssertEqual(keyboard.layoutProxy.native.text, "你好2?", "Retired host must not receive a late alternate")
     }
 
     func testAppearanceMigrationAndGestureTogglePreserveLayoutAndIndependentRevision() throws {

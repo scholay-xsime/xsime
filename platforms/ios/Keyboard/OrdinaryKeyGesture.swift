@@ -47,11 +47,8 @@ struct OrdinaryKeyGesture {
         Dictionary(uniqueKeysWithValues: zip(Array("qwertyuiopasdfghjklzxcvbnm").map(String.init), ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"] + punctuation))
     }
     static func alternate(for key: String, nineKey: Bool, english: Bool) -> String? {
-        if nineKey {
-            let values = english ? [",", ".", "?", "!", ":", ";", "/", "…"] : ["，", "。", "？", "！", "：", "；", "、", "…"]
-            guard let digit = Int(key), (2...9).contains(digit) else { return nil }
-            return values[digit - 2]
-        }
+        // Nine-key marks live in the punctuation list; a slide up types the key's digit.
+        if nineKey { return Int(key).map { (1...9).contains($0) } == true ? key : nil }
         return (english ? englishAlternates : chineseAlternates)[key.lowercased()]
     }
 }

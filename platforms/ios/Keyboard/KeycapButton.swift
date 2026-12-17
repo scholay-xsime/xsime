@@ -426,6 +426,8 @@ final class SpaceCursorButton: KeycapButton {
     private var glows: [Int: CAGradientLayer] = [:]
     /// The current input mode, in small grey letters at the lower right, as on Apple's Space bar.
     var modeLabel = "" { didSet { if oldValue != modeLabel { setNeedsDisplay() } } }
+    /// A small mark at the upper right, as the nine-key caps carry their digit.
+    var cornerHint = "" { didSet { if oldValue != cornerHint { setNeedsDisplay() } } }
     private var touchIDs: [ObjectIdentifier: Int] = [:]
     private var nextID = 0
     private var timers: [Int: Timer] = [:]
@@ -523,6 +525,13 @@ final class SpaceCursorButton: KeycapButton {
     override func didMoveToWindow() { super.didMoveToWindow(); if window == nil { reset() } }
     override func draw(_ rect: CGRect) {
         KeycapStyle.drawSplitSpace(in: bounds, enabled: isEnabled, compact: compactCap, theme: theme, legacy: legacyKey)
+        if !cornerHint.isEmpty {
+            let cap = KeycapStyle.capRect(in: bounds, pressed: false, compact: compactCap)
+            let hint: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: min(11, cap.height * NineKeyProportions.digitHeight)),
+                                                       .foregroundColor: theme.palette.ink.withAlphaComponent(0.55)]
+            let size = cornerHint.size(withAttributes: hint)
+            cornerHint.draw(at: CGPoint(x: cap.maxX - size.width - 4, y: cap.minY + 2), withAttributes: hint)
+        }
         guard !modeLabel.isEmpty else { return }
         let attributes: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 11, weight: .medium), .foregroundColor: UIColor.secondaryLabel]
         let size = modeLabel.size(withAttributes: attributes)
