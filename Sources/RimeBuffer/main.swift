@@ -963,6 +963,16 @@ if CommandLine.arguments.contains("ai-text-terminal-receipt-smoke") {
 if CommandLine.arguments.contains("ai-text-mailbox-smoke") {
     exit(runAITextMailboxGenerationSmokeTest() ? 0 : 1)
 }
+if CommandLine.arguments.contains("mail-mime-smoke") {
+    exit(MailMIMESmoke.run() ? 0 : 1)
+}
+if let index = CommandLine.arguments.firstIndex(of: "mail-workspace-render-smoke"), index + 1 < CommandLine.arguments.count {
+    let output = URL(fileURLWithPath: CommandLine.arguments[index + 1])
+    exit(MainActor.assumeIsolated { MailWorkspaceRenderSmoke.run(output: output) } ? 0 : 1)
+}
+if let index = CommandLine.arguments.firstIndex(of: "mail-receive-probe") {
+    exit(MailReceiveProbe.run(arguments: Array(CommandLine.arguments[(index + 1)...])))
+}
 if CommandLine.arguments.contains("mailbox-store-smoke") {
     exit(runMailboxStoreSmokeTest() ? 0 : 1)
 }

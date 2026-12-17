@@ -174,6 +174,19 @@ enum PresetBufferPluginCatalog {
             sha256: "242b317d944fc15dc913f0bb22465ab2059f315a692095c50d68a17fd8931841"
         ),
         PresetBufferPluginCatalogEntry(
+            id: "builtin.mailbox.mail",
+            nameZH: "邮箱",
+            nameEN: "Mail",
+            version: "1.1.0",
+            summaryZH: "邮箱官方插件：用 IMAP 授权码汇总 QQ、网易、新浪和 Gmail 的收件箱；授权码保存在本机钥匙串。",
+            summaryEN: "Mail official plugin: aggregates QQ, NetEase, Sina and Gmail inboxes over IMAP; authorization codes stay in the local Keychain.",
+            producerID: "official",
+            defaultInstalled: true,
+            defaultEnabled: true,
+            downloadAssetName: "preset-plugin-builtin.mailbox.mail-1.1.0.json",
+            sha256: "6c5c00ee1b672b825107bfad2e6e8b974a8c7a0c8bf6469a6597f60caedb679a"
+        ),
+        PresetBufferPluginCatalogEntry(
             id: "builtin.mailbox.terminal",
             nameZH: "终端",
             nameEN: "Terminal",
