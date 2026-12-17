@@ -76,7 +76,7 @@ enum MailMIME {
         var previousWasWord = false
         for match in regex.matches(in: value, range: NSRange(location: 0, length: ns.length)) {
             let between = ns.substring(with: NSRange(location: cursor, length: match.range.location - cursor))
-            if !(previousWasWord && between.trimmingCharacters(in: .whitespaces).isEmpty) { result += between }
+            if !(previousWasWord && between.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) { result += between }
             var charset = ns.substring(with: match.range(at: 1))
             if let star = charset.firstIndex(of: "*") { charset = String(charset[..<star]) } // RFC 2231 language
             let mode = ns.substring(with: match.range(at: 2)).uppercased()

@@ -92,6 +92,10 @@ struct MailMessageSummary: Codable, Equatable, Identifiable {
     var size: Int
     var seen: Bool
     var hasAttachments: Bool
+    /// Threading headers for replies; absent in caches written before sending existed.
+    var messageID: String?
+    var references: String?
+    var replyTo: String?
     var id: String { "\(accountID.uuidString)/\(uid)" }
 }
 
@@ -166,7 +170,10 @@ enum MailIMAPOperations {
                 date: MailMIME.parseDate(header.value("Date")) ?? envelope.internalDate ?? Date(timeIntervalSince1970: 0),
                 size: envelope.size,
                 seen: envelope.flags.contains { $0.caseInsensitiveCompare("\\Seen") == .orderedSame },
-                hasAttachments: type == "multipart/mixed")
+                hasAttachments: type == "multipart/mixed",
+                messageID: header.value("Message-ID")?.trimmingCharacters(in: .whitespaces),
+                references: header.value("References"),
+                replyTo: header.value("Reply-To").map(MailMIME.decodeWords))
         }
     }
 
@@ -195,6 +202,49 @@ enum MailIMAPOperations {
         let decoded = MailMIME.decodeMessage(fetched.data)
         return MailMessageBody(text: decoded.text, attachments: decoded.attachments,
                                truncated: fetched.truncated, wasHTML: decoded.wasHTML)
+    }
+}
+
+// MARK: - Sending
+
+struct MailSendResult: Equatable {
+    /// Where the copy went, or nil when the provider files sent mail itself or APPEND failed.
+    var sentCopyFolder: String?
+    var providerFilesCopy: Bool
+    var copyError: String?
+}
+
+enum MailSMTPOperations {
+    /// Providers whose SMTP server already files a copy in Sent; appending would duplicate it.
+    static let providersThatFileSentMail: Set<String> = ["gmail"]
+
+    static func send(_ message: MailOutgoing, account: MailAccount, password: String, timeout: TimeInterval = 30) async throws -> MailSendResult {
+        guard !account.smtpHost.isEmpty else { throw MailError.server("这个账户没有 SMTP 服务器，请移除后重新添加") }
+        let smtp = SMTPSession(host: account.smtpHost, port: account.smtpPort, timeout: timeout)
+        try await smtp.connect()
+        try await smtp.login(user: account.address, password: password)
+        try await smtp.send(message)
+        await smtp.quit()
+        if let provider = account.providerID, providersThatFileSentMail.contains(provider) {
+            return MailSendResult(sentCopyFolder: nil, providerFilesCopy: true, copyError: nil)
+        }
+        // The message is already sent; failing to file a copy must not look like a failed send.
+        do {
+            let session = try await MailIMAPOperations.open(account, password: password, timeout: timeout)
+            let folder = IMAPSession.sentMailbox(in: try await session.listMailboxes())
+            if let folder { try await session.append(message.rfc822(), to: folder) }
+            await session.logout()
+            return MailSendResult(sentCopyFolder: folder, providerFilesCopy: false,
+                                  copyError: folder == nil ? "没有找到「已发送」文件夹" : nil)
+        } catch {
+            return MailSendResult(sentCopyFolder: nil, providerFilesCopy: false,
+                                  copyError: (error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+        }
+    }
+
+    /// `imap.example.com` → `smtp.example.com` for accounts with a hand-entered IMAP host.
+    static func guessedHost(fromIMAP host: String) -> String {
+        host.lowercased().hasPrefix("imap.") ? "smtp." + host.dropFirst(5) : ""
     }
 }
 
@@ -280,7 +330,8 @@ final class MailStore {
         }
         var account = MailAccount(id: UUID(), address: address, providerID: preset?.id,
                                   imapHost: host, imapPort: 993,
-                                  smtpHost: smtpHost.flatMap { $0.isEmpty ? nil : $0 } ?? preset?.smtpHost ?? "", smtpPort: 465)
+                                  smtpHost: smtpHost.flatMap { $0.isEmpty ? nil : $0 } ?? preset?.smtpHost
+                                      ?? MailSMTPOperations.guessedHost(fromIMAP: host), smtpPort: 465)
         if let existing = accounts.first(where: { $0.address.caseInsensitiveCompare(address) == .orderedSame }) { account.id = existing.id }
         let result = try await MailIMAPOperations.fetchInbox(account, password: password)
         try MailKeychain.save(password, account: account.id)
@@ -363,6 +414,15 @@ final class MailStore {
     }
 
     func isLoadingBody(_ message: MailMessageSummary) -> Bool { loadingBodies.contains(message.id) }
+
+    /// Sends only when the user pressed 发送; nothing is retried in the background.
+    func send(_ message: MailOutgoing, from accountID: UUID) async throws -> MailSendResult {
+        guard let account = account(accountID) else { throw MailError.server("发件账户已被移除") }
+        guard let password = passwordProvider(account.id) else { throw MailError.missingPassword }
+        let result = try await MailSMTPOperations.send(message, account: account, password: password)
+        IMELog.write("mail sent provider=\(account.providerID ?? "custom") recipients=\(message.recipients.count) copy=\(result.sentCopyFolder != nil || result.providerFilesCopy)")
+        return result
+    }
 
     func loadBody(_ message: MailMessageSummary, completion: @escaping (Result<MailMessageBody, Error>) -> Void) {
         if let body = body(for: message) { completion(.success(body)); return }

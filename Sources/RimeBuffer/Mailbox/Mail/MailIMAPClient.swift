@@ -346,7 +346,7 @@ final class IMAPSession {
     func fetchRecentHeaders(limit: Int) async throws -> [IMAPEnvelope] {
         guard let selected, selected.exists > 0, limit > 0 else { return [] }
         let first = max(1, selected.exists - limit + 1)
-        let lines = try await command("FETCH \(first):\(selected.exists) (UID FLAGS INTERNALDATE RFC822.SIZE BODY.PEEK[HEADER.FIELDS (FROM TO CC SUBJECT DATE MESSAGE-ID CONTENT-TYPE)])")
+        let lines = try await command("FETCH \(first):\(selected.exists) (UID FLAGS INTERNALDATE RFC822.SIZE BODY.PEEK[HEADER.FIELDS (FROM TO CC REPLY-TO SUBJECT DATE MESSAGE-ID REFERENCES CONTENT-TYPE)])")
         return lines.compactMap(Self.envelope)
     }
 
@@ -368,6 +368,56 @@ final class IMAPSession {
 
     func markSeen(uid: UInt32) async throws {
         _ = try await command("UID STORE \(uid) +FLAGS.SILENT (\\Seen)")
+    }
+
+    struct ListedMailbox: Equatable {
+        var name: String
+        var flags: [String]
+    }
+
+    func listMailboxes() async throws -> [ListedMailbox] {
+        let lines = try await command(#"LIST "" "*""#)
+        return lines.compactMap(Self.listedMailbox)
+    }
+
+    static func listedMailbox(_ response: Data) -> ListedMailbox? {
+        let values = IMAPParser.parse(response)
+        guard values.count >= 5, values[0] == .atom("*"), values[1].text?.uppercased() == "LIST",
+              case let .list(flags) = values[2], let name = values[4].text else { return nil }
+        return ListedMailbox(name: name, flags: flags.compactMap(\.text))
+    }
+
+    /// The folder that holds sent mail: the `\Sent` special-use flag, else a common name.
+    static func sentMailbox(in mailboxes: [ListedMailbox]) -> String? {
+        if let flagged = mailboxes.first(where: { $0.flags.contains { $0.caseInsensitiveCompare("\\Sent") == .orderedSame } }) {
+            return flagged.name
+        }
+        // "&XfJT0ZAB-" is 已发送 in IMAP modified UTF-7 (QQ, NetEase).
+        let names = ["Sent Messages", "Sent", "Sent Items", "&XfJT0ZAB-", "已发送"]
+        for candidate in names {
+            if let match = mailboxes.first(where: { $0.name.caseInsensitiveCompare(candidate) == .orderedSame }) { return match.name }
+        }
+        return nil
+    }
+
+    /// Stores a copy of a sent message (flagged \Seen) with a synchronizing literal.
+    func append(_ message: Data, to mailbox: String) async throws {
+        tagCounter += 1
+        let tag = "X\(tagCounter)"
+        try await connection.send(Data("\(tag) APPEND \(Self.quote(mailbox)) (\\Seen) {\(message.count)}\r\n".utf8))
+        let ready = try await readResponse()
+        guard ready.first == UInt8(ascii: "+") else {
+            throw MailError.server("APPEND: \(String(decoding: ready.prefix(120), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))")
+        }
+        try await connection.send(message + Data("\r\n".utf8))
+        while true {
+            let response = try await readResponse()
+            let head = String(decoding: response.prefix(256), as: UTF8.self)
+            guard head.hasPrefix("\(tag) ") else { continue }
+            let rest = head.dropFirst(tag.count + 1)
+            if rest.uppercased().hasPrefix("OK") { return }
+            throw MailError.server("APPEND: \(rest.trimmingCharacters(in: .whitespacesAndNewlines))")
+        }
     }
 
     func logout() async {

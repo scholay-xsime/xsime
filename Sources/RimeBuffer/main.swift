@@ -970,6 +970,9 @@ if let index = CommandLine.arguments.firstIndex(of: "mail-workspace-render-smoke
     let output = URL(fileURLWithPath: CommandLine.arguments[index + 1])
     exit(MainActor.assumeIsolated { MailWorkspaceRenderSmoke.run(output: output) } ? 0 : 1)
 }
+if let index = CommandLine.arguments.firstIndex(of: "mail-send-probe") {
+    exit(MailSendProbe.run(arguments: Array(CommandLine.arguments[(index + 1)...])))
+}
 if let index = CommandLine.arguments.firstIndex(of: "mail-receive-probe") {
     exit(MailReceiveProbe.run(arguments: Array(CommandLine.arguments[(index + 1)...])))
 }

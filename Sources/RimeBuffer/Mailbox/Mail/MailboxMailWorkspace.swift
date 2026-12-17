@@ -1,8 +1,9 @@
 import Cocoa
 
 /// Mailbox 「邮箱」: one list over every IMAP account's INBOX, a plain-text reader,
-/// and account setup. Network work never blocks typing; content reaches Buffer
-/// only through the explicit 「加入 Buffer」 action.
+/// a plain-text composer and account setup. Network work never blocks typing;
+/// content moves between Mailbox and Buffer only through explicit actions
+/// (「加入 Buffer」, 「从 Buffer 带入」), and mail is sent only by 「发送」.
 final class MailboxMailWorkspace: NSViewController, NSSearchFieldDelegate, NSTextFieldDelegate {
     static let refreshInterval: TimeInterval = 5 * 60
     static let maximumRows = 300
@@ -37,6 +38,19 @@ final class MailboxMailWorkspace: NSViewController, NSSearchFieldDelegate, NSTex
     private var addButton: MailboxActionButton!
     private var adding = false
 
+    // Composer
+    private var composing = false
+    private var composeAccountID: UUID?
+    private var composeThread: (inReplyTo: String?, references: [String])?
+    private let fromPicker = NSPopUpButton()
+    private let toField = NSTextField()
+    private let ccField = NSTextField()
+    private let subjectField = NSTextField()
+    private let composeBody = NSTextView()
+    private let composeFeedback = MailboxFeedbackLabel()
+    private var sendButton: MailboxActionButton!
+    private var sending = false
+
     init(store: MailStore) {
         self.store = store
         super.init(nibName: nil, bundle: nil)
@@ -54,7 +68,9 @@ final class MailboxMailWorkspace: NSViewController, NSSearchFieldDelegate, NSTex
         refresh.toolTip = "立即收信"; refresh.setAccessibilityLabel("立即收信")
         let add = MailboxActionButton("", symbol: "person.crop.circle.badge.plus") { [weak self] in self?.showSetup() }
         add.toolTip = "添加或管理邮箱账户"; add.setAccessibilityLabel("添加或管理邮箱账户")
-        let titleRow = MailboxUI.stack([title, MailboxUI.spacer(), refresh, add], vertical: false)
+        let write = MailboxActionButton("", symbol: "square.and.pencil") { [weak self] in self?.compose(nil) }
+        write.toolTip = "写信"; write.setAccessibilityLabel("写信")
+        let titleRow = MailboxUI.stack([title, MailboxUI.spacer(), refresh, write, add], vertical: false)
         search.placeholderString = "搜索发件人或主题"
         search.delegate = self; search.font = .systemFont(ofSize: 12)
         accountPicker.font = .systemFont(ofSize: 11); accountPicker.controlSize = .small
@@ -87,6 +103,17 @@ final class MailboxMailWorkspace: NSViewController, NSSearchFieldDelegate, NSTex
             field.widthAnchor.constraint(lessThanOrEqualToConstant: 420).isActive = true
         }
         addressField.delegate = self
+        for field in [toField, ccField, subjectField] {
+            field.font = .systemFont(ofSize: 13)
+            field.lineBreakMode = .byTruncatingTail
+        }
+        fromPicker.font = .systemFont(ofSize: 12)
+        composeBody.isRichText = false; composeBody.font = .systemFont(ofSize: MailboxUI.bodyFontSize)
+        composeBody.isAutomaticQuoteSubstitutionEnabled = false; composeBody.isAutomaticDashSubstitutionEnabled = false
+        composeBody.allowsUndo = true; composeBody.drawsBackground = false
+        composeBody.textContainerInset = NSSize(width: 4, height: 8)
+        composeBody.isVerticallyResizable = true; composeBody.isHorizontallyResizable = false
+        composeBody.autoresizingMask = [.width]; composeBody.textContainer?.widthTracksTextView = true
         showingSetup = store.accounts.isEmpty
         refreshUI()
     }
@@ -132,7 +159,7 @@ final class MailboxMailWorkspace: NSViewController, NSSearchFieldDelegate, NSTex
         rebuildAccountPicker()
         renderStatus()
         renderIndex()
-        if showingSetup { renderSetup() } else { renderDetail() }
+        if showingSetup { renderSetup() } else if composing { renderCompose() } else { renderDetail() }
     }
 
     /// Background syncs refresh the list and status only. The setup form is never
@@ -141,7 +168,7 @@ final class MailboxMailWorkspace: NSViewController, NSSearchFieldDelegate, NSTex
         rebuildAccountPicker()
         renderStatus()
         renderIndex()
-        guard !showingSetup else { return }
+        guard !showingSetup, !composing else { return }
         let key = selectedID.map { id in "\(id)#\(store.allMessages.first { $0.id == id }.map { store.body(for: $0) != nil } ?? false)" }
         if key != renderedDetailKey { renderDetail() }
     }
@@ -185,7 +212,7 @@ final class MailboxMailWorkspace: NSViewController, NSSearchFieldDelegate, NSTex
             let row = MailboxListButton(title: message.fromName.isEmpty ? message.fromAddress : message.fromName,
                                         subtitle: message.subject.isEmpty ? "（无主题）" : message.subject,
                                         metadata: accountLabel + MailboxUI.time(message.date) + (message.hasAttachments ? " · 📎" : ""),
-                                        selected: !showingSetup && message.id == selectedID, unread: !message.seen) { [weak self] in
+                                        selected: !showingSetup && !composing && message.id == selectedID, unread: !message.seen) { [weak self] in
                 self?.select(message.id)
             }
             index.addArrangedSubview(row)
@@ -193,7 +220,8 @@ final class MailboxMailWorkspace: NSViewController, NSSearchFieldDelegate, NSTex
     }
 
     private func select(_ id: String) {
-        selectedID = id; showingSetup = false
+        guard confirmDiscardDraft() else { return }
+        selectedID = id; showingSetup = false; composing = false
         renderIndex(); renderDetail()
     }
 
@@ -223,7 +251,7 @@ final class MailboxMailWorkspace: NSViewController, NSSearchFieldDelegate, NSTex
         guard let id = selectedID, let message = store.allMessages.first(where: { $0.id == id }) else {
             heading.stringValue = "邮箱"; meta.stringValue = store.accounts.map(\.address).joined(separator: "  ·  ")
             setDetail(MailboxUI.padded(MailboxUI.paragraph(
-                "QQ、网易、新浪和 Gmail 的收件箱汇总在这里。\n选择左侧一封邮件阅读；需要引用时，点「加入 Buffer」。", size: 14), inset: 40))
+                "所有账户的收件箱汇总在这里。\n选择左侧一封邮件阅读，可以回复或「加入 Buffer」；点左上角的铅笔写新邮件。", size: 14), inset: 40))
             return
         }
         let account = store.account(message.accountID)
@@ -234,7 +262,7 @@ final class MailboxMailWorkspace: NSViewController, NSSearchFieldDelegate, NSTex
         guard let body = store.body(for: message) else {
             setDetail(MailboxUI.padded(MailboxUI.paragraph("正在读取正文…", size: 13), inset: 40))
             store.loadBody(message) { [weak self] result in
-                guard let self, self.selectedID == id, !self.showingSetup else { return }
+                guard let self, self.selectedID == id, !self.showingSetup, !self.composing else { return }
                 if case let .failure(error) = result {
                     self.setDetail(MailboxUI.padded(MailboxUI.paragraph(
                         "正文读取失败：\((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)", size: 13), inset: 40))
@@ -248,11 +276,13 @@ final class MailboxMailWorkspace: NSViewController, NSSearchFieldDelegate, NSTex
             BufferModel.shared.stageExternalSemantic(quote, origin: .plugin(id: self.pluginID))
             self.feedback.stringValue = "已加入 Buffer，打开 Buffer 后可继续编辑"
         }
-        let copy = MailboxActionButton("复制", symbol: "doc.on.doc") { [weak self] in
+        let copy = MailboxActionButton("", symbol: "doc.on.doc") { [weak self] in
             NSPasteboard.general.clearContents(); NSPasteboard.general.setString(body.text, forType: .string)
             self?.feedback.stringValue = "正文已复制"
         }
-        [stage, copy].forEach(toolbar.addArrangedSubview)
+        copy.toolTip = "复制正文"; copy.setAccessibilityLabel("复制正文")
+        let reply = MailboxActionButton("回复", symbol: "arrowshape.turn.up.left") { [weak self] in self?.compose(message) }
+        [reply, stage, copy].forEach(toolbar.addArrangedSubview)
 
         let text = NSTextView()
         text.isEditable = false; text.isSelectable = true; text.drawsBackground = false
@@ -279,22 +309,154 @@ final class MailboxMailWorkspace: NSViewController, NSSearchFieldDelegate, NSTex
         setDetail(scroll)
     }
 
-    func debugSelect(_ id: String?) { _ = view; selectedID = id; showingSetup = false; refreshUI() }
+    func debugSelect(_ id: String?) { _ = view; selectedID = id; showingSetup = false; composing = false; refreshUI() }
+    func debugCompose(replyingTo id: String?) { _ = view; compose(id.flatMap { id in store.allMessages.first { $0.id == id } }) }
     func debugShowSetup() { _ = view; showSetup() }
+
+    // MARK: Composer
+
+    private var draftHasContent: Bool {
+        composing && !(toField.stringValue.isEmpty && ccField.stringValue.isEmpty
+            && subjectField.stringValue.isEmpty && composeBody.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
+
+    private func confirmDiscardDraft() -> Bool {
+        guard draftHasContent, !sending else { return !sending }
+        let alert = NSAlert()
+        alert.messageText = "放弃正在写的邮件？"
+        alert.informativeText = "收件人、主题和正文都不会保存。"
+        alert.addButton(withTitle: "放弃"); alert.addButton(withTitle: "继续写")
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
+    /// Opens the composer, empty or as a reply to `original`.
+    private func compose(_ original: MailMessageSummary?) {
+        guard !store.accounts.isEmpty else { showSetup(); return }
+        guard confirmDiscardDraft() else { return }
+        let account = original.flatMap { store.account($0.accountID) }
+            ?? accountFilter.flatMap(store.account) ?? store.accounts[0]
+        composeAccountID = account.id
+        if let original {
+            let reply = MailOutgoing.reply(to: original, body: store.body(for: original), from: account)
+            toField.stringValue = reply.to.joined(separator: ", ")
+            subjectField.stringValue = reply.subject
+            composeBody.string = reply.body
+            composeThread = (reply.inReplyTo, reply.references)
+        } else {
+            toField.stringValue = ""; subjectField.stringValue = ""; composeBody.string = ""
+            composeThread = nil
+        }
+        ccField.stringValue = ""
+        composeFeedback.stringValue = ""
+        composing = true; showingSetup = false
+        renderIndex(); renderCompose()
+        view.window?.makeFirstResponder(original == nil ? toField : composeBody)
+        composeBody.setSelectedRange(NSRange(location: 0, length: 0))
+    }
+
+    private func renderCompose() {
+        MailboxUI.clear(toolbar)
+        feedback.stringValue = ""
+        heading.stringValue = composeThread == nil ? "写信" : "回复"
+        meta.stringValue = "纯文本邮件。点「发送」才会发出，不会自动发送或重试。"
+        fromPicker.removeAllItems()
+        for account in store.accounts { fromPicker.addItem(withTitle: account.address) }
+        if let id = composeAccountID, let position = store.accounts.firstIndex(where: { $0.id == id }) {
+            fromPicker.selectItem(at: position)
+        }
+        toField.placeholderString = "收件人，多个地址用逗号分隔"
+        ccField.placeholderString = "抄送（可选）"
+        subjectField.placeholderString = "主题"
+        sendButton = MailboxActionButton(sending ? "正在发送…" : "发送", symbol: "paperplane") { [weak self] in self?.send() }
+        sendButton.emphasized = true; sendButton.isEnabled = !sending
+        let fromBuffer = MailboxActionButton("从 Buffer 带入", symbol: "text.insert") { [weak self] in self?.insertFromBuffer() }
+        fromBuffer.toolTip = "把 Buffer 里的文字插入到正文光标处"
+        let cancel = MailboxActionButton("取消", symbol: "xmark") { [weak self] in
+            guard let self, self.confirmDiscardDraft() else { return }
+            self.composing = false; self.refreshUI()
+        }
+        [sendButton, fromBuffer, cancel].forEach(toolbar.addArrangedSubview)
+
+        func row(_ title: String, _ field: NSView) -> NSView {
+            let label = MailboxUI.label(title, size: 12, secondary: true)
+            label.widthAnchor.constraint(equalToConstant: 52).isActive = true
+            return MailboxUI.stack([label, field], vertical: false, spacing: 8)
+        }
+        let bodyScroll = NSScrollView()
+        bodyScroll.drawsBackground = false; bodyScroll.hasVerticalScroller = true; bodyScroll.autohidesScrollers = true
+        bodyScroll.borderType = .noBorder
+        bodyScroll.documentView = composeBody
+        composeBody.frame = NSRect(x: 0, y: 0, width: max(400, detail.bounds.width - 2 * MailboxUI.contentInset), height: 300)
+        bodyScroll.setContentHuggingPriority(.defaultLow, for: .vertical)
+        bodyScroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 160).isActive = true
+        let fields = MailboxUI.stack([row("发件人", fromPicker), row("收件人", toField), row("抄送", ccField),
+                                      row("主题", subjectField)], spacing: 8)
+        let column = MailboxUI.stack([fields, MailboxUI.line(), bodyScroll, composeFeedback], spacing: 10)
+        setDetail(MailboxUI.padded(column, inset: MailboxUI.contentInset + 8))
+    }
+
+    private func insertFromBuffer() {
+        let text = BufferModel.shared.stagedText
+        guard !text.isEmpty else { composeFeedback.stringValue = "Buffer 里没有文字"; return }
+        composeBody.insertText(text, replacementRange: composeBody.selectedRange())
+        composeFeedback.stringValue = "已插入 Buffer 里的 \(text.count) 个字"
+    }
+
+    private func send() {
+        guard !sending else { return }
+        let position = fromPicker.indexOfSelectedItem
+        guard position >= 0, position < store.accounts.count else { composeFeedback.stringValue = "请选择发件账户"; return }
+        let account = store.accounts[position]
+        let to = MailOutgoing.parseAddresses(toField.stringValue)
+        let cc = MailOutgoing.parseAddresses(ccField.stringValue)
+        guard !to.isEmpty else { composeFeedback.stringValue = "请填写收件人"; return }
+        if let bad = (to + cc).first(where: { !MailOutgoing.isValidAddress($0) }) {
+            composeFeedback.stringValue = "地址格式不对：\(bad)"; return
+        }
+        let subject = subjectField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if subject.isEmpty {
+            let alert = NSAlert()
+            alert.messageText = "没有主题，仍然发送？"
+            alert.addButton(withTitle: "发送"); alert.addButton(withTitle: "取消")
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+        }
+        let message = MailOutgoing(fromAddress: account.address, to: to, cc: cc, subject: subject, body: composeBody.string,
+                                   inReplyTo: composeThread?.inReplyTo, references: composeThread?.references ?? [],
+                                   messageID: MailOutgoing.newMessageID(domain: account.address.split(separator: "@").last.map(String.init)))
+        sending = true; sendButton.title = "正在发送…"; sendButton.isEnabled = false
+        composeFeedback.stringValue = "正在通过 \(account.smtpHost) 发送…"
+        Task { @MainActor in
+            defer { sending = false; sendButton?.title = "发送"; sendButton?.isEnabled = true }
+            do {
+                let result = try await store.send(message, from: account.id)
+                composing = false
+                refreshUI()
+                if result.providerFilesCopy || result.sentCopyFolder != nil {
+                    feedback.stringValue = "已发送给 \(to.joined(separator: "、"))"
+                } else {
+                    feedback.stringValue = "已发送；但没能存入「已发送」：\(result.copyError ?? "未知原因")"
+                }
+            } catch {
+                IMELog.write("mail send failed provider=\(account.providerID ?? "custom")")
+                composeFeedback.stringValue = "发送失败：" + ((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+            }
+        }
+    }
 
     // MARK: Accounts
 
     private func showSetup() {
-        showingSetup = true
+        guard confirmDiscardDraft() else { return }
+        showingSetup = true; composing = false
         renderIndex(); renderSetup()
     }
 
     private func renderSetup() {
         MailboxUI.clear(toolbar)
         heading.stringValue = "邮箱账户"
-        meta.stringValue = "用 IMAP 授权码收信；授权码只保存在本机钥匙串。"
+        meta.stringValue = "用授权码收发邮件（IMAP 收信、SMTP 发信）；授权码只保存在本机钥匙串。"
         addressField.placeholderString = "邮箱地址，例如 name@qq.com"
-        passwordField.placeholderString = "IMAP 授权码 / 应用专用密码（不是登录密码）"
+        passwordField.placeholderString = "授权码 / 应用专用密码（不是登录密码）"
         hostField.placeholderString = "IMAP 服务器（常用邮箱会自动填写）"
         addButton = MailboxActionButton(adding ? "正在验证…" : "验证并添加", symbol: "checkmark") { [weak self] in self?.addAccount() }
         addButton.emphasized = true; addButton.isEnabled = !adding

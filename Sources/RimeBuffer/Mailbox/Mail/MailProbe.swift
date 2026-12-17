@@ -62,6 +62,106 @@ enum MailReceiveProbe {
     }
 }
 
+/// `RimeBuffer mail-send-probe <address> [--to <address>] [--smtp <host>] [--imap <host>]`
+/// Sends one test message (to yourself by default) with the same code as IMAP,
+/// files the copy in Sent like the workspace does, then checks that the message
+/// arrived and that Sent holds exactly one copy. Saves nothing locally.
+enum MailSendProbe {
+    static func run(arguments: [String]) -> Int32 {
+        func option(_ name: String) -> String? {
+            guard let index = arguments.firstIndex(of: name), index + 1 < arguments.count else { return nil }
+            return arguments[index + 1]
+        }
+        let optionValues = Set(["--to", "--smtp", "--imap"].compactMap(option))
+        guard let address = arguments.first(where: { !$0.hasPrefix("--") && !optionValues.contains($0) }) else {
+            print("用法: RimeBuffer mail-send-probe <邮箱地址> [--to 收件人] [--smtp SMTP服务器] [--imap IMAP服务器]"); return 2
+        }
+        let recipient = option("--to") ?? address
+        let semaphore = DispatchSemaphore(value: 0)
+        var detected: MailProviderPreset?
+        Task.detached { detected = await MailDomainDetector.preset(for: address); semaphore.signal() }
+        semaphore.wait()
+        let preset = detected
+        guard let imapHost = option("--imap") ?? preset?.imapHost else { print("未知邮箱域名，请用 --imap 和 --smtp 给出服务器"); return 2 }
+        let smtpHost = option("--smtp") ?? preset?.smtpHost ?? MailSMTPOperations.guessedHost(fromIMAP: imapHost)
+        var password = ProcessInfo.processInfo.environment["RIMES_MAIL_PASSWORD"] ?? ""
+        if password.isEmpty {
+            if let preset { print(preset.passwordHelp) }
+            guard let raw = getpass("\(address) 的授权码（输入不显示）: ") else { return 2 }
+            password = String(cString: raw).replacingOccurrences(of: " ", with: "")
+        }
+        let account = MailAccount(id: UUID(), address: address, providerID: preset?.id, imapHost: imapHost, imapPort: 993,
+                                  smtpHost: smtpHost, smtpPort: 465)
+        let stamp = DateFormatter(); stamp.dateFormat = "MM-dd HH:mm:ss"
+        let subject = "XSIME 发信测试 \(stamp.string(from: Date())) 中文主题"
+        let message = MailOutgoing(fromAddress: address, fromName: "犀术 测试", to: [recipient], subject: subject,
+                                   body: "这是犀术IME 邮箱的发信测试。\n第二行：English, 标点，。！\n.以点开头的一行\n— XSIME",
+                                   messageID: MailOutgoing.newMessageID(domain: address.split(separator: "@").last.map(String.init)))
+        print("SMTP \(smtpHost):465 → \(recipient) …")
+        var code: Int32 = 1
+        Task.detached {
+            defer { semaphore.signal() }
+            do {
+                let started = Date()
+                let result = try await MailSMTPOperations.send(message, account: account, password: password)
+                print("✓ 已发送（\(String(format: "%.1f", Date().timeIntervalSince(started))) 秒）")
+                if result.providerFilesCopy { print("✓ 服务商自动存入「已发送」，未追加副本") }
+                else if let folder = result.sentCopyFolder { print("✓ 副本已存入「\(MailIMAPUTF7.decode(folder))」") }
+                else { print("✗ 副本未存入：\(result.copyError ?? "未知")") }
+                guard recipient.caseInsensitiveCompare(address) == .orderedSame else { code = 0; return }
+                let session = try await MailIMAPOperations.open(account, password: password)
+                var arrived = false
+                for attempt in 0..<12 where !arrived {
+                    if attempt > 0 { try await Task.sleep(nanoseconds: 5_000_000_000) }
+                    try await session.select("INBOX", readOnly: true)
+                    let recent = MailIMAPOperations.summaries(account: account, envelopes: try await session.fetchRecentHeaders(limit: 10))
+                    if let hit = recent.first(where: { $0.subject == subject }) {
+                        arrived = true
+                        let body = MailMIME.decodeMessage(try await session.fetchBody(uid: hit.uid, maximumBytes: 65536).data)
+                        let intact = body.text.contains("第二行：English, 标点，。！") && body.text.contains("\n.以点开头的一行")
+                        print("✓ 收件箱收到，主题\(hit.subject == subject ? "完整" : "不符")，正文\(intact ? "完整" : "有误")，发件人显示为「\(hit.fromName)」")
+                    }
+                }
+                if !arrived { print("✗ 60 秒内收件箱没有收到") }
+                var sentCopies = -1
+                if let folder = IMAPSession.sentMailbox(in: try await session.listMailboxes()) {
+                    try await session.select(folder, readOnly: true)
+                    let sent = MailIMAPOperations.summaries(account: account, envelopes: try await session.fetchRecentHeaders(limit: 10))
+                    sentCopies = sent.filter { $0.subject == subject }.count
+                    print("\(sentCopies == 1 ? "✓" : "✗") 「已发送」里有 \(sentCopies) 份")
+                }
+                await session.logout()
+                code = arrived && sentCopies == 1 ? 0 : 1
+            } catch {
+                print("✗ \((error as? LocalizedError)?.errorDescription ?? "\(error)")")
+            }
+        }
+        semaphore.wait()
+        return code
+    }
+}
+
+/// IMAP modified UTF-7 (RFC 3501 §5.1.3) for folder names in probe output.
+enum MailIMAPUTF7 {
+    static func decode(_ name: String) -> String {
+        var result = ""
+        var rest = Substring(name)
+        while let amp = rest.firstIndex(of: "&") {
+            result += rest[..<amp]
+            rest = rest[rest.index(after: amp)...]
+            guard let dash = rest.firstIndex(of: "-") else { result += "&" + rest; return result }
+            let chunk = rest[..<dash]
+            rest = rest[rest.index(after: dash)...]
+            if chunk.isEmpty { result += "&"; continue }
+            var base64 = chunk.replacingOccurrences(of: ",", with: "/")
+            while base64.count % 4 != 0 { base64 += "=" }
+            if let data = Data(base64Encoded: base64), let text = String(data: data, encoding: .utf16BigEndian) { result += text }
+            else { result += "&" + chunk + "-" }
+        }
+        return result + rest
+    }
+}
+
 enum MailMIMESmoke {
     static func run() -> Bool {
         var failures: [String] = []
@@ -144,6 +244,42 @@ enum MailMIMESmoke {
         wireName.append(0)
         expect(MailDomainDetector.decodeName(wireName) == "mxw.mxhichina.com", "dns name")
 
+        // Sending direction
+        expect(MailMIME.encodeWords("Weekly notes") == "Weekly notes", "encode ascii untouched")
+        expect(MailMIME.decodeWords(MailMIME.encodeWords("周五例会改到下午三点，请大家准时参加，谢谢配合以及其他很长的说明")) == "周五例会改到下午三点，请大家准时参加，谢谢配合以及其他很长的说明", "encode words round trip")
+        expect(MailMIME.encodeWords(String(repeating: "长", count: 60)).components(separatedBy: "\r\n ").allSatisfy { $0.count <= 75 }, "encoded word length")
+        expect(MailMIME.encodeAddress(name: "张三", address: "z@example.com") == "=?UTF-8?B?5byg5LiJ?= <z@example.com>", "encode display name")
+        expect(MailMIME.encodeAddress(name: "Ann Lee", address: "a@example.com") == "\"Ann Lee\" <a@example.com>", "quote ascii name")
+        expect(MailOutgoing.parseAddresses("a@b.cn, 张三 <c@d.com>；e@f.org") == ["a@b.cn", "c@d.com", "e@f.org"], "parse recipients")
+        expect(MailOutgoing.isValidAddress("x@y.cn") && !MailOutgoing.isValidAddress("x@y") && !MailOutgoing.isValidAddress("a b@c.cn"), "validate address")
+        let stuffed = String(decoding: MailMIME.dotStuffed(Data("A\r\n.B\r\n".utf8)), as: UTF8.self)
+        expect(stuffed == "A\r\n..B\r\n.\r\n", "dot stuffing")
+        let outgoing = MailOutgoing(fromAddress: "me@example.com", fromName: "我", to: ["you@example.com"], cc: ["c@example.com"],
+                                    subject: "你好 world", body: "第一行\n.第二行", inReplyTo: "<a@x>", references: ["<a@x>"])
+        let wire = outgoing.rfc822()
+        let wireText = String(decoding: wire, as: UTF8.self)
+        expect(wire.allSatisfy { $0 < 0x80 }, "outgoing is ascii")
+        expect(!wireText.replacingOccurrences(of: "\r\n", with: "").contains("\n"), "outgoing crlf only")
+        let reparsed = MailMIME.decodeMessage(wire)
+        let reparsedHeader = MailMIME.parseHeader(MailMIME.splitHeaderAndBody(wire).header)
+        expect(reparsed.text == "第一行\n.第二行", "outgoing body round trip")
+        expect(MailMIME.decodeWords(reparsedHeader.value("Subject") ?? "") == "你好 world", "outgoing subject round trip")
+        expect(reparsedHeader.value("In-Reply-To") == "<a@x>" && reparsedHeader.value("Cc") == "c@example.com", "outgoing threading headers")
+        let replyAccount = MailAccount(id: UUID(), address: "me@qq.com", providerID: "qq", imapHost: "imap.qq.com", imapPort: 993, smtpHost: "smtp.qq.com", smtpPort: 465)
+        let original = MailMessageSummary(accountID: replyAccount.id, uid: 1, fromName: "张三", fromAddress: "z@example.com", to: "me@qq.com",
+                                          subject: "Re: 会议", date: Date(), size: 1, seen: true, hasAttachments: false,
+                                          messageID: "<m2@x>", references: "<m1@x>", replyTo: "Team <team@example.com>")
+        let reply = MailOutgoing.reply(to: original, body: MailMessageBody(text: "原文", attachments: [], truncated: false, wasHTML: false), from: replyAccount)
+        expect(reply.subject == "Re: 会议" && reply.to == ["team@example.com"], "reply subject and reply-to")
+        expect(reply.inReplyTo == "<m2@x>" && reply.references == ["<m1@x>", "<m2@x>"] && reply.body.hasSuffix("> 原文"), "reply threading and quote")
+        expect(SMTPSession.parseLine("250-SIZE 100")! == (250, true, "SIZE 100") && SMTPSession.parseLine("235 ok")!.continues == false
+               && SMTPSession.parseLine("hello") == nil, "smtp reply lines")
+        let listed = [IMAPSession.listedMailbox(Data(#"* LIST (\HasNoChildren) "/" "INBOX""#.utf8)),
+                      IMAPSession.listedMailbox(Data(#"* LIST (\HasNoChildren \Sent) "/" "&XfJT0ZAB-""#.utf8))].compactMap { $0 }
+        expect(IMAPSession.sentMailbox(in: listed) == "&XfJT0ZAB-", "sent special-use")
+        expect(IMAPSession.sentMailbox(in: [.init(name: "Sent Messages", flags: [])]) == "Sent Messages", "sent by name")
+        expect(MailIMAPUTF7.decode("&XfJT0ZAB-") == "已发送", "modified utf-7")
+
         if failures.isEmpty { print("mail-mime-smoke: ok"); return true }
         failures.forEach { print("mail-mime-smoke FAIL: \($0)") }
         return false
@@ -208,6 +344,8 @@ enum MailWorkspaceRenderSmoke {
                 window.appearance = NSAppearance(named: appearance)
                 workspace.debugSelect(store.allMessages.first?.id)
                 try capture("mail-\(name)-reader")
+                workspace.debugCompose(replyingTo: store.allMessages.first?.id)
+                try capture("mail-\(name)-reply")
                 workspace.debugShowSetup()
                 try capture("mail-\(name)-setup")
             }
