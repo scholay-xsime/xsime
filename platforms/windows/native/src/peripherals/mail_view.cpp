@@ -1,5 +1,6 @@
 // MailCore headers come first: <windows.h> defines a SendMessage macro that
 // would rename rimes::mail::SendMessage. Win32 calls below use SendMessageW.
+#include "charset.hpp"
 #include "compose.hpp"
 #include "mail_platform.hpp"
 #include "mail_service.hpp"
