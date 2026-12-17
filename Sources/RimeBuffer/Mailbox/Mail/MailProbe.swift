@@ -136,7 +136,13 @@ enum MailMIMESmoke {
         expect(MailProviderPreset.match(mxHosts: ["mxbiz1.qq.com", "mx1.exmail.qq.com"])?.id == "exmail", "mx exmail")
         expect(MailProviderPreset.match(mxHosts: ["aspmx.l.google.com"])?.id == "gmail", "mx workspace")
         expect(MailProviderPreset.match(mxHosts: ["notgoogle.com"]) == nil, "mx suffix boundary")
-        expect(MailDomainDetector.decodeName([3, 0x6D, 0x78, 0x77, 9] + Array("mxhichina".utf8) + [3] + Array("com".utf8) + [0]) == "mxw.mxhichina.com", "dns name")
+        var wireName: [UInt8] = []
+        for label in ["mxw", "mxhichina", "com"] {
+            wireName.append(UInt8(label.utf8.count))
+            wireName.append(contentsOf: Array(label.utf8))
+        }
+        wireName.append(0)
+        expect(MailDomainDetector.decodeName(wireName) == "mxw.mxhichina.com", "dns name")
 
         if failures.isEmpty { print("mail-mime-smoke: ok"); return true }
         failures.forEach { print("mail-mime-smoke FAIL: \($0)") }
