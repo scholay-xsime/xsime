@@ -40,6 +40,26 @@
 
 接收过程中退出 Fcitx 的未完成记录，会在下次启动时自动恢复为待处理；若本次已暂存到 Buffer，清理收件状态会重试。Buffer 原文仍是当前进程的暂存内容，退出前请完成编辑或保存。
 
+## 邮箱
+
+「邮箱」用 IMAP 汇总多个账户的收件箱，用 SMTP（465 端口，隐式 TLS）发信；协议、MIME 和服务商预设来自与 Windows 共用的 `Shared/MailCore`，Linux 只提供 OpenSSL 连接、Secret Service 密码库（libsecret，GNOME Keyring / KWallet）和系统 MX 查询。
+
+- **添加账户**：填写地址和邮箱网页里生成的授权码。QQ、网易 163/126/yeah、新浪、Gmail、阿里邮箱按域名识别；企业邮箱按 MX 记录识别阿里、腾讯、网易企业邮箱和 Google Workspace，识别不了时填写 IMAP/SMTP 服务器。登录并读取收件箱成功后才保存账户。
+- 授权码只写入系统密码库；`~/.local/share/rimes/mail/` 只保存账户、最近 200 封邮件的信头和打开过的正文（0600）。删除账户同时移除授权码和缓存，服务器上的邮件不受影响。
+- 正文最多读取 2 MB；HTML 转为纯文本显示，不加载任何远程内容，附件只列出名称。打开未读邮件会在服务器上标为已读。
+- **写邮件 / 回复 / 全部回复**以 UTF-8 纯文本发送，并存入该账户的“已发送”（Gmail 由服务器自己保存）。发送失败时草稿保留。
+- **复制**写入剪贴板；**加入 Buffer**只发送账户和邮件编号，Fcitx 宿主自己读取本机缓存的正文，核对内容摘要和模块授权后追加。邮件内容只有在这个明确操作后才进入 Buffer。
+- 打开模块时，超过 5 分钟没收信的账户会自动收信；窗口可见时每 5 分钟刷新一次。需要代理访问 Gmail 时设置 `RIMES_MAIL_PROXY`（或 `ALL_PROXY`/`HTTPS_PROXY`，支持 `socks5://` 与 `http://`）；`RIMES_MAIL_NO_PROXY=1` 关闭代理。
+
+真实账户检查（授权码只在终端里输入，不经过命令行参数）：
+
+```bash
+rimes-mail-probe receive name@example.com
+rimes-mail-probe roundtrip name@example.com
+```
+
+`roundtrip` 给自己发一封测试邮件，再在收件箱里按 Message-ID 找到它并核对主题和正文。
+
 ## 本地 MCP / HTTP 网关
 
 Fcitx 完整版运行、收件模块启用且会话未受保护时，网关监听 `127.0.0.1:47700`。网关由输入法宿主持有，关闭 Mailbox 窗口不会关闭网关。外部文字保存为**待审核收件**，不会拉起 Buffer、获取输入目标或自动上屏；在 Mailbox 中明确选择加入 Buffer 或忽略。密码输入、锁屏、睡眠、停用收件模块或关闭网关会关闭现有连接并丢弃未结束的流，已经保存的消息保留。
