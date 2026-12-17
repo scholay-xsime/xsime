@@ -327,7 +327,19 @@ final class MailboxMailWorkspace: NSViewController, NSSearchFieldDelegate, NSTex
     }
 
     private func updateHelp() {
-        let preset = MailProviderPreset.match(address: addressField.stringValue)
+        let address = addressField.stringValue
+        let preset = MailProviderPreset.match(address: address)
+        if preset == nil, address.split(separator: "@").last?.contains(".") == true {
+            // Custom domains: identify the hosting provider from MX records.
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 400_000_000)
+                guard let self, self.addressField.stringValue == address,
+                      let detected = await MailDomainDetector.preset(for: address),
+                      self.addressField.stringValue == address else { return }
+                self.hostField.placeholderString = "IMAP 服务器：\(detected.imapHost)（\(detected.name)）"
+                self.helpLabel.stringValue = detected.passwordHelp
+            }
+        }
         hostField.placeholderString = preset.map { "IMAP 服务器：\($0.imapHost)" } ?? "IMAP 服务器（例如 imap.example.com）"
         helpLabel.stringValue = preset?.passwordHelp
             ?? "QQ、网易、新浪需要在邮箱网页设置里开启 IMAP 并生成授权码；Gmail 需要开启两步验证后生成应用专用密码。"

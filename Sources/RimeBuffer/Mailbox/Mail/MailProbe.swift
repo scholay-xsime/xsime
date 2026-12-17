@@ -11,7 +11,12 @@ enum MailReceiveProbe {
         guard let address = positional.first else {
             print("用法: RimeBuffer mail-receive-probe <邮箱地址> [IMAP服务器] [--show]"); return 2
         }
-        let preset = MailProviderPreset.match(address: address)
+        let semaphore = DispatchSemaphore(value: 0)
+        var detected: MailProviderPreset?
+        Task.detached { detected = await MailDomainDetector.preset(for: address); semaphore.signal() }
+        semaphore.wait()
+        let preset = detected
+        if let preset, MailProviderPreset.match(address: address) == nil { print("按 MX 记录识别为：\(preset.name)") }
         guard let host = positional.dropFirst().first ?? preset?.imapHost else { print("未知邮箱域名，请给出 IMAP 服务器"); return 2 }
         var password = ProcessInfo.processInfo.environment["RIMES_MAIL_PASSWORD"] ?? ""
         if password.isEmpty {
@@ -23,7 +28,6 @@ enum MailReceiveProbe {
                                   smtpHost: preset?.smtpHost ?? "", smtpPort: 465)
         if let proxy = MailSystemProxy.current() { print("系统代理: \(proxy.kind) \(proxy.host):\(proxy.port)") } else { print("系统代理: 无（直连）") }
         print("连接 \(host):993 …")
-        let semaphore = DispatchSemaphore(value: 0)
         var code: Int32 = 1
         Task.detached {
             defer { semaphore.signal() }
@@ -128,6 +132,11 @@ enum MailMIMESmoke {
         expect(envelope.map { MailMIME.decodeWords(MailMIME.parseHeader($0.header).value("Subject") ?? "") } == "测试", "fetch header literal")
         expect(IMAPSession.trailingLiteralLength(Data("* 1 FETCH (BODY[] {120}\r\n".utf8)) == 120, "literal length")
         expect(IMAPSession.quote("a\"b\\c") == "\"a\\\"b\\\\c\"", "quote")
+        expect(MailProviderPreset.match(mxHosts: ["mxw.mxhichina.com."])?.id == "aliyun-qiye", "mx aliyun enterprise")
+        expect(MailProviderPreset.match(mxHosts: ["mxbiz1.qq.com", "mx1.exmail.qq.com"])?.id == "exmail", "mx exmail")
+        expect(MailProviderPreset.match(mxHosts: ["aspmx.l.google.com"])?.id == "gmail", "mx workspace")
+        expect(MailProviderPreset.match(mxHosts: ["notgoogle.com"]) == nil, "mx suffix boundary")
+        expect(MailDomainDetector.decodeName([3, 0x6D, 0x78, 0x77, 9] + Array("mxhichina".utf8) + [3] + Array("com".utf8) + [0]) == "mxw.mxhichina.com", "dns name")
 
         if failures.isEmpty { print("mail-mime-smoke: ok"); return true }
         failures.forEach { print("mail-mime-smoke FAIL: \($0)") }

@@ -11,6 +11,8 @@ struct MailProviderPreset: Equatable {
     let smtpHost: String
     /// Where the user creates the IMAP authorization code / app password.
     let passwordHelp: String
+    /// MX host suffixes that identify this provider on a custom domain.
+    var mxSuffixes: [String] = []
 
     static let all: [MailProviderPreset] = [
         MailProviderPreset(id: "qq", name: "QQ 邮箱", domains: ["qq.com", "vip.qq.com", "foxmail.com"],
@@ -30,8 +32,32 @@ struct MailProviderPreset: Equatable {
                            passwordHelp: "新浪邮箱网页 → 设置 → 客户端 POP/IMAP/SMTP → 开启 IMAP/SMTP 服务，生成授权码。"),
         MailProviderPreset(id: "gmail", name: "Gmail", domains: ["gmail.com", "googlemail.com"],
                            imapHost: "imap.gmail.com", smtpHost: "smtp.gmail.com",
-                           passwordHelp: "Google 账户开启两步验证后，在 myaccount.google.com/apppasswords 生成 16 位应用专用密码。中国大陆需要代理（系统代理模式会被自动使用）。"),
+                           passwordHelp: "Google 账户开启两步验证后，在 myaccount.google.com/apppasswords 生成 16 位应用专用密码。中国大陆需要代理（系统代理模式会被自动使用）。",
+                           mxSuffixes: ["google.com", "googlemail.com"]),
+        MailProviderPreset(id: "aliyun", name: "阿里邮箱", domains: ["aliyun.com"],
+                           imapHost: "imap.aliyun.com", smtpHost: "smtp.aliyun.com",
+                           passwordHelp: "阿里邮箱网页 → 设置 → POP3/SMTP 和 IMAP/SMTP → 开启 IMAP；开启了三方客户端安全密码时，填该专用密码。"),
+        MailProviderPreset(id: "aliyun-qiye", name: "阿里企业邮箱", domains: [],
+                           imapHost: "imap.qiye.aliyun.com", smtpHost: "smtp.qiye.aliyun.com",
+                           passwordHelp: "阿里企业邮箱网页 → 设置 → 账号与安全 → 账号安全 → 三方客户端安全密码 → 生成新密码，填这个专用密码（未开启时用登录密码）。",
+                           mxSuffixes: ["mxhichina.com", "qiye.aliyun.com"]),
+        MailProviderPreset(id: "exmail", name: "腾讯企业邮箱", domains: [],
+                           imapHost: "imap.exmail.qq.com", smtpHost: "smtp.exmail.qq.com",
+                           passwordHelp: "腾讯企业邮箱网页 → 设置 → 客户端设置 → 开启 IMAP/SMTP；绑定了微信时到 设置 → 账户绑定 → 客户端专用密码 生成新密码。",
+                           mxSuffixes: ["exmail.qq.com"]),
+        MailProviderPreset(id: "qiye163", name: "网易企业邮箱", domains: [],
+                           imapHost: "imap.qiye.163.com", smtpHost: "smtp.qiye.163.com",
+                           passwordHelp: "网易企业邮箱网页 → 设置 → 客户端设置 → 开启 IMAP/SMTP；开启了客户端授权密码时填该密码。",
+                           mxSuffixes: ["mxmail.netease.com", "qiye.163.com"]),
     ]
+
+    static func match(mxHosts: [String]) -> MailProviderPreset? {
+        for host in mxHosts {
+            let host = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+            if let preset = all.first(where: { $0.mxSuffixes.contains { host == $0 || host.hasSuffix("." + $0) } }) { return preset }
+        }
+        return nil
+    }
 
     static func match(address: String) -> MailProviderPreset? {
         guard let domain = address.split(separator: "@").last?.lowercased() else { return nil }
@@ -248,7 +274,7 @@ final class MailStore {
     /// Verifies the credentials by logging in and selecting INBOX before saving anything.
     func addAccount(address rawAddress: String, password: String, imapHost: String? = nil, smtpHost: String? = nil) async throws -> MailAccount {
         let address = rawAddress.trimmingCharacters(in: .whitespacesAndNewlines)
-        let preset = MailProviderPreset.match(address: address)
+        let preset = await MailDomainDetector.preset(for: address)
         guard address.contains("@"), let host = imapHost.flatMap({ $0.isEmpty ? nil : $0 }) ?? preset?.imapHost else {
             throw MailError.server("无法识别这个邮箱的服务器，请填写 IMAP 服务器地址。")
         }
