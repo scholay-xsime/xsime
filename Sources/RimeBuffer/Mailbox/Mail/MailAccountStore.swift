@@ -420,7 +420,8 @@ final class MailStore {
         guard let account = account(accountID) else { throw MailError.server("发件账户已被移除") }
         guard let password = passwordProvider(account.id) else { throw MailError.missingPassword }
         let result = try await MailSMTPOperations.send(message, account: account, password: password)
-        IMELog.write("mail sent provider=\(account.providerID ?? "custom") recipients=\(message.recipients.count) copy=\(result.sentCopyFolder != nil || result.providerFilesCopy)")
+        let recipientCount = message.recipients.count
+        IMELog.write("mail sent provider=\(account.providerID ?? "custom") recipients=\(recipientCount) copy=\(result.sentCopyFolder != nil || result.providerFilesCopy)")
         return result
     }
 
