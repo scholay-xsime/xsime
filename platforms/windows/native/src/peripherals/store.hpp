@@ -1,5 +1,6 @@
 #pragma once
 #include <filesystem>
+#include <iterator>
 #include <optional>
 #include <set>
 
@@ -23,13 +24,18 @@ enum class Module {
   Passwords,
   Terminal,
   Chat,
-  Inbox
+  Inbox,
+  // IMAP/SMTP mail (rimes::mail::MailStore), never a Store record module.
+  Mail
 };
 inline constexpr const char* kModuleIds[] = {
     "temporary", "capture",  "notes", "resources",
-    "passwords", "terminal", "chat",  "inbox"};
+    "passwords", "terminal", "chat",  "inbox", "mail"};
 inline constexpr const wchar_t* kModuleNames[] = {
-    L"临时", L"捕获", L"笔记", L"资源", L"密码", L"终端", L"对话", L"收件"};
+    L"临时", L"捕获", L"笔记", L"资源", L"密码", L"终端", L"对话", L"收件", L"邮箱"};
+inline constexpr unsigned kModuleCount =
+    static_cast<unsigned>(std::size(kModuleIds));
+inline constexpr unsigned kMailboxFirst = 5;  // terminal, chat, inbox, mail
 std::string NewId();
 std::filesystem::path DefaultRoot();
 std::string ReadFile(const std::filesystem::path&,

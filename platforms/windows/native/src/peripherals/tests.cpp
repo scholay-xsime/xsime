@@ -1,3 +1,9 @@
+// MailCore before <windows.h>: its SendMessage macro would rename
+// rimes::mail::SendMessage.
+#include "mail_platform.hpp"
+#include "mail_service.hpp"
+#include "mail_store.hpp"
+
 #include <windows.h>
 #include <windowsx.h>
 #include <commctrl.h>
@@ -8,6 +14,7 @@
 #include <filesystem>
 #include <iostream>
 #include <map>
+#include <tuple>
 
 #include "capture.hpp"
 #include "messages.hpp"
@@ -15,6 +22,7 @@
 #include "terminal.hpp"
 #include "window.hpp"
 #include "interaction.hpp"
+#include "mail_view.hpp"
 #include "../workbench/official_features.hpp"
 
 using namespace rimes::windows;
@@ -580,7 +588,129 @@ void MailboxPreferences(const std::filesystem::path& root) {
   Check(store.MailboxSelection() == Module::Terminal,
         "disabled Chat falls back to the first enabled Mailbox module");
   store.Enable(Module::Terminal, false);
+  Check(store.MailboxSelection() == Module::Mail,
+        "Mail is the last Mailbox fallback");
+  store.Enable(Module::Mail, false);
   Check(!store.MailboxSelection(), "all disabled Mailbox modules stay disabled");
+}
+void MailWorkspace(const std::filesystem::path& root) {
+  Check(std::string(kModuleIds[static_cast<unsigned>(Module::Mail)]) == "mail" &&
+            std::wstring(kModuleNames[static_cast<unsigned>(Module::Mail)]) == L"邮箱" &&
+            kModuleCount == 9 && kMailboxFirst == 5,
+        "Mail is the fourth Mailbox module");
+  {
+    Store store(root / L"store");
+    Reject([&] { store.Save({{"module", "mail"}, {"kind", "text"}, {"title", "m"}, {"body", "b"}}); },
+           "mail never becomes a Capsule or Mailbox record");
+    Reject([&] { store.ImportData(Module::Mail, "m", ".txt", "body"); },
+           "Mail does not accept imported files");
+    Check(store.List(Module::Mail).empty(), "Mail lists no Store records");
+    store.RememberMailboxSelection(Module::Mail);
+    Check(Store(root / L"store").MailboxSelection() == Module::Mail,
+          "Mail is remembered like the other Mailbox modules");
+  }
+
+  const auto plain = mail::ParseProxy("127.0.0.1:7890");
+  const auto socks = mail::ParseProxy("socks5h://user:secret@localhost:1080");
+  const auto internet = mail::ParseProxy("http=a.example:1;https=b.example:2;socks=c.example:3");
+  Check(plain && plain->kind == "http" && plain->host == "127.0.0.1" && plain->port == 7890 &&
+            socks && socks->kind == "socks5" && socks->host == "localhost" && socks->port == 1080 &&
+            internet && internet->kind == "http" && internet->host == "b.example" && internet->port == 2 &&
+            !mail::ParseProxy("ftp://x.example:21") && !mail::ParseProxy("no-port") &&
+            !mail::ParseProxy(""),
+        "mail proxies parse environment and Internet Options forms");
+
+  const auto mail_root = mail::MailRoot(root);
+  Check(mail_root == root / L"mail", "mail data lives beside Capsule records");
+  {
+    rimes::mail::MailStore seed(mail_root);
+    rimes::mail::Account account;
+    account.id = "ACCOUNT-1";
+    account.address = "reader@example.com";
+    account.imap_host = "imap.example.com";
+    account.smtp_host = "smtp.example.com";
+    seed.UpsertAccount(account);
+    rimes::mail::InboxResult inbox;
+    inbox.status.uid_validity = 7;
+    for (const auto& [uid, subject, date] :
+         std::vector<std::tuple<std::uint32_t, std::string, std::int64_t>>{
+             {11, "Quarterly plan", 1700000000}, {12, "Lunch", 1700000600}}) {
+      rimes::mail::MessageSummary message;
+      message.account_id = account.id;
+      message.uid = uid;
+      message.from_name = "Sender";
+      message.from_address = "sender@example.com";
+      message.subject = subject;
+      message.date = date;
+      inbox.messages.push_back(message);
+    }
+    seed.ApplyInbox(account.id, inbox, 1700001000);
+    rimes::mail::MessageBody body;
+    body.text = "Hello\nworld";
+    body.header =
+        "From: Sender <sender@example.com>\r\nTo: reader@example.com\r\n"
+        "Subject: Quarterly plan\r\nMessage-ID: <m1@example.com>\r\n\r\n";
+    seed.StoreBody(inbox.messages[0], body);
+  }
+
+  auto parent = CreateWindowExW(0, L"STATIC", L"mail", WS_OVERLAPPEDWINDOW, 0, 0, 900, 640,
+                                nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+  Check(parent != nullptr, "mail test parent window");
+  std::vector<std::string> staged;
+  MailView::Options options;
+  options.root = mail_root;
+  options.offline = true;
+  MailView::Callbacks callbacks;
+  callbacks.stage = [&](const std::string& text) {
+    staged.push_back(text);
+    return true;
+  };
+  callbacks.copy = [](const std::string&) { return true; };
+  {
+    MailView view(parent, 239, options, callbacks);
+    view.Theme(ui::ThemeId::kNight, 96, nullptr);
+    SetWindowPos(view.Handle(), nullptr, 0, 0, 836, 640, SWP_NOZORDER | SWP_SHOWWINDOW);
+    view.SetEnabled(true);
+    view.Activate();
+    auto state = view.Inspect();
+    Check(state.at("page") == "empty" && state.at("rows").size() == 2 &&
+              state.at("rows")[0].at("subject") == "Lunch" && state.at("unread") == 1 &&
+              state.at("accounts") == 1 && view.UnreadCount() == 1,
+          "Mail lists every cached message newest first with its unread count");
+    view.Select("ACCOUNT-1/11");
+    state = view.Inspect();
+    Check(state.at("page") == "reader" && state.at("reader") == "Hello\nworld" && staged.empty(),
+          "opening a message reads it without sending anything to Buffer");
+    SendMessageW(view.Handle(), WM_COMMAND, MAKEWPARAM(1023, BN_CLICKED), 0);
+    Check(staged.size() == 1 && staged[0] == "Hello\nworld" &&
+              view.Inspect().at("feedback").get<std::string>().find("Buffer") != std::string::npos,
+          "加入 Buffer stages exactly the opened text on explicit action");
+    view.ShowCompose(true, false);
+    state = view.Inspect();
+    const auto subject = state.at("composeSubject").get<std::string>();
+    Check(state.at("page") == "compose" &&
+              state.at("composeTo").get<std::string>().find("sender@example.com") != std::string::npos &&
+              subject.rfind("Re", 0) == 0 && subject.find("Quarterly plan") != std::string::npos,
+          "reply addresses the sender with a Re: subject");
+    Check(view.Back() && view.Inspect().at("page") == "reader" && !view.Back(),
+          "Escape leaves compose for the reader, then closes");
+    view.Select("ACCOUNT-1/12");
+    state = view.Inspect();
+    Check(state.at("page") == "reader" && state.at("reader") == "正文尚未下载。" &&
+              view.UnreadCount() == 1,
+          "an offline unopened body stays unread and undownloaded");
+    view.ShowSetup();
+    Check(view.Inspect().at("page") == "setup", "account setup page");
+    view.Back();
+    view.Select("ACCOUNT-1/11");
+    view.Protect();
+    state = view.Inspect();
+    Check(state.at("page") == "empty" && state.at("reader") == "", "a locked session hides mail text");
+    view.SetEnabled(false);
+    SendMessageW(view.Handle(), WM_COMMAND, MAKEWPARAM(1023, BN_CLICKED), 0);
+    Check(staged.size() == 1, "a disabled Mail module never stages text");
+  }
+  DestroyWindow(parent);
 }
 void AutomaticClipboard(const std::filesystem::path& root) {
   Store store(root);
@@ -1918,7 +2048,7 @@ void UI(const std::filesystem::path& root,
                   WS_EX_TOPMOST,
           "detached Capsule is floating and immediately ready for local search");
     const auto host_plugins = windows.Plugins();
-    Check(host_plugins.size() == 8 &&
+    Check(host_plugins.size() == 9 && host_plugins[8].id == "builtin.mailbox.mail" &&
               host_plugins[2].id == "builtin.capsule.notes" &&
               host_plugins[2].kind == "capsule" &&
               host_plugins[6].kind == "mailbox",
@@ -2415,6 +2545,7 @@ int wmain(int argc, wchar_t** argv) {
     ImagePasteGuards();
     CapsulePreferences(root / L"capsule-preferences");
     MailboxPreferences(root / L"mailbox-preferences");
+    MailWorkspace(root / L"mail-workspace");
     AutomaticClipboard(root / L"clipboard");
     CaptureFeatures(root / L"capture",
                     argc == 3 && std::wstring(argv[1]) == L"--ui"

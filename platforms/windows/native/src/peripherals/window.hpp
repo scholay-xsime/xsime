@@ -8,6 +8,7 @@
 #include "clipboard_actions.hpp"
 
 namespace rimes::windows::peripherals {
+class MailView;
 class Windows {
  public:
   explicit Windows(
@@ -29,6 +30,8 @@ class Windows {
   void CaptureArea();
   bool HandleMessage(MSG*);
   HWND Handle(bool mailbox) const;
+  // The Mailbox 「邮箱」 workspace, once the Mailbox window exists.
+  MailView* MailWorkspace() const;
   std::vector<workbench::PluginView> Plugins() const;
   bool SetPluginEnabled(const std::string& id, bool enabled,
                         std::string* error);
