@@ -3,7 +3,29 @@ import RimesCore
 
 enum StandardKeyControl: String, CaseIterable {
     case space, backspace, enter, shift, numbers, language, emoji, buffer
-    case symbols, separator, spelling, punctuation
+    case symbols, punctuation
+    /// Nine-key 重输: clears the composition.
+    case reset
+}
+
+/// Proportions of the nine-key layout, measured from the reference in
+/// `docs/plans/assets/nine-key-reference.webp`. Android copies these ratios, so
+/// change them here and nowhere else. Every width is relative to one letter column.
+enum NineKeyProportions {
+    /// The punctuation list on the left and the Delete / 重输 / 换行 column on the right.
+    static let sideColumn: CGFloat = 0.85
+    /// 123 and 中/英 on the bottom row, either side of Space.
+    static let bottomKey: CGFloat = 0.6
+    /// Marks shown at once in the punctuation list, which spans the top three rows.
+    static let visiblePunctuation: CGFloat = 4
+    /// Superscript digit size relative to the key height.
+    static let digitHeight: CGFloat = 0.2
+    /// Letter columns: 1 @#, 2 ABC … 9 WXYZ.
+    static let letterColumns: CGFloat = 3
+    /// Width of one letter column for a keyboard `width` points wide with `gap` between keys.
+    static func letterColumn(width: CGFloat, gap: CGFloat) -> CGFloat {
+        (width - 4 * gap) / (letterColumns + 2 * sideColumn)
+    }
 }
 enum StandardKeyboardMode: Equatable { case qwerty, nineKey, numeric, symbols }
 
@@ -32,24 +54,23 @@ struct StandardKeyboardGeometry {
             return value
         }
         if mode == .nineKey {
-            let unit = (width - gap * 4) / 5
-            func cell(_ column: Int, _ row: Int, columns: Int = 1, rows: Int = 1) -> CGRect {
-                rect(CGFloat(column) * (unit + gap), row, CGFloat(columns) * unit + CGFloat(columns - 1) * gap, span: rows)
-            }
-            // Same bottom row as QWERTY: 123 | 中/英 | space | return. No emoji
-            // key, matching Apple's layout; the system globe key offers emoji.
-            value.controls = [.symbols: cell(0, 0), .punctuation: cell(1, 0), .backspace: cell(4, 0),
-                .spelling: cell(0, 1, rows: 2), .separator: cell(4, 1),
-                .enter: cell(4, 2, rows: 2)]
-            // The bottom row's side keys are narrower than a grid column, which leaves Space longer.
-            let side = unit * 0.78, spaceStart = 2 * (side + gap)
-            value.controls[.numbers] = rect(0, 3, side)
-            value.controls[.language] = rect(side + gap, 3, side)
-            value.controls[.space] = rect(spaceStart, 3, 4 * unit + 3 * gap - spaceStart)
-            for (digit, label, column, row) in [("2", "ABC", 2, 0), ("3", "DEF", 3, 0),
-                ("4", "GHI", 1, 1), ("5", "JKL", 2, 1), ("6", "MNO", 3, 1),
-                ("7", "PQRS", 1, 2), ("8", "TUV", 2, 2), ("9", "WXYZ", 3, 2)] {
-                value.keys.append((digit, label, cell(column, row)))
+            // 标点 | 1 2 3 | ⌫
+            // 标点 | 4 5 6 | 重输
+            // 标点 | 7 8 9 | 换行
+            // 符号 | 123  space  中/英 | 换行
+            let unit = NineKeyProportions.letterColumn(width: width, gap: gap)
+            let side = unit * NineKeyProportions.sideColumn
+            let center = side + gap, right = width - side
+            func letter(_ column: Int, _ row: Int) -> CGRect { rect(center + CGFloat(column) * (unit + gap), row, unit) }
+            value.controls = [.punctuation: rect(0, 0, side, span: 3), .symbols: rect(0, 3, side),
+                              .backspace: rect(right, 0, side), .reset: rect(right, 1, side),
+                              .enter: rect(right, 2, side, span: 2)]
+            let bottom = unit * NineKeyProportions.bottomKey, span = 3 * unit + 2 * gap
+            value.controls[.numbers] = rect(center, 3, bottom)
+            value.controls[.space] = rect(center + bottom + gap, 3, span - 2 * (bottom + gap))
+            value.controls[.language] = rect(center + span - bottom, 3, bottom)
+            for (index, label) in ["@#", "ABC", "DEF", "GHI", "JKL", "MNO", "PQRS", "TUV", "WXYZ"].enumerated() {
+                value.keys.append((String(index + 1), label, letter(index % 3, index / 3)))
             }
             return value
         }
