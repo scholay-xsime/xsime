@@ -108,6 +108,7 @@ private:
     void PrepareMailbox();
     void StopInbox();
     void ReceiveMailbox(const rimes::buffer::Command& command);
+    void ReceiveMail(const rimes::buffer::Command& command);
     void CancelMailboxPeer(int peer, std::uint64_t generation);
     bool MailboxPeerAlive(const rimes::buffer::Command& request);
     void InvalidateMailboxFocus();

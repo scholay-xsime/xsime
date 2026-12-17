@@ -36,7 +36,7 @@ jobs:
             libfcitx5core-dev libfcitx5utils-dev libfcitx5config-dev fcitx5-modules-dev \
             fcitx5 fcitx5-modules fcitx5-frontend-gtk3 librime-dev librime-plugin-lua librime-bin \
             libgtk-3-dev libvte-2.91-dev libicu-dev libsqlite3-dev libpoppler-glib-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libportal-dev \
-            gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-pipewire pipewire wireplumber xdg-desktop-portal libgtk-layer-shell-dev libxcb1-dev libxcb-xfixes0-dev libwayland-dev libarchive-dev libssl-dev libcurl4-openssl-dev \
+            gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-pipewire pipewire wireplumber xdg-desktop-portal libgtk-layer-shell-dev libxcb1-dev libxcb-xfixes0-dev libwayland-dev libarchive-dev libssl-dev libsecret-1-dev libcurl4-openssl-dev \
             libopencc-dev libyaml-cpp-dev libleveldb-dev libmarisa-dev libgoogle-glog-dev libboost-regex-dev patchelf dpkg-dev xvfb xfwm4 x11-utils xdotool dbus-x11 python3-gi gir1.2-gtk-3.0 fonts-inter fonts-noto-cjk fonts-noto-color-emoji
 
       - name: Build pinned Rime and Lua runtime

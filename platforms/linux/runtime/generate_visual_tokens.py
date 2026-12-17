@@ -115,7 +115,8 @@ def extract():
              "lexicon-review": "book.closed",
              "capsule.temporary": "clock.arrow.circlepath", "capsule.capture": "camera.viewfinder",
              "capsule.notes": "note.text", "capsule.resources": "books.vertical", "capsule.passwords": "lock",
-             "mailbox.terminal": "terminal", "mailbox.chat": "bubble.left", "mailbox.inbox": "tray"}
+             "mailbox.terminal": "terminal", "mailbox.chat": "bubble.left", "mailbox.inbox": "tray",
+             "mailbox.mail": "envelope"}
     for identity, plugin in plugins.items():
         if identity.removeprefix("builtin.") not in icons:
             raise ValueError(f"Review native visual identity before importing: {identity}")

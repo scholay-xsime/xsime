@@ -42,6 +42,14 @@ jobs:
           g++ -std=c++17 -Wall -Wextra -Werror -Iplatforms/windows/native/third_party Shared/AppUpdate/manifest_tests.cpp -lcrypto -o "$RUNNER_TEMP/update-contract"
           "$RUNNER_TEMP/update-contract" Shared/AppUpdate/fixtures/signed_manifest.json
 
+      - name: Shared mail core (IMAP, SMTP, MIME)
+        run: |
+          python3 -B Shared/MailCore/sync-providers.py --check
+          g++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -Iplatforms/windows/native/third_party \
+            Shared/MailCore/*.cpp Shared/MailCore/adapters/charset_iconv.cpp Shared/MailCore/tests/mail_core_tests.cpp \
+            -o "$RUNNER_TEMP/mail-core"
+          "$RUNNER_TEMP/mail-core" Shared/MailCore/fixtures/mail-samples.json
+
       - name: Release tool tests
         run: python3 -m unittest discover -s scripts/release -p "test*.py" -v
 
@@ -99,6 +107,13 @@ jobs:
 
       # Catch malformed input-source/package metadata before the release-only
       # workflow tries to assemble an installer.
+      - name: Shared mail core on macOS
+        run: |
+          xcrun clang++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -Iplatforms/windows/native/third_party \
+            Shared/MailCore/*.cpp Shared/MailCore/adapters/charset_iconv.cpp Shared/MailCore/tests/mail_core_tests.cpp \
+            -liconv -o "$RUNNER_TEMP/mail-core"
+          "$RUNNER_TEMP/mail-core" Shared/MailCore/fixtures/mail-samples.json
+
       - name: Validate installer metadata
         run: |
           python3 -B scripts/test-branding.py

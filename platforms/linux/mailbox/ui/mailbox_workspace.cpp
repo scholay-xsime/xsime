@@ -5,10 +5,12 @@
 #include "desktop.hpp"
 #include "inbox_actions.hpp"
 #include "launcher_client.hpp"
+#include "mail_workspace.hpp"
 #include "mailbox_buffer_client.hpp"
 #include "mailbox_toast.hpp"
 #include "mailbox_tokens.hpp"
 #include "mailbox_workspace.hpp"
+#include "native_mail_contract.hpp"
 #include "official_catalog.hpp"
 #include <algorithm>
 #include <atomic>
@@ -28,12 +30,20 @@ const Json& Tokens() {
 int Metric(const char* name) { return Tokens().at("metrics").at(name); }
 std::string Plugin(const std::string& module) { return "builtin.mailbox." + module; }
 bool IsModule(const std::string& module) {
-    return module == "inbox" || module == "chat" || module == "terminal";
+    return module == "inbox" || module == "chat" || module == "terminal" || module == "mail";
+}
+/// Terminal and mail render their own full-height views instead of the thread layout.
+bool Standalone(const std::string& module) { return module == "terminal" || module == "mail"; }
+const Json& MailModule() {
+    static const Json value = Json::parse(rimes::native::kMailContract).at("module");
+    return value;
 }
 std::string Caption(const std::string& module) {
     for (const auto& entry : Tokens().at("modules"))
         if (entry.at("id") == module)
             return entry.at("title");
+    if (module == "mail")
+        return MailModule().at("title");
     return module;
 }
 void Post(std::function<void()> fn) {
@@ -82,6 +92,8 @@ const Json& ModuleContract(const std::string& module) {
     for (const auto& value : Tokens().at("modules"))
         if (value.at("id") == module)
             return value;
+    if (module == "mail")
+        return MailModule();
     throw std::runtime_error("Unknown Mailbox module");
 }
 GtkWidget* Paragraph(const std::string& body, const char* css = "mailbox-body") {
@@ -311,9 +323,10 @@ struct Workspace::Impl {
     GtkWidget *window, *root_view, *rail, *navigation, *content, *overlay, *layout, *side, *main,
         *index, *search, *filters, *heading, *source, *toolbar, *transcript, *composer, *hint,
         *send, *feedback, *scrim, *placeholder;
-    GtkWidget* badge = nullptr;
+    GtkWidget *badge = nullptr, *mail_badge = nullptr;
     std::unique_ptr<CompletionToast> toast;
     std::unique_ptr<TerminalWorkspace> terminal;
+    std::unique_ptr<MailWorkspace> mail;
     std::map<std::string, std::string> notified;
     std::map<std::string, GtkWidget*> nav;
     std::map<std::string, std::string> grants, selections, drafts, queries, filter_values;
@@ -378,6 +391,15 @@ struct Workspace::Impl {
             SelectModule("inbox", false); SelectThread(id);
         }, [this] { Refresh(); });
         Add(content, terminal->Widget(), true);
+        MailWorkspace::Options mail_options;
+        mail_options.offline = fixture;
+        if (fixture)
+            mail_options.root = root / "mail-fixture";
+        mail = std::make_unique<MailWorkspace>(GTK_WINDOW(window), Tokens().at("metrics"),
+                                               [this] { UpdateNavigation(); }, mail_options);
+        gtk_widget_set_no_show_all(mail->Widget(), TRUE);
+        gtk_widget_hide(mail->Widget());
+        Add(content, mail->Widget(), true);
         ApplyTheme(theme, root_view);
         g_signal_connect(window, "delete-event",
                          G_CALLBACK(+[](GtkWidget*, GdkEvent*, gpointer p) -> gboolean {
@@ -457,6 +479,7 @@ struct Workspace::Impl {
         clipboard.reset();
         toast.reset();
         terminal.reset();
+        mail.reset();
         if (dialog)
             gtk_widget_destroy(dialog);
         if (auto* provider =
@@ -688,13 +711,14 @@ struct Workspace::Impl {
             gtk_widget_hide(window);
         }
         terminal->SetEnabled(!value && grants.count("terminal") && storage_available);
+        mail->SetEnabled(!value && grants.count("mail"));
         ComposerState();
     }
     void RenderNavigation() {
         Clear(navigation);
         nav.clear();
-        badge = nullptr;
-        for (const auto& name : {"terminal", "chat", "inbox"}) {
+        badge = mail_badge = nullptr;
+        for (const auto& name : {"terminal", "chat", "inbox", "mail"}) {
             if (!grants.count(name))
                 continue;
             auto* button = Button("", [this, name] { SelectModule(name); }, "mailbox-nav");
@@ -711,14 +735,15 @@ struct Workspace::Impl {
             gtk_label_set_xalign(GTK_LABEL(label), 0.5);
             Add(column, label);
             gtk_container_add(GTK_CONTAINER(face), column);
-            if (std::string(name) == "inbox") {
-                badge = Class(Label(""), "mailbox-badge");
-                gtk_label_set_xalign(GTK_LABEL(badge), 0.5);
-                gtk_widget_set_size_request(badge, 16, 14);
-                gtk_widget_set_halign(badge, GTK_ALIGN_END);
-                gtk_widget_set_valign(badge, GTK_ALIGN_START);
-                gtk_widget_set_margin_top(badge, 5);
-                gtk_overlay_add_overlay(GTK_OVERLAY(face), badge);
+            if (std::string(name) == "inbox" || std::string(name) == "mail") {
+                auto* count = Class(Label(""), "mailbox-badge");
+                gtk_label_set_xalign(GTK_LABEL(count), 0.5);
+                gtk_widget_set_size_request(count, 16, 14);
+                gtk_widget_set_halign(count, GTK_ALIGN_END);
+                gtk_widget_set_valign(count, GTK_ALIGN_START);
+                gtk_widget_set_margin_top(count, 5);
+                gtk_overlay_add_overlay(GTK_OVERLAY(face), count);
+                (std::string(name) == "inbox" ? badge : mail_badge) = count;
             }
             gtk_container_add(GTK_CONTAINER(button), face);
             gtk_widget_set_size_request(button, Metric("navigationWidth"),
@@ -746,16 +771,32 @@ struct Workspace::Impl {
             auto label = count ? "收件，" + std::to_string(count) + " 条未读" : "收件";
             atk_object_set_name(gtk_widget_get_accessible(nav.at("inbox")), label.c_str());
         }
+        if (mail_badge && mail) {
+            const auto count = mail->UnreadCount();
+            const auto title = count > 9 ? "9+" : std::to_string(count);
+            gtk_label_set_text(GTK_LABEL(mail_badge), title.c_str());
+            gtk_widget_set_visible(mail_badge, count > 0);
+            const auto label = count ? "邮箱，" + std::to_string(count) + " 封未读" : std::string("邮箱");
+            atk_object_set_name(gtk_widget_get_accessible(nav.at("mail")), label.c_str());
+        }
     }
     void SelectModule(const std::string& requested, bool mark_read = true) {
         if (!IsModule(requested) || !grants.count(requested))
             return;
         Revoke();
         module = requested;
-        gtk_widget_set_visible(overlay, module != "terminal");
+        gtk_widget_set_visible(overlay, !Standalone(module));
         gtk_widget_set_visible(terminal->Widget(), module == "terminal");
+        gtk_widget_set_visible(mail->Widget(), module == "mail");
         terminal->SetEnabled(!Protected() && grants.count("terminal") && storage_available);
         terminal->Refresh(state);
+        mail->SetEnabled(!Protected() && grants.count("mail"));
+        if (module == "mail") {
+            mail->Activate();
+            UpdateNavigation();
+            SaveGeometrySoon();
+            return;
+        }
         selected = selections[module];
         rendered_revision.clear();
         gtk_entry_set_text(GTK_ENTRY(search), queries[module].c_str());
@@ -881,6 +922,7 @@ struct Workspace::Impl {
     }
     void RenderDetail() {
         if (module == "terminal") { terminal->Refresh(state); return; }
+        if (module == "mail") return;
         const auto* thread = Selected();
         const auto revision = module + ":" + (thread ? Revision(*thread) : "empty");
         if (revision == rendered_revision) {
@@ -1077,7 +1119,7 @@ struct Workspace::Impl {
         if (retry_chat)
             gtk_widget_set_sensitive(retry_chat, Allowed() && !submitting && !busy && !active);
         gtk_widget_set_sensitive(composer,
-                                 !Protected() && grants.count(module) && module != "terminal");
+                                 !Protected() && grants.count(module) && !Standalone(module));
         gtk_widget_set_sensitive(
             send, Allowed() && !busy && !submitting && !running && !active &&
                       (note || (module == "chat" && (thread || !chat_model.empty()))) &&
@@ -1783,7 +1825,7 @@ struct Workspace::Impl {
                 } catch (...) {
                 }
                 try {
-                    for (const auto& name : {"terminal", "chat", "inbox"}) {
+                    for (const auto& name : {"terminal", "chat", "inbox", "mail"}) {
                         const auto entry = packages.Inspect(Plugin(name));
                         if (entry.available && entry.enabled)
                             enabled[name] = entry.grant;
@@ -1829,6 +1871,7 @@ struct Workspace::Impl {
                     grants = enabled;
                     terminal->SetEnabled(!Protected() && grants.count("terminal") && storage_available);
                     terminal->Refresh(state);
+                    mail->SetEnabled(!Protected() && grants.count("mail"));
                     if (!configuration.is_null())
                         LoadChatModels(configuration);
                     if (!pending_chat_selection.empty()) {
@@ -1867,7 +1910,7 @@ struct Workspace::Impl {
                     if (changed || first)
                         RenderNavigation();
                     if (grants.empty()) {
-                        gtk_widget_hide(terminal->Widget()); gtk_widget_show(overlay);
+                        gtk_widget_hide(terminal->Widget()); gtk_widget_hide(mail->Widget()); gtk_widget_show(overlay);
                         selected.clear();
                         Clear(index);
                         streaming = cancel_chat = retry_chat = nullptr;
@@ -2048,14 +2091,16 @@ void Workspace::Fixture(Snapshot state, const std::string& theme, const std::str
     if (!thread.empty() || module == "chat")
         impl_->SelectThread(thread);
     gtk_widget_show_all(impl_->root_view);
-    gtk_widget_set_visible(impl_->overlay, module != "terminal");
+    gtk_widget_set_visible(impl_->overlay, !Standalone(module));
     gtk_widget_set_visible(impl_->terminal->Widget(), module == "terminal");
+    gtk_widget_set_visible(impl_->mail->Widget(), module == "mail");
     impl_->Layout(gtk_widget_get_allocated_width(impl_->overlay));
     impl_->UpdateNavigation();
 }
 TerminalWorkspace& Workspace::Terminal() { return *impl_->terminal; }
+MailWorkspace& Workspace::Mail() { return *impl_->mail; }
 Json Workspace::Inspect() const {
-    return {{"terminal", impl_->terminal->Inspect()}, {"module", impl_->module},
+    return {{"terminal", impl_->terminal->Inspect()}, {"mail", impl_->mail->Inspect()}, {"module", impl_->module},
             {"thread", impl_->selected},
             {"revision", impl_->state.revision},
             {"busy", impl_->busy},

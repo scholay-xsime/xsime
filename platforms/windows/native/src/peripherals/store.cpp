@@ -200,7 +200,8 @@ Json Store::List(Module module, const std::string& search,
                  const std::string& filter) const {
   Json result = Json::array();
   const auto query = Lower(search);
-  if (!Enabled(module)) return result;
+  // Mail lives in its own MailStore; no record can belong to it.
+  if (module == Module::Mail || !Enabled(module)) return result;
   for (const auto& file :
        std::filesystem::directory_iterator(root_ / L"records")) {
     if (file.path().extension() != L".json") continue;
@@ -402,6 +403,8 @@ Json Store::Save(Json value, std::uint64_t expected) {
   if (std::find(std::begin(kModuleIds), std::end(kModuleIds), module) ==
       std::end(kModuleIds))
     throw std::runtime_error("未知内容模块。");
+  if (module == kModuleIds[static_cast<unsigned>(Module::Mail)])
+    throw std::runtime_error("邮件不保存为 Capsule 或 Mailbox 条目。");
   if (value.value("title", "").empty() ||
       value.value("title", "").size() > 1024 ||
       value.value("body", "").size() > kTextLimit ||
@@ -457,6 +460,7 @@ void Store::Erase(const std::string& id, std::uint64_t expected) {
 }
 Json Store::Import(Module module, const std::filesystem::path& source,
                    const std::string& terminal) {
+  if (module == Module::Mail) throw std::runtime_error("邮箱不接收导入的文件。");
   CheckPath(source);
   if (module == Module::Resources) {
     if (!std::filesystem::exists(source))
@@ -476,6 +480,7 @@ Json Store::Import(Module module, const std::filesystem::path& source,
 Json Store::ImportData(Module module, const std::string& title,
                        const std::string& extension, const std::string& bytes,
                        const std::string& terminal, bool temporary_capture) {
+  if (module == Module::Mail) throw std::runtime_error("邮箱不接收导入的文件。");
   if (module == Module::Passwords || module == Module::Chat ||
       module == Module::Terminal)
     throw std::runtime_error("此模块不接受普通附件导入。");
@@ -713,18 +718,18 @@ void Store::RememberCapsuleSelection(Module module) {
 std::optional<Module> Store::MailboxSelection() const {
   const auto prefs = Preferences();
   const auto saved = prefs.find("mailbox_last_module");
-  for (unsigned i = 5; i < 8; ++i)
+  for (unsigned i = kMailboxFirst; i < kModuleCount; ++i)
     if (saved != prefs.end() && *saved == kModuleIds[i] &&
         prefs.value(kModuleIds[i], true))
       return static_cast<Module>(i);
   // A new or unavailable selection opens Chat before the other workspaces.
-  for (const auto module : {Module::Chat, Module::Terminal, Module::Inbox})
+  for (const auto module : {Module::Chat, Module::Terminal, Module::Inbox, Module::Mail})
     if (prefs.value(kModuleIds[static_cast<unsigned>(module)], true)) return module;
   return std::nullopt;
 }
 void Store::RememberMailboxSelection(Module module) {
   const auto index = static_cast<unsigned>(module);
-  if (index < 5 || index >= 8) return;
+  if (index < kMailboxFirst || index >= kModuleCount) return;
   auto prefs = Preferences();
   if (!prefs.value(kModuleIds[index], true)) return;
   const auto saved = prefs.find("mailbox_last_module");
