@@ -312,7 +312,7 @@ enum MailWorkspaceRenderSmoke {
                 var cache = MailAccountCache(uidValidity: 1, lastSync: now)
                 for (offset, sample) in samples.enumerated() where sample.0 == position {
                     let message = MailMessageSummary(accountID: account.id, uid: UInt32(100 + offset), fromName: sample.1, fromAddress: sample.2,
-                                                     to: account.address, subject: sample.3, date: now.addingTimeInterval(Double(-offset) * 3700),
+                                                     to: account.address, subject: sample.3, date: now.addingTimeInterval(-Double([600, 4000, 90_000, 400_000][offset])),
                                                      size: 4000, seen: sample.4, hasAttachments: offset == 0)
                     cache.messages.append(message)
                     cache.bodies[String(message.uid)] = MailMessageBody(text: "大家好，\n\n这是一封公开的测试邮件，用来检查邮箱工作区的阅读排版。\n\n第二段：链接 https://example.com 会被识别。\n\n— 测试", attachments: offset == 0 ? ["议程.pdf"] : [], truncated: false, wasHTML: offset == 1)
@@ -342,12 +342,28 @@ enum MailWorkspaceRenderSmoke {
             }
             for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
                 window.appearance = NSAppearance(named: appearance)
+                workspace.debugSelect(nil)
+                try capture("mail-\(name)-empty")
                 workspace.debugSelect(store.allMessages.first?.id)
                 try capture("mail-\(name)-reader")
                 workspace.debugCompose(replyingTo: store.allMessages.first?.id)
                 try capture("mail-\(name)-reply")
                 workspace.debugShowSetup()
                 try capture("mail-\(name)-setup")
+            }
+            let emptyRoot = root.appendingPathComponent("onboarding")
+            try FileManager.default.createDirectory(at: emptyRoot, withIntermediateDirectories: true)
+            let onboarding = MailboxMailWorkspace(store: MailStore(rootURL: emptyRoot))
+            window.contentViewController = onboarding
+            window.setContentSize(NSSize(width: 900, height: 620))
+            for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+                window.appearance = NSAppearance(named: appearance)
+                onboarding.refresh()
+                window.orderFront(nil)
+                for _ in 0..<3 { RunLoop.current.run(until: Date().addingTimeInterval(0.15)); onboarding.view.layoutSubtreeIfNeeded() }
+                guard let rep = onboarding.view.bitmapImageRepForCachingDisplay(in: onboarding.view.bounds) else { throw MailError.server("bitmap") }
+                onboarding.view.cacheDisplay(in: onboarding.view.bounds, to: rep)
+                try rep.representation(using: .png, properties: [:])?.write(to: output.appendingPathComponent("mail-\(name)-onboarding.png"))
             }
             window.orderOut(nil)
             print("mail-workspace-render-smoke: wrote \(output.path)")
