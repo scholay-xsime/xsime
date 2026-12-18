@@ -127,6 +127,9 @@ public struct OfficialPluginPackage: Codable, Equatable {
         case "lexicon.review.v1":
             expectedKind = "extension"; expectedCapabilities = ["lexicon.learning"]
             optionKeys = ["dictionaries", "storage"]
+        case "input.sentence.v1":
+            expectedKind = "extension"; expectedCapabilities = ["input.sentence"]
+            optionKeys = ["schemas", "correction"]
         default: throw PluginPackageError.unsupported
         }
         guard kind == expectedKind, capabilities == expectedCapabilities,

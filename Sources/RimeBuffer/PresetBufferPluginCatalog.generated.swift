@@ -252,6 +252,19 @@ enum PresetBufferPluginCatalog {
             sha256: "557cc3925a5b5545e18f51db53f1f1331e2a520096ef74147c9e22006282bc47"
         ),
         PresetBufferPluginCatalogEntry(
+            id: "builtin.sentence-typing",
+            nameZH: "整句盲打",
+            nameEN: "Sentence typing",
+            version: "1.0.0",
+            summaryZH: "整句盲打官方插件；整句连打拼音并逐字校对，预览在独立的 Rime 会话中完成，不写入学习词库。",
+            summaryEN: "Sentence typing official plugin; type whole pinyin sentences and correct them syllable by syllable in a private Rime session that never trains the user dictionary.",
+            producerID: "official",
+            defaultInstalled: true,
+            defaultEnabled: false,
+            downloadAssetName: "preset-plugin-builtin.sentence-typing-1.0.0.json",
+            sha256: "7d8e7b8ba9f615057193438cc1fb199763576e9d7485213f27f6f41cf80c39ac"
+        ),
+        PresetBufferPluginCatalogEntry(
             id: "builtin.statistics",
             nameZH: "统计",
             nameEN: "Statistics",

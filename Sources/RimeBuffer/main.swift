@@ -5,6 +5,15 @@ import Carbon
 import Darwin
 import CRimeBridge
 
+// Exercise the packaged decoder before normal startup can migrate a live profile.
+if CommandLine.arguments.count == 2, CommandLine.arguments[1] == "sentence-typing-smoke" {
+    guard let directory = isolateStandaloneRimeUserDir(),
+          setenv("RIMES_USER_DIR", directory, 1) == 0,
+          setenv("RIMES_LOCAL_DATA_ROOT", directory, 1) == 0,
+          configureEngineSmokeRuntime(isolatedUserDir: directory) else { exit(1) }
+    exit(runSentenceTypingSmoke() ? 0 : 1)
+}
+
 if let status = MacRimeSchemeLibrary.deploymentCommand(CommandLine.arguments) {
     exit(status)
 }

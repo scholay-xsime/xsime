@@ -47,6 +47,7 @@ enum PluginCapability: String, Codable, CaseIterable, Hashable {
     case commitMetrics
     case chordLearning
     case lexiconLearning
+    case sentenceComposition
     case localStorage
     case connector
     case capsuleModule
@@ -61,6 +62,7 @@ enum PluginCapability: String, Codable, CaseIterable, Hashable {
         case .commitMetrics: return "输入速度"
         case .chordLearning: return "并击学习"
         case .lexiconLearning: return "词库学习"
+        case .sentenceComposition: return "整句输入"
         case .localStorage: return "本地数据"
         case .connector: return "连接器"
         case .capsuleModule: return "Capsule 模块"
@@ -455,6 +457,8 @@ final class PluginRegistry {
     )
 
     static let disabledInternalPluginIDsKey = "plugins.internal.disabledIDs"
+    static let legacySentenceTypingKey = "sentenceBlindTypingEnabled"
+    static let sentenceTypingMigratedKey = "plugins.internal.sentenceTypingMigrated.v1"
 
     private let defaults: UserDefaults
     private let externalManager: ActionPluginManager
@@ -535,6 +539,20 @@ final class PluginRegistry {
             disabledInternalIDs.formUnion(
                 managedIDs.subtracting(presetInstallationStore.defaultEnabledIDs)
             )
+        }
+        // 整句盲打 used to be a host switch that defaulted off. It is now a
+        // bundled extension that also ships off, including for existing
+        // installs, which would otherwise enable a newly seen plug-in. Honour
+        // the former switch once, then retire it.
+        if internalPlugins[BuiltInPluginID.sentenceTyping] != nil,
+           !defaults.bool(forKey: Self.sentenceTypingMigratedKey) {
+            if defaults.bool(forKey: Self.legacySentenceTypingKey) {
+                disabledInternalIDs.remove(BuiltInPluginID.sentenceTyping)
+            } else {
+                disabledInternalIDs.insert(BuiltInPluginID.sentenceTyping)
+            }
+            defaults.removeObject(forKey: Self.legacySentenceTypingKey)
+            defaults.set(true, forKey: Self.sentenceTypingMigratedKey)
         }
         // Drop stale IDs so renamed/removed built-ins do not accumulate in
         // preferences forever.

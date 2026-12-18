@@ -31,7 +31,7 @@
     "native/macos/BufferMusicSession.swift": "3cc3724842619779721a50aed62770cb5f36fc7a7a73ef4d4dc331588a92d7fe",
     "native/macos/BufferMusicTheory.swift": "eff9cc1112ff9685606b52553eba76e59623478abf4fe0203afb89d4fff3437e",
     "native/macos/BufferMusicView.swift": "d25baf82cd809d0ce6f83f18d1f4ac1a35cdd47ba5ffcf2728c8de011b374fa5",
-    "native/macos/BuiltInPlugins.swift": "bb91721acbdc45b114a64114862200e140398bcb34825c141ef7cede8bdd3ed7",
+    "native/macos/BuiltInPlugins.swift": "aa5d4d7050e917f62d3cd26b51737f45509edf5fc429ff144d5fbc71a309d9f7",
     "native/macos/CapsuleModules.swift": "d78809394546e6ea3daa863eed25f29dd0824435cc68311f60ec62ac9661038e",
     "native/macos/ChordController.swift": "d3443ce99dcb26caa8eb3ea8506670f3813c9b7b74dc209e00a7e27cd6ae92fe",
     "native/macos/ChordExtension.swift": "fa732e5fd6fb7f6116dc875d6f255bd4268b8c492ff17f0290b33d9962355732",
@@ -61,6 +61,8 @@
     "native/macos/Resources/Music/provenance.json": "8a616b618d66f5cd5059de67810ca4909fd263748dc3a7d8ae35efb9976b6727",
     "native/macos/ScholayAcademicPlugins.swift": "ee70aac17f4aafd0437ae8f95303e069692e8bbc39db40b2fe77229713feec40",
     "native/macos/ScholayPlugin.swift": "792634f0cd92ef4a5d9b113a207668142693fc4880965acb5bf128a9a6e637d1",
+    "native/macos/SentenceTypingPlugin.swift": "e8f8941ab74d22f256e44bdea6a389315c2d0bd970a4f25737b7b6daef3cec63",
+    "native/macos/SentenceTypingSmoke.swift": "9d3b85e71a5b7d0f8f4ed4c21de9acc58647b889b90cd96703cb1c5377786258",
     "native/macos/StatisticsSettingsViewController.swift": "82d94d3af18f62f54907cedc795161da8cb1e503388e6261e2e65c579c1330af",
     "native/macos/StreamInputInferenceEngine.swift": "6d5969f63106a46dbaaaace8b9d06ddb52492d2aff896b28265778c71e5880d2",
     "native/macos/StreamInputPinyinHints.swift": "4bed73366f497408309f708ad900dcd48c291a46a4a6ca7219c1af0dc3ba3a90",
@@ -123,12 +125,13 @@
     "plugins/poem/plugin.json": "8c5537a5647b2b788eaadafb2c6353fd5c733eae7d666301788448d5471a66d1",
     "plugins/polisher/plugin.json": "32df6ff2457db98a595bdd3ba301edbba242fd70ac825cc3d75f7dfbdc199c4d",
     "plugins/scholay/plugin.json": "03aedfa799807e845f22d4cabfac38f7f0c1a957c24e9e90e937b35be4ceb38a",
+    "plugins/sentence-typing/plugin.json": "a10ce22590ed73a6c300550666da0b9724327697eb8079f720e733a512c44fcd",
     "plugins/statistics/plugin.json": "fd0a6abeb4628bbaa2b6c66ad8e99c1c428e4013394e29ead20ac5219572757a",
     "plugins/stream-input/plugin.json": "b0fb6462ad6323345de726d0d3e9525bac08fe5aa88ad71bc3e5d2b2afaae5fc",
     "plugins/typing-speed/plugin.json": "cd28899b92f385c1e5ba296d164ab8b129c27efd580af51492ab365df7ef2594",
-    "source-map.json": "6dcf116604f17b3aa689f23a05ea504f8df09b435a7775ed0a2671d97bd7b2dc"
+    "source-map.json": "e65b9ed978a3eb55620ad684b17b596c7f5c454afc90b78e5f0f4a0c513c87fb"
   },
   "repository": "https://github.com/scholay-xsime/xsime-plugins",
-  "revision": "c3243b47d9cf0ca53925fb61e4da2079c351b161",
+  "revision": "bee5199ff55a19d304d82977338ed610cc1b9bd4",
   "schemaVersion": 1
 }

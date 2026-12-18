@@ -94,6 +94,7 @@
 | AI API | `builtin.openai-compatible` | 1.1.0 | 设置中按需下载 | 禁用 |
 | Polisher | `builtin.polisher` | 1.1.0 | 设置中按需下载 | 禁用 |
 | Reference | `builtin.scholay` | 0.1.0 | 设置中按需下载 | 禁用 |
+| 整句盲打 | `builtin.sentence-typing` | 1.0.0 | 随 XSIME 预装 | 禁用 |
 | 统计 | `builtin.statistics` | 2.1.0 | 随 XSIME 预装 | 启用 |
 | 意识流输入 | `builtin.stream-input` | 1.4.0 | 随 XSIME 预装 | 启用 |
 | 打字测速 | `builtin.typing-speed` | 2.1.0 | 随 XSIME 预装 | 启用 |

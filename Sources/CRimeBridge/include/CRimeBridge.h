@@ -95,6 +95,19 @@ int BBRimeDecodeCandidateTexts(uint64_t session,
                                uint64_t candidateStride,
                                int maxCount);
 
+// Same preview operation, also copying the first candidate's formatted
+// spelling before the menu highlight changes. This lets sentence editing map
+// Rime's syllable boundaries to the raw keys without replaying keystrokes.
+int BBRimeDecodeSentence(uint64_t session, const char* input,
+                         char* textBuffer, uint64_t candidateStride, int maxCount,
+                         char* preeditBuffer, uint64_t preeditCapacity);
+
+// Enumerate a focused syllable across Rime's candidate pages. Each slot
+// holds one verified complete UTF-8 scalar plus NUL, in dictionary order.
+enum { BB_SENTENCE_CHOICE_BYTES = 5, BB_SENTENCE_CHOICE_LIMIT = 135 };
+int BBRimeSyllableChoices(uint64_t session, const char* input,
+                          char* output, int capacity);
+
 // Read a double from a DEPLOYED config (e.g. configId="squirrel",
 // key="chord_duration"). Returns false when missing/engine down.
 bool BBRimeConfigGetDouble(const char* configId, const char* key, double* out);

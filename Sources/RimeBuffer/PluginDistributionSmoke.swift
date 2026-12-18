@@ -94,10 +94,11 @@ func runPluginDistributionSmokeTest() -> Bool {
     let fileManager = FileManager.default
     let expectedDefaultIDs = Set([BuiltInPluginID.appleTranslation, BuiltInPluginID.streamInput,
         BuiltInPluginID.statistics, BuiltInPluginID.typingSpeed, BuiltInPluginID.flyChordLearning,
-        BuiltInPluginID.lexiconReview])
+        BuiltInPluginID.lexiconReview, BuiltInPluginID.sentenceTyping])
         .union(CapsuleModuleID.allCases.map(BuiltInPluginID.capsule))
         .union(MailboxModuleID.allCases.map { $0.pluginKey.rawID })
-    let expectedEnabledIDs = expectedDefaultIDs.subtracting([BuiltInPluginID.flyChordLearning])
+    let expectedEnabledIDs = expectedDefaultIDs.subtracting([BuiltInPluginID.flyChordLearning,
+                                                             BuiltInPluginID.sentenceTyping])
     let legacyCapsuleBufferPluginID = "builtin.capsule"
     let expectedOptionalIDs: Set<String> = [BuiltInPluginID.codexCLI, BuiltInPluginID.claudeCodeCLI,
         BuiltInPluginID.openAICompatible, BuiltInPluginID.scholay, BuiltInPluginID.polisher,
@@ -118,6 +119,7 @@ func runPluginDistributionSmokeTest() -> Bool {
         BuiltInPluginID.music: "0.2.3", BuiltInPluginID.morse: "0.1.0",
         BuiltInPluginID.statistics: "2.1.0", BuiltInPluginID.typingSpeed: "2.1.0",
         BuiltInPluginID.flyChordLearning: "2.1.0", BuiltInPluginID.lexiconReview: "1.1.0",
+        BuiltInPluginID.sentenceTyping: "1.0.0",
     ].merging(Dictionary(uniqueKeysWithValues: CapsuleModuleID.allCases.map { (BuiltInPluginID.capsule($0), "1.1.0") }), uniquingKeysWith: { first, _ in first })
      .merging(Dictionary(uniqueKeysWithValues: MailboxModuleID.allCases.map { ($0.pluginKey.rawID, "1.1.0") }), uniquingKeysWith: { first, _ in first })
 
@@ -918,6 +920,37 @@ func runPluginDistributionSmokeTest() -> Bool {
             return fail("bundled explicit re-enable failed")
         }
     } catch { return fail("bundled lifecycle: \(error)") }
+
+    // Upgrades: 整句盲打 replaced a host switch that defaulted off. An existing
+    // install must not see the new bundled extension enabled unless that
+    // switch was on, and the one-time migration must not override a later
+    // explicit choice.
+    for legacySwitch in [true, false] {
+        let sandbox = fileManager.temporaryDirectory.appendingPathComponent(
+            "rimebuffer-plugin-distribution-sentence-\(UUID().uuidString)", isDirectory: true)
+        let suiteName = "RimeBuffer.PluginDistributionSentence.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suiteName) else { return fail("sentence suite") }
+        defaults.removePersistentDomain(forName: suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName); try? fileManager.removeItem(at: sandbox) }
+        defaults.set([String](), forKey: PluginRegistry.disabledInternalPluginIDsKey)
+        defaults.set(legacySwitch, forKey: PluginRegistry.legacySentenceTypingKey)
+        let key = PluginKey(domain: .builtIn, rawID: BuiltInPluginID.sentenceTyping)
+        func registry() -> PluginRegistry {
+            let store = PresetBufferPluginInstallationStore(
+                defaults: defaults, rootURL: sandbox.appendingPathComponent("preset", isDirectory: true))
+            let fixtures = PresetBufferPluginCatalog.entries.map(PluginDistributionSmokeInternalPlugin.init(entry:))
+            return makeRegistry(defaults: defaults, sandbox: sandbox, store: store, fixtures: fixtures)
+        }
+        let upgraded = registry()
+        guard upgraded.isEnabled(key) == legacySwitch,
+              defaults.object(forKey: PluginRegistry.legacySentenceTypingKey) == nil else {
+            return fail("sentence typing upgrade from switch=\(legacySwitch)")
+        }
+        do { try upgraded.setEnabled(!legacySwitch, for: key) } catch { return fail("sentence toggle: \(error)") }
+        guard registry().isEnabled(key) == !legacySwitch else {
+            return fail("sentence typing migration overrode an explicit choice")
+        }
+    }
 
     print("PASSED: plugin distribution smoke test")
     return true
