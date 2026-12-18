@@ -88,6 +88,7 @@
 | 词库学习 | `builtin.lexicon-review` | 1.1.0 | 随 XSIME 预装 | 启用 |
 | 对话 | `builtin.mailbox.chat` | 1.1.0 | 随 XSIME 预装 | 启用 |
 | 收件 | `builtin.mailbox.inbox` | 1.1.0 | 随 XSIME 预装 | 启用 |
+| 邮箱 | `builtin.mailbox.mail` | 1.1.0 | 随 XSIME 预装 | 启用 |
 | 终端 | `builtin.mailbox.terminal` | 1.1.0 | 随 XSIME 预装 | 启用 |
 | 摩斯电码 | `builtin.morse` | 0.1.0 | 设置中按需下载 | 禁用 |
 | 电音演奏 | `builtin.music` | 0.2.3 | 设置中按需下载 | 禁用 |
