@@ -155,6 +155,8 @@ platforms/ios/RIMES.xcodeproj/-Xcc/
 /Sources/RimeBuffer/LearnedWordsReviewWindowController.swift
 /Sources/RimeBuffer/LearnedWordsScoring.swift
 /Sources/RimeBuffer/LexiconReviewPlugin.swift
+/Sources/RimeBuffer/SentenceTypingPlugin.swift
+/Sources/RimeBuffer/SentenceTypingSmoke.swift
 /Sources/RimeBuffer/Mailbox/MailboxModules.swift
 /Sources/RimeBuffer/MorseCode.swift
 /Sources/RimeBuffer/MorseInputBarView.swift

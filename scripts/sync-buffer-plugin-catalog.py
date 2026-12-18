@@ -34,7 +34,7 @@ MACOS_PACKAGES = [p for p in PINNED_PACKAGES if "macos" in p["platforms"]]
 EXPECTED_IDS = [p["id"] for p in MACOS_PACKAGES]
 OPTIONAL_IDS = {p["id"] for p in MACOS_PACKAGES if p["platforms"]["macos"]["distribution"] == "download"}
 DEFAULT_INSTALLED_IDS = set(EXPECTED_IDS) - OPTIONAL_IDS
-DEFAULT_ENABLED_IDS = DEFAULT_INSTALLED_IDS - {"builtin.fly-chord-learning"}
+DEFAULT_ENABLED_IDS = DEFAULT_INSTALLED_IDS - {"builtin.fly-chord-learning", "builtin.sentence-typing"}
 
 ENTRY_KEYS = {
     "id",

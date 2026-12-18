@@ -1096,6 +1096,36 @@ enum InputCaretGeometryRules {
     }
 }
 
+enum SentenceTypingKeyAction: Equatable {
+    case append(String), move(Int), page(Int), replace(Int), erase, cancel, submit, settleAndPass, pass
+
+    static func forKey(_ key: Int32?, mask: Int32, composing: Bool, correcting: Bool) -> Self {
+        if mask == 0, let key, (0x61...0x7a).contains(key), let letter = UnicodeScalar(UInt32(key)) {
+            return .append(String(letter))
+        }
+        guard composing else { return .pass }
+        switch (key, mask) {
+        case (RimeKey.left, 0), (RimeKey.left, RimeKey.shiftMask): return .move(-1)
+        case (RimeKey.right, 0), (RimeKey.right, RimeKey.shiftMask): return .move(1)
+        case (RimeKey.pageUp, 0), (RimeKey.up, 0), (RimeKey.up, RimeKey.shiftMask):
+            return correcting ? .page(-1) : .move(-1)
+        case (RimeKey.pageDown, 0), (RimeKey.down, 0), (RimeKey.down, RimeKey.shiftMask):
+            return correcting ? .page(1) : .move(1)
+        case (0x2d, 0) where correcting: return .page(-1)
+        case (0x3d, 0) where correcting: return .page(1)
+        case (RimeKey.tab, 0): return .move(1)
+        case (RimeKey.tab, RimeKey.shiftMask): return .move(-1)
+        case (RimeKey.escape, 0): return .cancel
+        case (RimeKey.backspace, 0): return .erase
+        case (RimeKey.return, 0), (RimeKey.space, 0): return .submit
+        case (0x27, 0): return .append("'")
+        case (let digit?, 0) where correcting && (0x31...0x39).contains(digit):
+            return .replace(Int(digit - 0x31))
+        default: return .settleAndPass
+        }
+    }
+}
+
 @objc(RIMESController)
 final class RIMESController: IMKInputController {
 
@@ -1233,6 +1263,8 @@ final class RIMESController: IMKInputController {
     private var candidateOptionClient: IMKTextInput?
     private let chordClientRoutingGate = ChordClientRoutingGate()
     private let composition = CompositionSession()
+    private var sentenceTyping: (owner: FocusToken, draft: SentenceCompositionDraft)?
+    private var sentenceHandledCommand: (owner: FocusToken, key: Int32, when: CFAbsoluteTime)?
     private let chord = ChordController()
     /// Snapshot and focus identity from immediately before a FlyYao batch.
     /// Regular settlement uses it for exact left/right recombination; failure
@@ -1533,7 +1565,8 @@ final class RIMESController: IMKInputController {
     @discardableResult
     private func deliverDirectText(_ text: String,
                                    client: IMKTextInput,
-                                   externalTarget: Bool? = nil) -> Bool {
+                                   externalTarget: Bool? = nil,
+                                   expectedLease: FocusLease? = nil) -> Bool {
         guard RimeInputSourceAuthority.currentSourceIsOwn() else {
             IMELog.write("direct insert blocked; RIMES authority retired")
             return false
@@ -1572,6 +1605,11 @@ final class RIMESController: IMKInputController {
                 candidateWindow.retireForCommit(owner: owner)
             }
         )
+        if let expectedLease {
+            guard frozenLease === expectedLease, sentenceTargetIsCurrent(expectedLease, client: client) else {
+                return false
+            }
+        }
         guard RimeInputSourceAuthority.currentSourceIsOwn(),
               Delivery.insert(text, into: client) else {
             if RimeInputSourceAuthority.currentSourceIsOwn() {
@@ -1580,6 +1618,11 @@ final class RIMESController: IMKInputController {
                 composition.markCleared()
             }
             return false
+        }
+        if let expectedLease, sentenceTyping != nil || currentLease() !== expectedLease {
+            // The host accepted this insertion and synchronously started a
+            // newer composition. Its marked-text bookkeeping now owns the field.
+            return true
         }
         composition.commitDidInsert()
         return true
@@ -1872,6 +1915,7 @@ final class RIMESController: IMKInputController {
     ) {
         dispatchPrecondition(condition: .onQueue(.main))
         _ = GlobalHotKeyController.shared.setRuntimeEnabledForInputSource(false)
+        sentenceTyping = nil
         let rejectedToken = focusToken
 
         // The stale IMK callback can arrive before the distributed TIS change
@@ -2110,6 +2154,7 @@ final class RIMESController: IMKInputController {
     /// A Buffer preedit and its candidate panel are projections of one live
     /// librime session. If that session disappears, neither may outlive it.
     private func clearTransientCompositionAfterSessionFailure() {
+        sentenceTyping = nil
         guard let focusToken else { return }
         ClipboardHistoryWindowController.shared.clearSearchComposition()
         BufferWindowController.shared.clearInlineComposition(owner: focusToken)
@@ -2122,6 +2167,7 @@ final class RIMESController: IMKInputController {
     /// session without ever writing through a stale IMK proxy.
     private func prepareForUserDictionaryMaintenance() {
         dispatchPrecondition(condition: .onQueue(.main))
+        defer { sentenceTyping = nil }
         cancelFocusBoundGestures()
         if let lease = currentLease() {
             if !lease.deliverySuspended,
@@ -2458,6 +2504,7 @@ final class RIMESController: IMKInputController {
     /// entirely inside librime instead: preserve the result in the buffer when
     /// capture was enabled, otherwise discard the unconfirmed composition.
     private func abandonCompositionWithoutClient(_ lease: FocusLease, reason: String) {
+        if sentenceTyping?.owner == lease.token { sentenceTyping = nil }
         BufferWindowController.shared.clearInlineComposition(owner: lease.token)
         candidateWindow.hide(owner: lease.token)
         guard session != 0 else {
@@ -2582,6 +2629,16 @@ final class RIMESController: IMKInputController {
                                     externalTarget: Bool? = nil,
                                     isolateChordClientRouting: Bool = false,
                                     trustedLease: FocusLease? = nil) {
+        if let active = sentenceTyping, active.owner == owner {
+            // A late blur may belong to a displaced or reused application proxy.
+            // Only the still-current field may receive the sentence.
+            if let client, let lease = currentLease(matching: client),
+               lease.token == owner, sentenceTargetIsCurrent(lease, client: client) {
+                _ = finishSentence(client: client, lease: lease)
+                return
+            }
+            sentenceTyping = nil
+        }
         // `owner` may already be displaced from the coordinator. Retire that
         // exact lease's projections before commit-on-blur can call the old
         // client; owner-scoped cleanup cannot erase the replacement focus.
@@ -3623,6 +3680,7 @@ final class RIMESController: IMKInputController {
         if event.modifierFlags.contains(.shift) {
             voidShiftGesture("handleKeyDown")
         }
+        sentenceHandledCommand = nil
         publishTelemetryKey(event, client: client)
 
         let routedKeycode = keysym(for: event)
@@ -3908,6 +3966,10 @@ final class RIMESController: IMKInputController {
                                              client: client)
             }
         }
+        if let handled = routeSentenceKey(routedKeycode, mask: routedMask,
+                                          client: client, lease: eventLease) {
+            return handled
+        }
         // Keep Shift+Return/Backspace inside the buffer-control contract even
         // if a host reports a printable Unicode line/paragraph separator.
         if let shiftedText = shiftedDirectText(for: event) {
@@ -4016,6 +4078,157 @@ final class RIMESController: IMKInputController {
             return true
         }
         return handled
+    }
+
+    // Sentence decoding owns a private librime session. Keep its raw input out
+    // of the ordinary engine so one Space cannot commit both sessions.
+    private func sentenceTargetIsCurrent(_ lease: FocusLease, client: IMKTextInput) -> Bool {
+        let secureInput = IsSecureEventInputEnabled()
+        return lease.isExternalTarget && !lease.deliverySuspended
+            && !ProtectedInput.isActive(clientBundleID: lease.bundleID)
+            && uiTransactionStillCurrent(lease: lease, client: client, secureInput: secureInput)
+    }
+
+    private func sentenceModeAvailable(_ lease: FocusLease, client: IMKTextInput) -> Bool {
+        MacRimeSchemeLibrary.shared.runtimePackage == nil
+            && SentenceCompositionBridge.shared.supports(schemaID: currentSchemaId)
+            && !currentASCIIMode && !chord.hasPending
+            && !BufferModel.shared.enabled
+            && !shouldCaptureCommit(from: client)
+            && !shouldUseBufferCommands(client: client)
+            && !shouldCaptureClipboardSearchCommit(from: client)
+            && sentenceTargetIsCurrent(lease, client: client)
+    }
+
+    @discardableResult
+    private func finishSentence(client: IMKTextInput, lease: FocusLease) -> Bool {
+        guard let active = sentenceTyping, active.owner == lease.token,
+              sentenceTargetIsCurrent(lease, client: client) else { return false }
+        let text = active.draft.preview
+        sentenceTyping = nil
+        let accepted = deliverDirectText(text, client: client, expectedLease: lease)
+        if sentenceTyping == nil, sentenceTargetIsCurrent(lease, client: client) {
+            if !accepted, active.draft.schemaID == currentSchemaId,
+               sentenceModeAvailable(lease, client: client) {
+                // Preserve a declined edit for retry only in its original live
+                // field. A reentrant edit or changed authority takes precedence.
+                sentenceTyping = active
+                updateUI(client: client)
+            } else {
+                publishCompositionActive(false)
+            }
+        }
+        return accepted
+    }
+
+    static func finishActiveSentenceAfterSwitchOff() {
+        guard let controller = active, let draft = controller.sentenceTyping,
+              let lease = controller.currentLease(), lease.token == draft.owner,
+              let client = lease.client else { return }
+        _ = controller.finishSentence(client: client, lease: lease)
+    }
+
+    // CandidateWindow may first split a single decoder page to fit its width.
+    // At a visual boundary, fetch the adjacent decoder page and enter it from
+    // the correct side. A terminal page still owns the key.
+    private func pageSentenceCandidates(delta: Int, client: IMKTextInput, lease: FocusLease) -> Bool {
+        guard let active = sentenceTyping, active.owner == lease.token,
+              sentenceModeAvailable(lease, client: client) else { return false }
+        if candidateWindow.movePage(delta: delta) { return true }
+        guard active.draft.moveCandidatePage(delta) else { return true }
+        updateUI(client: client)
+        if sentenceTyping?.draft === active.draft, sentenceTargetIsCurrent(lease, client: client) {
+            candidateWindow.enterEnginePage(direction: delta)
+        }
+        return true
+    }
+
+    /// nil lets the normal IMK pipeline interpret the physical key.
+    private func routeSentenceKey(_ key: Int32?, mask: Int32,
+                                  client: IMKTextInput, lease: FocusLease?) -> Bool? {
+        guard let lease else { return nil }
+        let active = sentenceTyping
+        if !SentenceCompositionBridge.shared.isActive {
+            guard active?.owner == lease.token else { return nil }
+            // Settings may have had focus when the switch changed. Resolve
+            // the former mode before routing any new character normally.
+            if key == RimeKey.escape, mask == 0 {
+                sentenceTyping = nil
+                updateUI(client: client)
+                return true
+            }
+            guard finishSentence(client: client, lease: lease),
+                  sentenceTargetIsCurrent(lease, client: client) else { return true }
+            return nil
+        }
+        let action = SentenceTypingKeyAction.forKey(key, mask: mask, composing: active != nil,
+                                                   correcting: active?.draft.focusedRange != nil)
+        guard action != .pass else { return nil }
+        guard sentenceModeAvailable(lease, client: client),
+              active.map({ $0.owner == lease.token && $0.draft.schemaID == currentSchemaId }) ?? true else {
+            if let active, active.owner == lease.token {
+                if sentenceTargetIsCurrent(lease, client: client) {
+                    _ = finishSentence(client: client, lease: lease)
+                } else {
+                    sentenceTyping = nil
+                }
+                updateUI(client: client)
+                guard sentenceTargetIsCurrent(lease, client: client) else { return true }
+            }
+            return nil
+        }
+        // Native text views sometimes also dispatch the AppKit command for
+        // a handled key. Arm before a marked-text write can re-enter IMK.
+        if let key, action != .settleAndPass, key >= RimeKey.backspace {
+            sentenceHandledCommand = (lease.token, key, CFAbsoluteTimeGetCurrent())
+        }
+        switch action {
+        case let .append(text):
+            if sentenceTyping == nil {
+                guard !composition.composing, ensureSessionReady(), !currentASCIIMode,
+                      !rimeEngine.getStatus(session: session).composing,
+                      let draft = SentenceCompositionBridge.shared.makeDraft(
+                          engine: rimeEngine, schemaID: currentSchemaId, sourceSession: session),
+                      sentenceTargetIsCurrent(lease, client: client) else { return nil }
+                sentenceTyping = (lease.token, draft)
+            }
+            guard let draft = sentenceTyping?.draft else { return nil }
+            if !draft.append(text) {
+                if draft.raw.isEmpty {
+                    sentenceTyping = nil
+                    return nil
+                }
+                guard finishSentence(client: client, lease: lease),
+                      sentenceTargetIsCurrent(lease, client: client) else { return true }
+                return nil
+            }
+        case let .move(delta):
+            _ = active?.draft.moveFocus(delta)
+        case let .page(delta):
+            _ = pageSentenceCandidates(delta: delta, client: client, lease: lease)
+            return true
+        case .erase:
+            _ = active?.draft.backspace()
+            if active?.draft.raw.isEmpty == true { sentenceTyping = nil }
+        case .cancel:
+            sentenceTyping = nil
+        case .submit:
+            _ = finishSentence(client: client, lease: lease)
+            return true
+        case let .replace(visible):
+            if candidateWindow.hasInteractableCandidates,
+               let index = candidateWindow.selection(atVisibleIndex: visible)?.index {
+                _ = active?.draft.selectCandidate(at: index)
+            }
+        case .settleAndPass:
+            guard finishSentence(client: client, lease: lease),
+                  sentenceTargetIsCurrent(lease, client: client) else { return true }
+            return nil
+        case .pass:
+            return nil
+        }
+        if sentenceTargetIsCurrent(lease, client: client) { updateUI(client: client) }
+        return true
     }
 
     /// In librime ASCII mode ordinary Latin keys are intentionally delegated
@@ -4438,6 +4651,27 @@ final class RIMESController: IMKInputController {
         let newlineCommand = isInsertNewlineSelector(selector)
         let callbackClient = currentCallbackClient(sender)
         let explicitClientMismatch = sender is IMKTextInput && callbackClient == nil
+        if sentenceTyping != nil || sentenceHandledCommand != nil,
+           !explicitClientMismatch,
+           let key = sentenceCommandKey(for: selector),
+           let client = callbackClient ?? currentEscapeCommandClient(sender),
+           let lease = currentLease(matching: client) {
+            if let handled = sentenceHandledCommand, handled.owner == lease.token, handled.key == key,
+               CFAbsoluteTimeGetCurrent() - handled.when < Self.duplicateBackspaceCommandWindow {
+                sentenceHandledCommand = nil
+                return true
+            }
+            // Keep clipboard/workbench command ownership intact. With an
+            // explicit validated sender, support hosts sending only a selector.
+            if callbackClient != nil, sentenceTyping?.owner == lease.token,
+               sentenceModeAvailable(lease, client: client),
+               !(key == RimeKey.escape && BufferWindowController.shared.isVisible) {
+                let mask = NSStringFromSelector(selector) == "insertBacktab:" ? RimeKey.shiftMask : 0
+                let consumed = routeSentenceKey(key, mask: mask, client: client, lease: lease)
+                sentenceHandledCommand = nil
+                if let consumed { return consumed }
+            }
+        }
         if newlineCommand,
            ClipboardHistoryWindowController.shared
             .consumeActivationCommandIfVisible(
@@ -4448,6 +4682,13 @@ final class RIMESController: IMKInputController {
         }
         if isCancelOperationSelector(selector) {
             let escapeClient = currentEscapeCommandClient(sender)
+            if let active = sentenceTyping, let client = escapeClient,
+               let lease = currentLease(matching: client), active.owner == lease.token,
+               !BufferWindowController.shared.isVisible, sentenceModeAvailable(lease, client: client) {
+                sentenceTyping = nil
+                updateUI(client: client)
+                return true
+            }
             if recentlyHandledWorkbenchEscape(
                 client: (sender as? IMKTextInput) ?? escapeClient
             ) {
@@ -4967,6 +5208,19 @@ final class RIMESController: IMKInputController {
         return nil
     }
 
+    private func sentenceCommandKey(for selector: Selector) -> Int32? {
+        if let key = candidateCommandKey(for: selector) { return key }
+        if isInsertNewlineSelector(selector) { return RimeKey.return }
+        if isDeleteBackwardSelector(selector) { return RimeKey.backspace }
+        if isCancelOperationSelector(selector) { return RimeKey.escape }
+        switch NSStringFromSelector(selector) {
+        case "insertTab:", "insertBacktab:": return RimeKey.tab
+        case "pageUp:": return RimeKey.pageUp
+        case "pageDown:": return RimeKey.pageDown
+        default: return nil
+        }
+    }
+
     private func candidateCommandKey(for selector: Selector) -> Int32? {
         if selector == #selector(NSResponder.moveLeft(_:)) {
             return RimeKey.left
@@ -5253,6 +5507,7 @@ final class RIMESController: IMKInputController {
 
     @discardableResult
     private func beginCandidateOptionSelection(client: IMKTextInput) -> Bool {
+        guard sentenceTyping == nil else { return false }
         if candidateOptionSelecting { return true }
         if chord.hasPending {
             IMELog.write("candidate option resolving pending chord before local action")
@@ -6154,6 +6409,10 @@ final class RIMESController: IMKInputController {
                     currentSession: session,
                     currentSchemaID: currentSchemaId
                 ) {
+                    if sentenceTyping != nil, let lease = currentLease(matching: client) {
+                        guard finishSentence(client: client, lease: lease),
+                              sentenceTargetIsCurrent(lease, client: client) else { return true }
+                    }
                     let lock = rimeMask & RimeKey.lockMask
                     handled = processRimeKey(
                         rimeKeycode,
@@ -6650,6 +6909,9 @@ final class RIMESController: IMKInputController {
     @discardableResult
     private func pageCandidates(delta: Int, client: IMKTextInput) -> Bool {
         guard candidateWindow.hasInteractableCandidates else { return false }
+        if sentenceTyping != nil, let lease = currentLease(matching: client) {
+            return pageSentenceCandidates(delta: delta, client: client, lease: lease)
+        }
         if candidateWindow.isExpanded {
             if delta > 0 { extendExpandedPagesIfNeeded() }
             return candidateWindow.moveExpandedSelection(rowDelta: delta)
@@ -6699,6 +6961,12 @@ final class RIMESController: IMKInputController {
             chord.flush()
         }
         mutualPairingState.reset()
+        if let active = sentenceTyping {
+            guard active.owner == owner, sentenceModeAvailable(lease, client: client),
+                  selection.pageOffset == 0, active.draft.selectCandidate(at: selection.index) else { return false }
+            updateUI(client: client)
+            return true
+        }
         let moved = moveRimeCandidatePage(delta: selection.pageOffset)
         guard moved == selection.pageOffset else {
             _ = moveRimeCandidatePage(delta: -moved)
@@ -7211,6 +7479,7 @@ final class RIMESController: IMKInputController {
         // mode there is no semantic composition, but the exact external buffer
         // lease still needs its idle U+200B guard before Return is pressed.
         guard session != 0, rimeEngine.isHealthy else {
+            sentenceTyping = nil
             BufferWindowController.shared.clearInlineComposition(owner: focusToken)
             let presentation = HostMarkedTextPresentationRules.presentation(
                 bufferControlsActive: logicalControlsActive,
@@ -7266,7 +7535,7 @@ final class RIMESController: IMKInputController {
         latencyLap.mark(.uiPrep)
         let t0 = CFAbsoluteTimeGetCurrent()
         let status = rimeEngine.getStatus(session: session)
-        let ctx = rimeEngine.getContext(session: session)
+        var ctx = rimeEngine.getContext(session: session)
         watchdog("getContext", since: t0)
         latencyLap.mark(.context)
 
@@ -7305,6 +7574,38 @@ final class RIMESController: IMKInputController {
         currentASCIIMode = status.asciiMode
         StatusMenu.shared.update(schemaId: status.schemaId, schemaName: status.schemaName)
 
+        var sentenceDraft: SentenceCompositionDraft?
+        if let active = sentenceTyping {
+            if active.owner == focusToken, active.draft.schemaID == status.schemaId,
+               !ctx.active, sentenceModeAvailable(lease, client: client) {
+                sentenceDraft = active.draft
+                ctx.active = true
+                ctx.input = active.draft.raw
+                ctx.preedit = SentenceCompositionBridge.shared.hint(for: active.draft)
+                ctx.candidates = active.draft.candidates.prefix(9).enumerated().map { i, text in
+                    RimeCandidateModel(text: text, comment: "", label: String(i + 1))
+                }
+                ctx.pageSize = ctx.candidates.count
+                ctx.pageNo = active.draft.candidatePage
+                ctx.isLastPage = ctx.pageNo + 1 >= active.draft.candidatePageCount
+                ctx.usesNumericSelectionKeys = true
+            } else {
+                sentenceTyping = nil
+            }
+        }
+
+        // setMarkedText can synchronously submit, cancel or edit this draft
+        // without changing the focus token. The newer callback owns its UI.
+        let sentencePreview = sentenceDraft?.preview
+        let sentenceFocus = sentenceDraft?.focusedRange
+        let sentencePage = sentenceDraft?.candidatePage
+        func sentencePresentationIsCurrent() -> Bool {
+            sentenceTyping?.draft === sentenceDraft
+                && sentenceDraft?.preview == sentencePreview
+                && sentenceDraft?.focusedRange == sentenceFocus
+                && sentenceDraft?.candidatePage == sentencePage
+        }
+
         // Bundle identity was frozen when this exact lease was adopted. Do
         // not query the IMK proxy again after librime work may have allowed an
         // input-source transition to occur.
@@ -7340,8 +7641,15 @@ final class RIMESController: IMKInputController {
             clearCompositionPresentation(client: client)
             guardActive = false
         case .normalPreedit:
-            composition.update(preedit: ctx.preedit, cursorPosUTF8: ctx.cursorPos,
-                               client: client, mode: mode)
+            if let sentenceDraft {
+                composition.update(preedit: sentenceDraft.preview,
+                                   cursorPosUTF8: sentenceDraft.preview.utf8.count,
+                                   client: client, mode: mode,
+                                   focusedRange: sentenceDraft.focusedRange)
+            } else {
+                composition.update(preedit: ctx.preedit, cursorPosUTF8: ctx.cursorPos,
+                                   client: client, mode: mode)
+            }
             guardActive = false
         case let .bufferGuard(rimeComposing):
             composition.updateBufferGuard(rimeComposing: rimeComposing,
@@ -7349,6 +7657,7 @@ final class RIMESController: IMKInputController {
             guardActive = true
         }
         latencyLap.mark(.marked)
+        guard sentencePresentationIsCurrent() else { return }
         // IMK host proxy calls above may synchronously re-enter focus handling.
         // Never publish the old context or anchor its candidates under a newly
         // activated field/token.
@@ -7368,6 +7677,7 @@ final class RIMESController: IMKInputController {
         publishCompositionActive(compositionActive,
             markedRangeReliable: !guardActive)
         latencyLap.mark(.publish)
+        guard sentencePresentationIsCurrent() else { return }
         guard uiTransactionStillCurrent(
             lease: lease,
             client: client,
@@ -7462,7 +7772,10 @@ final class RIMESController: IMKInputController {
         }
 
         BufferWindowController.shared.clearInlineComposition(owner: focusToken)
-        let showPreeditInPanel = mode == .placeholder
+        if let sentenceDraft, mode == .placeholder {
+            ctx.preedit = sentenceDraft.preview + "   " + ctx.preedit
+        }
+        let showPreeditInPanel = mode == .placeholder || sentenceDraft != nil
         let wantsPanel = !ctx.candidates.isEmpty
             || (showPreeditInPanel && (!ctx.preedit.isEmpty || !ctx.input.isEmpty))
         if wantsPanel {
@@ -7488,6 +7801,7 @@ final class RIMESController: IMKInputController {
                 IMELog.write("candidate caret abandoned after focus change token=\(focusToken)")
                 return
             }
+            guard sentencePresentationIsCurrent() else { return }
             let firstFrame = !candidateWindow.isPanelShowing
             candidateWindow.update(ctx,
                                    caretRect: anchor,

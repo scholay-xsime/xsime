@@ -80,6 +80,7 @@ This table is generated from [`Catalog/buffer-plugins.json`](Catalog/buffer-plug
 | AI API | `builtin.openai-compatible` | 1.1.0 | On demand in Settings | Disabled |
 | Polisher | `builtin.polisher` | 1.1.0 | On demand in Settings | Disabled |
 | Reference | `builtin.scholay` | 0.1.0 | On demand in Settings | Disabled |
+| Sentence typing | `builtin.sentence-typing` | 1.0.0 | Bundled with XSIME | Disabled |
 | Statistics | `builtin.statistics` | 2.1.0 | Bundled with XSIME | Enabled |
 | Stream of Consciousness Input | `builtin.stream-input` | 1.4.0 | Bundled with XSIME | Enabled |
 | Typing practice | `builtin.typing-speed` | 2.1.0 | Bundled with XSIME | Enabled |

@@ -72,7 +72,8 @@ final class CompositionSession {
 
     /// Reflect the current Rime preedit into the client's marked text.
     /// `cursorPosUTF8` is librime's byte offset into the UTF-8 preedit.
-    func update(preedit: String, cursorPosUTF8: Int, client: IMKTextInput, mode: Mode) {
+    func update(preedit: String, cursorPosUTF8: Int, client: IMKTextInput, mode: Mode,
+                focusedRange: NSRange? = nil) {
         guard !ProtectedInput.isActive(client: client) else { markCleared(); return }
         guard !preedit.isEmpty else {
             clear(client: client)
@@ -92,7 +93,12 @@ final class CompositionSession {
             attr.addAttribute(.underlineStyle,
                               value: NSUnderlineStyle.single.rawValue,
                               range: NSRange(location: 0, length: attr.length))
-            let caret = Self.utf16Offset(ofUTF8 : cursorPosUTF8, in: preedit)
+            var caret = Self.utf16Offset(ofUTF8: cursorPosUTF8, in: preedit)
+            if let range = focusedRange, range.location != NSNotFound, NSMaxRange(range) <= attr.length {
+                caret = NSMaxRange(range)
+                attr.addAttribute(.underlineStyle, value: NSUnderlineStyle.thick.rawValue, range: range)
+                attr.addAttribute(.backgroundColor, value: NSColor.selectedTextBackgroundColor, range: range)
+            }
             client.setMarkedText(attr,
                                  selectionRange: NSRange(location: caret, length: 0),
                                  replacementRange: replacement)

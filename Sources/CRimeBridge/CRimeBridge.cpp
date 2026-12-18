@@ -10,6 +10,7 @@
 #include <sys/stat.h>
 
 #include <mutex>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -666,6 +667,13 @@ int BBRimeDecodeCandidateTexts(uint64_t session,
                                char* textBuffer,
                                uint64_t candidateStride,
                                int maxCount) {
+    return BBRimeDecodeSentence(session, input, textBuffer, candidateStride,
+                                maxCount, nullptr, 0);
+}
+
+int BBRimeDecodeSentence(uint64_t session, const char* input,
+                         char* textBuffer, uint64_t candidateStride, int maxCount,
+                         char* preeditBuffer, uint64_t preeditCapacity) {
     std::lock_guard<std::mutex> lock(gMutex);
     if (!gStarted || !gApi || session == 0 || !input || !textBuffer
         || candidateStride < 2 || candidateStride > 65536
@@ -695,6 +703,16 @@ int BBRimeDecodeCandidateTexts(uint64_t session,
         return -1;
     }
 
+    if (preeditBuffer) {
+        const char* spelling = context.composition.preedit ? context.composition.preedit : "";
+        const size_t length = strnlen(spelling, preeditCapacity);
+        if (length >= preeditCapacity) {
+            gApi->free_context(&context);
+            gApi->clear_composition(id);
+            return -1;
+        }
+        memcpy(preeditBuffer, spelling, length + 1);
+    }
     int count = context.menu.candidates ? context.menu.num_candidates : 0;
     if (count > maxCount) count = maxCount;
     gApi->free_context(&context);
@@ -727,6 +745,66 @@ int BBRimeDecodeCandidateTexts(uint64_t session,
         }
         memcpy(textBuffer + stride * static_cast<size_t>(i), text, length);
         gApi->free_context(&preview);
+    }
+    gApi->clear_composition(id);
+    return count;
+}
+
+int BBRimeSyllableChoices(uint64_t session, const char* input,
+                          char* output, int capacity) {
+    std::lock_guard<std::mutex> lock(gMutex);
+    if (!gStarted || !gApi || !session || !input || !output ||
+        capacity <= 0 || capacity > BB_SENTENCE_CHOICE_LIMIT ||
+        !apiHasMember(gApi, &RimeApi::highlight_candidate) ||
+        !gApi->candidate_list_begin || !gApi->candidate_list_next ||
+        !gApi->candidate_list_end || !gApi->set_input || !gApi->highlight_candidate ||
+        !gApi->get_context || !gApi->free_context || !gApi->clear_composition) {
+        return -1;
+    }
+
+    const RimeSessionId id = static_cast<RimeSessionId>(session);
+    gApi->clear_composition(id);
+    if (!gApi->set_input(id, input)) {
+        gApi->clear_composition(id);
+        return -1;
+    }
+
+    // Iterate at most 192 raw entries, only when explicitly correcting a
+    // syllable. Close the iterator before moving the menu highlight.
+    std::vector<std::pair<int, std::string>> possible;
+    RimeCandidateListIterator iterator = {};
+    if (gApi->candidate_list_begin(id, &iterator)) {
+        for (int i = 0; i < 192 && gApi->candidate_list_next(&iterator); ++i) {
+            const char* value = iterator.candidate.text;
+            if (!value) continue;
+            const auto first = static_cast<unsigned char>(value[0]);
+            const size_t length = strnlen(value, BB_SENTENCE_CHOICE_BYTES);
+            if ((length == 3 && (first & 0xf0) == 0xe0) ||
+                (length == 4 && (first & 0xf8) == 0xf0)) {
+                possible.emplace_back(iterator.index, value);
+            }
+        }
+        gApi->candidate_list_end(&iterator);
+    }
+
+    int count = 0;
+    std::set<std::string> copied;
+    for (const auto& item : possible) {
+        if (count == capacity) break;
+        if (copied.count(item.second)) continue;
+        // A shorter reading can also produce a one-character menu entry.
+        // Require its full commit preview to match before offering it for
+        // the entire syllable. Highlighting never learns or commits.
+        if (!gApi->highlight_candidate(id, static_cast<size_t>(item.first)) && item.first != 0) continue;
+        RimeContext context = {};
+        RIME_STRUCT_INIT(RimeContext, context);
+        if (!gApi->get_context(id, &context)) continue;
+        if (context.commit_text_preview && item.second == context.commit_text_preview) {
+            memcpy(output + count * BB_SENTENCE_CHOICE_BYTES, item.second.c_str(), item.second.size() + 1);
+            copied.insert(item.second);
+            ++count;
+        }
+        gApi->free_context(&context);
     }
     gApi->clear_composition(id);
     return count;
