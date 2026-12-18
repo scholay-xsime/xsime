@@ -8261,6 +8261,27 @@ func runBufferWindowSmokeTest() -> Bool {
         return false
     }
 
+    var shiftHosts = StandaloneShiftHostRules()
+    guard shiftHosts.passesThroughShift(in: "com.jetbrains.intellij"),
+          shiftHosts.passesThroughShift(in: "com.google.android.studio"),
+          shiftHosts.passesThroughShift(in: "com.microsoft.VSCode"),
+          shiftHosts.passesThroughShift(in: "com.microsoft.VSCodeInsiders"),
+          !shiftHosts.passesThroughShift(in: "com.apple.Safari") else {
+        print("FAILED: default standalone Shift host rules")
+        return false
+    }
+    shiftHosts.additionalBundleIDs = ["org.example.Editor"]
+    guard shiftHosts.passesThroughShift(in: "org.example.Editor") else {
+        print("FAILED: additional standalone Shift host")
+        return false
+    }
+    shiftHosts.enabled = false
+    guard !shiftHosts.passesThroughShift(in: "com.jetbrains.intellij"),
+          !shiftHosts.passesThroughShift(in: "org.example.Editor") else {
+        print("FAILED: disabled standalone Shift passthrough")
+        return false
+    }
+
     let shortShiftTap = ShiftModifierGesture(
         beganAt: 10,
         rimeKeycode: RimeKey.shiftL,

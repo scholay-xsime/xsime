@@ -784,6 +784,7 @@ final class SettingsWindowController: NSObject, NSTextFieldDelegate, NSWindowDel
         target: nil,
         action: nil
     )
+    private let preserveDoubleShiftCheck = RimeFixedAccentSwitch(frame: .zero)
     private let resetOnAppSwitchCheck = RimeFixedAccentSwitch(frame: .zero)
     private let gatewayEnableCheck = RimeFixedAccentSwitch(frame: .zero)
     private let gatewayClientTabs = SettingsPointingSegmentedControl(
@@ -2091,6 +2092,9 @@ final class SettingsWindowController: NSObject, NSTextFieldDelegate, NSWindowDel
         closeAfterLastDeliveryCheck.setAccessibilityLabel("最后一块上屏后关闭工作台")
         moveBufferWindowButton.target = self
         moveBufferWindowButton.action = #selector(moveBufferWindow)
+        preserveDoubleShiftCheck.target = self
+        preserveDoubleShiftCheck.action = #selector(preserveDoubleShiftToggled)
+        preserveDoubleShiftCheck.setAccessibilityLabel("IDE 双击 Shift 兼容")
         resetOnAppSwitchCheck.target = self
         resetOnAppSwitchCheck.action = #selector(resetOnAppSwitchToggled)
         resetOnAppSwitchCheck.setAccessibilityLabel("切换应用时清空本地缓冲")
@@ -2739,10 +2743,18 @@ final class SettingsWindowController: NSObject, NSTextFieldDelegate, NSWindowDel
                 openDirBtn,
             ])
         default:
+            let shiftRow = settingsRow(
+                title: "IDE 双击 Shift 兼容",
+                detail: "在 IntelliJ IDEA、Android Studio 和 VS Code 中，单独按 Shift 留给应用快捷键，不切换中英文。",
+                symbolName: "shift",
+                control: preserveDoubleShiftCheck
+            )
             if let imported = MacRimeSchemeLibrary.shared.runtimePackage {
                 return contentColumn([dictionaryWarning, sectionLabel("当前使用：\(imported.name)"),
                     caption("从方案管理切换包或恢复内置方案；各方案包的学习词库独立保存。"), importButton,
-                    inputHabitsView(schema: MacRimeSchemeLibrary.shared.runtimeSelection?.schemaID ?? "")])
+                    inputHabitsView(schema: MacRimeSchemeLibrary.shared.runtimeSelection?.schemaID ?? ""),
+                    shiftRow,
+                ])
             }
             let recovery = caption(ChordKeymapActivationCoordinator.shared.recoveryMessage ?? "")
             recovery.textColor = .systemRed
@@ -2753,6 +2765,7 @@ final class SettingsWindowController: NSObject, NSTextFieldDelegate, NSWindowDel
                 recovery,
                 inputEncodingSelectionView(),
                 inputHabitsView(schema: InputConfigurationStore.shared.selectedSchemaID),
+                shiftRow,
             ])
         }
     }
@@ -5061,6 +5074,7 @@ final class SettingsWindowController: NSObject, NSTextFieldDelegate, NSWindowDel
     }
 
     private func refreshInputConfigurationSelection() {
+        preserveDoubleShiftCheck.state = StandaloneShiftHostRules.current.enabled ? .on : .off
         let selectedSchemaID = InputConfigurationStore.shared.selectedSchemaID
         chordSchemaRadio?.state = ChordExtensionStore.isChordSchema(selectedSchemaID) ? .on : .off
         for encoding in InputEncoding.allCases {
@@ -6306,6 +6320,13 @@ final class SettingsWindowController: NSObject, NSTextFieldDelegate, NSWindowDel
 
     private func shellQuote(_ value: String) -> String {
         "'\(value.replacingOccurrences(of: "'", with: "'\\''"))'"
+    }
+
+    @objc private func preserveDoubleShiftToggled() {
+        UserDefaults.standard.set(
+            preserveDoubleShiftCheck.state == .on,
+            forKey: StandaloneShiftHostRules.preferenceKey
+        )
     }
 
     @objc private func resetOnAppSwitchToggled() {
