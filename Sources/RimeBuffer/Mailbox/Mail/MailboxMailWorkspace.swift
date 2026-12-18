@@ -89,7 +89,7 @@ final class MailboxMailWorkspace: NSViewController, NSSearchFieldDelegate, NSTex
         refresh.toolTip = "立即收信"; refresh.setAccessibilityLabel("立即收信")
         let write = MailboxActionButton("", symbol: "square.and.pencil") { [weak self] in self?.compose(nil) }
         write.toolTip = "写信"; write.setAccessibilityLabel("写信")
-        let accounts = MailboxActionButton("", symbol: "person.crop.circle") { [weak self] in self?.showSetup() }
+        let accounts = MailboxActionButton("", symbol: "person.crop.circle.badge.plus") { [weak self] in self?.showSetup() }
         accounts.toolTip = "添加或管理邮箱账户"; accounts.setAccessibilityLabel("添加或管理邮箱账户")
         for button in [refresh, write, accounts] { button.isBordered = false }
         let titleRow = MailboxUI.stack([titles, MailboxUI.spacer(), refresh, write, accounts], vertical: false, spacing: 2)
@@ -341,8 +341,10 @@ final class MailboxMailWorkspace: NSViewController, NSSearchFieldDelegate, NSTex
         renderedDetailKey = detailKey()
         guard let id = selectedID, let message = store.allMessages.first(where: { $0.id == id }) else {
             heading.stringValue = "邮箱"; meta.stringValue = ""
+            let add = MailboxActionButton("添加邮箱", symbol: "plus") { [weak self] in self?.showSetup() }
+            add.toolTip = "添加或管理邮箱账户"
             let write = MailboxActionButton("写信", symbol: "square.and.pencil") { [weak self] in self?.compose(nil) }
-            toolbar.addArrangedSubview(write)
+            [add, write].forEach(toolbar.addArrangedSubview)
             let unread = store.unreadCount
             setDetail(placeholder(symbol: "envelope.open", title: "选择一封邮件",
                 text: unread > 0 ? "左侧有 \(unread) 封未读邮件。阅读时可以回复，或把内容「加入 Buffer」。"
