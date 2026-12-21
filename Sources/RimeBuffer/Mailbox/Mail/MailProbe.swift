@@ -310,6 +310,8 @@ enum MailWorkspaceRenderSmoke {
             let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .secondsSince1970
             for (position, account) in accounts.enumerated() {
                 var cache = MailAccountCache(uidValidity: 1, lastSync: now)
+                // The second account shows a rejected login, as a provider that revoked its code.
+                if position == 1 { cache.lastError = MailError.server("登录被拒绝：LOGIN: NO LOGIN authentication error").errorDescription }
                 for (offset, sample) in samples.enumerated() where sample.0 == position {
                     let message = MailMessageSummary(accountID: account.id, uid: UInt32(100 + offset), fromName: sample.1, fromAddress: sample.2,
                                                      to: account.address, subject: sample.3, date: now.addingTimeInterval(-Double([600, 4000, 90_000, 400_000][offset])),
@@ -350,6 +352,11 @@ enum MailWorkspaceRenderSmoke {
                 try capture("mail-\(name)-reply")
                 workspace.debugShowSetup()
                 try capture("mail-\(name)-setup")
+                // Tall enough to show the account cards below the form.
+                window.setContentSize(NSSize(width: 900, height: 1180))
+                workspace.debugReauthorize(accounts[1].id)
+                try capture("mail-\(name)-reauthorize")
+                window.setContentSize(NSSize(width: 900, height: 620))
             }
             let emptyRoot = root.appendingPathComponent("onboarding")
             try FileManager.default.createDirectory(at: emptyRoot, withIntermediateDirectories: true)

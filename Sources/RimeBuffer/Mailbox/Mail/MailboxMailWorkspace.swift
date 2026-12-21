@@ -104,6 +104,8 @@ final class MailboxMailWorkspace: NSViewController, NSSearchFieldDelegate, NSTex
         let filters = MailboxUI.stack([unreadToggle, MailboxUI.spacer(), accountPicker], vertical: false)
         status.maximumNumberOfLines = 1; status.lineBreakMode = .byTruncatingTail
         let statusRow = MailboxUI.stack([statusIcon, status], vertical: false, spacing: 5)
+        // A failing account is fixed in the accounts page; the status line leads there.
+        statusRow.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(statusClicked)))
         let header = MailboxUI.stack([titleRow, search, filters, statusRow], spacing: 10)
         let list = MailboxUI.stack([MailboxUI.padded(header, inset: 16), MailboxUI.scroll(index)], spacing: 0)
         let sidebar = MailboxSurface(MailboxUI.sidebar)
@@ -234,7 +236,7 @@ final class MailboxMailWorkspace: NSViewController, NSSearchFieldDelegate, NSTex
         } else if let last = store.accounts.compactMap({ store.caches[$0.id]?.lastSync }).min() {
             setStatus("已同步 · \(MailboxUI.time(last))", symbol: "checkmark.circle", color: .tertiaryLabelColor)
         } else { setStatus("", symbol: "circle", color: .tertiaryLabelColor) }
-        status.toolTip = failures.joined(separator: "\n")
+        status.toolTip = failures.isEmpty ? nil : failures.joined(separator: "\n") + "\n点击前往账户页重新授权"
         status.textColor = failures.isEmpty ? .secondaryLabelColor : .systemOrange
     }
 
@@ -455,6 +457,7 @@ final class MailboxMailWorkspace: NSViewController, NSSearchFieldDelegate, NSTex
     func debugSelect(_ id: String?) { _ = view; selectedID = id; showingSetup = false; composing = false; refreshUI() }
     func debugCompose(replyingTo id: String?) { _ = view; compose(id.flatMap { id in store.allMessages.first { $0.id == id } }) }
     func debugShowSetup() { _ = view; composing = false; showSetup() }
+    func debugReauthorize(_ id: UUID) { if let account = store.accounts.first(where: { $0.id == id }) { reauthorize(account) } }
 
     // MARK: Composer
 
@@ -597,6 +600,22 @@ final class MailboxMailWorkspace: NSViewController, NSSearchFieldDelegate, NSTex
 
     // MARK: Accounts
 
+    @objc private func statusClicked() {
+        guard store.accounts.contains(where: { store.caches[$0.id]?.lastError != nil }) else { return }
+        showSetup()
+    }
+
+    /// Re-adding an existing address keeps its cache and replaces only the stored code.
+    private func reauthorize(_ account: MailAccount) {
+        if let tile = account.providerID.flatMap(tileID(forPreset:)) { setupProvider = tile }
+        addressField.stringValue = account.address
+        passwordField.stringValue = ""
+        updateHelp(fromAddress: false)
+        setupFeedback.stringValue = "在邮箱网页里重新生成授权码，粘贴到这里后点「验证并添加」。已收到的邮件会保留。"
+        view.window?.makeFirstResponder(passwordField)
+        passwordField.scrollToVisible(passwordField.bounds.insetBy(dx: 0, dy: -60))
+    }
+
     private func showSetup() {
         guard confirmDiscardDraft() else { return }
         showingSetup = true; composing = false
@@ -682,12 +701,21 @@ final class MailboxMailWorkspace: NSViewController, NSSearchFieldDelegate, NSTex
                 let mark = MailAvatarView(text: MailStyle.initials(account.providerName), color: MailStyle.providerColor(account.providerID), diameter: 32)
                 let detail = MailboxUI.label("\(account.providerName) · \(text)", size: 11, secondary: true)
                 detail.textColor = color; detail.toolTip = text
+                detail.maximumNumberOfLines = 1; detail.lineBreakMode = .byTruncatingTail
                 let label = MailboxUI.stack([MailboxUI.label(account.address, size: 13, weight: .medium), detail], spacing: 3)
                 label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
                 let remove = MailboxActionButton("", symbol: "trash") { [weak self] in self?.confirmRemove(account) }
                 remove.toolTip = "移除 \(account.address)"; remove.setAccessibilityLabel("移除 \(account.address)")
                 remove.isBordered = false; remove.contentTintColor = .secondaryLabelColor
-                cards.append(MailboxUI.stack([mark, label, MailboxUI.spacer(), remove], vertical: false, spacing: 12))
+                var trailing: [NSView] = [remove]
+                if state?.lastError != nil, !syncing {
+                    let fix = MailboxActionButton("重新授权", symbol: "key") { [weak self] in self?.reauthorize(account) }
+                    fix.toolTip = "为 \(account.address) 填写新的授权码"
+                    fix.setContentCompressionResistancePriority(.required, for: .horizontal)
+                    fix.setContentHuggingPriority(.required, for: .horizontal)
+                    trailing.insert(fix, at: 0)
+                }
+                cards.append(MailboxUI.stack([mark, label, MailboxUI.spacer()] + trailing, vertical: false, spacing: 12))
             }
             var list: [NSView] = []
             for (offset, card) in cards.enumerated() {
