@@ -184,7 +184,7 @@ enum PresetBufferPluginCatalog {
             defaultInstalled: true,
             defaultEnabled: true,
             downloadAssetName: "preset-plugin-builtin.mailbox.mail-1.1.0.json",
-            sha256: "0d62e9b096d4c2ceca97b6b594064a2128d88ca1532c9fd649d03ced1ae8b4b9"
+            sha256: "3c62c4fa9815d2b23396b68216bb94465f0f6b0d6c88467ac3ddb246670dae7b"
         ),
         PresetBufferPluginCatalogEntry(
             id: "builtin.mailbox.terminal",
