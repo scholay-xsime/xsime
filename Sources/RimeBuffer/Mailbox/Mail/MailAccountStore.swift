@@ -112,6 +112,10 @@ struct MailAccountCache: Codable, Equatable {
     var bodies: [String: MailMessageBody] = [:] // keyed by uid
     var lastSync: Date?
     var lastError: String?
+    /// The provider rejected the stored code. Automatic refresh stops until the
+    /// user re-authorizes or refreshes by hand: repeated rejected logins can get
+    /// an account locked.
+    var authRejected: Bool?
 }
 
 // MARK: - Keychain
@@ -353,7 +357,9 @@ final class MailStore {
 
     // MARK: Sync
 
-    func refreshAll() { accounts.forEach { refresh($0.id) } }
+    func refreshAll(automatic: Bool = false) {
+        for account in accounts where !(automatic && caches[account.id]?.authRejected == true) { refresh(account.id) }
+    }
 
     func refresh(_ id: UUID) {
         guard let account = accounts.first(where: { $0.id == id }), !syncing.contains(id) else { return }
@@ -386,6 +392,7 @@ final class MailStore {
         cache.bodies = cache.bodies.filter { kept.contains($0.key) }
         cache.lastSync = Date()
         cache.lastError = nil
+        cache.authRejected = nil
         caches[account.id] = cache
         saveCache(account.id)
         changed()
@@ -394,6 +401,7 @@ final class MailStore {
     private func recordError(_ error: Error, for id: UUID) {
         var cache = caches[id] ?? MailAccountCache()
         cache.lastError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        if case MailError.authentication = error { cache.authRejected = true }
         caches[id] = cache
         saveCache(id)
         changed()

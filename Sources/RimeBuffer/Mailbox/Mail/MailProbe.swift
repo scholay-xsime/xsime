@@ -311,7 +311,10 @@ enum MailWorkspaceRenderSmoke {
             for (position, account) in accounts.enumerated() {
                 var cache = MailAccountCache(uidValidity: 1, lastSync: now)
                 // The second account shows a rejected login, as a provider that revoked its code.
-                if position == 1 { cache.lastError = MailError.server("登录被拒绝：LOGIN: NO LOGIN authentication error").errorDescription }
+                if position == 1 {
+                    cache.lastError = MailError.authentication("LOGIN: NO LOGIN authentication error").errorDescription
+                    cache.authRejected = true
+                }
                 for (offset, sample) in samples.enumerated() where sample.0 == position {
                     let message = MailMessageSummary(accountID: account.id, uid: UInt32(100 + offset), fromName: sample.1, fromAddress: sample.2,
                                                      to: account.address, subject: sample.3, date: now.addingTimeInterval(-Double([600, 4000, 90_000, 400_000][offset])),
@@ -373,6 +376,14 @@ enum MailWorkspaceRenderSmoke {
                 try rep.representation(using: .png, properties: [:])?.write(to: output.appendingPathComponent("mail-\(name)-onboarding.png"))
             }
             window.orderOut(nil)
+            // A rejected code is not retried automatically; a manual refresh still tries it.
+            var asked: [UUID] = []
+            store.passwordProvider = { asked.append($0); return nil }
+            store.refreshAll(automatic: true)
+            guard asked == [accounts[0].id] else { print("mail render: automatic refresh retried a rejected code"); return false }
+            asked = []
+            store.refreshAll()
+            guard Set(asked) == Set(accounts.map(\.id)) else { print("mail render: manual refresh skipped an account"); return false }
             print("mail-workspace-render-smoke: wrote \(output.path)")
             return true
         } catch {

@@ -149,7 +149,7 @@ final class MailboxMailWorkspace: NSViewController, NSSearchFieldDelegate, NSTex
         refreshIfStale()
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: Self.refreshInterval, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.store.refreshAll() }
+            MainActor.assumeIsolated { self?.store.refreshAll(automatic: true) }
         }
     }
 
@@ -161,7 +161,7 @@ final class MailboxMailWorkspace: NSViewController, NSSearchFieldDelegate, NSTex
     func refresh() { _ = view; refreshUI() }
 
     func refreshIfStale() {
-        for account in store.accounts {
+        for account in store.accounts where store.caches[account.id]?.authRejected != true {
             let last = store.caches[account.id]?.lastSync ?? .distantPast
             if Date().timeIntervalSince(last) > 120 { store.refresh(account.id) }
         }
