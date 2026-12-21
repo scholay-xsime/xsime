@@ -74,6 +74,7 @@ This table is generated from [`Catalog/buffer-plugins.json`](Catalog/buffer-plug
 | Lexicon learning | `builtin.lexicon-review` | 1.1.0 | Bundled with XSIME | Enabled |
 | Chat | `builtin.mailbox.chat` | 1.1.0 | Bundled with XSIME | Enabled |
 | Inbox | `builtin.mailbox.inbox` | 1.1.0 | Bundled with XSIME | Enabled |
+| Mail | `builtin.mailbox.mail` | 1.1.0 | Bundled with XSIME | Enabled |
 | Terminal | `builtin.mailbox.terminal` | 1.1.0 | Bundled with XSIME | Enabled |
 | Morse Code | `builtin.morse` | 0.1.0 | On demand in Settings | Disabled |
 | Electronic Music | `builtin.music` | 0.2.3 | On demand in Settings | Disabled |

@@ -3,9 +3,9 @@
     {
       "filter": "all",
       "ids": [
-        "7d8b25f4-d72e-4e28-a4e3-4efa62e408fe",
-        "3bd983a0-37ff-40fd-9657-26ef9d7998fc",
-        "07d9a42a-ca8f-46b6-a7ae-78e9b5a49e02"
+        "3ee29dac-4c62-4cca-8297-03f12ab94cbd",
+        "1e59f2dd-32e7-47c3-a1d3-5d98f54a8e64",
+        "239800ca-2455-44b2-8239-00390380188d"
       ],
       "module": "chat",
       "query": ""
@@ -13,9 +13,9 @@
     {
       "filter": "all",
       "ids": [
-        "7d8b25f4-d72e-4e28-a4e3-4efa62e408fe",
-        "3bd983a0-37ff-40fd-9657-26ef9d7998fc",
-        "07d9a42a-ca8f-46b6-a7ae-78e9b5a49e02"
+        "3ee29dac-4c62-4cca-8297-03f12ab94cbd",
+        "1e59f2dd-32e7-47c3-a1d3-5d98f54a8e64",
+        "239800ca-2455-44b2-8239-00390380188d"
       ],
       "module": "chat",
       "query": "公开"
@@ -35,8 +35,8 @@
     {
       "filter": "unread",
       "ids": [
-        "7d8b25f4-d72e-4e28-a4e3-4efa62e408fe",
-        "07d9a42a-ca8f-46b6-a7ae-78e9b5a49e02"
+        "3ee29dac-4c62-4cca-8297-03f12ab94cbd",
+        "239800ca-2455-44b2-8239-00390380188d"
       ],
       "module": "chat",
       "query": ""
@@ -44,8 +44,8 @@
     {
       "filter": "unread",
       "ids": [
-        "7d8b25f4-d72e-4e28-a4e3-4efa62e408fe",
-        "07d9a42a-ca8f-46b6-a7ae-78e9b5a49e02"
+        "3ee29dac-4c62-4cca-8297-03f12ab94cbd",
+        "239800ca-2455-44b2-8239-00390380188d"
       ],
       "module": "chat",
       "query": "公开"
@@ -65,7 +65,7 @@
     {
       "filter": "attention",
       "ids": [
-        "7d8b25f4-d72e-4e28-a4e3-4efa62e408fe"
+        "3ee29dac-4c62-4cca-8297-03f12ab94cbd"
       ],
       "module": "chat",
       "query": ""
@@ -73,7 +73,7 @@
     {
       "filter": "attention",
       "ids": [
-        "7d8b25f4-d72e-4e28-a4e3-4efa62e408fe"
+        "3ee29dac-4c62-4cca-8297-03f12ab94cbd"
       ],
       "module": "chat",
       "query": "公开"
@@ -89,17 +89,17 @@
       "ids": [],
       "module": "chat",
       "query": "不存在的查询"
+    },
+    {
+      "filter": "archived",
+      "ids": [],
+      "module": "chat",
+      "query": ""
     },
     {
       "filter": "archived",
       "ids": [],
       "module": "chat",
-      "query": ""
-    },
-    {
-      "filter": "archived",
-      "ids": [],
-      "module": "chat",
       "query": "公开"
     },
     {
@@ -117,10 +117,10 @@
     {
       "filter": "all",
       "ids": [
-        "c859f677-fe06-4711-b251-d984583b93ff",
-        "f2e4ff42-135b-47ce-83e3-2fd30229f191",
-        "df71b2b9-9a6a-4c6a-b8b9-05fcca5206dd",
-        "bed4e193-8652-4232-8b4c-795853878e37"
+        "506c6bb3-4eaf-4108-b3ea-d7bc92c5a60c",
+        "3027284f-cd2f-4775-8f10-2f2503c892aa",
+        "c9a05faa-9ce8-4bf4-8021-70884e188611",
+        "2518d635-358d-4751-af37-be6364350980"
       ],
       "module": "inbox",
       "query": ""
@@ -128,10 +128,10 @@
     {
       "filter": "all",
       "ids": [
-        "c859f677-fe06-4711-b251-d984583b93ff",
-        "f2e4ff42-135b-47ce-83e3-2fd30229f191",
-        "df71b2b9-9a6a-4c6a-b8b9-05fcca5206dd",
-        "bed4e193-8652-4232-8b4c-795853878e37"
+        "506c6bb3-4eaf-4108-b3ea-d7bc92c5a60c",
+        "3027284f-cd2f-4775-8f10-2f2503c892aa",
+        "c9a05faa-9ce8-4bf4-8021-70884e188611",
+        "2518d635-358d-4751-af37-be6364350980"
       ],
       "module": "inbox",
       "query": "公开"
@@ -139,7 +139,7 @@
     {
       "filter": "all",
       "ids": [
-        "bed4e193-8652-4232-8b4c-795853878e37"
+        "2518d635-358d-4751-af37-be6364350980"
       ],
       "module": "inbox",
       "query": "不会自动"
@@ -153,10 +153,10 @@
     {
       "filter": "unread",
       "ids": [
-        "c859f677-fe06-4711-b251-d984583b93ff",
-        "f2e4ff42-135b-47ce-83e3-2fd30229f191",
-        "df71b2b9-9a6a-4c6a-b8b9-05fcca5206dd",
-        "bed4e193-8652-4232-8b4c-795853878e37"
+        "506c6bb3-4eaf-4108-b3ea-d7bc92c5a60c",
+        "3027284f-cd2f-4775-8f10-2f2503c892aa",
+        "c9a05faa-9ce8-4bf4-8021-70884e188611",
+        "2518d635-358d-4751-af37-be6364350980"
       ],
       "module": "inbox",
       "query": ""
@@ -164,10 +164,10 @@
     {
       "filter": "unread",
       "ids": [
-        "c859f677-fe06-4711-b251-d984583b93ff",
-        "f2e4ff42-135b-47ce-83e3-2fd30229f191",
-        "df71b2b9-9a6a-4c6a-b8b9-05fcca5206dd",
-        "bed4e193-8652-4232-8b4c-795853878e37"
+        "506c6bb3-4eaf-4108-b3ea-d7bc92c5a60c",
+        "3027284f-cd2f-4775-8f10-2f2503c892aa",
+        "c9a05faa-9ce8-4bf4-8021-70884e188611",
+        "2518d635-358d-4751-af37-be6364350980"
       ],
       "module": "inbox",
       "query": "公开"
@@ -175,7 +175,7 @@
     {
       "filter": "unread",
       "ids": [
-        "bed4e193-8652-4232-8b4c-795853878e37"
+        "2518d635-358d-4751-af37-be6364350980"
       ],
       "module": "inbox",
       "query": "不会自动"
@@ -189,7 +189,7 @@
     {
       "filter": "attention",
       "ids": [
-        "bed4e193-8652-4232-8b4c-795853878e37"
+        "2518d635-358d-4751-af37-be6364350980"
       ],
       "module": "inbox",
       "query": ""
@@ -197,7 +197,7 @@
     {
       "filter": "attention",
       "ids": [
-        "bed4e193-8652-4232-8b4c-795853878e37"
+        "2518d635-358d-4751-af37-be6364350980"
       ],
       "module": "inbox",
       "query": "公开"
@@ -205,7 +205,7 @@
     {
       "filter": "attention",
       "ids": [
-        "bed4e193-8652-4232-8b4c-795853878e37"
+        "2518d635-358d-4751-af37-be6364350980"
       ],
       "module": "inbox",
       "query": "不会自动"
@@ -219,7 +219,7 @@
     {
       "filter": "archived",
       "ids": [
-        "900b5fbb-2cb1-41f0-b2b0-b7bf68f0b885"
+        "8b914ab9-239f-4bf4-b015-44069c5f37f5"
       ],
       "module": "inbox",
       "query": ""
@@ -227,7 +227,7 @@
     {
       "filter": "archived",
       "ids": [
-        "900b5fbb-2cb1-41f0-b2b0-b7bf68f0b885"
+        "8b914ab9-239f-4bf4-b015-44069c5f37f5"
       ],
       "module": "inbox",
       "query": "公开"
@@ -350,18 +350,18 @@
         "generation": {
           "expectedFormat": "plain",
           "finishedAt": 721692800,
-          "id": "B1E8B5E9-781A-49C8-B633-0C4537FB0552",
+          "id": "2AAB2D04-C05A-4578-9ED6-418CACBCAF14",
           "phase": "succeeded",
           "startedAt": 721692800
         },
-        "id": "07D9A42A-CA8F-46B6-A7AE-78E9B5A49E02",
+        "id": "239800CA-2455-44B2-8239-00390380188D",
         "messages": [
           {
             "author": "你",
             "body": "你好，这是公开样例。",
             "createdAt": 721692800,
             "format": "plain",
-            "id": "3B5D96A8-85AA-4519-AC33-67CA832D2A93",
+            "id": "ABE0E77F-7149-46A1-A3C8-4BADE8B66F1C",
             "kind": "content",
             "role": "user"
           },
@@ -370,7 +370,7 @@
             "body": "## 本地工作区\n\n会话、消息和草稿各自保存。",
             "createdAt": 721692800,
             "format": "markdown",
-            "id": "7E15BEF4-870B-4806-80B2-7E6F8293EF6F",
+            "id": "BD0D090A-7BF2-4B0D-AE61-7EA2F0A4E688",
             "kind": "content",
             "role": "inbound"
           }
@@ -391,18 +391,18 @@
         "createdAt": 721692800,
         "generation": {
           "expectedFormat": "plain",
-          "id": "A2A717D4-111F-47B7-8AED-4CDE4BDBDBA7",
+          "id": "98B081E1-44D7-47B6-8E7E-9EAE714B3B18",
           "phase": "generating",
           "startedAt": 721692800
         },
-        "id": "3BD983A0-37FF-40FD-9657-26EF9D7998FC",
+        "id": "1E59F2DD-32E7-47C3-A1D3-5D98F54A8E64",
         "messages": [
           {
             "author": "你",
             "body": "请整理这段公开内容。",
             "createdAt": 721692800,
             "format": "plain",
-            "id": "1F700F2D-043D-4301-89D0-A9A5706E246E",
+            "id": "4E650EA4-B99E-4180-BD46-E5A8D4F518F4",
             "kind": "content",
             "role": "user"
           }
@@ -424,18 +424,18 @@
           "expectedFormat": "plain",
           "failureMessage": "生成未完成，请重试",
           "finishedAt": 721692800,
-          "id": "4F8B63D9-FCBC-4039-A5C6-A558A0E2BFED",
+          "id": "7F57048A-DA3F-49D1-9227-E86A9AB09907",
           "phase": "failed",
           "startedAt": 721692800
         },
-        "id": "7D8B25F4-D72E-4E28-A4E3-4EFA62E408FE",
+        "id": "3EE29DAC-4C62-4CCA-8297-03F12AB94CBD",
         "messages": [
           {
             "author": "你",
             "body": "这是可以重试的公开问题。",
             "createdAt": 721692800,
             "format": "plain",
-            "id": "E94185F8-FF12-466B-973F-E63852C8BD31",
+            "id": "FAAAA92C-F570-43A5-9CE3-213FC0855797",
             "kind": "content",
             "role": "user"
           }
@@ -453,14 +453,14 @@
       },
       {
         "createdAt": 721692800,
-        "id": "BED4E193-8652-4232-8B4C-795853878E37",
+        "id": "2518D635-358D-4751-AF37-BE6364350980",
         "messages": [
           {
             "author": "公开测试来源",
             "body": "这是公开的本地测试消息。\n\n收件不会自动回复来源。",
             "createdAt": 721692800,
             "format": "plain",
-            "id": "F2E7C280-3EA6-49D4-82E7-BB04B595C993",
+            "id": "445774EF-6E1A-4563-8FB1-34C036A0C8EB",
             "kind": "content",
             "role": "inbound"
           },
@@ -469,13 +469,13 @@
             "body": "先在本机记录备注。",
             "createdAt": 721692800,
             "format": "plain",
-            "id": "2FB72F6C-5C32-4445-A186-1DD638A32300",
+            "id": "D93290C1-217B-4F86-B222-FA887C58DA94",
             "kind": "localNote",
             "role": "user"
           }
         ],
         "review": {
-          "messageID": "F2E7C280-3EA6-49D4-82E7-BB04B595C993",
+          "messageID": "445774EF-6E1A-4563-8FB1-34C036A0C8EB",
           "state": "pending"
         },
         "sequence": 4,
@@ -492,20 +492,20 @@
       {
         "archivedAt": 721692800,
         "createdAt": 721692800,
-        "id": "900B5FBB-2CB1-41F0-B2B0-B7BF68F0B885",
+        "id": "8B914AB9-239F-4BF4-B015-44069C5F37F5",
         "messages": [
           {
             "author": "公开测试客户端",
             "body": "已保留的公开历史。",
             "createdAt": 721692800,
             "format": "plain",
-            "id": "173126F7-205C-496F-A94A-C416D988C298",
+            "id": "E22EDF0F-D9F6-4F65-8AC2-BC682B3AC03E",
             "kind": "content",
             "role": "inbound"
           }
         ],
         "review": {
-          "messageID": "173126F7-205C-496F-A94A-C416D988C298",
+          "messageID": "E22EDF0F-D9F6-4F65-8AC2-BC682B3AC03E",
           "state": "pending"
         },
         "sequence": 5,
@@ -521,14 +521,14 @@
       },
       {
         "createdAt": 721692800,
-        "id": "DF71B2B9-9A6A-4C6A-B8B9-05FCCA5206DD",
+        "id": "C9A05FAA-9CE8-4BF4-8021-70884E188611",
         "messages": [
           {
             "author": "公开审核来源",
             "body": "已明确接受的公开消息。",
             "createdAt": 721692800,
             "format": "plain",
-            "id": "935DE8D2-78FF-47E0-9D8E-22204FCA07B2",
+            "id": "A33DDB07-3305-47A4-9980-AD095850CCA9",
             "kind": "content",
             "role": "inbound"
           },
@@ -537,13 +537,13 @@
             "body": "已接受并加入 Buffer。",
             "createdAt": 721692800,
             "format": "plain",
-            "id": "CBB2E394-4FA6-4527-8536-FC8EF99183E8",
+            "id": "052B7B8B-A0F0-472F-9514-79D5A1BBFF13",
             "kind": "status",
             "role": "system"
           }
         ],
         "review": {
-          "messageID": "935DE8D2-78FF-47E0-9D8E-22204FCA07B2",
+          "messageID": "A33DDB07-3305-47A4-9980-AD095850CCA9",
           "resolvedAt": 721692800,
           "state": "accepted"
         },
@@ -560,14 +560,14 @@
       },
       {
         "createdAt": 721692800,
-        "id": "F2E4FF42-135B-47CE-83E3-2FD30229F191",
+        "id": "3027284F-CD2F-4775-8F10-2F2503C892AA",
         "messages": [
           {
             "author": "公开审核来源",
             "body": "原始消息仍然保留。",
             "createdAt": 721692800,
             "format": "plain",
-            "id": "8132C5DA-AE68-4F1F-8447-6C912DBB2D67",
+            "id": "2E5EDE51-F388-48AE-A8DB-C70BF5B62FCE",
             "kind": "content",
             "role": "inbound"
           },
@@ -576,13 +576,13 @@
             "body": "已拒绝该外部推送。",
             "createdAt": 721692800,
             "format": "plain",
-            "id": "89C09569-36F4-4B3C-940F-1305BE4B93FD",
+            "id": "C7194FC9-ABDD-4A4C-A1C8-13105C5E06D9",
             "kind": "status",
             "role": "system"
           }
         ],
         "review": {
-          "messageID": "8132C5DA-AE68-4F1F-8447-6C912DBB2D67",
+          "messageID": "2E5EDE51-F388-48AE-A8DB-C70BF5B62FCE",
           "resolvedAt": 721692800,
           "state": "rejected"
         },
@@ -599,15 +599,15 @@
       },
       {
         "createdAt": 721692800,
-        "id": "C859F677-FE06-4711-B251-D984583B93FF",
+        "id": "506C6BB3-4EAF-4108-B3EA-D7BC92C5A60C",
         "messages": [
           {
             "author": "公开图片来源",
             "body": "图片可以单独保存，也可以存入 Capsule。",
             "createdAt": 721692800,
             "format": "plain",
-            "id": "DD1C7118-C7F3-4BF3-AB48-7D124D17D97C",
-            "imageFileName": "F70F8B0B-72B9-45B9-92F9-F2ABBD07A0EE.png",
+            "id": "961ACAEC-C5C3-4D5A-89DB-CCF791FEDFCE",
+            "imageFileName": "66456B77-9077-4EF3-896B-93AADED2DCB1.png",
             "kind": "content",
             "role": "inbound"
           }
@@ -618,7 +618,7 @@
           "kind": "other",
           "replyCapability": "localNotesOnly"
         },
-        "terminalSessionID": "A27C95DC-65CB-425D-8FA3-72CE66EA7F32",
+        "terminalSessionID": "066DE1A3-5DB3-41FE-950A-08B968DED897",
         "title": "独立保存图片",
         "unread": true,
         "updatedAt": 721692800,
@@ -627,10 +627,10 @@
     ]
   },
   "generationPreviews": {
-    "3bd983a0-37ff-40fd-9657-26ef9d7998fc": "正在整理公开资料，稍后给出完整回复。"
+    "1e59f2dd-32e7-47c3-a1d3-5d98f54a8e64": "正在整理公开资料，稍后给出完整回复。"
   },
   "images": {
-    "F70F8B0B-72B9-45B9-92F9-F2ABBD07A0EE.png": "1cd2fdb333687561e971297ece4327bb10dae27399d76d17c3a2e9f06b8c5357"
+    "66456B77-9077-4EF3-896B-93AADED2DCB1.png": "1cd2fdb333687561e971297ece4327bb10dae27399d76d17c3a2e9f06b8c5357"
   },
   "legacy": {
     "nextSequence": 9,
@@ -641,24 +641,24 @@
         "generation": {
           "expectedFormat": "plain",
           "finishedAt": 721692800,
-          "id": "B1E8B5E9-781A-49C8-B633-0C4537FB0552",
+          "id": "2AAB2D04-C05A-4578-9ED6-418CACBCAF14",
           "phase": "succeeded",
           "startedAt": 721692800
         },
-        "id": "07D9A42A-CA8F-46B6-A7AE-78E9B5A49E02",
+        "id": "239800CA-2455-44B2-8239-00390380188D",
         "messages": [
           {
             "author": "你",
             "body": "你好，这是公开样例。",
             "createdAt": 721692800,
-            "id": "3B5D96A8-85AA-4519-AC33-67CA832D2A93",
+            "id": "ABE0E77F-7149-46A1-A3C8-4BADE8B66F1C",
             "role": "user"
           },
           {
             "author": "OpenAI API",
             "body": "## 本地工作区\n\n会话、消息和草稿各自保存。",
             "createdAt": 721692800,
-            "id": "7E15BEF4-870B-4806-80B2-7E6F8293EF6F",
+            "id": "BD0D090A-7BF2-4B0D-AE61-7EA2F0A4E688",
             "role": "inbound"
           }
         ],
@@ -678,17 +678,17 @@
         "createdAt": 721692800,
         "generation": {
           "expectedFormat": "plain",
-          "id": "A2A717D4-111F-47B7-8AED-4CDE4BDBDBA7",
+          "id": "98B081E1-44D7-47B6-8E7E-9EAE714B3B18",
           "phase": "generating",
           "startedAt": 721692800
         },
-        "id": "3BD983A0-37FF-40FD-9657-26EF9D7998FC",
+        "id": "1E59F2DD-32E7-47C3-A1D3-5D98F54A8E64",
         "messages": [
           {
             "author": "你",
             "body": "请整理这段公开内容。",
             "createdAt": 721692800,
-            "id": "1F700F2D-043D-4301-89D0-A9A5706E246E",
+            "id": "4E650EA4-B99E-4180-BD46-E5A8D4F518F4",
             "role": "user"
           }
         ],
@@ -709,17 +709,17 @@
           "expectedFormat": "plain",
           "failureMessage": "生成未完成，请重试",
           "finishedAt": 721692800,
-          "id": "4F8B63D9-FCBC-4039-A5C6-A558A0E2BFED",
+          "id": "7F57048A-DA3F-49D1-9227-E86A9AB09907",
           "phase": "failed",
           "startedAt": 721692800
         },
-        "id": "7D8B25F4-D72E-4E28-A4E3-4EFA62E408FE",
+        "id": "3EE29DAC-4C62-4CCA-8297-03F12AB94CBD",
         "messages": [
           {
             "author": "你",
             "body": "这是可以重试的公开问题。",
             "createdAt": 721692800,
-            "id": "E94185F8-FF12-466B-973F-E63852C8BD31",
+            "id": "FAAAA92C-F570-43A5-9CE3-213FC0855797",
             "role": "user"
           }
         ],
@@ -736,13 +736,13 @@
       },
       {
         "createdAt": 721692800,
-        "id": "BED4E193-8652-4232-8B4C-795853878E37",
+        "id": "2518D635-358D-4751-AF37-BE6364350980",
         "messages": [
           {
             "author": "公开测试来源",
             "body": "这是公开的本地测试消息。\n\n收件不会自动回复来源。",
             "createdAt": 721692800,
-            "id": "F2E7C280-3EA6-49D4-82E7-BB04B595C993",
+            "id": "445774EF-6E1A-4563-8FB1-34C036A0C8EB",
             "role": "inbound"
           },
           {
@@ -750,13 +750,13 @@
             "body": "先在本机记录备注。",
             "createdAt": 721692800,
             "format": "plain",
-            "id": "2FB72F6C-5C32-4445-A186-1DD638A32300",
+            "id": "D93290C1-217B-4F86-B222-FA887C58DA94",
             "kind": "localNote",
             "role": "user"
           }
         ],
         "review": {
-          "messageID": "F2E7C280-3EA6-49D4-82E7-BB04B595C993",
+          "messageID": "445774EF-6E1A-4563-8FB1-34C036A0C8EB",
           "state": "pending"
         },
         "sequence": 4,
@@ -772,18 +772,18 @@
       },
       {
         "createdAt": 721692800,
-        "id": "900B5FBB-2CB1-41F0-B2B0-B7BF68F0B885",
+        "id": "8B914AB9-239F-4BF4-B015-44069C5F37F5",
         "messages": [
           {
             "author": "公开测试客户端",
             "body": "已保留的公开历史。",
             "createdAt": 721692800,
-            "id": "173126F7-205C-496F-A94A-C416D988C298",
+            "id": "E22EDF0F-D9F6-4F65-8AC2-BC682B3AC03E",
             "role": "inbound"
           }
         ],
         "review": {
-          "messageID": "173126F7-205C-496F-A94A-C416D988C298",
+          "messageID": "E22EDF0F-D9F6-4F65-8AC2-BC682B3AC03E",
           "state": "pending"
         },
         "sequence": 5,
@@ -799,13 +799,13 @@
       },
       {
         "createdAt": 721692800,
-        "id": "DF71B2B9-9A6A-4C6A-B8B9-05FCCA5206DD",
+        "id": "C9A05FAA-9CE8-4BF4-8021-70884E188611",
         "messages": [
           {
             "author": "公开审核来源",
             "body": "已明确接受的公开消息。",
             "createdAt": 721692800,
-            "id": "935DE8D2-78FF-47E0-9D8E-22204FCA07B2",
+            "id": "A33DDB07-3305-47A4-9980-AD095850CCA9",
             "role": "inbound"
           },
           {
@@ -813,13 +813,13 @@
             "body": "已接受并加入 Buffer。",
             "createdAt": 721692800,
             "format": "plain",
-            "id": "CBB2E394-4FA6-4527-8536-FC8EF99183E8",
+            "id": "052B7B8B-A0F0-472F-9514-79D5A1BBFF13",
             "kind": "status",
             "role": "system"
           }
         ],
         "review": {
-          "messageID": "935DE8D2-78FF-47E0-9D8E-22204FCA07B2",
+          "messageID": "A33DDB07-3305-47A4-9980-AD095850CCA9",
           "resolvedAt": 721692800,
           "state": "accepted"
         },
@@ -836,13 +836,13 @@
       },
       {
         "createdAt": 721692800,
-        "id": "F2E4FF42-135B-47CE-83E3-2FD30229F191",
+        "id": "3027284F-CD2F-4775-8F10-2F2503C892AA",
         "messages": [
           {
             "author": "公开审核来源",
             "body": "原始消息仍然保留。",
             "createdAt": 721692800,
-            "id": "8132C5DA-AE68-4F1F-8447-6C912DBB2D67",
+            "id": "2E5EDE51-F388-48AE-A8DB-C70BF5B62FCE",
             "role": "inbound"
           },
           {
@@ -850,13 +850,13 @@
             "body": "已拒绝该外部推送。",
             "createdAt": 721692800,
             "format": "plain",
-            "id": "89C09569-36F4-4B3C-940F-1305BE4B93FD",
+            "id": "C7194FC9-ABDD-4A4C-A1C8-13105C5E06D9",
             "kind": "status",
             "role": "system"
           }
         ],
         "review": {
-          "messageID": "8132C5DA-AE68-4F1F-8447-6C912DBB2D67",
+          "messageID": "2E5EDE51-F388-48AE-A8DB-C70BF5B62FCE",
           "resolvedAt": 721692800,
           "state": "rejected"
         },
@@ -873,14 +873,14 @@
       },
       {
         "createdAt": 721692800,
-        "id": "C859F677-FE06-4711-B251-D984583B93FF",
+        "id": "506C6BB3-4EAF-4108-B3EA-D7BC92C5A60C",
         "messages": [
           {
             "author": "公开图片来源",
             "body": "图片可以单独保存，也可以存入 Capsule。",
             "createdAt": 721692800,
-            "id": "DD1C7118-C7F3-4BF3-AB48-7D124D17D97C",
-            "imageFileName": "F70F8B0B-72B9-45B9-92F9-F2ABBD07A0EE.png",
+            "id": "961ACAEC-C5C3-4D5A-89DB-CCF791FEDFCE",
+            "imageFileName": "66456B77-9077-4EF3-896B-93AADED2DCB1.png",
             "role": "inbound"
           }
         ],
@@ -999,25 +999,25 @@
     }
   },
   "purpose": "public-parity-fixture",
-  "selectedAccepted": "df71b2b9-9a6a-4c6a-b8b9-05fcca5206dd",
-  "selectedChat": "07d9a42a-ca8f-46b6-a7ae-78e9b5a49e02",
-  "selectedChatFailed": "7d8b25f4-d72e-4e28-a4e3-4efa62e408fe",
-  "selectedChatRunning": "3bd983a0-37ff-40fd-9657-26ef9d7998fc",
-  "selectedImage": "c859f677-fe06-4711-b251-d984583b93ff",
-  "selectedInbox": "bed4e193-8652-4232-8b4c-795853878e37",
-  "selectedRejected": "f2e4ff42-135b-47ce-83e3-2fd30229f191",
+  "selectedAccepted": "c9a05faa-9ce8-4bf4-8021-70884e188611",
+  "selectedChat": "239800ca-2455-44b2-8239-00390380188d",
+  "selectedChatFailed": "3ee29dac-4c62-4cca-8297-03f12ab94cbd",
+  "selectedChatRunning": "1e59f2dd-32e7-47c3-a1d3-5d98f54a8e64",
+  "selectedImage": "506c6bb3-4eaf-4108-b3ea-d7bc92c5a60c",
+  "selectedInbox": "2518d635-358d-4751-af37-be6364350980",
+  "selectedRejected": "3027284f-cd2f-4775-8f10-2f2503c892aa",
   "sources": {
     "OfficialPlugins/plugins/mailbox.chat/plugin.json": "6f3f9391c59d6edb8251494b098638335a68f60a467e7ff843a7bf705217e1e5",
     "OfficialPlugins/plugins/mailbox.inbox/plugin.json": "91801be8a90c5e39657e807b5220c518998e4c8ad774da240857b604582fbd9d",
     "OfficialPlugins/plugins/mailbox.terminal/plugin.json": "21bd7f24002fde11d19972abe74c88fc2f7946a05ac5f22ed7e9f4db3a909088",
     "Sources/RimeBuffer/Mailbox/MailboxAdaptiveSplitView.swift": "8e3eeb75fe185faaac1ce19f410c1a3e4cdc0b428c79e1c4c92e632fee571f45",
-    "Sources/RimeBuffer/Mailbox/MailboxLinuxFixtures.swift": "c5114f1f8b3d4378b04abaaa3cd26fa6c69f5de0a4f5fa8ca0d6df6324c2e6c2",
+    "Sources/RimeBuffer/Mailbox/MailboxLinuxFixtures.swift": "ac63e64c7099f4076fc5af113b8a92b35b219f0db8d7d3abeb3f2b8ab966f81a",
     "Sources/RimeBuffer/Mailbox/MailboxMessagesWorkspace.swift": "eb1b8b89c5547326328fe59abb24ba19d9df1325e1685021ad0f829ccb69d4f2",
     "Sources/RimeBuffer/Mailbox/MailboxModels.swift": "5269e2f8965235c57b01ecde28115a62882e2151a22a039c360ec63c1bd04c60",
-    "Sources/RimeBuffer/Mailbox/MailboxModules.swift": "9d03fa00da11812b5aa31d8dcbcc0aeba13087c348cfc2ebc25d3b54f4b8b77f",
+    "Sources/RimeBuffer/Mailbox/MailboxModules.swift": "cd8f450bd3534a86e16ce3367170f529444e5e85f9e9bb9c287250b95eeb8310",
     "Sources/RimeBuffer/Mailbox/MailboxStore.swift": "150d1ce8224e73b7a41a69a94a270bb34447996e529d1e8300cc7ec15188c8bf",
     "Sources/RimeBuffer/Mailbox/MailboxWorkspaceUI.swift": "9ee7f32da00695c4a0bcdb23cee36f709810982e21ed937e961cd8a520764558",
-    "Sources/RimeBuffer/Mailbox/MailboxWorkspaceViewController.swift": "803c421084675cacaeef29e0f9a1c273dce156683c0952d8136a15a02cb08905",
+    "Sources/RimeBuffer/Mailbox/MailboxWorkspaceViewController.swift": "e20a85d5c028383c6d29ab9dbbb5fcf6b389d994d01deeb626c42205eb83130c",
     "Sources/RimeBuffer/RimeUI.swift": "80a1a1046687fd469c8627489f4e9f93ec348a4ff35e4e8228e896464a9b1516"
   }
 }

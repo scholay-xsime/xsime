@@ -150,7 +150,7 @@ public struct OfficialPluginPackage: Codable, Equatable {
         if contribution.type == "host.module.v1" {
             let options = contribution.options ?? [:]
             let modules: Set<String> = kind == "capsule"
-                ? ["temporary", "capture", "notes", "resources", "passwords"] : ["terminal", "chat", "inbox"]
+                ? ["temporary", "capture", "notes", "resources", "passwords"] : ["terminal", "chat", "inbox", "mail"]
             let filters: Set<String> = ["all", "text", "image", "video", "bullet", "richText", "reference", "document", "project", "skills", "login", "key", "other", "unread", "attention", "archived"]
             guard options["host"] == kind, modules.contains(options["module"] ?? ""),
                   Set((options["actions"] ?? "").components(separatedBy: ",")).isSubset(of: ["open", "search"]),
