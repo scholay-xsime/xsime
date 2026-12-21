@@ -259,6 +259,10 @@ func TestStream(t *testing.T) {
 func TestStreamIsIncremental(t *testing.T) {
 	e := newEnv(t, nil)
 	gate := make(chan struct{})
+	// Registered after newEnv's cleanup, so it runs first: a failure before the
+	// gate opens must not leave the upstream handler blocking the servers' Close.
+	var open sync.Once
+	t.Cleanup(func() { open.Do(func() { close(gate) }) })
 	e.upstream = func(w http.ResponseWriter, _ *http.Request, _ map[string]any) {
 		sse(w, deltaA)
 		<-gate
@@ -283,7 +287,7 @@ func TestStreamIsIncremental(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("first event was not delivered before the upstream finished")
 	}
-	close(gate)
+	open.Do(func() { close(gate) })
 	io.Copy(io.Discard, res.Body)
 }
 

@@ -327,7 +327,8 @@ func (g *Gateway) chat(w http.ResponseWriter, r *http.Request, account string) {
 	defer cancel()
 	rc := http.NewResponseController(w)
 	// The server's general write timeout is too short for a model reply.
-	rc.SetWriteDeadline(start.Add(g.opt.Timeout + 10*time.Second))
+	// A connection deadline is wall-clock time, so it does not come from g.now.
+	rc.SetWriteDeadline(time.Now().Add(g.opt.Timeout + 10*time.Second))
 
 	req, _ := http.NewRequestWithContext(ctx, "POST", g.opt.UpstreamURL+"/chat/completions", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
