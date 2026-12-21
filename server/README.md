@@ -56,7 +56,7 @@ docker compose build --build-arg GOPROXY=https://goproxy.cn,direct
 |---|---|---|
 | `GET /.well-known/xsime-server` | 无 | 能力发现：协议版本、`origin`、各模块是否启用 |
 | `GET /healthz` | 无 | 健康检查 |
-| `POST /v1/auth/email/start` | 无 | `{email}` → 发验证码，返回 `challenge_id`、`challenge` |
+| `POST /v1/auth/email/start` | 无 | `{email}` → 发验证码，返回 `challenge_id`、`challenge` 和规范化后的 `email`（客户端签名用的就是这个字符串） |
 | `POST /v1/auth/email/verify` | 无 | `{challenge_id, code, device_record, signature}` → 令牌 |
 | `POST /v1/auth/refresh` | 无 | `{refresh_token}` → 新的一对令牌 |
 | `POST /v1/auth/logout` | 需要 | 退出当前设备 |

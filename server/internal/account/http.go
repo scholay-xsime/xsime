@@ -55,6 +55,7 @@ func challengeJSON(c Challenge) map[string]any {
 	return map[string]any{
 		"challenge_id": c.ID,
 		"challenge":    base64.RawURLEncoding.EncodeToString(c.Challenge),
+		"email":        c.Email,
 		"expires_in":   c.ExpiresIn,
 	}
 }
@@ -202,6 +203,7 @@ func (s *Service) Routes(mux *http.ServeMux, clientIP func(*http.Request) string
 		}
 		out := challengeJSON(c)
 		delete(out, "challenge") // nothing is signed for deletion
+		delete(out, "email")
 		writeJSON(w, 200, out)
 	}))
 
