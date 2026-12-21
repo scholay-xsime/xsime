@@ -39,7 +39,10 @@ private final class BuiltInAISmokeGateway: URLProtocol {
     private static let lock = NSLock()
     private static var seen: [(url: String, authorization: String, model: String)] = []
     static var requests: [(url: String, authorization: String, model: String)] { lock.withLock { seen } }
-    static func reset() { lock.withLock { seen = [] } }
+    private static var answer = 200
+    /// The status the next requests are answered with.
+    static var status: Int { get { lock.withLock { answer } } set { lock.withLock { answer = newValue } } }
+    static func reset() { lock.withLock { seen = []; answer = 200 } }
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -56,16 +59,32 @@ private final class BuiltInAISmokeGateway: URLProtocol {
             }
             stream.close()
         }
-        let model = ((try? JSONSerialization.jsonObject(with: body)) as? [String: Any])?["model"] as? String ?? ""
-        Self.lock.withLock {
+        let json = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:]
+        // The messages format: the instruction travels in `system`, not as a message.
+        let model = json["system"] is String && (json["messages"] as? [[String: Any]])?.allSatisfy({ $0["role"] as? String != "system" }) == true
+            ? json["model"] as? String ?? "" : "not-the-messages-format"
+        let status = Self.lock.withLock { () -> Int in
             Self.seen.append((request.url?.absoluteString ?? "", request.value(forHTTPHeaderField: "Authorization") ?? "", model))
+            return Self.answer
         }
-        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
-                                       headerFields: ["Content-Type": "text/event-stream"])!
+        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1",
+                                       headerFields: ["Content-Type": status == 200 ? "text/event-stream" : "application/json"])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        guard status == 200 else {
+            client?.urlProtocol(self, didLoad: Data(#"{"type":"error","error":{"type":"rate_limit_error","code":"ai_daily_limit","message":"x"}}"#.utf8))
+            client?.urlProtocolDidFinishLoading(self)
+            return
+        }
         let reply = #"{"blocks":[{"text":"你好。","title":null}]}"#
-        let chunk = try! JSONSerialization.data(withJSONObject: ["choices": [["delta": ["content": reply]]]])
-        client?.urlProtocol(self, didLoad: Data("data: ".utf8) + chunk + Data("\n\ndata: [DONE]\n\n".utf8))
+        func event(_ value: [String: Any]) -> Data {
+            Data("event: \(value["type"]!)\ndata: ".utf8) + (try! JSONSerialization.data(withJSONObject: value)) + Data("\n\n".utf8)
+        }
+        client?.urlProtocol(self, didLoad: event(["type": "message_start", "message": ["model": BuiltInAI.model]])
+            + event(["type": "content_block_start", "index": 0, "content_block": ["type": "text", "text": ""]])
+            + event(["type": "content_block_delta", "index": 0, "delta": ["type": "text_delta", "text": reply]])
+            + event(["type": "content_block_stop", "index": 0])
+            + event(["type": "message_delta", "delta": ["stop_reason": "end_turn"]])
+            + event(["type": "message_stop"]))
         client?.urlProtocolDidFinishLoading(self)
     }
 }
@@ -143,13 +162,18 @@ func runBuiltInAIProviderSmokeTest() -> Bool {
         try secrets.signIn(access: "xa_live", expiresIn: 3000)
         guard case .success(let blocks)? = generate(), blocks.first?.text == "你好。",
               let sent = BuiltInAISmokeGateway.requests.last, BuiltInAISmokeGateway.requests.count == 1,
-              sent.url == "https://svc.test/api/ai/v1/chat/completions", sent.authorization == "Bearer xa_live",
+              sent.url == "https://svc.test/api/ai/v1/messages", sent.authorization == "Bearer xa_live",
               sent.model == BuiltInAI.model, service.refreshCalls == 0 else { return fail("a signed-in request did not carry the access token") }
 
         // An expiring token is refreshed first.
         try secrets.signIn(access: "xa_stale", expiresIn: 5)
         guard case .success? = generate(), BuiltInAISmokeGateway.requests.last?.authorization == "Bearer xa_refreshed",
               service.refreshCalls == 1 else { return fail("an expiring token was not refreshed") }
+
+        // A refusal from the service becomes words the user can act on.
+        BuiltInAISmokeGateway.status = 429
+        guard case .failure(.invalidConfiguration(let limit))? = generate(), limit.contains("次数已用完")
+        else { return fail("a refusal was not explained") }
 
         // Cancelled while waiting for the token: no request is made.
         BuiltInAISmokeGateway.reset()

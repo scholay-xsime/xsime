@@ -384,3 +384,80 @@ extension CoreTests {
         catch { XCTFail("Unexpected error: \(error)") }
     }
 }
+
+/// 犀术AI is asked in the messages format; other providers keep the chat format.
+final class MessagesFormatTests: XCTestCase {
+    private let builtIn = BuiltInAI.provider(for: ServiceAIOffer(baseURL: "https://svc.test/api/ai/v1"), name: "犀术AI")
+    private func body(_ request: URLRequest) throws -> [String: Any] {
+        try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+    }
+    func testTheBuiltInProviderSendsTheMessagesFormat() throws {
+        XCTAssertEqual(builtIn.wireFormat, .messages)
+        XCTAssertEqual(ProviderConfiguration(baseURL: "https://a.test/v1", model: "m").wireFormat, .chat)
+        let request = try AIRequest.make(provider: builtIn, key: "token", source: "原文", instruction: "润色", consent: builtIn.consentIdentity,
+                                         extra: AIThinking.medium.attempts(model: builtIn.model)[0])
+        XCTAssertEqual(request.url?.absoluteString, "https://svc.test/api/ai/v1/messages")
+        // The consent given for the service still holds: it names the service, not the format.
+        XCTAssertEqual(builtIn.consentIdentity, "https://svc.test/api/ai/v1/chat/completions")
+        let sent = try body(request)
+        XCTAssertEqual(sent["system"] as? String, "润色")
+        XCTAssertEqual(sent["model"] as? String, BuiltInAI.model)
+        XCTAssertEqual(sent["stream"] as? Bool, true)
+        XCTAssertEqual((sent["messages"] as? [[String: Any]])?.count, 1)
+        XCTAssertEqual((sent["messages"] as? [[String: Any]])?.first?["content"] as? String, "原文")
+        XCTAssertEqual(sent["thinking"] as? NSDictionary, ["type": "enabled", "budget_tokens": 4096] as NSDictionary)
+    }
+    func testThinkingLevelsUseTheFormatsOwnSwitch() {
+        let model = BuiltInAI.model
+        XCTAssertEqual(AIThinking.off.attempts(model: model).first?["thinking"] as? NSDictionary, ["type": "disabled"] as NSDictionary)
+        XCTAssertEqual((AIThinking.minimal.attempts(model: model).first?["thinking"] as? [String: Any])?["budget_tokens"] as? Int, 1024)
+        XCTAssertEqual((AIThinking.high.attempts(model: model).first?["thinking"] as? [String: Any])?["budget_tokens"] as? Int, 16384)
+        XCTAssertTrue(AIThinking.auto.attempts(model: model).allSatisfy(\.isEmpty))
+        for level in AIThinking.allCases { XCTAssertTrue(level.attempts(model: model).last?.isEmpty == true) }
+    }
+    func testAChatBodyBecomesAMessagesBody() {
+        let chat: [String: Any] = ["model": "m", "stream": true, "temperature": 0.2, "max_tokens": 1024, "response_format": ["type": "json_object"], "stop": "END",
+                                   "thinking": ["type": "disabled"],
+                                   "messages": [["role": "system", "content": "只回 JSON"],
+                                                ["role": "user", "content": [["type": "text", "text": "看图"],
+                                                                             ["type": "image_url", "image_url": ["url": "data:image/png;base64,QUJD"]]]]]]
+        let body = AIMessagesFormat.body(fromChat: chat) as NSDictionary
+        XCTAssertEqual(body, ["model": "m", "stream": true, "temperature": 0.2, "max_tokens": 1024, "stop_sequences": ["END"], "thinking": ["type": "disabled"],
+                              "system": "只回 JSON",
+                              "messages": [["role": "user", "content": [["type": "text", "text": "看图"],
+                                                                        ["type": "image", "source": ["type": "base64", "media_type": "image/png", "data": "QUJD"]]]]]] as NSDictionary)
+    }
+    private func stream(_ events: [(String, String)]) -> String {
+        events.map { "event: \($0.0)\ndata: \($0.1)\n\n" }.joined()
+    }
+    private let answer: [(String, String)] = [
+        ("message_start", #"{"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","model":"xsime-ai","content":[]}}"#),
+        ("content_block_start", #"{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}"#),
+        ("content_block_delta", #"{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"想一想"}}"#),
+        ("content_block_stop", #"{"type":"content_block_stop","index":0}"#),
+        ("content_block_start", #"{"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}"#),
+        ("ping", #"{"type":"ping"}"#),
+        ("content_block_delta", #"{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"你好"}}"#),
+        ("content_block_delta", #"{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"👩🏽‍💻"}}"#),
+        ("content_block_stop", #"{"type":"content_block_stop","index":1}"#),
+        ("message_delta", #"{"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"output_tokens":3}}"#),
+        ("message_stop", #"{"type":"message_stop"}"#),
+    ]
+    func testTheStreamIsReadAtEveryByteBoundary() throws {
+        var decoder = MessagesTextDecoder()
+        for byte in stream(answer).utf8 { try decoder.append(Data([byte])) }
+        XCTAssertEqual(decoder.reasoning, "想一想")
+        XCTAssertTrue(decoder.finished)
+        XCTAssertEqual(try decoder.complete(), "你好👩🏽‍💻")
+    }
+    func testACutOrRefusedAnswerIsIncomplete() throws {
+        var cut = MessagesTextDecoder(); try cut.append(Data(stream(Array(answer.prefix(8))).utf8))
+        XCTAssertEqual(cut.text, "你好👩🏽‍💻"); XCTAssertThrowsError(try cut.complete())
+        var stopped = MessagesTextDecoder()
+        XCTAssertThrowsError(try stopped.append(Data(stream(Array(answer.prefix(8)) + [("message_delta", #"{"type":"message_delta","delta":{"stop_reason":"max_tokens"}}"#)]).utf8)))
+        var failed = MessagesTextDecoder()
+        XCTAssertThrowsError(try failed.append(Data(stream(Array(answer.prefix(3)) + [("error", #"{"type":"error","error":{"type":"api_error","message":"回答中断了"}}"#)]).utf8)))
+        var early = MessagesTextDecoder()
+        XCTAssertThrowsError(try early.append(Data(stream([("message_stop", #"{"type":"message_stop"}"#)]).utf8)))
+    }
+}

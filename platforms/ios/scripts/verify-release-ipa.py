@@ -13,6 +13,7 @@ from pathlib import Path
 TEAM_ID = '585J2TL9U6'
 APP_ID = 'org.scholay.rimes.ios'
 KEYBOARD_ID = APP_ID + '.keyboard'
+WATCH_ID = APP_ID + '.watchkitapp'
 APP_GROUP = 'group.' + APP_ID
 # An existing compatibility identifier, not a value inferred from the signing team.
 KEYCHAIN_GROUP = '585J2TL9U6.' + APP_ID + '.shared'
@@ -83,6 +84,28 @@ def validate_metadata(info, signed, profile, identifier, version, build):
             'profile_keychain_groups': allowed['keychain-access-groups']}
 
 
+def validate_watch_app(watch, version, build):
+    """The Apple Watch companion borrows the phone's session: no App Group or Keychain group."""
+    info = plistlib.loads((watch / 'Info.plist').read_bytes())
+    for key, expected in {'CFBundleIdentifier': WATCH_ID, 'CFBundleShortVersionString': version,
+                          'CFBundleVersion': build, 'WKCompanionAppBundleIdentifier': APP_ID,
+                          'WKApplication': True, 'UIDeviceFamily': [4]}.items():
+        require(info.get(key) == expected, f'{WATCH_ID}: {key} is {info.get(key)!r}; expected {expected!r}')
+    subprocess.run(['codesign', '--verify', '--deep', '--strict', str(watch)], check=True)
+    signed = plistlib.loads(subprocess.check_output(
+        ['codesign', '--display', '--entitlements', '-', '--xml', str(watch)], stderr=subprocess.DEVNULL))
+    profile = plistlib.loads(subprocess.check_output(
+        ['security', 'cms', '-D', '-i', str(watch / 'embedded.mobileprovision')]))
+    for label, entitlements in [('signature', signed), ('profile', profile.get('Entitlements', {}))]:
+        require(str(entitlements.get('application-identifier', '')).endswith('.' + WATCH_ID),
+                f'{WATCH_ID}: {label} has wrong application-identifier')
+        require(entitlements.get('com.apple.developer.team-identifier') == TEAM_ID,
+                f'{WATCH_ID}: {label} has wrong team entitlement')
+        require(not entitlements.get('get-task-allow'), f'{WATCH_ID}: {label} allows debugging')
+    require((watch / 'PrivacyInfo.xcprivacy').is_file(), f'{WATCH_ID}: missing privacy manifest')
+    return {'bundle_id': WATCH_ID, 'application_identifier': signed.get('application-identifier')}
+
+
 def validate_unsigned_app(app):
     """Catch lost build-setting expansion before cloud signing an archive."""
     for bundle in (Path(app), Path(app) / 'PlugIns/RIMESKeyboard.appex'):
@@ -116,6 +139,9 @@ def verify_ipa(ipa, version, build):
                 ['security', 'cms', '-D', '-i', str(bundle / 'embedded.mobileprovision')]))
             evidence.append(validate_metadata(info, signed, profile, identifier, version, build))
             require((bundle / 'PrivacyInfo.xcprivacy').is_file(), f'{identifier}: missing privacy manifest')
+        watches = list(app.glob('Watch/*.app'))
+        require(len(watches) <= 1, 'Expected at most one Apple Watch app')
+        evidence.extend(validate_watch_app(watch, version, build) for watch in watches)
     receipt = {'version': version, 'build': build, 'sha256': hashlib.sha256(ipa.read_bytes()).hexdigest(),
                'bytes': ipa.stat().st_size, 'signatures': 'valid', 'bundles': evidence}
     ipa.with_suffix('.verification.json').write_text(json.dumps(receipt, indent=2) + '\n')

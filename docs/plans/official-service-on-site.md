@@ -49,8 +49,17 @@ App 内可以注销（App Store 要求）。已登录时设置页最下面有"�
 - **客户端不显示、不保存、不让用户选具体模型。** 界面上只有"犀术AI"。请求里的模型名固定为 `xsime-ai`，
   不在站点模型列表里，站点就用自己设置的默认模型回答。换模型只改站点设置，客户端不用发版。
   站点没开 AI（403）就没有这个 Provider。
-- Provider 的基地址是 `https://xsime.com/api/ai/v1`，请求发到 `…/chat/completions`，鉴权用访问令牌，没有 API key。
-  请求体和流式应答是 OpenAI 兼容的，客户端原有的请求路径不用改。
+- Provider 的基地址是 `https://xsime.com/api/ai/v1`，鉴权用访问令牌，没有 API key。
+- **犀术AI 用 messages 格式交互**：请求发到 `…/messages`，`system` 单独一项，流式应答是 `message_start` …
+  `message_stop` 事件。Center 负责和上游格式互转（scholay-rssd/rssd-center#108），也接受 OpenAI 兼容格式；
+  用户自己配的 Provider 仍走 `…/chat/completions`。思考档位用这个格式的 `thinking` 开关和 `budget_tokens`。
+  发送许可仍按服务地址记，换格式不用重新确认。
+  - 共享层：`AIWireFormat`、`AIMessagesFormat`（把 chat 请求体转成 messages 格式）、`MessagesTextDecoder`。
+    iOS 键盘经 `AIRequest.make` / `AIClient` 自动走这条路。
+  - macOS：`BuiltInAIMessagesOperation`，提示词仍由原来的请求构建器生成再转换，结果解析与其他 Provider 相同。
+    逐字猜测用到的 `response_format: json_object` 在这个格式里没有对应项，只靠提示词要求 JSON。
+  - 上线顺序：先部署 Center 并在 xsime.com 的 nginx 放行 `location = /api/ai/v1/messages`，再发客户端；
+    反过来的话，新客户端在线上会拿到 404。
 - 额度是"每天多少次"，不是原提案的"每月多少 token"。用完时返回 429，客户端提示改天再试或改用自己的 Provider。
 - 隐私边界不变：内置 AI 不是端到端加密的，用户主动提交的文本会经站点和 RSSD Center 转给模型提供方；不记录正文。
 

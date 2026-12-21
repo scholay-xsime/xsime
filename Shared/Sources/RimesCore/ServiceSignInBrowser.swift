@@ -1,4 +1,5 @@
-#if canImport(AuthenticationServices)
+#if canImport(AuthenticationServices) && !os(watchOS)
+// The watch never signs in itself: it borrows the phone's session (WatchAIHandoff).
 import AuthenticationServices
 import Foundation
 

@@ -1,18 +1,25 @@
 import Foundation
 
 /// Accounts are optional and not yet announced. Until the official service opens the entry
-/// points are shown only in debug builds, or when this default is set by hand.
+/// points are shown only in debug builds, TestFlight builds, or when this default is set by hand.
+/// An App Store build does not show them.
 public enum ServiceFeature {
     public static let defaultsKey = "ServiceAccountsEnabled"
     /// A development override of the service address (a local stand-in). Unset in normal use.
     public static let addressKey = "ServiceAccountAddress"
 
-    public static func isEnabled(defaults: UserDefaults = .standard) -> Bool {
+    public static func isEnabled(defaults: UserDefaults = .standard,
+                                 receipt: URL? = Bundle.main.appStoreReceiptURL) -> Bool {
         #if DEBUG
         return true
         #else
-        return defaults.bool(forKey: defaultsKey)
+        return defaults.bool(forKey: defaultsKey) || isTestFlight(receipt: receipt)
         #endif
+    }
+
+    /// A TestFlight install carries a sandbox receipt; an App Store install never does.
+    public static func isTestFlight(receipt: URL? = Bundle.main.appStoreReceiptURL) -> Bool {
+        receipt?.lastPathComponent == "sandboxReceipt"
     }
 
     public static func address(defaults: UserDefaults = .standard) -> String {

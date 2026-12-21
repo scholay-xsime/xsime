@@ -70,4 +70,31 @@ class ReleaseConfigTest < Minitest::Test
       assert_raises(RuntimeError) { RimesRelease.review_notes(root) }
     end
   end
+
+  def test_testflight_notes_and_groups_are_checked_before_upload
+    Dir.mktmpdir do |root|
+      dir = File.join(root, 'AppStore/testflight')
+      FileUtils.mkdir_p(dir)
+      path = File.join(dir, 'what-to-test.json')
+      assert_raises(Errno::ENOENT) { RimesRelease.beta_notes(root) }
+      notes = {'en-US'=>'Try the account','zh-Hans'=>'试账号','zh-Hant'=>'試帳號'}
+      File.write(path, JSON.generate(notes.merge('fr-FR'=>'extra')))
+      assert_equal notes, RimesRelease.beta_notes(root)
+      File.write(path, JSON.generate(notes.merge('zh-Hant'=>' ')))
+      assert_raises(RuntimeError) { RimesRelease.beta_notes(root) }
+    end
+    # The repository's own notes are valid.
+    assert_equal %w[en-US zh-Hans zh-Hant], RimesRelease.beta_notes(File.expand_path('../..', __dir__)).keys.sort
+    assert_equal ['External testers', '朋友'], RimesRelease.beta_groups(' External testers ,朋友,External testers')
+    ['', ' , ', "bad\nname", 'x' * 101].each { |value| assert_raises(RuntimeError) { RimesRelease.beta_groups(value) } }
+  end
+
+  def test_testflight_tags_never_parse_as_store_releases
+    assert_equal '1.2.2', RimesRelease.beta_version('ios-v1.2.2-beta.1')
+    assert_equal '10.0.3', RimesRelease.beta_version('ios-v10.0.3-beta.12')
+    ['ios-v1.2.2', 'ios-v1.2.2-beta.0', 'ios-v1.2.2-beta.', 'ios-v1.2-beta.1', 'v1.2.2-beta.1', 'ios-v1.2.2-rc.1'].each do |tag|
+      assert_raises(RuntimeError) { RimesRelease.beta_version(tag) }
+    end
+    assert_raises(RuntimeError) { RimesRelease.version('ios-v1.2.2-beta.1') }
+  end
 end

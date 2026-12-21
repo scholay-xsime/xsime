@@ -1,0 +1,5 @@
+{
+  "zh-Hans": "这一版请重点试账号和犀术AI：\n1. 在 App 的“服务与账号”里注册或登录犀术账号（在 xsime.com 的网页窗口里完成）。\n2. 打开键盘的 Buffer，用犀术AI 润色或问答一段文字，看回答是否完整、速度如何。\n3. 退出登录再登录；可选：注销账号，确认账号被删除、犀术AI 随之消失。\n遇到问题请在 TestFlight 里截图反馈，不要在反馈里写密码或私人文字。",
+  "zh-Hant": "這一版請重點試帳號和犀術AI：\n1. 在 App 的「服務與帳號」裡註冊或登入犀術帳號（在 xsime.com 的網頁視窗裡完成）。\n2. 打開鍵盤的 Buffer，用犀術AI 潤飾或問答一段文字，看回答是否完整、速度如何。\n3. 登出再登入；可選：註銷帳號，確認帳號被刪除、犀術AI 隨之消失。\n遇到問題請在 TestFlight 裡截圖回報，不要在回報裡寫密碼或私人文字。",
+  "en-US": "Please focus on the account and XSIME AI in this build:\n1. Register or sign in under Service & account in the app (this happens on xsime.com in a web sheet).\n2. Open Buffer in the keyboard and run XSIME AI on some text (polish or ask). Check the answer is complete and how fast it arrives.\n3. Sign out and back in. Optionally delete the account and check that it and XSIME AI are gone.\nSend feedback with a screenshot through TestFlight. Do not include passwords or private text."
+}

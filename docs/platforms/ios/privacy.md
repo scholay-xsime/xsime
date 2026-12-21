@@ -12,7 +12,7 @@ contact information. Do not include credentials or private typing in public issu
 点击历史条目只加入 Buffer，不自动上屏或运行插件。历史与会话结束即清除的 Buffer
 草稿分别管理，已保存的本地历史无需完全访问即可使用。
 
-犀术IME（RIMES）的普通输入在设备本地运行。学习词频只保存在当前设备，不提供账户或云同步。
+犀术IME（RIMES）的普通输入在设备本地运行。学习词频只保存在当前设备，不提供云同步；除下文可选的犀术账号外不提供账户。
 我们不收集输入正文日志、广告标识符或使用遥测。Buffer 草稿保存在键盘会话内存中，
 不写入文件；离开键盘会话时清除。
 统计图片在本机生成，只含汇总统计，不含输入正文。主动保存图片时才申请相册添加权限，
@@ -30,6 +30,17 @@ AI 功能可选。你配置自己的 HTTPS 服务地址、模型和 API Key，�
 服务认证的 Key。不会自动发送宿主文档全文、剪贴板或后台打字记录。服务方会处理
 请求并可能将它关联到其 API 账户；保留、训练和删除政策取决于你选用的服务，RIMES
 不能替该服务承诺。请仅配置你信任的服务。
+
+测试版（TestFlight）提供可选的犀术账号。注册和登录在系统网页窗口里的 xsime.com 完成，
+App 接触不到密码，只在本机 Keychain 保存登录令牌并显示邮箱。登录后可主动把 Buffer 文本
+提交给犀术AI：文本和操作指令经 xsime.com 转给回答的模型服务，犀术只按天计数，不保存正文
+和回答，也不显示背后的模型。注销账号需要密码，删除账号并结束所有设备上的登录。
+App Store 版本暂不显示账号入口。
+
+Apple Watch 上的犀术AI 借用这部 iPhone 的登录：手表向 iPhone App 要犀术AI 的地址和一枚
+一小时内有效的访问令牌，令牌只留在手表内存里；用来续期的刷新令牌不离开 iPhone。
+只有在 iPhone 上已登录、并已同意向犀术AI 发送文字时，iPhone 才会给出令牌。手表上问的话
+由手表直接发给 xsime.com，处理方式与 iPhone 上的犀术AI 相同。
 
 API Key 保存在本设备 Keychain，不包含在配置导出和备份中。请求不跟随重定向。
 你可以删除服务配置及其 Key、撤销发送许可，或关闭键盘完全访问。关闭完全访问后，
@@ -51,7 +62,8 @@ associations stay in the keyboard on this device (never shared with the app, nev
 synced, excluded from backup). To clear learned associations, confirm the action
 under Data management in the app; the keyboard applies it on its next presentation,
 keeping input schemes, dictionaries and layouts. There
-are no accounts, cloud sync, advertising identifiers, text logs or usage telemetry.
+is no cloud sync, advertising identifiers, text logs or usage telemetry, and no
+account apart from the optional XSIME account below.
 Buffer drafts stay in keyboard-session memory and are cleared when the session ends.
 Stats images are generated on-device from aggregates, without typed text. An explicit
 save requests add-only Photos authorization; existing photos are never read. The app
@@ -73,6 +85,14 @@ The provider processes the request and may link it to its API account. Retention
 training and deletion depend on that provider's policy; RIMES cannot promise them on
 the provider's behalf. Configure only providers you trust.
 
+Test builds (TestFlight) offer an optional XSIME account. Registration and sign-in
+happen on xsime.com in a system web sheet, so the app never sees the password; it
+keeps only sign-in tokens in the Keychain and shows the email address. Signed in, you
+may explicitly submit Buffer text to XSIME AI: the text and instruction pass through
+xsime.com to the answering model service, which is not named. XSIME counts requests
+per day without storing text or answers. Deleting the account needs the password and
+ends every sign-in on all devices. App Store builds do not show the account yet.
+
 Keys stay in this device's Keychain, outside configuration exports and backups.
 Requests do not follow redirects. You can delete a provider and its key, withdraw
 sending consent, or disable Full Access while continuing offline typing and Buffer.
@@ -82,10 +102,12 @@ and revoke the key at the provider when needed.
 ## Packaged privacy declarations
 
 The [privacy manifest](../../../platforms/ios/Resources/PrivacyInfo.xcprivacy)
-declares **Other User Content** and **User ID**, used for app functionality,
-linked to the user and not used for tracking. These declarations cover optional
-BYOK requests: selected text is transmitted, and the provider credential identifies
-an API account. Ordinary local typing does not create a collection event; optional
+declares **Other User Content**, **User ID** and **Email Address**, used for app
+functionality, linked to the user and not used for tracking. These declarations cover
+optional BYOK requests (selected text is transmitted, and the provider credential
+identifies an API account) and the optional XSIME account (its email address, and the
+text submitted to XSIME AI). The App Privacy answers in App Store Connect must list the
+same three types. Ordinary local typing does not create a collection event; optional
 AI must not be described as keeping all data on the device.
 
 ## Local translation and preferences

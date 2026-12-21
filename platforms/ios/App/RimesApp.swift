@@ -6,6 +6,8 @@ import RimesCore
 @main
 struct RimesApp: App {
     @StateObject private var model = SettingsModel()
+    /// The watch app may wake this app in the background to borrow 犀术AI (WatchBridge).
+    init() { WatchBridge.shared.start() }
     var body: some Scene { WindowGroup { HomeView().environmentObject(model).tint(.teal).task {
         #if DEBUG
         await DevelopmentSmoke.runIfRequested()
@@ -377,10 +379,13 @@ struct ChordEditor: View {
 struct PrivacyView: View {
     var body: some View {
         List {
-            Section(L("本机输入", "On-device typing")) { Text(L("词频只保存在设备。无账户、遥测或输入正文日志。Buffer 草稿不会落盘；键盘会话结束时清除。", "Learning stays on your device. No account, telemetry or text logs. Buffer drafts are not saved to disk and are cleared when the keyboard session ends.")) }
+            Section(L("本机输入", "On-device typing")) { Text(L("词频只保存在设备。无遥测或输入正文日志。Buffer 草稿不会落盘；键盘会话结束时清除。", "Learning stays on your device. No telemetry or text logs. Buffer drafts are not saved to disk and are cleared when the keyboard session ends.")) }
             Section(L("本地剪贴板", "Local clipboard")) { Text(L("打开键盘设置或 Buffer 设置里的“本地剪贴板”。只有主动点收录才读取当前文字，需要完全访问；不会后台监听。最多 40 条、总共 128 KiB、单条 16 KiB，保存在键盘私有目录并排除备份，可逐条删除或清空。点条目只加入 Buffer，不自动上屏或联网；已保存的本地历史不需要完全访问。", "Open Local clipboard from the keyboard or Buffer settings. Only an explicit Collect tap reads current text and needs Full Access; there is no background monitoring. Up to 40 entries, 128 KiB total and 16 KiB each stay in the keyboard’s private storage, excluded from backup. Delete entries or clear the list. Tapping an entry only adds it to Buffer, without automatic insertion or networking. Saved local history works without Full Access.")) }
             Section(L("统计图片", "Stats images")) { Text(L("图片在本机生成，只含汇总统计，不含输入正文。保存时只申请相册添加权限，不读取你的照片；App 同时保留最新一张主动保存的卡片，不参与备份，可在卡片页面删除。相册中的副本请在照片 App 中删除。", "Images are generated on-device with aggregate statistics, without typed text. Saving requests add-only access and never reads your photos. The app keeps the latest explicitly saved card, excluded from backup and deletable on its page. Delete Photos copies in the Photos app.")) }
             Section("AI") { Text(L("只发送你主动提交的 Buffer 文本到你配置并同意的服务；API Key 保存在仅限本设备的 Keychain 中。请求不会跟随重定向。", "Only explicitly submitted Buffer text goes to your configured, consented service. API keys stay in this device's Keychain. Requests never follow redirects.")) }
+            if ServiceFeature.isEnabled() {
+                Section(L("犀术账号与犀术AI", "XSIME account & XSIME AI")) { Text(L("账号可选。注册和登录在 xsime.com 完成，App 只在本机 Keychain 保存登录令牌。犀术AI 只接收你主动提交的 Buffer 文本，经 xsime.com 转给模型服务；不保存正文和回答，只按天计数。可在“服务与账号”里退出登录或注销账号。", "The account is optional. You register and sign in on xsime.com; the app keeps only sign-in tokens in this device's Keychain. XSIME AI receives only Buffer text you submit, passed through xsime.com to the model service; text and answers are not stored, only daily counts. Sign out or delete the account under Service & account.")) }
+            }
             Section(L("Apple 本地翻译", "Apple on-device translation")) { Text(L("翻译在设备上使用已下载的 Apple 语言模型。下载语言包可能需要联网；翻译不可用时不会自动改用 AI 服务。", "Translation uses downloaded Apple language models on your device. Preparing languages may need a network connection. Unavailable translations never fall back to an AI service automatically.")) }
             Section {
                 Link(L("隐私政策", "Privacy policy"), destination: URL(string: "https://scholay.github.io/rimes/ios/privacy/")!)
@@ -398,7 +403,7 @@ private struct StoreUpdateView: View {
     @State private var available: String?
     @State private var message = ""
     private var current: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0" }
-    private var testFlight: Bool { Bundle.main.appStoreReceiptURL?.lastPathComponent == "sandboxReceipt" }
+    private var testFlight: Bool { ServiceFeature.isTestFlight() }
     var body: some View {
         Form {
             Section {

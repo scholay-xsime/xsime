@@ -117,3 +117,106 @@ final class BuiltInAIDeferredRequest: AITextCancellable {
         running?.cancel()
     }
 }
+
+/// One 犀术AI request. The service is asked in the messages format: the request is built as
+/// for any provider, then turned into that format, and the answer is read with RimesCore's
+/// decoder for it. Events and the result are the same as any provider's.
+final class BuiltInAIMessagesOperation: AITextCancellable {
+    private let lock = NSLock()
+    private var settled = false
+    private var task: Task<Void, Never>?
+    private let onEvent: (AITextProviderEvent) -> Void
+    private let completion: (Result<[AITextProviderBlock], AITextProviderError>) -> Void
+
+    /// `chatRequest` is what the chat-format builder made for this request.
+    static func request(from chatRequest: URLRequest) throws -> URLRequest {
+        guard let data = chatRequest.httpBody,
+              let chat = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let url = chatRequest.url, url.path.hasSuffix("/chat/completions") else {
+            throw AITextProviderError.invalidConfiguration("犀术AI 的请求无法生成")
+        }
+        var request = chatRequest
+        request.url = url.deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent(AIWireFormat.messages.resource)
+        request.httpBody = try JSONSerialization.data(withJSONObject: AIMessagesFormat.body(fromChat: chat))
+        return request
+    }
+
+    init(request: URLRequest,
+         outputContract: AITextProviderOutputContract,
+         maximumAlternativeGuessCount: Int,
+         sessionConfiguration: URLSessionConfiguration,
+         onEvent: @escaping (AITextProviderEvent) -> Void,
+         completion: @escaping (Result<[AITextProviderBlock], AITextProviderError>) -> Void) {
+        self.onEvent = onEvent
+        self.completion = completion
+        let limit = min(max(maximumAlternativeGuessCount, 1), AITextProviderRequest.maximumSupportedAlternativeGuessCount)
+        nonisolated(unsafe) let configuration = sessionConfiguration
+        let client = AIClient(configuration: { configuration })
+        // The task keeps this operation alive until it settles.
+        task = Task {
+            self.emit(.activity(AITextProviderActivity(kind: .launching, message: "正在连接犀术AI")))
+            do {
+                let text = try await client.generate(request) { text, reasoning in
+                    self.progress(text: text, reasoning: reasoning, outputContract: outputContract, limit: limit)
+                }
+                self.emit(.activity(AITextProviderActivity(kind: .validating, message: "模型已完成，正在校验")))
+                switch outputContract {
+                case .semanticBlocks:
+                    self.settle(.success(try AITextResultDecoder.decodeFinalText(text)))
+                case .alternativeGuesses:
+                    self.settle(.success(try AITextResultDecoder.decodeAlternativeGuesses(text, maximumCount: limit)))
+                }
+            } catch {
+                self.settle(.failure(Self.failure(error)))
+            }
+        }
+    }
+
+    private func progress(text: String, reasoning: String, outputContract: AITextProviderOutputContract, limit: Int) {
+        guard !text.isEmpty else {
+            if !reasoning.isEmpty { emit(.activity(AITextProviderActivity(kind: .reasoning, message: "模型正在思考"))) }
+            return
+        }
+        emit(.activity(AITextProviderActivity(kind: .composing, message: "犀术AI 正在流式返回")))
+        for block in AITextProviderStreamingOutput.blocks(from: text, outputContract: outputContract,
+                                                         maximumAlternativeGuessCount: limit) {
+            emit(.blockSnapshot(block))
+        }
+    }
+
+    /// The service's refusals become the words the user can act on.
+    private static func failure(_ error: Error) -> AITextProviderError {
+        switch error {
+        case let error as AITextProviderError: return error
+        case is CancellationError: return .cancelled
+        case let error as URLError where error.code == .cancelled: return .cancelled
+        case let error as URLError where error.code == .timedOut: return .timedOut
+        case CoreError.response(let status):
+            return BuiltInAI.message(status: status, chinese: true).map { .invalidConfiguration($0) } ?? .failed
+        case CoreError.tooLarge: return .resultTooLarge
+        case CoreError.incomplete: return .invalidResult
+        default: return .failed
+        }
+    }
+
+    private var isSettled: Bool { lock.withLock { settled } }
+
+    private func emit(_ event: AITextProviderEvent) {
+        guard !isSettled else { return }
+        onEvent(event)
+    }
+
+    private func settle(_ result: Result<[AITextProviderBlock], AITextProviderError>) {
+        let first = lock.withLock { () -> Bool in
+            defer { settled = true }
+            return !settled
+        }
+        if first { completion(result) }
+    }
+
+    func cancel() {
+        task?.cancel()
+        settle(.failure(.cancelled))
+    }
+}

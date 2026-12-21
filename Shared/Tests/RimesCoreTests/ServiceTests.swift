@@ -594,6 +594,20 @@ final class ServiceAccountTests: XCTestCase {
         XCTAssertEqual(status.offer?.baseURL, address + "/api/ai/v1")
         XCTAssertEqual(status.allowance?.limit, 30)
 
+        // The keyboard's AI request, in the messages format, read by the client's own decoder.
+        // (AIRequest.make wants https, which the stand-in does not serve, so the request is put together here.)
+        var call = URLRequest(url: URL(string: address + "/api/ai/v1/messages")!)
+        call.httpMethod = "POST"
+        call.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        call.setValue("Bearer \(saved.accessToken)", forHTTPHeaderField: "Authorization")
+        call.httpBody = try JSONSerialization.data(withJSONObject: AIMessagesFormat.body(fromChat: [
+            "model": BuiltInAI.model, "stream": true, "thinking": ["type": "disabled"],
+            "messages": [["role": "system", "content": "润色"], ["role": "user", "content": "今日宜忌"]]]))
+        let reply = try await AIClient().generate(call) { _, _ in }
+        XCTAssertTrue(reply.contains("今日宜忌"), reply)
+        let afterReply = try await account.aiStatus()
+        XCTAssertEqual(afterReply.allowance?.remaining, 29)
+
         clock.advance(3590)
         status = try await account.aiStatus()
         let rotated = await account.credentials()
@@ -659,5 +673,56 @@ final class ServiceAccountTests: XCTestCase {
         XCTAssertTrue(ServiceText.message(for: ServiceError(status: 500, code: "new_code", message: ""), chinese: false).contains("new_code"))
         for status in [401, 403, 429, 502, 503] { XCTAssertNotNil(BuiltInAI.message(status: status, chinese: true)) }
         XCTAssertNil(BuiltInAI.message(status: 400, chinese: true))
+    }
+}
+
+final class ServiceFeatureTests: XCTestCase {
+    /// TestFlight installs show the account entry; App Store installs do not.
+    func testOnlyASandboxReceiptMarksATestFlightInstall() {
+        let app = URL(fileURLWithPath: "/private/var/containers/Bundle/Application/X/RIMES.app/StoreKit")
+        XCTAssertTrue(ServiceFeature.isTestFlight(receipt: app.appendingPathComponent("sandboxReceipt")))
+        XCTAssertFalse(ServiceFeature.isTestFlight(receipt: app.appendingPathComponent("receipt")))
+        XCTAssertFalse(ServiceFeature.isTestFlight(receipt: nil))
+    }
+}
+
+final class WatchAIHandoffTests: XCTestCase {
+    private let offer = BuiltInAI.provider(for: ServiceAIOffer(baseURL: "https://xsime.com/api/ai/v1"), name: "犀术AI")
+    private let other = ProviderConfiguration(id: UUID(), name: "Own", baseURL: "https://own.example/v1", model: "m")
+
+    func testThePhoneGrantsOnlyAnAgreedBuiltInAI() {
+        XCTAssertEqual(WatchAIHandoff.decide(providers: [other], consents: [other.consentIdentity], serviceEnabled: true), .failure(.noAI))
+        XCTAssertEqual(WatchAIHandoff.decide(providers: [offer], consents: [offer.consentIdentity], serviceEnabled: false), .failure(.noAI))
+        XCTAssertEqual(WatchAIHandoff.decide(providers: [other, offer], consents: [other.consentIdentity], serviceEnabled: true), .failure(.noConsent))
+        XCTAssertEqual(WatchAIHandoff.decide(providers: [other, offer], consents: [offer.consentIdentity], serviceEnabled: true), .success(offer))
+    }
+
+    func testAGrantTravelsAndComesBackAsTheSameProvider() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let grant = WatchAIHandoff.Grant(baseURL: offer.baseURL, token: "access", expiresAt: now + 3600)
+        let decoded = try WatchAIHandoff.decode(WatchAIHandoff.reply(grant), now: now).get()
+        XCTAssertEqual(decoded, grant)
+        let provider = decoded.provider(name: "犀术AI")
+        XCTAssertEqual(provider, offer)
+        XCTAssertEqual(provider.wireFormat, .messages)
+        let request = try AIRequest.make(provider: provider, key: decoded.token, source: "你好",
+                                         instruction: WatchAIHandoff.instruction(chinese: true), consent: provider.consentIdentity)
+        XCTAssertEqual(request.url?.absoluteString, "https://xsime.com/api/ai/v1/messages")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer access")
+    }
+
+    func testTheWatchRefusesWhatItCannotTrust() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func reply(_ base: String, _ token: String = "t", _ expires: Double = 1_800_003_600) -> [String: Any] {
+            ["version": WatchAIHandoff.version, "baseURL": base, "token": token, "expiresAt": expires]
+        }
+        XCTAssertEqual(WatchAIHandoff.decode(reply("http://xsime.com/api/ai/v1"), now: now), .failure(.failed))
+        XCTAssertEqual(WatchAIHandoff.decode(reply("https://xsime.com/api/ai/v1", ""), now: now), .failure(.failed))
+        XCTAssertEqual(WatchAIHandoff.decode(reply("https://xsime.com/api/ai/v1", "t", 1_800_000_030), now: now), .failure(.failed))
+        XCTAssertEqual(WatchAIHandoff.decode(["version": 2, "refusal": "locked"], now: now), .failure(.failed))
+        XCTAssertEqual(WatchAIHandoff.decode(WatchAIHandoff.reply(.locked), now: now), .failure(.locked))
+        XCTAssertEqual(WatchAIHandoff.decode(["version": WatchAIHandoff.version, "refusal": "later"], now: now), .failure(.failed))
+        XCTAssertTrue(WatchAIHandoff.isRequest(WatchAIHandoff.request))
+        XCTAssertFalse(WatchAIHandoff.isRequest(["kind": "builtInAI", "version": 2]))
     }
 }

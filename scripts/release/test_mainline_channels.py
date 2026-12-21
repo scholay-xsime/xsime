@@ -54,13 +54,18 @@ class MainlineChannelTests(unittest.TestCase):
                 self.assertNotIn("tags:", text.split("permissions:", 1)[0])
 
     def test_ios_publication_requires_a_separate_tag_and_mainline_commit(self):
-        text = workflow("ios-release.yml")
-        self.assertIn("tags: ['ios-v*']", text)
-        self.assertIn("fetch-depth: 0", text)
-        guard = "git merge-base --is-ancestor HEAD origin/main"
-        self.assertIn(guard, text)
-        self.assertLess(text.index(guard), text.index("Check required signing credentials"))
-        self.assertNotIn("workflow_dispatch:", text.split("permissions:", 1)[0])
+        for name, tags in (("ios-release.yml", "tags: ['ios-v*', '!ios-v*-*']"), ("ios-testflight.yml", "tags: ['ios-v*-beta.*']")):
+            with self.subTest(workflow=name):
+                text = workflow(name)
+                self.assertIn(tags, text)
+                self.assertIn("fetch-depth: 0", text)
+                guard = "git merge-base --is-ancestor HEAD origin/main"
+                self.assertIn(guard, text)
+                self.assertLess(text.index(guard), text.index("Check required signing credentials"))
+                self.assertNotIn("workflow_dispatch:", text.split("permissions:", 1)[0])
+        # A TestFlight tag never reaches App Review.
+        self.assertIn("fastlane ios testflight", workflow("ios-testflight.yml"))
+        self.assertNotIn("fastlane ios release", workflow("ios-testflight.yml"))
 
     def test_shared_dictionary_changes_get_pr_evidence(self):
         for name in ("ios.yml", "windows-ime.yml", "linux-ime.yml"):

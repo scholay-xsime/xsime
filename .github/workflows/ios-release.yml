@@ -1,7 +1,7 @@
 name: Release iOS to App Store
 on:
   push:
-    tags: ['ios-v*']
+    tags: ['ios-v*', '!ios-v*-*']
 permissions:
   contents: read
 concurrency:

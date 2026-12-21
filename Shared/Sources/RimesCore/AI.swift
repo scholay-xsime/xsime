@@ -12,6 +12,14 @@ public struct ProviderConfiguration: Codable, Identifiable, Equatable {
         return u.appendingPathComponent(resource)
     }
     public var consentIdentity: String { (try? endpoint("chat/completions").absoluteString) ?? "" }
+    /// 犀术AI's service is asked in the messages format; every other provider in the chat format.
+    public var wireFormat: AIWireFormat { id == BuiltInAI.providerID ? .messages : .chat }
+}
+/// The request formats a provider may speak. The consent identity stays the chat address
+/// whatever the format, so a consent given once still holds.
+public enum AIWireFormat: String, Codable {
+    case chat, messages
+    public var resource: String { self == .chat ? "chat/completions" : "messages" }
 }
 /// Each AI plugin is its own Buffer plugin with its own instruction; none runs until
 /// the user explicitly taps Run.
@@ -36,6 +44,18 @@ public enum AIThinking: String, CaseIterable, Codable {
     /// such as CometAPI pass `thinking` through. So DeepSeek models get DeepSeek's own spelling first.
     public func attempts(model: String) -> [[String: Any]] {
         let disabled: [String: Any] = ["thinking": ["type": "disabled"]]
+        // 犀术AI's service takes the messages format's own switch and spells it for its model.
+        if model == BuiltInAI.model {
+            let budget: Int
+            switch self {
+            case .off: return [disabled, [:]]
+            case .auto: return [[:]]
+            case .minimal, .low: budget = 1024
+            case .medium: budget = 4096
+            case .high: budget = 16384
+            }
+            return [["thinking": ["type": "enabled", "budget_tokens": budget]], [:]]
+        }
         if model.lowercased().contains("deepseek") {
             let enabled = ["type": "enabled"]
             switch self {
@@ -62,7 +82,7 @@ public enum AIRequest {
     public static func make(provider: ProviderConfiguration, key: String, source: String, instruction: String, consent: String,
                             extra: [String: Any] = [:]) throws -> URLRequest {
         guard !provider.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw CoreError.invalidEndpoint }
-        let url = try provider.endpoint("chat/completions")
+        let url = try provider.endpoint(provider.wireFormat.resource)
         guard consent == provider.consentIdentity else { throw CoreError.noConsent }
         guard source.utf8.count <= 64 * 1024 else { throw CoreError.tooLarge }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 45)
@@ -72,8 +92,131 @@ public enum AIRequest {
         request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         var body: [String: Any] = ["model": provider.model, "stream": true, "messages": [["role": "system", "content": instruction], ["role": "user", "content": source]]]
         for (field, value) in extra where body[field] == nil { body[field] = value }
+        if provider.wireFormat == .messages { body = AIMessagesFormat.body(fromChat: body) }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         return request
+    }
+}
+/// The messages format: a separate `system` field, and content as text or typed blocks.
+public enum AIMessagesFormat {
+    /// Turns a chat-format body into the messages format. System messages become `system`,
+    /// picture parts become image blocks; fields that format has no place for are left out.
+    public static func body(fromChat chat: [String: Any]) -> [String: Any] {
+        var system = [String](), messages = [[String: Any]]()
+        for message in chat["messages"] as? [[String: Any]] ?? [] {
+            let role = message["role"] as? String ?? ""
+            if role == "system" {
+                if let text = message["content"] as? String, !text.isEmpty { system.append(text) }
+            } else if role == "user" || role == "assistant" {
+                messages.append(["role": role, "content": content(message["content"])])
+            }
+        }
+        var body: [String: Any] = ["messages": messages]
+        if !system.isEmpty { body["system"] = system.joined(separator: "\n\n") }
+        for field in ["model", "stream", "max_tokens", "temperature", "top_p"] { if let value = chat[field] { body[field] = value } }
+        if let stop = chat["stop"] as? String { body["stop_sequences"] = [stop] } else if let stop = chat["stop"] as? [String] { body["stop_sequences"] = stop }
+        if let thinking = chat["thinking"] as? [String: Any], thinking["type"] is String { body["thinking"] = thinking }
+        return body
+    }
+    private static func content(_ value: Any?) -> Any {
+        guard let parts = value as? [[String: Any]] else { return value as? String ?? "" }
+        return parts.compactMap { part -> [String: Any]? in
+            switch part["type"] as? String {
+            case "text": return ["type": "text", "text": part["text"] as? String ?? ""]
+            case "image_url":
+                guard let url = (part["image_url"] as? [String: Any])?["url"] as? String else { return nil }
+                // data:<type>;base64,<data>
+                if url.hasPrefix("data:"), let comma = url.firstIndex(of: ","), url[..<comma].hasSuffix(";base64") {
+                    let type = url[url.index(url.startIndex, offsetBy: 5)..<comma].dropLast(";base64".count)
+                    return ["type": "image", "source": ["type": "base64", "media_type": String(type), "data": String(url[url.index(after: comma)...])]]
+                }
+                return ["type": "image", "source": ["type": "url", "url": url]]
+            default: return nil
+            }
+        }
+    }
+}
+/// Reads a streamed answer, one decoder per format.
+public protocol AIStreamDecoder {
+    init()
+    var text: String { get }
+    var reasoning: String { get }
+    var finished: Bool { get }
+    mutating func append(_ data: Data) throws
+    mutating func complete() throws -> String
+}
+extension SSETextDecoder: AIStreamDecoder {}
+/// Reads a messages-format event stream: text and thinking deltas, then `message_delta` with
+/// the stop reason and `message_stop`. An `error` event, a stop for any reason but the end of
+/// the answer, or a stream that ends before `message_stop` is an incomplete answer.
+public struct MessagesTextDecoder: AIStreamDecoder {
+    private var pending = Data()
+    private var eventData = [String]()
+    private var eventBytes = 0
+    public private(set) var text = ""
+    public private(set) var reasoning = ""
+    private var content = ""
+    public private(set) var finished = false
+    private var successfulFinish = false
+    public init() {}
+    public mutating func append(_ data: Data) throws {
+        guard pending.count + data.count <= 1024 * 1024, text.utf8.count <= 256 * 1024 else { throw CoreError.tooLarge }
+        pending.append(data)
+        while let i = pending.firstIndex(of: 10) {
+            let bytes = pending[..<i]; pending.removeSubrange(...i)
+            guard let s = String(data: bytes, encoding: .utf8) else { throw CoreError.incomplete }
+            let line = s.hasSuffix("\r") ? String(s.dropLast()) : s
+            if line.isEmpty { try event(); continue }
+            if line.hasPrefix("data:") {
+                let value = String(line.dropFirst(5)).trimmingCharacters(in: .whitespaces)
+                eventBytes += value.utf8.count + 1
+                guard eventBytes <= 1024 * 1024 else { throw CoreError.tooLarge }
+                eventData.append(value)
+            }
+        }
+    }
+    private mutating func event() throws {
+        guard !eventData.isEmpty else { return }
+        let payload = eventData.joined(separator: "\n"); eventData.removeAll(); eventBytes = 0
+        guard !finished, let data = payload.data(using: .utf8),
+              let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let type = root["type"] as? String else { throw CoreError.incomplete }
+        switch type {
+        case "content_block_delta":
+            let delta = root["delta"] as? [String: Any] ?? [:]
+            switch delta["type"] as? String {
+            case "text_delta": if let value = delta["text"] as? String { content += value; splitThinking() }
+            case "thinking_delta":
+                if let value = delta["thinking"] as? String, reasoning.utf8.count < 16 * 1024 { reasoning += value }
+            default: break
+            }
+        case "message_delta":
+            if let reason = (root["delta"] as? [String: Any])?["stop_reason"] as? String {
+                guard reason == "end_turn" || reason == "stop_sequence" else { throw CoreError.incomplete }
+                successfulFinish = true
+            }
+        case "message_stop":
+            guard successfulFinish else { throw CoreError.incomplete }
+            finished = true
+        case "error": throw CoreError.incomplete
+        default: break // message_start, content_block_start/stop, ping
+        }
+        guard content.utf8.count <= 256 * 1024 else { throw CoreError.tooLarge }
+    }
+    /// Some models stream their thinking inline as `<think>…</think>` before the answer.
+    private mutating func splitThinking() {
+        let lead = content.drop { $0.isWhitespace }
+        guard lead.hasPrefix("<think>") else { text = content; return }
+        let inner = lead.dropFirst("<think>".count)
+        if let close = inner.range(of: "</think>") {
+            reasoning = String(String(inner[..<close.lowerBound]).prefix(8000))
+            text = String(inner[close.upperBound...].drop { $0.isWhitespace })
+        } else { reasoning = String(String(inner).prefix(8000)); text = "" }
+    }
+    public mutating func complete() throws -> String {
+        if !pending.isEmpty { try append(Data("\n\n".utf8)) }
+        try event()
+        guard finished, successfulFinish, !text.isEmpty else { throw CoreError.incomplete }; return text
     }
 }
 public struct SSETextDecoder {
@@ -150,6 +293,13 @@ public final class AIClient: @unchecked Sendable {
     public init(configuration: @escaping @Sendable () -> URLSessionConfiguration = { .ephemeral }) { makeConfiguration = configuration }
     /// `progress` receives the answer so far and the recent thinking.
     public func generate(_ request: URLRequest, progress: @escaping @Sendable (_ text: String, _ reasoning: String) async -> Void) async throws -> String {
+        // A request to the messages resource is answered in that format.
+        request.url?.lastPathComponent == AIWireFormat.messages.resource
+            ? try await generate(request, decoder: MessagesTextDecoder(), progress: progress)
+            : try await generate(request, decoder: SSETextDecoder(), progress: progress)
+    }
+    private func generate<Decoder: AIStreamDecoder>(_ request: URLRequest, decoder start: Decoder,
+                                                    progress: @escaping @Sendable (_ text: String, _ reasoning: String) async -> Void) async throws -> String {
         let config = makeConfiguration()
         config.urlCache = nil; config.httpCookieStorage = nil; config.httpShouldSetCookies = false
         config.timeoutIntervalForResource = 90
@@ -157,7 +307,7 @@ public final class AIClient: @unchecked Sendable {
         defer { session.invalidateAndCancel() }
         let (bytes, response) = try await session.bytes(for: request)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { throw CoreError.response((response as? HTTPURLResponse)?.statusCode ?? 0) }
-        var decoder = SSETextDecoder(), packet = Data(), previous = "", previousReasoning = ""
+        var decoder = start, packet = Data(), previous = "", previousReasoning = ""
         for try await byte in bytes {
             try Task.checkCancellation(); packet.append(byte)
             if byte == 10 || packet.count >= 4096 {

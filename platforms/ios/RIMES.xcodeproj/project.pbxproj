@@ -18,6 +18,7 @@
 		15C8E9DF2F87DE79FBB21672 /* RimeMobile.mm in Sources */ = {isa = PBXBuildFile; fileRef = 3EAB21FD96993A6C23136780 /* RimeMobile.mm */; };
 		166CFB292309FB9C7B49CBCE /* ProxyTextDeliveryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B27CF03C0859851D185730C9 /* ProxyTextDeliveryTests.swift */; };
 		177FBCAB4803C1E06B767D5E /* RimesCore in Frameworks */ = {isa = PBXBuildFile; productRef = BD70F7451E25B54A49DF7E2C /* RimesCore */; };
+		187D5F874451C08A4B71B022 /* RimesCore in Frameworks */ = {isa = PBXBuildFile; productRef = EDC0D6070BEB8EEE836733E0 /* RimesCore */; };
 		18EEAE95EC238DDBA9EB7672 /* feature.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 1B240743C38AF97D48AFD901 /* feature.cpp */; settings = {COMPILER_FLAGS = "-DHAVE_CONFIG_H -std=gnu++11 -w"; }; };
 		2307CE0B78A56CF65B67A559 /* KeyboardReturnTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6DBB9768E003B1C3CFFE8C3E /* KeyboardReturnTests.swift */; };
 		25DCCF513E407077F1F0A806 /* NineKeySpellingStrip.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06020C1B1A04E92AD87882FD /* NineKeySpellingStrip.swift */; };
@@ -29,6 +30,7 @@
 		34ED8AECFF8B222576516BC0 /* Settings.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00BED878670FDB179561899 /* Settings.swift */; };
 		359E9CC6938EB1BBDB219690 /* BufferPlugins.swift in Sources */ = {isa = PBXBuildFile; fileRef = C51625B30F552E79ED0A6F8C /* BufferPlugins.swift */; };
 		36D91B350C9E1AF30D66DE52 /* BufferPlugins.swift in Sources */ = {isa = PBXBuildFile; fileRef = C51625B30F552E79ED0A6F8C /* BufferPlugins.swift */; };
+		3ADE7FAC9416D82E2138AECC /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 2C7665ECABBBF5946A99BE50 /* PrivacyInfo.xcprivacy */; };
 		3B433873A2CDC9AFA98CC523 /* EngineData in Resources */ = {isa = PBXBuildFile; fileRef = FC8031DB5E05D900912B3101 /* EngineData */; };
 		3B550D2E995F9AF0E98E0161 /* KeyboardTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = F7F5A93D8EB1084348D7BBF9 /* KeyboardTheme.swift */; };
 		3C33666CE829A6A1E01AD044 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 74F4E20EEDD01DC7F5CC2F6A /* Assets.xcassets */; };
@@ -56,6 +58,7 @@
 		6486B2836E1146439DBFD691 /* Handwriting in Resources */ = {isa = PBXBuildFile; fileRef = 3746FCB51699196E760B6641 /* Handwriting */; };
 		651D571E0323CA51BE0712B1 /* BufferImportPrompt.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C8CE08949496F7C666B93BD /* BufferImportPrompt.swift */; };
 		6676C678F69E9C29144B1955 /* KeyboardViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD234B056A3AB0890E5F757B /* KeyboardViewController.swift */; };
+		6709173583D6FCCE8AC44B80 /* WatchBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C3DE7F743AE22B6E5C89175 /* WatchBridge.swift */; };
 		69B1672DB0DA4A702CD47E8E /* KeyboardTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = F7F5A93D8EB1084348D7BBF9 /* KeyboardTheme.swift */; };
 		6D6601D526AA7F6A193B2391 /* ImportedNineKeyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8723A571E0850BDC41BA9AC2 /* ImportedNineKeyTests.swift */; };
 		6ECA541CA476B885682FB0BA /* ZinniaBridge.mm in Sources */ = {isa = PBXBuildFile; fileRef = 9D1B8D3FDA2818B4BB9EBBCF /* ZinniaBridge.mm */; };
@@ -89,6 +92,7 @@
 		95ED71AEBE07B91599F16862 /* DataManagementView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7BEEF17C48450623B6EDA9A4 /* DataManagementView.swift */; };
 		983BF5641DF0DEB2422295E5 /* MobileEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = E21B5038BEE6B784ABA0CB35 /* MobileEngine.swift */; };
 		98C4B2DF0BB9CAD7A2C89052 /* KeyboardMetrics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39F8533A3C0C77C8132DCDB6 /* KeyboardMetrics.swift */; };
+		991EE6F95401223B4C3B6C66 /* AskModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1FD4D658E64E89A32B9B812E /* AskModel.swift */; };
 		99AD9344320CACA01A69A4DB /* AssistantView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C944161F2E0A3952D64B4F2 /* AssistantView.swift */; };
 		9A89330F520248F55A61DCE0 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = 94B3C056F0193C56E64BFCE8 /* InfoPlist.strings */; };
 		9ABD089AA4F808D9C5BA1339 /* OrdinaryKeyGestureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06C0F09B9A5EF78FFA6770D4 /* OrdinaryKeyGestureTests.swift */; };
@@ -116,6 +120,8 @@
 		B9600F6DFC71D6F0C96717EF /* ProductBrand.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0B25EE4C04667E7ACE29BB0 /* ProductBrand.swift */; };
 		BA2C38C95D71718C2B4AAA4A /* KeyboardGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = C72B7FA3BDA41A0631169E86 /* KeyboardGeometry.swift */; };
 		BBD9C9219CA9A3A1DF3E84E0 /* svm.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 8E531A79ABE9CDDFB87AFE26 /* svm.cpp */; settings = {COMPILER_FLAGS = "-DHAVE_CONFIG_H -std=gnu++11 -w"; }; };
+		BCCBB80E54068B52211F440C /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = FE62CDE4EA049E29500360D2 /* Assets.xcassets */; };
+		BEEA916714D522D5C84C550B /* PhoneLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8C33C7464C7FA3A1F461A72 /* PhoneLink.swift */; };
 		C13F6FE425476661A93F5F56 /* KeyboardAppearanceStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 22C291228871A516B47926A7 /* KeyboardAppearanceStore.swift */; };
 		C67268C6135B29666AB32EB5 /* TypingCardPhotos.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7A65E8E32CA00E36C40C5E2 /* TypingCardPhotos.swift */; };
 		C6DC870A22C6E3C67814072D /* CandidateStrip.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7946B62F3AF352493F425710 /* CandidateStrip.swift */; };
@@ -123,6 +129,7 @@
 		C874806CD391B511872745CA /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = 929AF51E2AF4CA9ECCB84E3F /* InfoPlist.strings */; };
 		C8768A418DBEFEF541181C58 /* RimeSchemeImportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE80437323A144FAE0A1EC23 /* RimeSchemeImportTests.swift */; };
 		CC9298AE26DEDC6B9284B637 /* KeyboardViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD234B056A3AB0890E5F757B /* KeyboardViewController.swift */; };
+		CCD2AA5BCF20BB1DA2B5FDCF /* XSIMEWatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 402F724A7247A624A4762866 /* XSIMEWatchApp.swift */; };
 		CCEAAFA4B5400A4951D4E60E /* StandardKeyboardGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89EE0C87BBB05DE6C614083F /* StandardKeyboardGeometry.swift */; };
 		CD41935A7D0166B4FD36604D /* AssociationHistoryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9E2AEDB4B02676AFDCA4C1D /* AssociationHistoryStore.swift */; };
 		D081A1CEBA91C526DB633CB0 /* RimeSchemeStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E158E37CE90948099F8312F /* RimeSchemeStoreTests.swift */; };
@@ -142,6 +149,7 @@
 		E72C1337034D54AE30ACC983 /* CustomLayoutStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9EAE414E60D30449530F1531 /* CustomLayoutStore.swift */; };
 		E7C082A62E527CF06FCCA487 /* TextClipboardInteractionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0166AF62B01E99472F3442D9 /* TextClipboardInteractionTests.swift */; };
 		E858892DBEC8D6E1149D9F05 /* KeyboardThemeStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA3FB5E8F813ABA8A7A97E00 /* KeyboardThemeStore.swift */; };
+		ED517E8588E236B93EB785B8 /* XSIMEWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = BEB1062D7F2FBCEB856B7614 /* XSIMEWatch.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		EF0666B8B677F607F0DC86AB /* trainer.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 267042E7388DA1BFB31DA743 /* trainer.cpp */; settings = {COMPILER_FLAGS = "-DHAVE_CONFIG_H -std=gnu++11 -w"; }; };
 		EFB230A5D9C002E063042BD2 /* StorefrontRegion.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B384251EBEEBA6FDDD91E86 /* StorefrontRegion.swift */; };
 		F153993F9E8C8763FBF4256B /* sexp.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 89C8AC46A76783C1588A3964 /* sexp.cpp */; settings = {COMPILER_FLAGS = "-DHAVE_CONFIG_H -std=gnu++11 -w"; }; };
@@ -157,6 +165,13 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
+		4F8EDABEAE3CEBABBDAD3D98 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 3C24AC1759D20490388A0068 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = E149CC5914A814F25AAB9E9C;
+			remoteInfo = XSIMEWatch;
+		};
 		5DD2D981B312B20451AA19E0 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 3C24AC1759D20490388A0068 /* Project object */;
@@ -174,6 +189,17 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
+		13BEF9020FD2FE0F64416E07 /* Embed Watch Content */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "$(CONTENTS_FOLDER_PATH)/Watch";
+			dstSubfolderSpec = 16;
+			files = (
+				ED517E8588E236B93EB785B8 /* XSIMEWatch.app in Embed Watch Content */,
+			);
+			name = "Embed Watch Content";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		FCD79B9223FA07C65DF13BA2 /* Embed Foundation Extensions */ = {
 			isa = PBXCopyFilesBuildPhase;
 			buildActionMask = 2147483647;
@@ -196,6 +222,7 @@
 		06C0F09B9A5EF78FFA6770D4 /* OrdinaryKeyGestureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OrdinaryKeyGestureTests.swift; sourceTree = "<group>"; };
 		088F7357A3C10DF602055EE9 /* stream_wrapper.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = stream_wrapper.h; sourceTree = "<group>"; };
 		0B300B8ECE6C517D1D40CEDA /* feature.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = feature.h; sourceTree = "<group>"; };
+		0C3DE7F743AE22B6E5C89175 /* WatchBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchBridge.swift; sourceTree = "<group>"; };
 		0E0C5D40A14C8EC2EBAB54BD /* zh-Hant */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hant"; path = "zh-Hant.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
 		10674AE99D2C66039BFF9D0C /* TextClipboardStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TextClipboardStore.swift; sourceTree = "<group>"; };
 		123F4B42F6E762634480E19C /* ImportedSchemeRuntimeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImportedSchemeRuntimeTests.swift; sourceTree = "<group>"; };
@@ -203,6 +230,7 @@
 		1B240743C38AF97D48AFD901 /* feature.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = feature.cpp; sourceTree = "<group>"; };
 		1C02B3071A79071893D25E02 /* ZinniaBridge.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ZinniaBridge.h; sourceTree = "<group>"; };
 		1C8CE08949496F7C666B93BD /* BufferImportPrompt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BufferImportPrompt.swift; sourceTree = "<group>"; };
+		1FD4D658E64E89A32B9B812E /* AskModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AskModel.swift; sourceTree = "<group>"; };
 		22C291228871A516B47926A7 /* KeyboardAppearanceStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardAppearanceStore.swift; sourceTree = "<group>"; };
 		23F6B2CFE8B46C03098D5641 /* zinnia.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = zinnia.h; sourceTree = "<group>"; };
 		2478400CD87ACFCF23E1FB17 /* param.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = param.cpp; sourceTree = "<group>"; };
@@ -219,6 +247,7 @@
 		39F8533A3C0C77C8132DCDB6 /* KeyboardMetrics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardMetrics.swift; sourceTree = "<group>"; };
 		3D1C5D6FCF8BD056509EC022 /* character.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = character.cpp; sourceTree = "<group>"; };
 		3EAB21FD96993A6C23136780 /* RimeMobile.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = RimeMobile.mm; sourceTree = "<group>"; };
+		402F724A7247A624A4762866 /* XSIMEWatchApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = XSIMEWatchApp.swift; sourceTree = "<group>"; };
 		40CD147AF7CD9AE15CD682B3 /* common.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = common.h; sourceTree = "<group>"; };
 		47E0D793F01E6A5E2087E63B /* ProductBrandTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProductBrandTests.swift; sourceTree = "<group>"; };
 		482124E9EB8655444CE5A0BC /* zh-Hant */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hant"; path = "zh-Hant.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
@@ -283,10 +312,12 @@
 		BCA4880128B5CD6590126324 /* libzinnia.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = libzinnia.cpp; sourceTree = "<group>"; };
 		BD234B056A3AB0890E5F757B /* KeyboardViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardViewController.swift; sourceTree = "<group>"; };
 		BE80437323A144FAE0A1EC23 /* RimeSchemeImportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RimeSchemeImportTests.swift; sourceTree = "<group>"; };
+		BEB1062D7F2FBCEB856B7614 /* XSIMEWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = XSIMEWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		C22EAC19DF28C0AC1AD17BB3 /* param.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = param.h; sourceTree = "<group>"; };
 		C382D89140A17145FACC18AB /* RIMES.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = RIMES.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		C51625B30F552E79ED0A6F8C /* BufferPlugins.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BufferPlugins.swift; sourceTree = "<group>"; };
 		C72B7FA3BDA41A0631169E86 /* KeyboardGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardGeometry.swift; sourceTree = "<group>"; };
+		C8C33C7464C7FA3A1F461A72 /* PhoneLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneLink.swift; sourceTree = "<group>"; };
 		CAB13E0D12E6F201796E0A35 /* InputHabitsSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InputHabitsSupport.swift; sourceTree = "<group>"; };
 		CB66B9FBF335EB31A84DEEEC /* StandardKeyboardRuntimeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StandardKeyboardRuntimeTests.swift; sourceTree = "<group>"; };
 		CDCAEBF5822184603F11002A /* RimesApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RimesApp.swift; sourceTree = "<group>"; };
@@ -294,6 +325,7 @@
 		D2AE2CA88B327774FC437F4A /* Rime.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = Rime.xcframework; path = ../../Vendor/Rime.xcframework; sourceTree = "<group>"; };
 		D3A4E6FBDFF35721A58C7DDD /* svm.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = svm.h; sourceTree = "<group>"; };
 		D5A42947E46873A8D30C3F89 /* RimeSchemeImportService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RimeSchemeImportService.swift; sourceTree = "<group>"; };
+		DC0CBB3CAA4D6B0256128E6A /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		DC64793CED44FFBC00533651 /* ServiceAccountView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServiceAccountView.swift; sourceTree = "<group>"; };
 		DD001E069CEC639E06B20DAF /* KeyboardResourceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardResourceTests.swift; sourceTree = "<group>"; };
 		DD3BB4270F03915502833D52 /* KeyboardThemeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardThemeTests.swift; sourceTree = "<group>"; };
@@ -311,9 +343,18 @@
 		FC2A712CDC7868E1C11B6DAA /* ProxyTextDelivery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProxyTextDelivery.swift; sourceTree = "<group>"; };
 		FC8031DB5E05D900912B3101 /* EngineData */ = {isa = PBXFileReference; lastKnownFileType = folder; name = EngineData; path = Resources/EngineData; sourceTree = SOURCE_ROOT; };
 		FE341F6EF7C61004FFDE9930 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		FE62CDE4EA049E29500360D2 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
+		1234EB79B6D5FF320730CD39 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				187D5F874451C08A4B71B022 /* RimesCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		2AEA6A2D1F906036AB679637 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -346,6 +387,18 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		12123B712992126483E4010C /* Watch */ = {
+			isa = PBXGroup;
+			children = (
+				1FD4D658E64E89A32B9B812E /* AskModel.swift */,
+				FE62CDE4EA049E29500360D2 /* Assets.xcassets */,
+				DC0CBB3CAA4D6B0256128E6A /* Info.plist */,
+				C8C33C7464C7FA3A1F461A72 /* PhoneLink.swift */,
+				402F724A7247A624A4762866 /* XSIMEWatchApp.swift */,
+			);
+			path = Watch;
+			sourceTree = "<group>";
+		};
 		2D0C4AAB754A8350F799B7B0 /* Tests */ = {
 			isa = PBXGroup;
 			children = (
@@ -431,6 +484,7 @@
 				7B384251EBEEBA6FDDD91E86 /* StorefrontRegion.swift */,
 				33A420AE1C9DDD5196FF7C94 /* TranslationSetupView.swift */,
 				016B8809F4A497EAD7356B4B /* TypingStatsCardView.swift */,
+				0C3DE7F743AE22B6E5C89175 /* WatchBridge.swift */,
 				94B3C056F0193C56E64BFCE8 /* InfoPlist.strings */,
 			);
 			path = App;
@@ -514,6 +568,7 @@
 				9CEB379C21A4F9696282CEAE /* Support */,
 				2D0C4AAB754A8350F799B7B0 /* Tests */,
 				BAA06F3AD81F0375DBA823AF /* ThirdParty */,
+				12123B712992126483E4010C /* Watch */,
 				B99FA2709306C1CA36C0D12D /* Frameworks */,
 				F81C4162F605889A72648880 /* Products */,
 			);
@@ -525,6 +580,7 @@
 				C382D89140A17145FACC18AB /* RIMES.app */,
 				B5C6E4AD5FD1AD736D377EAB /* RIMESKeyboard.appex */,
 				5BA81208AC7C835E461080D2 /* RIMESTests.xctest */,
+				BEB1062D7F2FBCEB856B7614 /* XSIMEWatch.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -584,6 +640,26 @@
 			productReference = 5BA81208AC7C835E461080D2 /* RIMESTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
+		E149CC5914A814F25AAB9E9C /* XSIMEWatch */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 9D417819A5CB3F3614C4B75E /* Build configuration list for PBXNativeTarget "XSIMEWatch" */;
+			buildPhases = (
+				30D7056F510B2AA721C63E07 /* Sources */,
+				BA786B7C15865345396B8994 /* Resources */,
+				1234EB79B6D5FF320730CD39 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = XSIMEWatch;
+			packageProductDependencies = (
+				EDC0D6070BEB8EEE836733E0 /* RimesCore */,
+			);
+			productName = XSIMEWatch;
+			productReference = BEB1062D7F2FBCEB856B7614 /* XSIMEWatch.app */;
+			productType = "com.apple.product-type.application";
+		};
 		E60D4567B3E06117E9AAFC00 /* RIMES */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = BAB4AF4244CF3EB3A2A2235E /* Build configuration list for PBXNativeTarget "RIMES" */;
@@ -592,11 +668,13 @@
 				6B3A3452CC8393E902841226 /* Resources */,
 				71E4DFEF2620E99EE22CB08A /* Frameworks */,
 				FCD79B9223FA07C65DF13BA2 /* Embed Foundation Extensions */,
+				13BEF9020FD2FE0F64416E07 /* Embed Watch Content */,
 			);
 			buildRules = (
 			);
 			dependencies = (
 				18576031FBB751E567318A63 /* PBXTargetDependency */,
+				5804D7EEB3E5A5FDF824ED91 /* PBXTargetDependency */,
 			);
 			name = RIMES;
 			packageProductDependencies = (
@@ -641,6 +719,10 @@
 						DevelopmentTeam = 585J2TL9U6;
 						ProvisioningStyle = Automatic;
 					};
+					E149CC5914A814F25AAB9E9C = {
+						DevelopmentTeam = 585J2TL9U6;
+						ProvisioningStyle = Automatic;
+					};
 					E60D4567B3E06117E9AAFC00 = {
 						DevelopmentTeam = 585J2TL9U6;
 						ProvisioningStyle = Automatic;
@@ -673,6 +755,7 @@
 			projectRoot = "";
 			targets = (
 				E60D4567B3E06117E9AAFC00 /* RIMES */,
+				E149CC5914A814F25AAB9E9C /* XSIMEWatch */,
 				EC4CCCDBB1A3610A10D396CE /* RIMESKeyboard */,
 				A545E26831EAAA08403AD624 /* RIMESTests */,
 			);
@@ -704,6 +787,15 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		BA786B7C15865345396B8994 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				BCCBB80E54068B52211F440C /* Assets.xcassets in Resources */,
+				3ADE7FAC9416D82E2138AECC /* PrivacyInfo.xcprivacy in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		DC3079CB7F0482D50F541BEA /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -715,6 +807,16 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		30D7056F510B2AA721C63E07 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				991EE6F95401223B4C3B6C66 /* AskModel.swift in Sources */,
+				BEEA916714D522D5C84C550B /* PhoneLink.swift in Sources */,
+				CCD2AA5BCF20BB1DA2B5FDCF /* XSIMEWatchApp.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		833A50CA7435C17956D0F7F5 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -755,6 +857,7 @@
 				9F7988AFA7A10E27BAA08DC1 /* TypingCardPhotos.swift in Sources */,
 				2CC8651505B16A7250086C08 /* TypingStatsCard.swift in Sources */,
 				735B7E2158AF773E426B2A0A /* TypingStatsCardView.swift in Sources */,
+				6709173583D6FCCE8AC44B80 /* WatchBridge.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -871,6 +974,11 @@
 			target = EC4CCCDBB1A3610A10D396CE /* RIMESKeyboard */;
 			targetProxy = 5DD2D981B312B20451AA19E0 /* PBXContainerItemProxy */;
 		};
+		5804D7EEB3E5A5FDF824ED91 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = E149CC5914A814F25AAB9E9C /* XSIMEWatch */;
+			targetProxy = 4F8EDABEAE3CEBABBDAD3D98 /* PBXContainerItemProxy */;
+		};
 		AB02CCFDB17827E307FD56CA /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = E60D4567B3E06117E9AAFC00 /* RIMES */;
@@ -944,6 +1052,26 @@
 			};
 			name = Release;
 		};
+		38F9225A521219BDD0A74192 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = "$(ARCHS_STANDARD)";
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				HEADER_SEARCH_PATHS = "";
+				INFOPLIST_FILE = Watch/Info.plist;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = org.scholay.rimes.ios.watchkitapp;
+				PRODUCT_NAME = XSIMEWatch;
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SWIFT_OBJC_BRIDGING_HEADER = "";
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = Release;
+		};
 		54C9743EFC8F4C8FB3644495 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -1002,7 +1130,7 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				HEADER_SEARCH_PATHS = "$(SRCROOT)/../../Vendor/ios-build/headers";
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 1.2.1;
+				MARKETING_VERSION = 1.2.2;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -1014,7 +1142,6 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				RIMES_APP_GROUP = group.org.scholay.rimes.ios;
 				RIMES_KEYCHAIN_GROUP = 585J2TL9U6.org.scholay.rimes.ios.shared;
-				SDKROOT = iphoneos;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				SWIFT_OBJC_BRIDGING_HEADER = Bridge/RimeMobile.h;
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
@@ -1113,6 +1240,26 @@
 			};
 			name = Release;
 		};
+		DCCC0BB1BE2146AB03FE98D3 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = "$(ARCHS_STANDARD)";
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				HEADER_SEARCH_PATHS = "";
+				INFOPLIST_FILE = Watch/Info.plist;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = org.scholay.rimes.ios.watchkitapp;
+				PRODUCT_NAME = XSIMEWatch;
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SWIFT_OBJC_BRIDGING_HEADER = "";
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = Debug;
+		};
 		F3B96FA5145061D78C7E2CC1 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -1165,7 +1312,7 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				HEADER_SEARCH_PATHS = "$(SRCROOT)/../../Vendor/ios-build/headers";
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 1.2.1;
+				MARKETING_VERSION = 1.2.2;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				OTHER_LDFLAGS = (
@@ -1176,7 +1323,6 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				RIMES_APP_GROUP = group.org.scholay.rimes.ios;
 				RIMES_KEYCHAIN_GROUP = 585J2TL9U6.org.scholay.rimes.ios.shared;
-				SDKROOT = iphoneos;
 				SWIFT_COMPILATION_MODE = wholemodule;
 				SWIFT_OBJC_BRIDGING_HEADER = Bridge/RimeMobile.h;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
@@ -1193,6 +1339,15 @@
 			buildConfigurations = (
 				5C53D80F9324C5AB0567CF25 /* Debug */,
 				B0F06B13FEB3BE22A414813B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		9D417819A5CB3F3614C4B75E /* Build configuration list for PBXNativeTarget "XSIMEWatch" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				DCCC0BB1BE2146AB03FE98D3 /* Debug */,
+				38F9225A521219BDD0A74192 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
@@ -1277,6 +1432,10 @@
 			productName = ZIPFoundation;
 		};
 		BD70F7451E25B54A49DF7E2C /* RimesCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = RimesCore;
+		};
+		EDC0D6070BEB8EEE836733E0 /* RimesCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = RimesCore;
 		};

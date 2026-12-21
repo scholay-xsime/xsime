@@ -87,6 +87,17 @@ final class AIProviderProfileTextProvider: AITextProvider {
                     outputContract: request.outputContract,
                     maximumAlternativeGuessCount: request.maximumAlternativeGuessCount
                 )
+                // 犀术AI's service is asked in the messages format.
+                if resolved.profile.id == BuiltInAI.providerID {
+                    return BuiltInAIMessagesOperation(
+                        request: try BuiltInAIMessagesOperation.request(from: urlRequest),
+                        outputContract: request.outputContract,
+                        maximumAlternativeGuessCount: request.maximumAlternativeGuessCount,
+                        sessionConfiguration: makeConfiguration(),
+                        onEvent: onEvent,
+                        completion: completion
+                    )
+                }
                 let operation = AITextOpenAIStreamOperation(
                     request: urlRequest,
                     diagnosticRequestID: request.requestID,

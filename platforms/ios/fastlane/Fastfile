@@ -44,6 +44,58 @@ def submit_processed_build(api:, app:, version:, build:, notes:, work_dir:, rece
   UI.user_error!("Submission did not reach Apple review queue; inspect #{receipt_path}") unless submitted && %w[WAITING_FOR_REVIEW IN_REVIEW].include?(version_state(submitted))
 end
 
+# Sign the Release build with the CI distribution certificate and profiles,
+# upload it and wait for Apple's processing; the block runs afterwards.
+def sign_and_upload(api:, version:, build:)
+  keychain = File.join(ENV.fetch('RUNNER_TEMP'), 'rimes-ios-signing.keychain-db')
+  password = SecureRandom.hex(32)
+  installed_profiles = []
+  begin
+    create_keychain(path: keychain, password: password, default_keychain: false, unlock: true, timeout: 3600, lock_when_sleeps: true, add_to_search_list: true)
+    Dir.mktmpdir('rimes-signing-', ENV.fetch('RUNNER_TEMP')) do |dir|
+      cert = File.join(dir, 'distribution.p12')
+      File.binwrite(cert, Base64.strict_decode64(ENV.fetch('IOS_DISTRIBUTION_P12_BASE64')))
+      File.chmod(0600, cert)
+      import_certificate(certificate_path: cert, certificate_password: ENV.fetch('IOS_DISTRIBUTION_P12_PASSWORD'), keychain_path: keychain, keychain_password: password)
+      profiles = {}
+      { 'RIMES' => ['IOS_APP_PROFILE_BASE64', BUNDLE], 'RIMESKeyboard' => ['IOS_KEYBOARD_PROFILE_BASE64', "#{BUNDLE}.keyboard"] }.each do |target, (secret, bundle)|
+        path = File.join(dir, "#{target}.mobileprovision")
+        File.binwrite(path, Base64.strict_decode64(ENV.fetch(secret)))
+        decoded = FastlaneCore::ProvisioningProfile.parse(path)
+        UI.user_error!("Invalid App Store profile for #{target}") unless decoded['TeamIdentifier'] == [TEAM] && decoded['Entitlements']['application-identifier'] == "#{TEAM}.#{bundle}" && !decoded.key?('ProvisionedDevices') && !decoded['Entitlements']['get-task-allow'] && decoded['ExpirationDate'].to_time > Time.now
+        installed_profiles << install_provisioning_profile(path: path)
+        profiles[bundle] = decoded.fetch('UUID')
+        update_code_signing_settings(path: File.join(ROOT, 'RIMES.xcodeproj'), use_automatic_signing: false, team_id: TEAM, targets: [target], build_configurations: ['Release'], code_sign_identity: 'Apple Distribution', profile_uuid: decoded.fetch('UUID'))
+      end
+      ipa = build_app(project: File.join(ROOT, 'RIMES.xcodeproj'), scheme: 'RIMES', configuration: 'Release', clean: true, destination: 'generic/platform=iOS', output_directory: File.join(ROOT, 'build/ci-release'), output_name: 'RIMES.ipa', export_method: 'app-store', export_options: { method: 'app-store-connect', signingStyle: 'manual', teamID: TEAM, provisioningProfiles: profiles, manageAppVersionAndBuildNumber: false }, xcargs: "MARKETING_VERSION=#{version} CURRENT_PROJECT_VERSION=#{build}")
+      sh('python3', File.join(ROOT, 'scripts/verify-release-ipa.py'), ipa, version, build)
+      upload_to_testflight(api_key: api, ipa: ipa, app_identifier: BUNDLE, skip_submission: true, submit_beta_review: false, distribute_external: false, skip_waiting_for_build_processing: false, wait_processing_timeout_duration: 2400)
+      yield dir
+    end
+  ensure
+    installed_profiles.compact.each { |path| File.delete(path) if File.file?(path) }
+    delete_keychain(keychain_path: keychain) if File.exist?(keychain)
+  end
+end
+
+# Add a processed build to every internal TestFlight group and, when named, to
+# external groups with beta review. Fastlane silently skips unknown group names,
+# so a misspelt external group stops here instead.
+def distribute_testflight(api:, app:, version:, build:, external:, receipt_path:, commit:)
+  groups = app.get_beta_groups
+  missing = external - groups.reject(&:is_internal_group).map(&:name)
+  UI.user_error!("No external TestFlight group named #{missing.join(', ')}; create it in App Store Connect first") unless missing.empty?
+  internal = groups.select(&:is_internal_group).map(&:name)
+  outside = external.any?
+  upload_to_testflight(api_key: api, app_identifier: BUNDLE, distribute_only: true, app_version: version, build_number: build,
+                       groups: internal + external, distribute_external: outside, notify_external_testers: outside, submit_beta_review: outside,
+                       reject_build_waiting_for_review: false, expire_previous_builds: false, uses_non_exempt_encryption: false,
+                       localized_build_info: RimesRelease.beta_notes(ROOT).transform_values { |text| { whats_new: text } })
+  receipt = { version: version, build: build, commit: commit, internal_groups: internal, external_groups: external, beta_review: outside ? 'submitted' : 'not needed' }
+  FileUtils.mkdir_p(File.dirname(receipt_path))
+  File.write(receipt_path, JSON.pretty_generate(receipt))
+end
+
 default_platform(:ios)
 platform :ios do
   desc 'Build, upload and submit the exact ios-v* tag; release after Apple approval'
@@ -58,35 +110,39 @@ platform :ios do
     UI.user_error!("Missing GitHub Secrets: #{missing.join(', ')}") unless missing.empty?
     api = app_store_connect_api_key(key_id: ENV.fetch('ASC_KEY_ID'), issuer_id: ENV.fetch('ASC_ISSUER_ID'), key_content: ENV.fetch('ASC_PRIVATE_KEY_BASE64'), is_key_content_base64: true, in_house: false)
     app = require_submittable_app(version)
-    keychain = File.join(ENV.fetch('RUNNER_TEMP'), 'rimes-ios-signing.keychain-db')
-    password = SecureRandom.hex(32)
-    installed_profiles = []
-    begin
-      create_keychain(path: keychain, password: password, default_keychain: false, unlock: true, timeout: 3600, lock_when_sleeps: true, add_to_search_list: true)
-      Dir.mktmpdir('rimes-signing-', ENV.fetch('RUNNER_TEMP')) do |dir|
-        cert = File.join(dir, 'distribution.p12')
-        File.binwrite(cert, Base64.strict_decode64(ENV.fetch('IOS_DISTRIBUTION_P12_BASE64')))
-        File.chmod(0600, cert)
-        import_certificate(certificate_path: cert, certificate_password: ENV.fetch('IOS_DISTRIBUTION_P12_PASSWORD'), keychain_path: keychain, keychain_password: password)
-        profiles = {}
-        { 'RIMES' => ['IOS_APP_PROFILE_BASE64', BUNDLE], 'RIMESKeyboard' => ['IOS_KEYBOARD_PROFILE_BASE64', "#{BUNDLE}.keyboard"] }.each do |target, (secret, bundle)|
-          path = File.join(dir, "#{target}.mobileprovision")
-          File.binwrite(path, Base64.strict_decode64(ENV.fetch(secret)))
-          decoded = FastlaneCore::ProvisioningProfile.parse(path)
-          UI.user_error!("Invalid App Store profile for #{target}") unless decoded['TeamIdentifier'] == [TEAM] && decoded['Entitlements']['application-identifier'] == "#{TEAM}.#{bundle}" && !decoded.key?('ProvisionedDevices') && !decoded['Entitlements']['get-task-allow'] && decoded['ExpirationDate'].to_time > Time.now
-          installed_profiles << install_provisioning_profile(path: path)
-          profiles[bundle] = decoded.fetch('UUID')
-          update_code_signing_settings(path: File.join(ROOT, 'RIMES.xcodeproj'), use_automatic_signing: false, team_id: TEAM, targets: [target], build_configurations: ['Release'], code_sign_identity: 'Apple Distribution', profile_uuid: decoded.fetch('UUID'))
-        end
-        ipa = build_app(project: File.join(ROOT, 'RIMES.xcodeproj'), scheme: 'RIMES', configuration: 'Release', clean: true, destination: 'generic/platform=iOS', output_directory: File.join(ROOT, 'build/ci-release'), output_name: 'RIMES.ipa', export_method: 'app-store', export_options: { method: 'app-store-connect', signingStyle: 'manual', teamID: TEAM, provisioningProfiles: profiles, manageAppVersionAndBuildNumber: false }, xcargs: "MARKETING_VERSION=#{version} CURRENT_PROJECT_VERSION=#{build}")
-        sh('python3', File.join(ROOT, 'scripts/verify-release-ipa.py'), ipa, version, build)
-        upload_to_testflight(api_key: api, ipa: ipa, app_identifier: BUNDLE, skip_submission: true, submit_beta_review: false, distribute_external: false, skip_waiting_for_build_processing: false, wait_processing_timeout_duration: 2400)
-        submit_processed_build(api: api, app: app, version: version, build: build, notes: notes, work_dir: dir, receipt_path: File.join(ROOT, 'build/ci-release/submission.json'), commit: ENV['GITHUB_SHA'])
-      end
-    ensure
-      installed_profiles.compact.each { |path| File.delete(path) if File.file?(path) }
-      delete_keychain(keychain_path: keychain) if File.exist?(keychain)
+    sign_and_upload(api: api, version: version, build: build) do |dir|
+      submit_processed_build(api: api, app: app, version: version, build: build, notes: notes, work_dir: dir, receipt_path: File.join(ROOT, 'build/ci-release/submission.json'), commit: ENV['GITHUB_SHA'])
     end
+  end
+
+  desc 'Build and upload an ios-vX.Y.Z-beta.N tag to TestFlight only: internal groups always, external groups from IOS_TESTFLIGHT_EXTERNAL_GROUPS'
+  lane :testflight do
+    version = RimesRelease.beta_version(ENV.fetch('GITHUB_REF_NAME'))
+    RimesRelease.require_ios_target(version, ROOT)
+    build = ENV.fetch('IOS_BUILD_NUMBER')
+    external = ENV['IOS_TESTFLIGHT_EXTERNAL_GROUPS'].to_s.strip.empty? ? [] : RimesRelease.beta_groups(ENV['IOS_TESTFLIGHT_EXTERNAL_GROUPS'])
+    RimesRelease.beta_notes(ROOT)
+    missing = RimesRelease::SECRETS.select { |key| ENV[key].to_s.empty? }
+    UI.user_error!("Missing GitHub Secrets: #{missing.join(', ')}") unless missing.empty?
+    api = app_store_connect_api_key(key_id: ENV.fetch('ASC_KEY_ID'), issuer_id: ENV.fetch('ASC_ISSUER_ID'), key_content: ENV.fetch('ASC_PRIVATE_KEY_BASE64'), is_key_content_base64: true, in_house: false)
+    app = Spaceship::ConnectAPI::App.find(BUNDLE)
+    UI.user_error!('Unexpected App Store app') unless app && app.id == APP_ID
+    sign_and_upload(api: api, version: version, build: build) do
+      distribute_testflight(api: api, app: app, version: version, build: build, external: external, receipt_path: File.join(ROOT, 'build/ci-release/testflight.json'), commit: ENV['GITHUB_SHA'])
+    end
+  end
+
+  desc 'Send a build that scripts/upload-app-store.sh already uploaded to the internal and named external TestFlight groups, with beta review'
+  lane :beta_local_upload do
+    version = ENV.fetch('RIMES_IOS_VERSION')
+    RimesRelease.require_ios_target(version, ROOT)
+    build = ENV.fetch('RIMES_IOS_BUILD')
+    groups = RimesRelease.beta_groups(ENV.fetch('RIMES_IOS_BETA_GROUPS'))
+    RimesRelease.beta_notes(ROOT)
+    api = app_store_connect_api_key(key_id: ENV.fetch('ASC_KEY_ID'), issuer_id: ENV.fetch('ASC_ISSUER_ID'), key_filepath: ENV.fetch('ASC_KEY_PATH'), in_house: false)
+    app = Spaceship::ConnectAPI::App.find(BUNDLE)
+    UI.user_error!('Unexpected App Store app') unless app && app.id == APP_ID
+    distribute_testflight(api: api, app: app, version: version, build: build, external: groups, receipt_path: ENV.fetch('RIMES_IOS_BETA_RECEIPT'), commit: ENV['RIMES_IOS_COMMIT'])
   end
 
   desc 'Submit a build that scripts/upload-app-store.sh already uploaded and Apple processed'
