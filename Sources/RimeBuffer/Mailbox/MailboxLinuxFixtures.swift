@@ -4,6 +4,9 @@ import CryptoKit
 /// Exports only isolated public records and the production workspace, without a provider or PTY.
 @MainActor
 enum MailboxLinuxFixtures {
+    /// The Linux Mailbox implements these modules; 邮箱 (IMAP) is macOS-only for now.
+    static let linuxModules: [MailboxModuleID] = [.terminal, .chat, .inbox]
+
     static func export(to output: URL) throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("xsime-mailbox-fixture-\(UUID())")
         let prior = getenv("RIMEBUFFER_USER_DIR").map { String(cString: $0) }
@@ -17,7 +20,7 @@ enum MailboxLinuxFixtures {
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         defer { OfficialPluginSmokePreferences.clear() }
-        for module in MailboxModuleID.allCases {
+        for module in linuxModules {
             _ = try PresetBufferPluginInstallationStore.shared.package(id: module.pluginKey.rawID, requireEnabled: false)
         }
         let store = try MailboxStore(storageRoot: root, dateProvider: { Date(timeIntervalSince1970: 1_700_000_000) })
@@ -128,10 +131,10 @@ enum MailboxLinuxFixtures {
             let path = "Sources/RimeBuffer/Mailbox/\(name)"
             sources[path] = SHA256.hash(data: try Data(contentsOf: repo.appendingPathComponent(path))).map { String(format: "%02x", $0) }.joined()
         }
-        for path in ["Sources/RimeBuffer/RimeUI.swift"] + MailboxModuleID.allCases.map({ "OfficialPlugins/plugins/mailbox.\($0.rawValue)/plugin.json" }) {
+        for path in ["Sources/RimeBuffer/RimeUI.swift"] + linuxModules.map({ "OfficialPlugins/plugins/mailbox.\($0.rawValue)/plugin.json" }) {
             sources[path] = SHA256.hash(data: try Data(contentsOf: repo.appendingPathComponent(path))).map { String(format: "%02x", $0) }.joined()
         }
-        let modules: [[String: Any]] = MailboxModuleID.allCases.map { module in
+        let modules: [[String: Any]] = linuxModules.map { module in
             ["id": module.rawValue, "title": module.title, "symbol": module.symbol,
              "filters": module.filters.map { ["all", "unread", "attention", "archived"][$0.rawValue] }]
         }

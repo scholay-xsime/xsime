@@ -16,7 +16,7 @@ final class OfficialPluginStoreTests: XCTestCase {
 
     func testEveryDeclaredAdapterValidatesAndMobileIdentityIsPreserved() throws {
         let catalog = try OfficialPluginCatalog.bundled()
-        XCTAssertEqual(catalog.plugins.count, 25)
+        XCTAssertEqual(catalog.plugins.count, 26)
         for entry in catalog.plugins {
             let data = try OfficialPluginCatalog.bundledData(entry)
             for platform in entry.platforms.keys {

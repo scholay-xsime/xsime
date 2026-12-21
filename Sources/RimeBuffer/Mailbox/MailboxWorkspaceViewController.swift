@@ -12,11 +12,13 @@ final class MailboxWorkspaceViewController: NSViewController {
     private let navigation = NSStackView()
     private var observation: MailboxStoreObservation?
     private var registryObserver: NSObjectProtocol?
+    private var mailObserver: NSObjectProtocol?
     private(set) var selectedModule: MailboxModuleID
     private var buttons: [MailboxModuleID: MailboxNavigationButton] = [:]
     private lazy var chat = MailboxMessagesWorkspace(module: .chat, store: store, modelOptionsProvider: chatModelOptions)
     private lazy var inbox = MailboxMessagesWorkspace(module: .inbox, store: store)
     private(set) lazy var terminal = MailboxTerminalWorkspace(store: store)
+    private lazy var mail = MailboxMailWorkspace(store: .shared)
 
     init(store: MailboxStore = .shared, remembersModule: Bool = true,
          chatModelOptions: @escaping () -> [MailboxNewConversationModelOption] = MailboxNewConversationModelCatalog.liveOptions,
@@ -29,7 +31,10 @@ final class MailboxWorkspaceViewController: NSViewController {
         super.init(nibName: nil, bundle: nil)
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) unavailable") }
-    deinit { if let registryObserver { NotificationCenter.default.removeObserver(registryObserver) } }
+    deinit {
+        if let registryObserver { NotificationCenter.default.removeObserver(registryObserver) }
+        if let mailObserver { NotificationCenter.default.removeObserver(mailObserver) }
+    }
 
     override func loadView() {
         view = MailboxSurface()
@@ -65,6 +70,8 @@ final class MailboxWorkspaceViewController: NSViewController {
         rebuildNavigation()
         selectModule(selectedModule)
         observation = store.observe(deliverInitial: false) { [weak self] _ in self?.updateBadges() }
+        mailObserver = NotificationCenter.default.addObserver(forName: .mailStoreDidChange,
+            object: nil, queue: .main) { [weak self] _ in self?.updateBadges() }
         registryObserver = NotificationCenter.default.addObserver(forName: .pluginRegistryDidChange,
             object: nil, queue: .main) { [weak self] _ in
                 self?.rebuildNavigation(); if let self { self.selectModule(self.selectedModule) }
@@ -85,6 +92,11 @@ final class MailboxWorkspaceViewController: NSViewController {
         let count = store.snapshot.threads.filter { $0.contentWorkspace == .inbox && $0.unread && $0.archivedAt == nil }.count
         buttons[.inbox]?.unreadCount = count
         buttons[.inbox]?.setAccessibilityLabel(count > 0 ? "收件，\(count) 条未读" : "收件")
+        if let button = buttons[.mail] {
+            let unread = MainActor.assumeIsolated { MailStore.shared.unreadCount }
+            button.unreadCount = unread
+            button.setAccessibilityLabel(unread > 0 ? "邮箱，\(unread) 封未读" : "邮箱")
+        }
     }
     func selectModule(_ requested: MailboxModuleID) {
         _ = view
@@ -99,7 +111,7 @@ final class MailboxWorkspaceViewController: NSViewController {
             button.selected = id == module
         }
         let controller: NSViewController
-        switch module { case .terminal: controller = terminal; case .chat: controller = chat; case .inbox: controller = inbox }
+        switch module { case .terminal: controller = terminal; case .chat: controller = chat; case .inbox: controller = inbox; case .mail: controller = mail }
         if controller.parent == nil { addChild(controller) }
         MailboxUI.pin(controller.view, to: content)
         reloadFromStore()
@@ -115,10 +127,10 @@ final class MailboxWorkspaceViewController: NSViewController {
     func reloadFromStore() {
         guard isViewLoaded else { return }
         updateBadges()
-        switch selectedModule { case .terminal: terminal.refresh(); case .chat: chat.reloadFromStore(); case .inbox: inbox.reloadFromStore() }
+        switch selectedModule { case .terminal: terminal.refresh(); case .chat: chat.reloadFromStore(); case .inbox: inbox.reloadFromStore(); case .mail: mail.refresh() }
     }
     func windowBecameKey() {
-        switch selectedModule { case .terminal: break; case .chat: chat.markVisibleRead(); case .inbox: inbox.markVisibleRead() }
+        switch selectedModule { case .terminal: break; case .chat: chat.markVisibleRead(); case .inbox: inbox.markVisibleRead(); case .mail: mail.refreshIfStale() }
     }
     func applyAppearance() { guard isViewLoaded else { return }; view.needsDisplay = true; rebuildNavigation(); selectModule(selectedModule) }
 }
