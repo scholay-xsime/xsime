@@ -99,6 +99,9 @@ endfunction()
 
 add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../../Shared/SchemeImport" "scheme-import")
 add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../../Shared/ProductDocuments" "product-documents")
+# Portable IMAP/SMTP/MIME core of the Mailbox 「邮箱」 module; its unit tests
+# (mail-core, mail-core-providers) run in this CTest tree.
+add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../../Shared/MailCore" "mail-core")
 
 set(rimes_core_sources
     src/core/broker_protocol.cpp
@@ -154,8 +157,10 @@ add_library(RimesWorkbench STATIC
     src/peripherals/clipboard_actions.cpp
     src/peripherals/capture.cpp
     src/peripherals/messages.cpp
+    src/peripherals/mail_platform.cpp
+    src/peripherals/mail_view.cpp
 )
-target_link_libraries(RimesWorkbench PUBLIC RimesProductDocuments RimesCore RimesEngine RimesSchemeImport RimesTypingMaterials comdlg32 winhttp ws2_32 bcrypt crypt32 advapi32 user32 d2d1 dwrite shell32 wtsapi32 ole32 oleaut32 uuid comctl32 gdi32 msimg32 dwmapi windowscodecs icu normaliz imm32)
+target_link_libraries(RimesWorkbench PUBLIC RimesMailCore secur32 dnsapi RimesProductDocuments RimesCore RimesEngine RimesSchemeImport RimesTypingMaterials comdlg32 winhttp ws2_32 bcrypt crypt32 advapi32 user32 d2d1 dwrite shell32 wtsapi32 ole32 oleaut32 uuid comctl32 gdi32 msimg32 dwmapi windowscodecs icu normaliz imm32)
 target_include_directories(RimesWorkbench SYSTEM PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/third_party")
 rimes_harden_target(RimesWorkbench)
 

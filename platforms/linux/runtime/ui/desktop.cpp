@@ -372,6 +372,9 @@ GtkWidget *Icon(const std::string &name, int size) {
         } else if (icon == "terminal") {
           cairo_rectangle(cr, 3, 4, 18, 15);
           line(6, 8, 9, 11); cairo_line_to(cr, 6, 14); line(12, 14, 17, 14);
+        } else if (icon == "envelope") {
+          cairo_rectangle(cr, 3, 5, 18, 14);
+          line(3, 6, 12, 13); cairo_line_to(cr, 21, 6);
         } else if (icon == "bubble.left") {
           line(4, 3, 20, 3); cairo_line_to(cr, 21, 4); cairo_line_to(cr, 21, 16);
           cairo_line_to(cr, 10, 16); cairo_line_to(cr, 5, 21); cairo_line_to(cr, 5, 16);

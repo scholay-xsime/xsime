@@ -10,6 +10,7 @@ on:
       - 'Shared/SchemeImport/**'
       - 'Shared/CandidateMatrix/**'
       - 'Shared/AppUpdate/**'
+      - 'Shared/MailCore/**'
       - 'scripts/input-schemes/fetch_fixture.py'
       - 'OfficialPlugins'
       - 'plugins.lock.json'

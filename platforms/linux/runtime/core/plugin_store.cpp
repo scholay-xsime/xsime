@@ -48,7 +48,7 @@ void ValidateContribution(const Json& value) {
         const auto& options = content.at("options");
         const auto module = options.at("module").get<std::string>();
         const std::set<std::string> capsules{"temporary", "capture", "notes", "resources", "passwords"};
-        const std::set<std::string> mailboxes{"terminal", "chat", "inbox"};
+        const std::set<std::string> mailboxes{"terminal", "chat", "inbox", "mail"};
         if (options.at("host") != kind || caps != std::set<std::string>{kind + ".navigate"} ||
             !((kind == "capsule" && capsules.count(module)) || (kind == "mailbox" && mailboxes.count(module))))
             throw std::runtime_error("Unsupported host contribution");

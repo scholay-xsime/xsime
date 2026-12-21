@@ -1,5 +1,8 @@
 #include "background_jobs.hpp"
 #include "buffer_service.hpp"
+#include "capsule_hash.hpp"
+#include "mail_store.hpp"
+#include "text_util.hpp"
 #include "mailbox_store.hpp"
 #include "official_catalog.hpp"
 #include <condition_variable>
@@ -153,6 +156,10 @@ void BufferService::ReceiveMailbox(const rimes::buffer::Command& command) {
         !plugins_ || model_.secure() || model_.password_field() ||
         command.scope != MailboxScope() || command.generation != model_.generation()) {
         result(false, "输入状态已变化，请重新接收");
+        return;
+    }
+    if (command.module == "mail") {
+        ReceiveMail(command);
         return;
     }
     const auto lease = plugins_->Authorize("builtin.mailbox." + command.module, "mailbox.navigate");
@@ -311,6 +318,93 @@ void BufferService::ReceiveMailbox(const rimes::buffer::Command& command) {
                             return true;
                         });
                 }
+            });
+        })) {
+        state->active.reset();
+        result(false, "后台正忙，请稍后重试");
+    }
+}
+// 邮箱: the request names an account and an IMAP UID. The host reads the text
+// from the local mail cache itself and checks it is the text the user saw.
+void BufferService::ReceiveMail(const rimes::buffer::Command& command) {
+    auto result = [this, id = command.id](bool ok, const std::string& message) {
+        WriteAll(
+            Json{{"v", 1}, {"type", "mailbox_result"}, {"id", id}, {"ok", ok}, {"message", message}}
+                .dump());
+    };
+    const auto lease = plugins_->Authorize("builtin.mailbox.mail", "mailbox.navigate");
+    if (!lease) {
+        result(false, "邮箱插件已停用");
+        return;
+    }
+    auto receipt = std::make_shared<Receipt>();
+    receipt->command = command;
+    receipt->lease = *lease;
+    inbox_->active = receipt;
+    const auto state = inbox_;
+    const auto life = alive_;
+    auto current = [this, receipt] {
+        return inbox_->active == receipt && MailboxPeerAlive(receipt->command) &&
+               !receipt->cancelled->load() && receipt->command.scope == MailboxScope() &&
+               receipt->command.generation == model_.generation() && !model_.secure() &&
+               !model_.password_field() && plugins_ && plugins_->Accepts(receipt->lease);
+    };
+    if (!state->jobs.Run(std::make_shared<std::atomic<bool>>(false), [this, state, life, receipt,
+                                                                      current, result] {
+            bool delivered = false;
+            std::string failure = "未能加入 Buffer，原邮件不受影响；请重试";
+            try {
+                rimes::mail::MailStore store(rimes::runtime::UserRoot() / "mail");
+                store.Load();
+                const auto& request = receipt->command;
+                std::string account_id;
+                for (const auto& account : store.Accounts())
+                    if (rimes::mail::EqualsIgnoreCase(account.id, request.thread)) account_id = account.id;
+                if (account_id.empty()) throw std::runtime_error("这个邮箱账户已被移除");
+                rimes::mail::MessageSummary key;
+                key.account_id = account_id;
+                key.uid = static_cast<std::uint32_t>(std::stoul(request.message));
+                const auto body = store.Body(key);
+                if (!body || body->text.empty()) throw std::runtime_error("这封邮件的正文还没有下载");
+                if (rimes::capsule::Sha256Hex(body->text) != request.revision)
+                    throw std::runtime_error("邮件内容已变化，请重新打开后再加入");
+                const std::string text = body->text;
+                delivered = OnMain(post_, life, receipt, [this, receipt, current, text] {
+                    if (!current())
+                        return false;
+                    auto candidate = model_;
+                    if (!candidate.stage_mailbox(text))
+                        return false;
+                    model_ = std::move(candidate);
+                    receipt->delivered.store(true);
+                    // As with 收件: staged detached; the user opens Buffer on a target.
+                    target_token_.clear();
+                    model_.set_target_name({});
+                    model_.set_preedit({});
+                    raw_input_.clear();
+                    pending_unfocus_token_.clear();
+                    focus_suspended_ = true;
+                    gesture_.cancel();
+                    CancelHoldTimer();
+                    CancelFocusGraceTimer();
+                    CancelDragHardTimer();
+                    dragging_ = false;
+                    CancelDerived();
+                    auto_send_clock_.Reset();
+                    Publish();
+                    return true;
+                });
+                if (!delivered) failure = "Buffer 容量不足或输入状态已变化";
+            } catch (const std::exception& error) {
+                failure = error.what();
+            }
+            post_([this, state, life, receipt, result, delivered, failure] {
+                if (!life->load())
+                    return;
+                if (state->active == receipt)
+                    state->active.reset();
+                result(delivered, delivered ? "已加入 Buffer，打开 Buffer 后可继续编辑" : failure);
+                Publish();
             });
         })) {
         state->active.reset();

@@ -4,6 +4,7 @@
 #include <gtk/gtk.h>
 #include <memory>
 namespace rimes::mailbox {
+class MailWorkspace;
 class Workspace {
   public:
     explicit Workspace(GtkApplication* application = nullptr, bool fixture = false);
@@ -20,6 +21,7 @@ class Workspace {
                  const std::string& thread, const Json& previews = Json::object());
     Json Inspect() const;
     TerminalWorkspace& Terminal();
+    MailWorkspace& Mail();
 
   private:
     struct Impl;

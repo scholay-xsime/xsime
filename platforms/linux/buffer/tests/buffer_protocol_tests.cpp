@@ -77,6 +77,15 @@ int main() {
     injected = receipt; injected["peer"] = 88; injected["peer_generation"] = 99;
     Expect(rimes::buffer::ParseCommand(injected.dump(), &command, &error) && command.peer == -1 && command.peer_generation == 0,
            "renderer forged host connection identity");
+    auto mail = receipt; mail["module"] = "mail"; mail["message"] = "4321";
+    Expect(rimes::buffer::ParseCommand(mail.dump(), &command, &error) && command.module == "mail" && command.message == "4321",
+           "mail receipt by account and IMAP UID");
+    mail["message"] = "11111111-2222-3333-4444-555555555557";
+    Expect(!rimes::buffer::ParseCommand(mail.dump(), &command, &error), "mail receipt requires a numeric UID");
+    auto chat_uid = receipt; chat_uid["message"] = "4321";
+    Expect(!rimes::buffer::ParseCommand(chat_uid.dump(), &command, &error), "inbox receipt still requires a message UUID");
+    mail = receipt; mail["module"] = "mail"; mail["message"] = "1"; mail["text"] = "forged";
+    Expect(!rimes::buffer::ParseCommand(mail.dump(), &command, &error), "mail receipt carries no renderer text");
     const auto escaped = rimes::buffer::JsonEscape("a\"b\\c");
     Expect(escaped == "\"a\\\"b\\\\c\"", "json escape");
 

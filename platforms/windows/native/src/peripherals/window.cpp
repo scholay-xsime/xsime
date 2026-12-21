@@ -22,6 +22,7 @@
 #include "capture.hpp"
 #include "media.hpp"
 #include "interaction.hpp"
+#include "mail_view.hpp"
 #include "messages.hpp"
 #include "terminal.hpp"
 
@@ -89,6 +90,8 @@ enum Control {
   InspectorTab = 250,
   Nav = 300
 };
+// The 「邮箱」 workspace window inside the Mailbox pane (below FilterButton).
+constexpr int kMailPane = 239;
 std::wstring Text(HWND w) {
   const auto n = GetWindowTextLengthW(w);
   std::wstring value(static_cast<std::size_t>(n) + 1, L'\0');
@@ -225,6 +228,8 @@ std::vector<std::pair<const char*, const wchar_t*>> Kinds(Module m) {
               {"archived", L"已归档"}};
     case Module::Chat:
       return {{"all", L"全部"}, {"archived", L"已归档"}};
+    case Module::Mail:
+      return {{"all", L"全部"}, {"unread", L"未读"}};
     default:
       return {{"all", L"运行中的会话"}};
   }
@@ -327,6 +332,7 @@ struct Windows::Impl::Pane {
   PasteTarget opening_paste_target;
   OutsideClick outside_click;
   std::unique_ptr<MessageView> message_view;
+  std::unique_ptr<MailView> mail_view;
   bool renaming = false, generating = false;
   bool inspector_hidden = false, inspector_drawer = false;
   int inspector_tab = 0;
@@ -541,7 +547,8 @@ void Windows::Impl::Pane::Create() {
          : i == 1 ? L"文件"
                   : L"会话",
          BS_OWNERDRAW);
-  for (int i = mail ? 5 : 0; i < (mail ? 8 : 5); ++i)
+  for (int i = mail ? static_cast<int>(kMailboxFirst) : 0;
+       i < (mail ? static_cast<int>(kModuleCount) : 5); ++i)
     make(Nav + i, L"BUTTON", kModuleNames[i], BS_OWNERDRAW);
   AddClipboardFormatListener(hwnd);
   tooltip = CreateWindowExW(
@@ -558,6 +565,26 @@ void Windows::Impl::Pane::Create() {
       info.lpszText = tooltips[child].data();
       SendMessageW(tooltip, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&info));
     }
+  if (mail) {
+    MailView::Options mail_options;
+    mail_options.root = host.store.Root() / L"mail";
+    MailView::Callbacks mail_callbacks;
+    // Mail text moves into Buffer only from the explicit 「加入 Buffer」 action.
+    mail_callbacks.stage = [this](const std::string& text) {
+      return host.store.Enabled(Module::Mail) && !host.protected_session &&
+             host.runtime.StageExternal(text);
+    };
+    mail_callbacks.copy = [this](const std::string& text) {
+      return host.actions.text(hwnd, text, false).success;
+    };
+    mail_callbacks.changed = [this] {
+      if (auto* nav = C(Nav + static_cast<int>(Module::Mail)))
+        InvalidateRect(nav, nullptr, FALSE);
+    };
+    mail_view = std::make_unique<MailView>(hwnd, kMailPane, std::move(mail_options),
+                                           std::move(mail_callbacks));
+    controls[kMailPane] = mail_view->Handle();
+  }
   Theme();
   auto prefs = host.store.Preferences();
   auto size =
@@ -640,6 +667,7 @@ void Windows::Impl::Pane::Theme() {
   DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark,
                         sizeof(dark));
   if (mail && module != Module::Terminal) RenderTranscript(rendered_preview);
+  if (mail_view) mail_view->Theme(theme, dpi, font);
   RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
 }
 void Windows::Impl::Pane::ApplyWindowRole() {
@@ -738,7 +766,16 @@ void Windows::Impl::Pane::Layout() {
   };
   SetRectEmpty(&editor_rect);
   SetRectEmpty(&composer_rect);
-  if (mail) {
+  if (mail && module == Module::Mail) {
+    int y = 64;
+    for (int i = static_cast<int>(kMailboxFirst); i < static_cast<int>(kModuleCount); ++i)
+      if (host.store.Enabled(static_cast<Module>(i))) {
+        place(Nav + i, 8, y, 48, 56);
+        y += 64;
+      }
+    place(Modules, 18, h - 40, 28, 28);
+    place(kMailPane, 64, 0, w - 64, h);
+  } else if (mail) {
     const auto l = appearance::Mail(w, module, sidebar_hidden, drawer);
     const bool inspector =
         module == Module::Terminal &&
@@ -746,7 +783,7 @@ void Windows::Impl::Pane::Layout() {
     const bool inspector_overlay = inspector && w - 64 < 920;
     const int right = w - (inspector && !inspector_overlay ? 240 : 0);
     int y = 64;
-    for (int i = 5; i < 8; ++i)
+    for (int i = static_cast<int>(kMailboxFirst); i < static_cast<int>(kModuleCount); ++i)
       if (host.store.Enabled(static_cast<Module>(i))) {
         place(Nav + i, 8, y, 48, 56);
         y += 64;
@@ -924,6 +961,7 @@ void Windows::Impl::Pane::Paint(HDC dc) {
     p.Fill(p.R(0, 0, 64, h), c.sidebar);
     p.Text(L"M", p.R(8, 16, 48, 28), 22, c.accent, FW_SEMIBOLD,
            DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    if (module == Module::Mail) return;  // MailView paints its own surface.
     if (l.list_visible) {
       p.Fill(p.R(64, 0, l.list_width, h), c.sidebar);
       p.Text(module == Module::Terminal ? L"终端"
@@ -996,7 +1034,7 @@ void Windows::Impl::Pane::DrawButton(DRAWITEMSTRUCT* d) {
   const int id = static_cast<int>(d->CtlID),
             w = MulDiv(d->rcItem.right, 96, dpi),
             h = MulDiv(d->rcItem.bottom, 96, dpi);
-  const bool nav = id >= Nav && id < Nav + 8,
+  const bool nav = id >= Nav && id < Nav + static_cast<int>(kModuleCount),
              filter_button = id >= FilterButton && id < FilterButton + 6;
   bool active = nav && id - Nav == static_cast<int>(module);
   if (id >= InspectorTab && id < InspectorTab + 3)
@@ -1109,8 +1147,12 @@ void Windows::Impl::Pane::DrawButton(DRAWITEMSTRUCT* d) {
     p.Text(Text(d->hwndItem), p.R(0, 33, 48, 16), 11,
            active ? c.accent : c.secondary, active ? FW_SEMIBOLD : FW_NORMAL,
            DT_CENTER | DT_SINGLELINE | DT_VCENTER);
-    if (id == Nav + static_cast<int>(Module::Inbox)) {
-      const auto unread = unread_count;
+    if (id == Nav + static_cast<int>(Module::Inbox) ||
+        id == Nav + static_cast<int>(Module::Mail)) {
+      const std::size_t unread =
+          id == Nav + static_cast<int>(Module::Inbox) ? unread_count
+          : mail_view ? static_cast<std::size_t>((std::max)(0, mail_view->UnreadCount()))
+                      : 0;
       if (unread) {
         p.Fill(p.R(30, 5, 16, 14), c.accent, 7);
         p.Text(unread > 9 ? L"9+" : std::to_wstring(unread), p.R(30, 5, 16, 14),
@@ -1671,6 +1713,11 @@ void Windows::Impl::Pane::Open(Module m, std::optional<int> mode) {
                  SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE |
                      SWP_SHOWWINDOW);
     if (mail || capsule_mode != 0) SetForegroundWindow(hwnd);
+    if (mail_view) {
+      mail_view->SetEnabled(module == Module::Mail && host.store.Enabled(Module::Mail) &&
+                            !host.protected_session);
+      if (module == Module::Mail) mail_view->Activate();
+    }
     if (!mail) host.store.RememberCapsuleSelection(m);
     else host.store.RememberMailboxSelection(m);
     return;
@@ -1714,6 +1761,11 @@ void Windows::Impl::Pane::Open(Module m, std::optional<int> mode) {
       hwnd, nullptr, 0, 0, 0, 0,
       SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
   if (mail || capsule_mode != 0) SetForegroundWindow(hwnd);
+  if (mail_view) {
+    mail_view->SetEnabled(module == Module::Mail && host.store.Enabled(Module::Mail) &&
+                          !host.protected_session);
+    if (module == Module::Mail) mail_view->Activate();
+  }
   if (!mail) host.store.RememberCapsuleSelection(m);
   else host.store.RememberMailboxSelection(m);
 }
@@ -2055,7 +2107,7 @@ void Windows::Impl::Pane::Act(int id) {
     SetFilter(static_cast<std::size_t>(id - FilterButton));
     return;
   }
-  if (id >= Nav && id < Nav + 8) {
+  if (id >= Nav && id < Nav + static_cast<int>(kModuleCount)) {
     Open(static_cast<Module>(id - Nav));
     return;
   }
@@ -2513,6 +2565,13 @@ bool Windows::Impl::Pane::Key(MSG* m) {
   if (!hwnd || !IsWindowVisible(hwnd) ||
       (m->hwnd != hwnd && !IsChild(hwnd, m->hwnd)))
     return false;
+  if (mail && module == Module::Mail && mail_view) {
+    if (m->message == WM_KEYDOWN && m->wParam == VK_ESCAPE) {
+      if (!mail_view->Back()) PostMessageW(hwnd, WM_CLOSE, 0, 0);
+      return true;
+    }
+    return mail_view->Key(m);
+  }
   if (composing && (m->hwnd == C(Compose) || m->hwnd == C(Search) ||
                     m->hwnd == C(Body) || m->hwnd == C(Title)))
     return false;
@@ -3486,7 +3545,8 @@ void Windows::Impl::Pane::BorrowedInput() {
 }
 void Windows::Impl::Manage(Pane& pane) {
   auto menu = CreatePopupMenu();
-  const int start = pane.mail ? 5 : 0, end = pane.mail ? 8 : 5;
+  const int start = pane.mail ? static_cast<int>(kMailboxFirst) : 0,
+            end = pane.mail ? static_cast<int>(kModuleCount) : 5;
   for (int i = start; i < end; ++i)
     AppendMenuW(
         menu,
@@ -3504,6 +3564,8 @@ void Windows::Impl::Manage(Pane& pane) {
 }
 void Windows::Impl::SetEnabled(Module module, bool enabled) {
   store.Enable(module, enabled);
+  if (!enabled && module == Module::Mail && mailbox && mailbox->mail_view)
+    mailbox->mail_view->SetEnabled(false);
   if (!enabled && module == Module::Capture && capture) capture->Protect();
   // Settings and each host's module menu share one enablement authority.
   // Revocation is synchronous, including borrowed input and streaming jobs.
@@ -3772,6 +3834,10 @@ void Windows::Impl::Protect() {
       p->Lock();
       ShowWindow(p->hwnd, SW_HIDE);
     }
+  if (mailbox && mailbox->mail_view) {
+    mailbox->mail_view->Protect();
+    mailbox->mail_view->SetEnabled(false);
+  }
 }
 Windows::Windows(workbench::Runtime& runtime, std::filesystem::path root,
                  workbench::Runtime::APIGenerator generate, ClipboardSource clipboard,
@@ -3884,6 +3950,9 @@ bool Windows::HandleMessage(MSG* m) {
     if (p) p->StatusText(e.what());
     return true;
   }
+}
+MailView* Windows::MailWorkspace() const {
+  return impl_->mailbox ? impl_->mailbox->mail_view.get() : nullptr;
 }
 HWND Windows::Handle(bool mailbox) const {
   auto* p = mailbox ? impl_->mailbox.get() : impl_->capsule.get();

@@ -13,6 +13,7 @@ std::map<std::string, Descriptor> CompiledAdapters() {
         {"builtin.mailbox.inbox", {"builtin.mailbox.inbox", "收件", "1.1.0", Kind::Mailbox, {"mailbox.navigate"}}},
         {"builtin.mailbox.chat", {"builtin.mailbox.chat", "对话", "1.1.0", Kind::Mailbox, {"mailbox.navigate"}}},
         {"builtin.mailbox.terminal", {"builtin.mailbox.terminal", "终端", "1.1.0", Kind::Mailbox, {"mailbox.navigate"}}},
+        {"builtin.mailbox.mail", {"builtin.mailbox.mail", "邮箱", "1.1.0", Kind::Mailbox, {"mailbox.navigate"}}},
         {"builtin.capsule.notes", {"builtin.capsule.notes", "笔记", "1.1.0", Kind::Capsule, {"capsule.navigate"}}},
         {"builtin.capsule.temporary", {"builtin.capsule.temporary", "临时", "1.1.0", Kind::Capsule, {"capsule.navigate"}}},
         {"builtin.capsule.capture", {"builtin.capsule.capture", "捕获", "1.1.0", Kind::Capsule, {"capsule.navigate"}}},

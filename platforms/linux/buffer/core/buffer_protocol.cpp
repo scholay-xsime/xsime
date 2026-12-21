@@ -286,9 +286,15 @@ bool ParseCommand(std::string_view text, Command* command, std::string* error) {
                     else if (!((text[i] >= '0' && text[i] <= '9') || (text[i] >= 'a' && text[i] <= 'f'))) return false;
                 return true;
             };
-            if (!uuid(next.id) || !uuid(next.thread) || !uuid(next.message) || next.revision.size() != 64 ||
+            // 邮箱 identifies a cached message by account UUID and IMAP UID; the
+            // revision is the SHA-256 of the text the user saw.
+            const bool mail = next.module == "mail";
+            const auto digits = [](const std::string& text) {
+                return !text.empty() && text.size() <= 10 && std::all_of(text.begin(), text.end(), [](char c) { return c >= '0' && c <= '9'; });
+            };
+            if (!uuid(next.id) || !uuid(next.thread) || !(mail ? digits(next.message) : uuid(next.message)) || next.revision.size() != 64 ||
                 !std::all_of(next.revision.begin(), next.revision.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); }) ||
-                next.scope.empty() || next.scope.size() > 128 || (next.module != "inbox" && next.module != "chat") ||
+                next.scope.empty() || next.scope.size() > 128 || (next.module != "inbox" && next.module != "chat" && next.module != "mail") ||
                 !value.at("generation").is_number_unsigned() || value.contains("text")) throw std::runtime_error("Invalid receipt identity");
             next.generation = value.at("generation");
         }

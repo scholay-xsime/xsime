@@ -1,6 +1,7 @@
 #include "buffer_protocol.hpp"
 #include "capsule_hash.hpp"
 #include "mailbox_buffer_client.hpp"
+#include <cctype>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
@@ -16,9 +17,29 @@ void Need(bool value, const char* message) {
     if (!value)
         throw std::runtime_error(message);
 }
+std::string SendReceipt(const Json& identity, const std::function<bool()>& current);
 } // namespace
 std::string ReceiveInBuffer(const Json& thread, const std::string& message,
                             const std::function<bool()>& current) {
+    return SendReceipt({{"thread", thread.at("id")},
+                        {"message", message},
+                        {"module", Module(thread)},
+                        {"revision", Revision(thread)}},
+                       current);
+}
+std::string ReceiveMailInBuffer(const std::string& account_id, std::uint32_t uid,
+                                const std::string& text, const std::function<bool()>& current) {
+    std::string thread = account_id;
+    for (auto& c : thread)
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return SendReceipt({{"thread", thread},
+                        {"message", std::to_string(uid)},
+                        {"module", "mail"},
+                        {"revision", rimes::capsule::Sha256Hex(text)}},
+                       current);
+}
+namespace {
+std::string SendReceipt(const Json& identity, const std::function<bool()>& current) {
     std::string path;
     if (const auto* value = std::getenv("RIMES_BUFFER_SOCKET"); value && *value)
         path = value;
@@ -86,15 +107,13 @@ std::string ReceiveInBuffer(const Json& thread, const std::string& message,
                      "当前输入状态无法接收，请返回普通输入框后重试");
                 if (value.value("mailbox_scope", "").empty())
                     continue;
-                send_command({{"v", 1},
-                              {"op", "receive_mailbox"},
-                              {"id", request},
-                              {"thread", thread.at("id")},
-                              {"message", message},
-                              {"module", Module(thread)},
-                              {"revision", Revision(thread)},
-                              {"scope", value.at("mailbox_scope")},
-                              {"generation", value.at("generation")}});
+                Json command = identity;
+                command["v"] = 1;
+                command["op"] = "receive_mailbox";
+                command["id"] = request;
+                command["scope"] = value.at("mailbox_scope");
+                command["generation"] = value.at("generation");
+                send_command(command);
                 sent = true;
             } else if (value.value("type", "") == "mailbox_result" &&
                        value.value("id", "") == request) {
@@ -106,4 +125,5 @@ std::string ReceiveInBuffer(const Json& thread, const std::string& message,
     }
     throw std::runtime_error("接收已取消或超时，请刷新收件状态后重试");
 }
+} // namespace
 } // namespace rimes::mailbox

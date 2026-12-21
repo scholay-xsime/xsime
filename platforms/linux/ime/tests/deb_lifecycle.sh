@@ -143,6 +143,12 @@ printf '%s\n' 'public terminal receipt' > "$WORK/terminal.txt"
 [[ -x /usr/bin/rimes-gateway && -f /usr/share/rimes/skills/imagegen/SKILL.md ]]
 RIMES_USER_DIR="$WORK/gateway-status" /usr/bin/rimes-gateway --status | python3 -c 'import json,sys; assert json.load(sys.stdin)["state"] == "not-started"'
 [[ -f /usr/share/applications/org.scholay.rimes.mailbox.desktop ]]
+# 邮箱: the probe links the system libsecret and OpenSSL; it needs a real account
+# and a code typed in a terminal, so only its usage path runs here.
+[[ -x /usr/bin/rimes-mail-probe ]]
+ldd /usr/bin/rimes-mail-probe | grep -q libsecret-1
+if /usr/bin/rimes-mail-probe > "$WORK/mail-probe.txt" 2>&1; then exit 1; fi
+grep -q 'rimes-mail-probe receive' "$WORK/mail-probe.txt"
 /usr/bin/rimes-mailbox --version
 [[ -x /usr/bin/rimes-translation && -f /usr/libexec/rimes/translation/resources.lock.json ]]
 RIMES_USER_DIR="$WORK/resource-status" /usr/bin/rimes-translation --status | python3 -c 'import json,sys; assert json.load(sys.stdin)["state"] == "missing"'
@@ -164,7 +170,7 @@ for name, digest in lock['files'].items():
     assert hashlib.sha256((data / name).read_bytes()).hexdigest() == digest, name
 PY
 [[ -f /usr/share/rimes/data/default.yaml ]]
-for program in /usr/bin/rimes-gateway /usr/bin/rimes-mailbox /usr/bin/rimes-schemes /usr/bin/rimes-buffer /usr/bin/rimes-capsule /usr/bin/rimes-settings /usr/bin/rimes-plugins /usr/bin/rimes-translation /usr/libexec/rimes/rimes-capsule-preview /usr/libexec/rimes/rimes-capsule-capture /usr/libexec/rimes/rimes-mailbox-file; do
+for program in /usr/bin/rimes-gateway /usr/bin/rimes-mailbox /usr/bin/rimes-mail-probe /usr/bin/rimes-schemes /usr/bin/rimes-buffer /usr/bin/rimes-capsule /usr/bin/rimes-settings /usr/bin/rimes-plugins /usr/bin/rimes-translation /usr/libexec/rimes/rimes-capsule-preview /usr/libexec/rimes/rimes-capsule-capture /usr/libexec/rimes/rimes-mailbox-file; do
     ldd "$program" > "$WORK/ldd.txt"
     if grep -q 'not found' "$WORK/ldd.txt"; then
         cat "$WORK/ldd.txt" >&2
