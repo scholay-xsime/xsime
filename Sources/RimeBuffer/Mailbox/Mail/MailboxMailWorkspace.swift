@@ -35,6 +35,7 @@ final class MailboxMailWorkspace: NSViewController, NSSearchFieldDelegate, NSTex
     private let addressField = MailStyle.textField("邮箱地址，例如 name@qq.com")
     private let passwordField = MailStyle.textField("授权码 / 应用专用密码（不是登录密码）", secure: true)
     private let hostField = MailStyle.textField("IMAP 服务器，例如 imap.example.com")
+    private let smtpHostField = MailStyle.textField("SMTP 服务器，例如 smtp.example.com（留空则按 IMAP 地址推断）")
     private let helpLabel = MailboxUI.paragraph("", size: 12)
     private let setupFeedback = MailboxFeedbackLabel()
     private var addButton: MailboxActionButton!
@@ -610,6 +611,13 @@ final class MailboxMailWorkspace: NSViewController, NSSearchFieldDelegate, NSTex
         if let tile = account.providerID.flatMap(tileID(forPreset:)) { setupProvider = tile }
         addressField.stringValue = account.address
         passwordField.stringValue = ""
+        // A hand-configured account shows its servers, which is also where a
+        // missing SMTP server is filled in.
+        if account.providerID == nil || account.smtpHost.isEmpty {
+            hostField.stringValue = account.imapHost
+            smtpHostField.stringValue = account.smtpHost
+            if !showsHost { showsHost = true; renderSetup() }
+        }
         updateHelp(fromAddress: false)
         setupFeedback.stringValue = "在邮箱网页里重新生成授权码，粘贴到这里后点「验证并添加」。已收到的邮件会保留。"
         view.window?.makeFirstResponder(passwordField)
@@ -675,10 +683,13 @@ final class MailboxMailWorkspace: NSViewController, NSSearchFieldDelegate, NSTex
         hint.alignment = .top
         let hintCard = MailCardView.wrapping(hint, inset: 12, fill: MailboxUI.selection.withAlphaComponent(0.55))
         hintCard.border = false
-        let host = MailboxUI.stack([MailboxUI.label("IMAP 服务器", size: 11, secondary: true), hostField], spacing: 4)
+        let host = MailboxUI.stack([
+            MailboxUI.stack([MailboxUI.label("IMAP 服务器（收信，端口 993）", size: 11, secondary: true), hostField], spacing: 4),
+            MailboxUI.stack([MailboxUI.label("SMTP 服务器（发信，端口 465）", size: 11, secondary: true), smtpHostField], spacing: 4),
+        ], spacing: 12)
         host.isHidden = !showsHost
         hostRow = host
-        for field in [addressField, passwordField, hostField] {
+        for field in [addressField, passwordField, hostField, smtpHostField] {
             field.widthAnchor.constraint(lessThanOrEqualToConstant: 520).isActive = true
         }
         let form = MailboxUI.stack([
@@ -786,11 +797,13 @@ final class MailboxMailWorkspace: NSViewController, NSSearchFieldDelegate, NSTex
         adding = true; addButton.title = "正在验证…"; addButton.isEnabled = false
         setupFeedback.stringValue = "正在登录并读取收件箱…"
         let host = hostField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let smtpHost = smtpHostField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         Task { @MainActor in
             defer { adding = false; addButton.title = "验证并添加"; addButton.isEnabled = true }
             do {
-                let account = try await store.addAccount(address: address, password: password, imapHost: host)
+                let account = try await store.addAccount(address: address, password: password, imapHost: host, smtpHost: smtpHost)
                 passwordField.stringValue = ""; addressField.stringValue = ""; hostField.stringValue = ""
+                smtpHostField.stringValue = ""
                 setupFeedback.stringValue = ""; setupProvider = nil; showsHost = false
                 IMELog.write("mail account added provider=\(account.providerID ?? "custom")")
                 showingSetup = false

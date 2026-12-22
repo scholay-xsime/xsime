@@ -178,6 +178,9 @@ func runInputRepairSmokeTest() -> Bool {
     guard !editWindow.performKeyEquivalent(with: event("a", key: 0, flags: .command)),
           fieldEditor.selectedRange().length == 0
     else { return fail("a plain window must not already deliver Command-A") }
+    guard !StandardEditShortcutRules.hostsOrdinaryTextFields(editWindow),
+          !StandardEditShortcutRules.isOrdinaryTextHost(nil)
+    else { return fail("only Settings, the Capsule manager, Mailbox and their sheets host ordinary fields") }
     StandardEditShortcutRelay.attach(to: editWindow)
     StandardEditShortcutRelay.attach(to: editWindow)
     guard editWindow.contentView?.subviews.count == 2

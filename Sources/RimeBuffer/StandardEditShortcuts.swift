@@ -34,12 +34,19 @@ enum StandardEditShortcutRules {
         return responder.tryToPerform(action, with: window)
     }
 
-    /// Settings and the sheets attached to it host ordinary AppKit fields.
-    /// The workbench, Capsule and the clipboard rail route these chords
-    /// themselves and are left alone.
+    /// Settings, the Capsule manager and Mailbox are standalone key windows
+    /// built from ordinary AppKit fields, as are the sheets attached to them.
+    /// The workbench and the clipboard rail route these chords themselves and
+    /// are left alone.
     static func hostsOrdinaryTextFields(_ window: NSWindow) -> Bool {
-        window.delegate is SettingsWindowController
-            || window.sheetParent?.delegate is SettingsWindowController
+        isOrdinaryTextHost(window.delegate)
+            || isOrdinaryTextHost(window.sheetParent?.delegate)
+    }
+
+    static func isOrdinaryTextHost(_ delegate: NSWindowDelegate?) -> Bool {
+        delegate is SettingsWindowController
+            || delegate is CapsuleWindowController
+            || delegate is MailboxWindowController
     }
 }
 

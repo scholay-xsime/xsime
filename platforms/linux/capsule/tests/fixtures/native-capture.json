@@ -62,7 +62,7 @@
   "sources" : {
     "Sources/RimeBuffer/Capture/CaptureHistoryView.swift" : "966bf7b525f282485ff569053b7845932a8dbcc05420634a2ba67a5868971cc3",
     "Sources/RimeBuffer/Capture/CaptureLinuxFixtures.swift" : "8bcdb7a2cb720290a2b1822f3c2250b4c5f531d03f0e52d0a271925268318dce",
-    "Sources/RimeBuffer/Capture/CaptureStore.swift" : "77efe8420cb8885f5a3dcd66669a92472381e43c802d94b8082d475587cbea96"
+    "Sources/RimeBuffer/Capture/CaptureStore.swift" : "68239b4578a276709735c1734ea6f9e1fe35449f95f4cb9b4074b4405ed73e40"
   },
   "version" : 1
 }

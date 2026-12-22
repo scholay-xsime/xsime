@@ -131,7 +131,7 @@ struct PluginDescriptor: Identifiable, Hashable {
         case "scholay": return "Scholay"
         case "openai": return "OpenAI"
         case "anthropic": return "Anthropic"
-        default: return "RIMES 官方"
+        default: return "XSIME 官方"
         }
     }
 }

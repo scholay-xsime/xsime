@@ -1007,8 +1007,13 @@ final class CapsuleWindowRepository {
         try (captureStore ?? CaptureStore.shared.get()).record(id)
     }
 
-    func removeCaptureRecord(id: UUID) throws {
-        try (captureStore ?? CaptureStore.shared.get()).remove(id)
+    func removeCaptureRecord(id: UUID, includingCollection: Bool = false) throws {
+        try (captureStore ?? CaptureStore.shared.get())
+            .remove(id, includingCollection: includingCollection)
+    }
+
+    func uncollectCaptureRecord(id: UUID) throws {
+        try (captureStore ?? CaptureStore.shared.get()).uncollect(id)
     }
 
     func clipboardArchive(id: UUID) throws -> ClipboardPasteboardArchive? {
@@ -2677,6 +2682,7 @@ final class CapsulePaneViewController: NSViewController,
 
     func controlTextDidChange(_ notification: Notification) {
         editorDirty = true
+        extendPasswordRevealForEditing()
         guard let field = notification.object as? NSTextField else { return }
         if field === assetPathField || field === skillPathField {
             fileCopyButton?.isEnabled = !field.stringValue.trimmingCharacters(
@@ -2699,6 +2705,7 @@ final class CapsulePaneViewController: NSViewController,
 
     func textDidChange(_ notification: Notification) {
         editorDirty = true
+        extendPasswordRevealForEditing()
     }
 
     private func scheduleReload(after delay: TimeInterval) {
@@ -3227,13 +3234,12 @@ final class CapsulePaneViewController: NSViewController,
             let actions = NSStackView()
             actions.orientation = .horizontal
             actions.spacing = 8
-            var commands: [(String, Selector)] = [
+            let collected = (try? repository.captureRecord(id: row.id).collectionID) != nil
+            let commands: [(String, Selector)] = [
                 ("编辑", #selector(editCaptureRow(_:))),
-                ("收藏", #selector(collectCaptureRow(_:))),
+                (collected ? "取消收藏" : "收藏", #selector(collectCaptureRow(_:))),
+                ("删除", #selector(deleteCaptureRow(_:))),
             ]
-            if (try? repository.captureRecord(id: row.id).collectionID) == nil {
-                commands.append(("删除", #selector(deleteCaptureRow(_:))))
-            }
             for (title, action) in commands {
                 let button = RimePointingHandButton(
                     title: title, target: self, action: action
@@ -3289,7 +3295,13 @@ final class CapsulePaneViewController: NSViewController,
               let uuid = UUID(uuidString: String(id)),
               let record = try? repository.captureRecord(id: uuid) else { return }
         guard record.collectionID == nil else {
-            setStatus("已收藏到 Capsule")
+            do {
+                try repository.uncollectCaptureRecord(id: uuid)
+                reloadFromStore()
+                setStatus("已取消收藏，捕获仍保留")
+            } catch {
+                setStatus(error.localizedDescription, isError: true)
+            }
             return
         }
         CaptureCoordinator.shared.collect(record)
@@ -3299,18 +3311,21 @@ final class CapsulePaneViewController: NSViewController,
         guard let id = sender.identifier?.rawValue.split(separator: ":").last,
               let uuid = UUID(uuidString: String(id)),
               let record = try? repository.captureRecord(id: uuid),
-              record.collectionID == nil,
               let window = view.window else { return }
+        let collected = record.collectionID != nil
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = "删除这条捕获？"
-        alert.informativeText = "这会移除未收藏的捕获文件。"
+        alert.informativeText = collected
+            ? "这条捕获已收藏。删除会同时移除 Capsule 里的收藏条目和捕获文件，无法恢复。"
+            : "这会移除未收藏的捕获文件。"
         alert.addButton(withTitle: "删除")
         alert.addButton(withTitle: "取消")
+        alert.buttons.first?.hasDestructiveAction = true
         alert.beginSheetModal(for: window) { [weak self] response in
             guard response == .alertFirstButtonReturn, let self else { return }
             do {
-                try self.repository.removeCaptureRecord(id: uuid)
+                try self.repository.removeCaptureRecord(id: uuid, includingCollection: collected)
                 self.reloadFromStore()
             } catch {
                 self.setStatus(error.localizedDescription, isError: true)
@@ -4096,6 +4111,16 @@ final class CapsulePaneViewController: NSViewController,
         setStatus("已导入 Markdown 副本；保存后更新富文本原稿")
     }
 
+    /// The reveal window is an idle timeout: plaintext still disappears a
+    /// fixed time after the last keystroke, but it no longer runs out, and
+    /// refuses the save, in the middle of an edit.
+    private func extendPasswordRevealForEditing() {
+        guard draft.kind == .password,
+              passwordRevealState.isPlaintextVisible else { return }
+        passwordRevealState.reveal(now: Date())
+        schedulePasswordAutoConceal()
+    }
+
     private func schedulePasswordAutoConceal() {
         passwordRevealTimer?.invalidate()
         passwordRevealTimer = nil
@@ -4256,13 +4281,22 @@ final class CapsulePaneViewController: NSViewController,
             setStatus("请先输入口令，再保存密码分类或内容", isError: true)
             return
         }
-        concealPasswordPlaintext()
+        // A new password stays editable until it is actually stored, so a
+        // rejected save (a missing title, say) does not lock the unsaved
+        // draft behind a passcode challenge.
+        let creatingPassword = draft.kind == .password && draft.id == nil
+            && newPasswordEditable
+        if !creatingPassword { concealPasswordPlaintext() }
         captureDraftFromFields()
         do {
             let saved = try repository.save(draft)
             draft.id = saved.id
             draft.loadedRevision = saved.revision
             editorDirty = false
+            if creatingPassword {
+                newPasswordEditable = false
+                renderEditor()
+            }
             if let index = rows.firstIndex(where: { $0.id == saved.id }) {
                 rows[index] = saved
                 tableView.reloadData()
