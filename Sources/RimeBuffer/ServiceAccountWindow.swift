@@ -77,10 +77,13 @@ struct ServiceAccountView: View {
 
     @ViewBuilder private var signedIn: some View {
         Section("账号") {
-            LabeledContent("邮箱", value: model.credentials?.email ?? "")
+            let passwordless = model.credentials?.hasPassword == false
+            LabeledContent(passwordless ? "账号" : "邮箱", value: model.credentials?.displayName ?? "")
             LabeledContent("服务", value: host)
             if let page = model.accountPage {
-                Button("在浏览器里管理账号（改密码）") { NSWorkspace.shared.open(page) }
+                Button(passwordless ? "在浏览器里管理账号（添加邮箱和密码）" : "在浏览器里管理账号（改密码）") {
+                    NSWorkspace.shared.open(page)
+                }
             }
         }
         if model.ai != nil {
@@ -126,8 +129,44 @@ struct ServiceAccountDeleteSheet: View {
     let host: String
     @Binding var isPresented: Bool
     @State private var password = ""
+    @State private var stillThere = false
 
     var body: some View {
+        if model.credentials?.hasPassword == false { onSite } else { withPassword }
+    }
+
+    /// An account without a password is deleted on the service's page; this sheet sends the
+    /// user there and then checks that the account is gone.
+    private var onSite: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("注销账号").font(.headline)
+            Text(ServiceText.deleteOnSiteConsequences(account: model.credentials?.displayName ?? "", host: host, chinese: true))
+                .fixedSize(horizontal: false, vertical: true)
+            if let error = model.error {
+                Text(ServiceText.message(for: error, chinese: true)).foregroundStyle(.red)
+            } else if stillThere {
+                Text(ServiceText.stillThere(chinese: true)).foregroundStyle(.red)
+            }
+            HStack {
+                Button("打开账号页") { if let page = model.accountPage { NSWorkspace.shared.open(page) } }
+                Spacer()
+                Button("取消", role: .cancel) { isPresented = false }
+                    .keyboardShortcut(.cancelAction)
+                Button("我已注销") {
+                    Task {
+                        stillThere = false
+                        if await model.confirmDeletedOnSite() { isPresented = false } else { stillThere = model.error == nil }
+                    }
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 420)
+        .disabled(model.busy)
+        .onAppear { model.clearError() }
+    }
+
+    private var withPassword: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("注销账号").font(.headline)
             Text(ServiceText.deleteConsequences(email: model.credentials?.email ?? "", host: host, chinese: true))

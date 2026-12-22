@@ -36,11 +36,35 @@ public struct ServiceSignInRequest: Equatable, Sendable {
     public var url: URL
 }
 
+/// An outside platform's user that an account is linked to, such as a linux.do forum user.
+public struct ServiceIdentity: Codable, Equatable, Sendable {
+    public var platform: String
+    /// The user's name on that platform, as the service reports it.
+    public var label: String
+
+    public init(platform: String, label: String) {
+        self.platform = platform
+        self.label = label
+    }
+
+    public var platformName: String {
+        switch platform {
+        case "linuxdo": return "LINUX DO"
+        case "apple": return "Apple"
+        case "google": return "Google"
+        default: return platform
+        }
+    }
+}
+
 public struct ServiceTokens: Equatable, Sendable {
     public var accessToken: String
     public var expiresIn: Int
     public var refreshToken: String
+    /// Empty for an account made by signing in with a platform: it has no address and no
+    /// password until its owner adds them on the site's page.
     public var email: String
+    public var identities: [ServiceIdentity] = []
 }
 
 /// What the site's AI offers the signed-in account today.
@@ -191,9 +215,16 @@ public struct ServiceClient: Sendable {
               let access = json["accessToken"] as? String, !access.isEmpty,
               let ttl = json["expiresIn"] as? Int, ttl > 0,
               let refresh = json["refreshToken"] as? String, !refresh.isEmpty,
-              let email = (json["account"] as? [String: Any])?["email"] as? String
+              let account = json["account"] as? [String: Any]
         else { return nil }
-        return ServiceTokens(accessToken: access, expiresIn: ttl, refreshToken: refresh, email: email)
+        let identities = (account["identities"] as? [[String: Any]] ?? []).compactMap { item -> ServiceIdentity? in
+            guard let platform = item["platform"] as? String, !platform.isEmpty else { return nil }
+            return ServiceIdentity(platform: platform, label: item["label"] as? String ?? "")
+        }
+        let email = account["email"] as? String ?? ""
+        // An account is known by its address or by a platform; one with neither is not an answer.
+        guard !email.isEmpty || !identities.isEmpty else { return nil }
+        return ServiceTokens(accessToken: access, expiresIn: ttl, refreshToken: refresh, email: email, identities: identities)
     }
 
     /// Trades the code the page answered with for this device's tokens. A code works once.

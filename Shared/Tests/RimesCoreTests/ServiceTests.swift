@@ -34,6 +34,8 @@ private final class FakeSite: ServiceTransport, @unchecked Sendable {
     private(set) var deviceNames: [String] = []
     /// The account's password, which deleting it asks for again.
     let password = "stand-in-password"
+    /// An account made by signing in with a platform: no address, no password.
+    var passwordless = false
     private(set) var deleted = false
     private var codes: [String: String] = [:] // code → challenge
     private var generation = 0
@@ -51,6 +53,9 @@ private final class FakeSite: ServiceTransport, @unchecked Sendable {
         lock.withLock { codes[code] = value("code_challenge") }
         return URL(string: "\(value("redirect_uri"))?code=\(code)&state=\(value("state"))")!
     }
+
+    /// What the site's own page does when the visitor deletes the account there.
+    func deleteOnSite() { lock.withLock { deleted = true; live = false } }
 
     /// Ends the access token without the client knowing, as a refresh elsewhere would.
     func expireAccessToken() { lock.withLock { generation += 1 } }
@@ -76,7 +81,10 @@ private final class FakeSite: ServiceTransport, @unchecked Sendable {
         generation += 1
         live = true
         return reply(request, 201, ["tokenType": "Bearer", "accessToken": "rssd_at_\(generation)", "expiresIn": 3600,
-                                    "refreshToken": "rssd_rt_\(generation)", "account": ["email": "reader@example.test"]])
+                                    "refreshToken": "rssd_rt_\(generation)",
+                                    "account": passwordless
+                                        ? ["email": NSNull(), "identities": [["platform": "linuxdo", "label": "neo"]]]
+                                        : ["email": "reader@example.test", "identities": [[String: Any]]()]])
     }
 
     private func handle(_ request: URLRequest, _ body: [String: Any]) -> (Data, HTTPURLResponse) {
@@ -115,6 +123,8 @@ private final class FakeSite: ServiceTransport, @unchecked Sendable {
             return reply(request, 200, ["signedIn": false])
         case ("POST", "/api/account/delete"):
             guard live, bearer == "rssd_at_\(generation)" else { return failure(request, 401, "account_token_invalid") }
+            // An account without a password is deleted only from the site's page.
+            if passwordless { return failure(request, 403, "account_reauth_required") }
             guard body["password"] as? String == password else { return failure(request, 403, "account_wrong_password") }
             // The account and every sign-in with it go.
             deleted = true
@@ -482,6 +492,68 @@ final class ServiceAccountTests: XCTestCase {
         XCTAssertFalse(model.accountDeleted)
     }
 
+    /// An account made with a platform has no address and no password. It signs in like any
+    /// other, is named by its platform, and is deleted on the site's page.
+    @MainActor
+    func testAnAccountWithoutAPasswordIsDeletedOnTheSite() async throws {
+        let site = FakeSite(), store = MemoryStore(), account = make(site, store: store)
+        site.passwordless = true
+        let saved = try await signIn(account, site)
+        XCTAssertEqual(saved.email, "")
+        XCTAssertFalse(saved.hasPassword)
+        XCTAssertEqual(saved.displayName, "LINUX DO · neo")
+        let reread = await make(site, store: store).credentials()
+        XCTAssertEqual(reread?.identities, [ServiceIdentity(platform: "linuxdo", label: "neo")])
+
+        let model = ServiceAccountModel(account: account, address: "https://svc.test", deviceName: nil)
+        await model.load()
+        XCTAssertEqual(model.phase, .signedIn)
+        XCTAssertNotNil(model.ai)
+
+        // The service refuses a client's deletion of such an account; the session stays.
+        var gone = await model.deleteAccount(password: "anything")
+        XCTAssertFalse(gone)
+        XCTAssertEqual(model.error?.code, "account_reauth_required")
+        XCTAssertEqual(model.phase, .signedIn)
+        model.clearError()
+
+        // Saying it is deleted while it is not changes nothing but the tokens.
+        gone = await model.confirmDeletedOnSite()
+        XCTAssertFalse(gone)
+        XCTAssertEqual(model.phase, .signedIn)
+        XCTAssertNil(model.error)
+        XCTAssertFalse(model.accountDeleted)
+        XCTAssertEqual(model.credentials?.accessToken, site.access)
+
+        // Trouble reaching the service is not a deletion.
+        site.offline = true
+        gone = await model.confirmDeletedOnSite()
+        XCTAssertFalse(gone)
+        XCTAssertEqual(model.phase, .signedIn)
+        XCTAssertEqual(model.error?.code, "network")
+        site.offline = false
+
+        site.deleteOnSite()
+        gone = await model.confirmDeletedOnSite()
+        XCTAssertTrue(gone)
+        XCTAssertEqual(model.phase, .signedOut)
+        XCTAssertTrue(model.accountDeleted)
+        XCTAssertNil(model.credentials)
+        XCTAssertNil(model.ai)
+        XCTAssertNil(model.error)
+        let left = await account.credentials()
+        XCTAssertNil(left)
+    }
+
+    /// A session stored before platforms existed has no list of them and still reads.
+    func testAStoredSessionWithoutIdentitiesStillReads() throws {
+        let old = #"{"address":"https://svc.test","email":"reader@example.test","accessToken":"a","accessExpiresAt":0,"refreshToken":"r"}"#
+        let read = try JSONDecoder().decode(ServiceCredentials.self, from: Data(old.utf8))
+        XCTAssertNil(read.identities)
+        XCTAssertTrue(read.hasPassword)
+        XCTAssertEqual(read.displayName, "reader@example.test")
+    }
+
     @MainActor
     func testModelSignsInThroughTheBrowser() async throws {
         let site = FakeSite(), account = make(site)
@@ -665,7 +737,7 @@ final class ServiceAccountTests: XCTestCase {
 
     func testMessagesCoverTheServiceCodes() {
         for code in ["invalid_address", "bad_response", "sign_in_mismatch", "account_client_unknown", "account_grant_invalid",
-                     "account_rate_limited", "account_wrong_password", "service_unavailable", "account_token_invalid", "signed_out"] {
+                     "account_rate_limited", "account_wrong_password", "account_reauth_required", "service_unavailable", "account_token_invalid", "signed_out"] {
             let error = ServiceError(status: 400, code: code, message: "")
             XCTAssertFalse(ServiceText.message(for: error, chinese: true).contains(code), code)
             XCTAssertFalse(ServiceText.message(for: error, chinese: false).contains(code), code)

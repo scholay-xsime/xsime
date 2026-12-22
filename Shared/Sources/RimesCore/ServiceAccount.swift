@@ -66,6 +66,19 @@ public struct ServiceCredentials: Codable, Equatable, Sendable {
     public var accessToken: String
     public var accessExpiresAt: Date
     public var refreshToken: String
+    /// The platforms the account is linked to. Absent in sessions stored before these existed.
+    public var identities: [ServiceIdentity]?
+
+    /// An account without an address has no password either: its owner signs in through a
+    /// platform, and the service deletes it only from its own page.
+    public var hasPassword: Bool { !email.isEmpty }
+
+    /// What to call the account on screen: its address, or who it is on its platform.
+    public var displayName: String {
+        if !email.isEmpty { return email }
+        guard let identity = identities?.first else { return "" }
+        return identity.label.isEmpty ? identity.platformName : "\(identity.platformName) · \(identity.label)"
+    }
 }
 
 /// What the signed-in service's AI offers the account now.
@@ -127,7 +140,8 @@ public actor ServiceAccount {
     private func credentials(_ tokens: ServiceTokens, address: String) -> ServiceCredentials {
         ServiceCredentials(address: address, email: tokens.email, accessToken: tokens.accessToken,
                            accessExpiresAt: now().addingTimeInterval(TimeInterval(tokens.expiresIn)),
-                           refreshToken: tokens.refreshToken)
+                           refreshToken: tokens.refreshToken,
+                           identities: tokens.identities.isEmpty ? nil : tokens.identities)
     }
 
     // MARK: Sign-in
@@ -230,6 +244,15 @@ public actor ServiceAccount {
         } catch let error as ServiceError where error.status == 403 || error.status == 404 {
             return ServiceAIStatus(offer: nil, allowance: nil)
         }
+    }
+
+    /// Asks the service whether this sign-in still stands, by trading the refresh token for a
+    /// new pair. Throws a 401 `ServiceError`, with the stored session cleared, when the service
+    /// has ended it (the account was deleted on the site's page, say). Any other failure
+    /// leaves the session as it was.
+    public func checkSession() async throws {
+        guard let current = credentials() else { throw ServiceError.signedOut }
+        _ = try await refreshed(from: current)
     }
 
     // MARK: Deleting the account

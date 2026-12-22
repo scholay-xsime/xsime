@@ -151,6 +151,22 @@ public final class ServiceAccountModel: ObservableObject {
         return deleted
     }
 
+    /// An account without a password is deleted on the service's own page, after signing in
+    /// with its platform again. Call this when the user comes back from there: it asks the
+    /// service, and returns true when the account is gone and this device has been signed out.
+    @discardableResult
+    public func confirmDeletedOnSite() async -> Bool {
+        guard phase == .signedIn else { return false }
+        await run {
+            try await account.checkSession()
+            credentials = await account.credentials()
+        }
+        guard phase == .signedOut else { return false }
+        error = nil
+        accountDeleted = true
+        return true
+    }
+
     public func signOut() async {
         await run { await account.signOut() }
         showSignedOut()
@@ -165,6 +181,19 @@ public enum ServiceText {
             : "The account \(email) will be deleted for good. This cannot be undone.\n\nThe account belongs to the account system of \(host): once deleted, no site or app that uses it can sign in with it, every sign-in on every device ends at once, and XSIME AI is removed. The same email can register again later, as a new account.\n\nInput method data on this device (dictionaries, settings, phrases) is not affected.\n\nEnter the account's password to confirm. It is used for this confirmation only and is not stored."
     }
 
+    /// The same, for an account that has no password: there is nothing to type here, so the
+    /// service deletes it on its own page, shortly after a fresh sign-in with the platform.
+    public static func deleteOnSiteConsequences(account: String, host: String, chinese: Bool) -> String {
+        chinese
+            ? "将永久注销账号 \(account)，无法恢复。\n\n这个账号属于 \(host) 的账号体系：注销后，所有使用这个账号的网站和应用都不能再用它登录，所有设备上的登录立即失效，犀术AI 随之移除。\n\n本机的输入法数据（词库、设置、短语等）不受影响。\n\n这个账号没有密码，注销要在 \(host) 的账号页上完成：打开账号页，用原来的方式重新登录一次，十分钟内在页面上注销。完成后回到这里点「我已注销」。"
+            : "The account \(account) will be deleted for good. This cannot be undone.\n\nThe account belongs to the account system of \(host): once deleted, no site or app that uses it can sign in with it, every sign-in on every device ends at once, and XSIME AI is removed.\n\nInput method data on this device (dictionaries, settings, phrases) is not affected.\n\nThis account has no password, so it is deleted on the account page of \(host): open the page, sign in again the way you did before, and delete the account there within ten minutes. Then come back and choose \u{201C}I have deleted it\u{201D}."
+    }
+
+    /// Shown when the service still knows the account after the user said it was deleted.
+    public static func stillThere(chinese: Bool) -> String {
+        chinese ? "这个账号还在，尚未注销。" : "The account is still there; it has not been deleted."
+    }
+
     /// A message for the user. The service's own messages are not shown: they are in one language only.
     public static func message(for error: ServiceError, chinese: Bool) -> String {
         func pick(_ zh: String, _ en: String) -> String { chinese ? zh : en }
@@ -176,6 +205,7 @@ public enum ServiceText {
         case "account_client_unknown": return pick("这个服务还不接受本应用登录。", "This service does not accept sign-ins from this app yet.")
         case "account_grant_invalid": return pick("这次登录已过期或已用过，请重新登录。", "This sign-in has expired or was already used. Sign in again.")
         case "account_wrong_password": return pick("密码不正确。", "The password is not correct.")
+        case "account_reauth_required": return pick("这个账号没有密码，需要在账号页上重新登录后注销。", "This account has no password. Sign in again on the account page and delete it there.")
         case "account_rate_limited": return pick("请求太频繁，请稍后再试。", "Too many requests. Try again later.")
         case "service_unavailable": return pick("这个服务暂未开放账号功能。", "This service does not offer accounts right now.")
         case "account_token_invalid", "signed_out": return pick("登录已失效，请重新登录。", "You have been signed out. Sign in again.")
