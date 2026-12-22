@@ -218,14 +218,49 @@ final class CaptureStore: @unchecked Sendable {
         }
     }
 
-    func remove(_ id: UUID) throws {
+    /// A collected capture is protected from the rail's quick delete. The
+    /// manager passes `includingCollection` after confirming, which removes
+    /// the Capsule entry first so no saved record is left pointing at a
+    /// retired file.
+    func remove(_ id: UUID, includingCollection: Bool = false) throws {
         try queue.sync {
             guard !isLeased(id) else { throw CaptureError.message("此内容正在使用，请关闭编辑器或贴图后重试") }
-            guard let r = try load().first(where: { $0.id == id }) else { return }
-            guard r.collectionID == nil else { throw CaptureError.message("已收藏内容请在 Capsule 管理中处理") }
+            guard var r = try load().first(where: { $0.id == id }) else { return }
+            if r.collectionID != nil {
+                guard includingCollection else {
+                    throw CaptureError.message("已收藏内容请在 Capsule 管理的「捕获」里取消收藏或删除")
+                }
+                try releaseCollection(&r)
+            }
             try retire(id)
             changed()
         }
+    }
+
+    /// Takes a capture back out of the Capsule library while keeping the
+    /// capture itself, which then ages out like any other.
+    @discardableResult
+    func uncollect(_ id: UUID) throws -> CaptureRecord {
+        try queue.sync {
+            guard var r = try load().first(where: { $0.id == id }) else { throw CaptureError.message("未找到捕获") }
+            guard r.collectionID != nil else { return r }
+            try releaseCollection(&r)
+            changed()
+            return r
+        }
+    }
+
+    /// Call on `queue`. A saved entry that is already gone is not an error:
+    /// the stale link is simply cleared, as `prune` would do later.
+    private func releaseCollection(_ r: inout CaptureRecord) throws {
+        guard let savedID = r.collectionID else { return }
+        let content = CapsuleContentStore(rootURL: root.deletingLastPathComponent())
+        do {
+            try content.remove(id: savedID)
+        } catch CapsuleContentStoreError.recordNotFound {
+        }
+        r.collectionID = nil
+        try write(r)
     }
 
     @discardableResult

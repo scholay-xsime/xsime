@@ -105,6 +105,15 @@ final class StatusMenu {
         clipboard.target = target
         menu.addItem(clipboard)
 
+        // The rail is the quick surface and is unavailable during secure
+        // input; the manager is the full library and needs its own way in.
+        let capsuleManager = NSMenuItem(
+            title: "Capsule 管理…",
+            action: #selector(RIMESController.openCapsuleManagerFromInputMenu(_:)),
+            keyEquivalent: "")
+        capsuleManager.target = target
+        menu.addItem(capsuleManager)
+
         let mailbox = NSMenuItem(
             title: state.mailboxTitle,
             action: #selector(RIMESController.openMailboxFromInputMenu(_:)),
@@ -220,6 +229,10 @@ final class StatusMenu {
 
     func toggleClipboardHistory() {
         ClipboardHistoryWindowController.shared.toggleVisibility()
+    }
+
+    func openCapsuleManager() {
+        CapsuleWindowController.shared.show()
     }
 
     func openMailbox() {

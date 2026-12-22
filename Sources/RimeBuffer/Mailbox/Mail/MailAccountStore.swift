@@ -223,7 +223,7 @@ enum MailSMTPOperations {
     static let providersThatFileSentMail: Set<String> = ["gmail"]
 
     static func send(_ message: MailOutgoing, account: MailAccount, password: String, timeout: TimeInterval = 30) async throws -> MailSendResult {
-        guard !account.smtpHost.isEmpty else { throw MailError.server("这个账户没有 SMTP 服务器，请移除后重新添加") }
+        guard !account.smtpHost.isEmpty else { throw MailError.server("这个账户没有 SMTP 服务器，请在账户页点「重新授权」并填写 SMTP 服务器") }
         let smtp = SMTPSession(host: account.smtpHost, port: account.smtpPort, timeout: timeout)
         try await smtp.connect()
         try await smtp.login(user: account.address, password: password)
@@ -329,14 +329,21 @@ final class MailStore {
     func addAccount(address rawAddress: String, password: String, imapHost: String? = nil, smtpHost: String? = nil) async throws -> MailAccount {
         let address = rawAddress.trimmingCharacters(in: .whitespacesAndNewlines)
         let preset = await MailDomainDetector.preset(for: address)
-        guard address.contains("@"), let host = imapHost.flatMap({ $0.isEmpty ? nil : $0 }) ?? preset?.imapHost else {
+        // Re-authorizing keeps the servers the account already uses unless new
+        // ones are typed, so a hand-configured account survives a new code.
+        let existing = accounts.first(where: { $0.address.caseInsensitiveCompare(address) == .orderedSame })
+        func filled(_ value: String?) -> String? {
+            let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return trimmed.isEmpty ? nil : trimmed
+        }
+        guard address.contains("@"), let host = filled(imapHost) ?? preset?.imapHost ?? filled(existing?.imapHost) else {
             throw MailError.server("无法识别这个邮箱的服务器，请填写 IMAP 服务器地址。")
         }
         var account = MailAccount(id: UUID(), address: address, providerID: preset?.id,
                                   imapHost: host, imapPort: 993,
-                                  smtpHost: smtpHost.flatMap { $0.isEmpty ? nil : $0 } ?? preset?.smtpHost
+                                  smtpHost: filled(smtpHost) ?? preset?.smtpHost ?? filled(existing?.smtpHost)
                                       ?? MailSMTPOperations.guessedHost(fromIMAP: host), smtpPort: 465)
-        if let existing = accounts.first(where: { $0.address.caseInsensitiveCompare(address) == .orderedSame }) { account.id = existing.id }
+        if let existing { account.id = existing.id }
         let result = try await MailIMAPOperations.fetchInbox(account, password: password)
         try MailKeychain.save(password, account: account.id)
         accounts.removeAll { $0.id == account.id }

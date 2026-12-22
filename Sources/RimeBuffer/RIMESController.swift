@@ -7669,6 +7669,10 @@ final class RIMESController: IMKInputController {
         StatusMenu.shared.toggleClipboardHistory()
     }
 
+    @objc func openCapsuleManagerFromInputMenu(_ sender: Any?) {
+        StatusMenu.shared.openCapsuleManager()
+    }
+
     @objc func openMaintenanceFromInputMenu(_ sender: Any?) {
         StatusMenu.shared.showMaintenanceMenu(target: self)
     }

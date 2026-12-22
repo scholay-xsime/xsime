@@ -104,7 +104,7 @@ def extract():
     # Labels and producer identities are shared with the native macOS catalog.
     # Import presentation only; availability is always decided by Linux adapters.
     plugins = {p["id"]: {"name": p["nameZH"], "producer": {
-        "official": "RIMES 官方", "openai": "OpenAI", "anthropic": "Anthropic", "scholay": "Scholay"
+        "official": "XSIME 官方", "openai": "OpenAI", "anthropic": "Anthropic", "scholay": "Scholay"
     }[p["producerID"]]} for p in json.loads((ROOT / CATALOG).read_text())["plugins"]}
     # These are semantic names, not copies of the Apple SF Symbols assets.
     icons = {"apple-translation": "character.book.closed", "codex-cli": "rimes.brand.chatgpt",

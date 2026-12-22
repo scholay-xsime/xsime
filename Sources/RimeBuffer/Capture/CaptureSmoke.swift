@@ -62,6 +62,19 @@ enum CaptureSmoke {
             let temp = try store.importImage(image)
             try require(try store.prune(capacity:0) == 1,"only temporary capture pruned")
             try require(!FileManager.default.fileExists(atPath:store.directory(temp.id).path),"prune removes asset directory")
+            let library = CapsuleContentStore(rootURL: root)
+            let kept = try store.importImage(image)
+            var entryID = try store.collect(kept.id).collectionID!
+            var refused = false
+            do { try store.remove(kept.id) } catch { refused = true }
+            try require(refused && (try? library.record(id: entryID)) != nil, "quick delete must not touch a collected capture")
+            try require(try store.uncollect(kept.id).collectionID == nil, "uncollect clears the link")
+            try require((try? library.record(id: entryID)) == nil, "uncollect removes the Capsule entry")
+            try require(FileManager.default.fileExists(atPath: store.url(try store.record(kept.id)).path), "uncollect keeps the capture file")
+            entryID = try store.collect(kept.id).collectionID!
+            try store.remove(kept.id, includingCollection: true)
+            try require((try? store.record(kept.id)) == nil && (try? library.record(id: entryID)) == nil,
+                        "confirmed delete removes the capture and its Capsule entry")
             var document = CaptureDocument(image:image,file:record.original)
             document.annotations = [CaptureAnnotation(tool:.redact,points:[CGPoint(x:20,y:20),CGPoint(x:150,y:120)],color:"000000")]
             let result = try CaptureRenderer.render(document,directory:store.directory(record.id))

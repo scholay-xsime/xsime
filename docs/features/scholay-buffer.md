@@ -1,6 +1,6 @@
 # Scholay Buffer 插件
 
-插件卡片显示出品方：ChatGPT 为 OpenAI，Claude 为 Anthropic；Reference、Polisher、LaTeX 为 Scholay。其他内置插件显示 RIMES 官方。
+插件卡片显示出品方：ChatGPT 为 OpenAI，Claude 为 Anthropic；Reference、Polisher、LaTeX 为 Scholay。其他内置插件显示 XSIME 官方。
 
 1. 在「设置 → 插件 → 缓冲插件」找到 Reference，点击齿轮，在插件配置页填写 Minicod API Key。密钥保存在本机 `~/Library/RIMES/plugin-config/builtin.scholay/configuration.json`，文件权限为 `0600`；现有 Scholay 配置继续使用。
 2. 在 Buffer 工具栏选择 Reference，再选择生成服务（ChatGPT、Claude 或 AI API）和引用格式（GB/T 7714、APA 7、MLA 9、Chicago 作者年份、Vancouver 或 IEEE）。生成服务沿用各自已有的登录、模型与连接器配置。

@@ -226,7 +226,9 @@ final class MailboxMessagesWorkspace: NSViewController, NSSearchFieldDelegate {
         }
         archive.toolTip = thread.archivedAt == nil ? "归档" : "移回收件"
         archive.setAccessibilityLabel(archive.toolTip); archive.isBordered = false
-        toolbar.addArrangedSubview(rename); toolbar.addArrangedSubview(archive)
+        let delete = MailboxActionButton("", symbol: "trash") { [weak self] in self?.confirmDelete(thread.id) }
+        delete.toolTip = "删除"; delete.setAccessibilityLabel("删除"); delete.isBordered = false
+        toolbar.addArrangedSubview(rename); toolbar.addArrangedSubview(archive); toolbar.addArrangedSubview(delete)
         if module == .inbox, let sessionID = thread.terminalSessionID {
             let back = MailboxActionButton("", symbol: "terminal") { [weak self] in
                 guard let self else { return }
@@ -412,6 +414,22 @@ final class MailboxMessagesWorkspace: NSViewController, NSSearchFieldDelegate {
         alert.accessoryView = field
         alert.beginSheetModal(for: window) { [weak self] result in
             if result == .alertFirstButtonReturn { self?.perform { try self?.store.renameThread(id, title: field.stringValue) } }
+        }
+    }
+    /// Deleting is the only way to free a slot under the store's thread cap;
+    /// archiving keeps the thread. A reply still being generated owns its
+    /// thread, so the request is refused until it settles.
+    private func confirmDelete(_ id: UUID) {
+        guard let window = view.window, let thread = store.thread(id: id) else { return }
+        guard !submitting else { feedback.stringValue = "正在生成回复，完成后再删除"; return }
+        let alert = NSAlert(); alert.alertStyle = .warning
+        alert.messageText = "删除「\(thread.displayTitle)」？"
+        alert.informativeText = "这个会话和其中的图片会从本机删除，无法恢复。"
+        alert.addButton(withTitle: "删除"); alert.addButton(withTitle: "取消")
+        alert.buttons.first?.hasDestructiveAction = true
+        alert.beginSheetModal(for: window) { [weak self] result in
+            guard result == .alertFirstButtonReturn else { return }
+            self?.perform { try self?.store.deleteThread(id: id) }
         }
     }
     private func stage(_ message: MailboxMessage, threadID: UUID) {
