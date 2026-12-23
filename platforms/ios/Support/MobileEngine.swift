@@ -17,7 +17,28 @@ final class MobileEngine: InputEngine {
         .init(preedit: rawSnapshot.preedit, candidates: rawSnapshot.candidates.map(output))
     }
     init() {
+        // Imported learned words stay on disk even if no imported scheme is selected again.
+        try? Self.excludeImportedUserDataFromBackup()
         _ = configureBuiltIn()
+    }
+    private static var applicationSupport: URL { FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0] }
+    /// Imported schemes learn into `RimeImported/<package>`, apart from the built-in RimeUser.
+    /// Marking the parent keeps every package out of device backups at once: directories from
+    /// versions that never set the flag, and learned words kept after their package was deleted.
+    static func excludeImportedUserDataFromBackup(in base: URL = MobileEngine.applicationSupport) throws {
+        var root = base.appendingPathComponent("RimeImported", isDirectory: true)
+        var values = URLResourceValues(); values.isExcludedFromBackup = true
+        try root.setResourceValues(values)
+    }
+    /// The directory handed to Rime for one package, prepared on every selection because it
+    /// may already exist without the flag. Throws rather than return one that is backed up.
+    static func importedUserDirectory(packageID: String, in base: URL = MobileEngine.applicationSupport) throws -> URL {
+        var user = base.appendingPathComponent("RimeImported/\(packageID)", isDirectory: true)
+        try FileManager.default.createDirectory(at: user, withIntermediateDirectories: true, attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
+        var values = URLResourceValues(); values.isExcludedFromBackup = true
+        try user.setResourceValues(values)
+        try excludeImportedUserDataFromBackup(in: base)
+        return user
     }
     private func configureBuiltIn() -> Bool {
         guard let resources = Bundle.main.url(forResource: "EngineData", withExtension: nil),
@@ -43,15 +64,14 @@ final class MobileEngine: InputEngine {
     func selectImported(_ selection: RimeSchemeSelection, store: RimeSchemeStore = .init(), schemaID: String? = nil) -> Bool {
         rawSnapshot = .init(); candidateReadings = []; provenance.reset(); lastError = ""
         guard let resolved = store.resolve(selection) else { bridge = nil; resourceIdentity = nil; available = false; return false }
-        if resourceIdentity != resolved.resources.path || bridge == nil {
-            let user = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-                .appendingPathComponent("RimeImported/\(selection.packageID)", isDirectory: true)
-            do {
-                try FileManager.default.createDirectory(at: user, withIntermediateDirectories: true, attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
+        do {
+            // As with RimeUser, a scheme whose learned words cannot be kept out of backups does not load.
+            let user = try Self.importedUserDirectory(packageID: selection.packageID)
+            if resourceIdentity != resolved.resources.path || bridge == nil {
                 bridge = RimeMobile(resources: resolved.resources.path, userDirectory: user.path)
                 resourceIdentity = resolved.resources.path
-            } catch { bridge = nil; resourceIdentity = nil }
-        }
+            }
+        } catch { bridge = nil; resourceIdentity = nil }
         let selectedSchema = schemaID ?? selection.schemaID
         // Layout variants are restricted to deployed, dictionary-matched
         // siblings from this package, including its compiled dependencies.
