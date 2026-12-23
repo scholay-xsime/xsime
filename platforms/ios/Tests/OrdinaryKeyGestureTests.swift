@@ -38,6 +38,9 @@ import RimesCore
             XCTAssertNotEqual(info.symbol, "puzzlepiece.extension", "\(entry.id) needs its own icon")
             XCTAssertNotNil(UIImage(systemName: info.symbol), "\(entry.id): \(info.symbol)")
             XCTAssertFalse(info.tagline.isEmpty)
+            let title = PluginGalleryInfo.title(of: entry, chinese: true)
+            XCTAssertFalse(title.isEmpty); XCTAssertNil(title.range(of: "[A-Za-z]", options: .regularExpression), "\(entry.id) is called \(title)")
+            XCTAssertEqual(PluginGalleryInfo.title(of: entry, chinese: false), entry.nameEN)
         }
         XCTAssertEqual(GalleryStatus.notInstalled.title, L("未下载", "Not downloaded"))
     }

@@ -91,6 +91,12 @@ struct GalleryGrid<Content: View>: View {
 struct PluginGalleryInfo {
     let symbol: String
     let tagline: String
+    /// What the plugin is called here. All platforms share the catalog, whose Chinese name for this
+    /// one is English; the keyboard calls it 润色.
+    static func title(of entry: OfficialPluginCatalog.Entry, chinese: Bool = isChinese) -> String {
+        guard chinese else { return entry.nameEN }
+        return entry.id == "builtin.polisher" ? "润色" : entry.nameZH
+    }
     static func info(for id: String) -> PluginGalleryInfo {
         switch id {
         case "builtin.apple-translation": return .init(symbol: "translate", tagline: L("边打边译，在设备上完成", "Translate as you type, on device"))
@@ -188,7 +194,7 @@ struct OfficialPluginsView: View {
     private func items(in store: OfficialPluginStore) -> [PluginGalleryItem] {
         store.entries.filter { kind == nil || $0.kind == kind }.map { entry in
             let state = store.state(entry.id)
-            return PluginGalleryItem(id: entry.id, title: L(entry.nameZH, entry.nameEN), version: entry.version,
+            return PluginGalleryItem(id: entry.id, title: PluginGalleryInfo.title(of: entry), version: entry.version,
                                      status: state?.installed == true ? (state?.enabled == true ? .enabled : .installed) : .notInstalled)
         }
     }
