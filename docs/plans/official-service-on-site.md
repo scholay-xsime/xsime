@@ -1,6 +1,6 @@
 # 官方服务：接入 xsime.com（账号与犀术AI）
 
-状态：客户端已实现（macOS、iOS），入口仍只在调试构建或手动打开 `ServiceAccountsEnabled` 时显示。2026-12-15 写成。
+状态：客户端已实现（macOS、iOS），入口仍只在调试构建或手动打开 `ServiceAccountsEnabled` 时显示。2026-12-15 写成，2026-12-23 加入会员。
 服务端这一侧（给 xsime.com 开通账号和 AI、登记本客户端）尚未上线，上线前登录会被拒绝。
 
 背景见[官方服务提案](official-service-accounts-sync-ai.md)文首的更新：官方账号和内置 AI 不再由 `xsime-server` 提供，
@@ -63,12 +63,28 @@ App 内可以注销（App Store 要求）。已登录时设置页最下面有"�
 - 额度是"每天多少次"，不是原提案的"每月多少 token"。用完时返回 429，客户端提示改天再试或改用自己的 Provider。
 - 隐私边界不变：内置 AI 不是端到端加密的，用户主动提交的文本会经站点和 RSSD Center 转给模型提供方；不记录正文。
 
+## 会员
+
+会员由站点所有者在 Center 里发给账号，可以带截止时间，也可以不带。**客户端里没有购买、开通、升级或续费的入口，
+也没有这类字样**；普通账号在界面上看不到"会员"这一行。字段以 rssd-center 的 `rssd/SITE-SERVICES.md` 为准。
+
+- 站点在应答的 `account` 里带 `membership`：普通账号是 `null`，或者没有这个字段；会员是 `{plan, until, entitlements}`。
+  `until` 是 ISO 8601 的时间（带不带毫秒都读），`null` 表示没有截止时间。`entitlements` 目前只认 `ai`：
+  每天可用的犀术AI 次数更多。具体多少由站点决定，客户端只显示 `GET /api/ai/session` 返回的次数。
+- `membership` 读不全（没有 `plan`，或 `until` 不是读得懂的时间）时按普通账号处理。读不懂的截止时间不会显示成"长期有效"。
+- 会员状态和令牌一起存在钥匙串里的会话中，换令牌和刷新令牌的应答都会更新它。
+- 打开账号页时，客户端先问 `GET /api/account/me`，再问 `GET /api/ai/session`。所有者刚发放或收回的会员，
+  下一次打开账号页就能看到，不用等令牌刷新。账号在网页上补了邮箱和密码，也是这时看到。
+- 站点不提供 `me`（404 等）、应答读不懂、或者服务端故障时不报错，沿用上一次换令牌得到的内容；连不上网照常报错。
+  把 `me` 的结果写回会话时拿着刷新用的那把锁，并在锁内重新读一遍，不会把键盘扩展刚换好的令牌盖回旧的。
+- 过了 `until`，界面不等服务端回答就按普通账号显示。显示的日期是会员覆盖的最后一天。
+
 ## 代码
 
 | 文件 | 内容 |
 | --- | --- |
-| `Shared/Sources/RimesCore/ServiceClient.swift` | 站点接口的无状态客户端：登录地址和 PKCE、回跳地址的核对、换令牌、刷新、吊销、注销账号、AI 会话 |
-| `Shared/Sources/RimesCore/ServiceAccount.swift` | 本机会话：钥匙串存取、跨进程串行刷新、带令牌的调用 |
+| `Shared/Sources/RimesCore/ServiceClient.swift` | 站点接口的无状态客户端：登录地址和 PKCE、回跳地址的核对、换令牌、刷新、吊销、注销账号、账号现状（`me`）、AI 会话 |
+| `Shared/Sources/RimesCore/ServiceAccount.swift` | 本机会话：钥匙串存取、跨进程串行刷新、带令牌的调用、按 `me` 更新账号信息和会员 |
 | `Shared/Sources/RimesCore/ServiceAccountModel.swift` | 设置页的状态，三个平台共用 |
 | `Shared/Sources/RimesCore/ServiceSignInBrowser.swift` | 系统登录窗口的封装 |
 | `Shared/Sources/RimesCore/ServiceAI.swift` | 内置 AI 在 Provider 列表里的条目 |
@@ -99,4 +115,10 @@ App 内可以注销（App Store 要求）。已登录时设置页最下面有"�
 
 - 用真实账号在两个平台上走一遍：登录、犀术AI、注销。目前只对着假服务验证过。
 - 隐私政策和商店隐私标签按新的数据流更新：邮箱、设备名称、主动提交给 AI 的文本发往 xsime.com。
+  隐私政策（`docs/ios/privacy/`、`platforms/ios/AppStore/web/ios/privacy/`、`docs/platforms/ios/privacy.md`）写着
+  "App Store 版本暂不显示账号入口"，放开入口的版本提交审核前要改掉，并写上会员。
+- 审核说明 `platforms/ios/AppStore/review-notes.txt` 还写着没有账号。要改成：账号可选；会员只由运营者发放，
+  App 内外都不出售；并附一个审核用的账号。
+- Center 这一侧的会员（发放界面、`membership` 字段、会员的每日次数）要先上线；xsime.com 要转发 `GET /api/account/me`。
+  这两样没到位时，客户端按普通账号显示，不报错。
 - Android、Windows、Linux 三端未接。

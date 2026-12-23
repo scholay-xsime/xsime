@@ -76,14 +76,25 @@ struct ServiceAccountView: View {
     }
 
     @ViewBuilder private var signedIn: some View {
-        Section("账号") {
+        Section {
             let passwordless = model.credentials?.hasPassword == false
             LabeledContent(passwordless ? "账号" : "邮箱", value: model.credentials?.displayName ?? "")
             LabeledContent("服务", value: host)
+            // Shown to members only. An ordinary account sees no row and nothing to buy:
+            // a membership is granted by the service's owner, never started from the app.
+            if let membership = model.membership {
+                LabeledContent("会员", value: ServiceText.membershipValidity(membership, chinese: true))
+            }
             if let page = model.accountPage {
                 Button(passwordless ? "在浏览器里管理账号（添加邮箱和密码）" : "在浏览器里管理账号（改密码）") {
                     NSWorkspace.shared.open(page)
                 }
+            }
+        } header: {
+            Text("账号")
+        } footer: {
+            if model.ai != nil, let benefit = ServiceText.membershipAIBenefit(model.membership, chinese: true) {
+                Text(benefit).font(.footnote).foregroundStyle(.secondary)
             }
         }
         if model.ai != nil {

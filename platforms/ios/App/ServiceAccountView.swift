@@ -92,14 +92,26 @@ struct ServiceAccountView: View {
     }
 
     @ViewBuilder private var signedIn: some View {
-        Section(L("账号", "Account")) {
+        Section {
             let passwordless = model.credentials?.hasPassword == false
             LabeledContent(passwordless ? L("账号", "Account") : L("邮箱", "Email"), value: model.credentials?.displayName ?? "")
             LabeledContent(L("服务", "Service"), value: host)
+            // Shown to members only. An ordinary account sees no row and nothing to buy:
+            // a membership is granted by the service's owner, never started from the app.
+            if let membership = model.membership {
+                LabeledContent(L("会员", "Membership"), value: ServiceText.membershipValidity(membership, chinese: zh))
+                    .accessibilityIdentifier("service.membership")
+            }
             if let page = model.accountPage {
                 Button(passwordless ? L("在浏览器里管理账号（添加邮箱和密码）", "Manage the account in a browser (add an email and password)")
                                     : L("在浏览器里管理账号（改密码）", "Manage the account in a browser (password)")) { openURL(page) }
                     .accessibilityIdentifier("service.manage")
+            }
+        } header: {
+            Text(L("账号", "Account"))
+        } footer: {
+            if model.ai != nil, let benefit = ServiceText.membershipAIBenefit(model.membership, chinese: zh) {
+                Text(benefit).accessibilityIdentifier("service.membership.benefit")
             }
         }
         if model.ai != nil, let provider = settings.value.providers.first(where: { $0.id == BuiltInAI.providerID }) {

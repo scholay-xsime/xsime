@@ -56,12 +56,21 @@ public final class ServiceAccountModel: ObservableObject {
     public let address: String
     private let account: ServiceAccount
     private let deviceName: String?
+    private let now: () -> Date
 
     /// `deviceName` is sent at sign-in so the account's owner can tell its devices apart; nil sends none.
-    public init(account: ServiceAccount, address: String = ServiceFeature.address(), deviceName: String?) {
+    public init(account: ServiceAccount, address: String = ServiceFeature.address(), deviceName: String?,
+                now: @escaping () -> Date = Date.init) {
         self.account = account
         self.address = address
         self.deviceName = deviceName
+        self.now = now
+    }
+
+    /// The account's membership while it lasts, or nil for an ordinary account. One that has
+    /// ended is an ordinary account again, whether or not the service has been asked since.
+    public var membership: ServiceMembership? {
+        credentials?.membership.flatMap { $0.isActive(at: now()) ? $0 : nil }
     }
 
     /// Where the account itself (its password) is managed, in a browser.
@@ -105,11 +114,15 @@ public final class ServiceAccountModel: ObservableObject {
         await refresh()
     }
 
-    /// Asks the service what it offers this account now. While it cannot be reached, what was
-    /// known before stays as it is.
+    /// Asks the service how it knows this account and what it offers it now. While it cannot
+    /// be reached, what was known before stays as it is.
     public func refresh() async {
         await run {
-            let status = try await account.aiStatus()
+            // Asked together: neither answer waits for the other, and the screen waits for both.
+            async let known = account.refreshAccount()
+            async let offered = account.aiStatus()
+            credentials = try await known
+            let status = try await offered
             credentials = await account.credentials()
             ai = status.offer
             aiAllowance = status.allowance
@@ -187,6 +200,26 @@ public enum ServiceText {
         chinese
             ? "将永久注销账号 \(account)，无法恢复。\n\n这个账号属于 \(host) 的账号体系：注销后，所有使用这个账号的网站和应用都不能再用它登录，所有设备上的登录立即失效，犀术AI 随之移除。\n\n本机的输入法数据（词库、设置、短语等）不受影响。\n\n这个账号没有密码，注销要在 \(host) 的账号页上完成：打开账号页，用原来的方式重新登录一次，十分钟内在页面上注销。完成后回到这里点「我已注销」。"
             : "The account \(account) will be deleted for good. This cannot be undone.\n\nThe account belongs to the account system of \(host): once deleted, no site or app that uses it can sign in with it, every sign-in on every device ends at once, and XSIME AI is removed.\n\nInput method data on this device (dictionaries, settings, phrases) is not affected.\n\nThis account has no password, so it is deleted on the account page of \(host): open the page, sign in again the way you did before, and delete the account there within ten minutes. Then come back and choose \u{201C}I have deleted it\u{201D}."
+    }
+
+    /// How long a membership lasts, for the account screen. The day named is the last one it
+    /// covers: a membership that ends as a day begins is good until the day before.
+    public static func membershipValidity(_ membership: ServiceMembership, chinese: Bool, timeZone: TimeZone = .current) -> String {
+        guard let until = membership.until else { return chinese ? "长期有效" : "No end date" }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: chinese ? "zh_CN" : "en_US")
+        formatter.timeZone = timeZone
+        formatter.dateStyle = .long
+        formatter.timeStyle = .none
+        let day = formatter.string(from: until.addingTimeInterval(-1))
+        return chinese ? "有效期至 \(day)" : "Until \(day)"
+    }
+
+    /// What a membership adds at the service's AI, as a sentence for the account screen. Nil
+    /// for an ordinary account and for a membership that adds nothing there.
+    public static func membershipAIBenefit(_ membership: ServiceMembership?, chinese: Bool) -> String? {
+        guard let membership, membership.entitlements.contains(ServiceMembership.ai) else { return nil }
+        return chinese ? "会员每天可用的犀术AI 次数更多。" : "Members get more XSIME AI requests a day."
     }
 
     /// Shown when the service still knows the account after the user said it was deleted.

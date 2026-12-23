@@ -57,14 +57,43 @@ public struct ServiceIdentity: Codable, Equatable, Sendable {
     }
 }
 
-public struct ServiceTokens: Equatable, Sendable {
-    public var accessToken: String
-    public var expiresIn: Int
-    public var refreshToken: String
+/// What the service's owner has given an account beyond an ordinary one. Nobody buys a
+/// membership and the app cannot start one: the owner grants it, with an end or without.
+public struct ServiceMembership: Codable, Equatable, Sendable {
+    /// The entitlement for a larger daily allowance at the service's AI.
+    public static let ai = "ai"
+
+    public var plan: String
+    /// When it ends. Nil: it has no end.
+    public var until: Date?
+    /// What it gives. Names this build does not know are kept and not shown.
+    public var entitlements: [String]
+
+    public init(plan: String, until: Date? = nil, entitlements: [String] = []) {
+        self.plan = plan
+        self.until = until
+        self.entitlements = entitlements
+    }
+
+    /// The service stops naming a membership once it has ended. This is for an answer stored
+    /// on the device before that.
+    public func isActive(at now: Date) -> Bool { until.map { $0 > now } ?? true }
+}
+
+/// An account as the service describes it in an answer.
+public struct ServiceAccountInfo: Equatable, Sendable {
     /// Empty for an account made by signing in with a platform: it has no address and no
     /// password until its owner adds them on the site's page.
     public var email: String
     public var identities: [ServiceIdentity] = []
+    public var membership: ServiceMembership?
+}
+
+public struct ServiceTokens: Equatable, Sendable {
+    public var accessToken: String
+    public var expiresIn: Int
+    public var refreshToken: String
+    public var account: ServiceAccountInfo
 }
 
 /// What the site's AI offers the signed-in account today.
@@ -210,13 +239,32 @@ public struct ServiceClient: Sendable {
         return code
     }
 
-    private static func tokens(_ json: [String: Any]) -> ServiceTokens? {
-        guard (json["tokenType"] as? String)?.lowercased() == "bearer",
-              let access = json["accessToken"] as? String, !access.isEmpty,
-              let ttl = json["expiresIn"] as? Int, ttl > 0,
-              let refresh = json["refreshToken"] as? String, !refresh.isEmpty,
-              let account = json["account"] as? [String: Any]
-        else { return nil }
+    /// Reads a time the service wrote: ISO 8601, with or without fractions of a second.
+    static func date(_ text: String) -> Date? {
+        let formatter = ISO8601DateFormatter()
+        for options: ISO8601DateFormatter.Options in [[.withInternetDateTime], [.withInternetDateTime, .withFractionalSeconds]] {
+            formatter.formatOptions = options
+            if let date = formatter.date(from: text) { return date }
+        }
+        return nil
+    }
+
+    /// Reads the `membership` of an account. A site that grants none sends null or leaves the
+    /// field out. One that cannot be read in full is not shown at all: a membership with an end
+    /// this build cannot read must not be shown as one without an end.
+    static func membership(_ value: Any?) -> ServiceMembership? {
+        guard let json = value as? [String: Any], let plan = json["plan"] as? String, !plan.isEmpty else { return nil }
+        var until: Date?
+        if let end = json["until"], !(end is NSNull) {
+            guard let text = end as? String, let date = date(text) else { return nil }
+            until = date
+        }
+        return ServiceMembership(plan: plan, until: until, entitlements: (json["entitlements"] as? [Any] ?? []).compactMap { $0 as? String })
+    }
+
+    /// Reads the `account` of an answer.
+    static func account(_ value: Any?) -> ServiceAccountInfo? {
+        guard let account = value as? [String: Any] else { return nil }
         let identities = (account["identities"] as? [[String: Any]] ?? []).compactMap { item -> ServiceIdentity? in
             guard let platform = item["platform"] as? String, !platform.isEmpty else { return nil }
             return ServiceIdentity(platform: platform, label: item["label"] as? String ?? "")
@@ -224,7 +272,17 @@ public struct ServiceClient: Sendable {
         let email = account["email"] as? String ?? ""
         // An account is known by its address or by a platform; one with neither is not an answer.
         guard !email.isEmpty || !identities.isEmpty else { return nil }
-        return ServiceTokens(accessToken: access, expiresIn: ttl, refreshToken: refresh, email: email, identities: identities)
+        return ServiceAccountInfo(email: email, identities: identities, membership: membership(account["membership"]))
+    }
+
+    private static func tokens(_ json: [String: Any]) -> ServiceTokens? {
+        guard (json["tokenType"] as? String)?.lowercased() == "bearer",
+              let access = json["accessToken"] as? String, !access.isEmpty,
+              let ttl = json["expiresIn"] as? Int, ttl > 0,
+              let refresh = json["refreshToken"] as? String, !refresh.isEmpty,
+              let account = account(json["account"])
+        else { return nil }
+        return ServiceTokens(accessToken: access, expiresIn: ttl, refreshToken: refresh, account: account)
     }
 
     /// Trades the code the page answered with for this device's tokens. A code works once.
@@ -242,6 +300,13 @@ public struct ServiceClient: Sendable {
                                      body: ["grantType": "refresh_token", "refreshToken": refreshToken, "clientId": Self.clientID])
         guard let tokens = Self.tokens(json) else { throw ServiceError.badResponse }
         return tokens
+    }
+
+    /// The account the access token names, as the service knows it now. A membership the owner
+    /// granted or ended since this device last traded tokens shows here first.
+    public func account(token: String) async throws -> ServiceAccountInfo {
+        guard let account = Self.account(try await request("GET", "api/account/me", token: token)["account"]) else { throw ServiceError.badResponse }
+        return account
     }
 
     /// Ends this device's sign-in at the service.
