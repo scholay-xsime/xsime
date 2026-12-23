@@ -156,6 +156,8 @@ struct PluginGalleryContent: View {
 }
 
 struct OfficialPluginsView: View {
+    /// Lists only the packages of one type, such as `buffer` or `extension`; all of them when nil.
+    var kind: String? = nil
     @State private var store: OfficialPluginStore?
     @State private var revision = 0
     @State private var installing: String?
@@ -180,7 +182,7 @@ struct OfficialPluginsView: View {
         } message: { Text(error ?? "") }
     }
     private func items(in store: OfficialPluginStore) -> [PluginGalleryItem] {
-        store.entries.map { entry in
+        store.entries.filter { kind == nil || $0.kind == kind }.map { entry in
             let state = store.state(entry.id)
             return PluginGalleryItem(id: entry.id, title: L(entry.nameZH, entry.nameEN), version: entry.version,
                                      status: state?.installed == true ? (state?.enabled == true ? .enabled : .installed) : .notInstalled,

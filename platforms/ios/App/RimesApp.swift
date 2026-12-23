@@ -23,74 +23,322 @@ struct RimesApp: App {
     }
     func save() { do { try ConfigurationStore().save(value) } catch { self.error = error.localizedDescription } }
 }
+/// The app's pages. The bar at the bottom switches between them, and each keeps its own
+/// navigation stack, so coming back to a page finds it where it was left.
+enum HomeTab: String, CaseIterable {
+    case start, plugins, settings, me
+
+    var title: String {
+        switch self {
+        case .start: return L("首页", "Home")
+        case .plugins: return L("插件", "Plugins")
+        case .settings: return L("设置", "Settings")
+        case .me: return L("我的", "Me")
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .start: return "house"
+        case .plugins: return "puzzlepiece.extension"
+        case .settings: return "gearshape"
+        case .me: return "person.crop.circle"
+        }
+    }
+}
+
 struct HomeView: View {
+    @EnvironmentObject private var model: SettingsModel
+    /// The page last shown, kept for the scene so the app reopens where it was.
+    @SceneStorage("home.tab") private var tab = HomeTab.start
+    var body: some View {
+        TabView(selection: $tab) {
+            ForEach(HomeTab.allCases, id: \.self) { item in
+                NavigationStack { page(item) }
+                    .tabItem { Label(item.title, systemImage: item.symbol) }
+                    .tag(item)
+            }
+        }
+        .alert(L("无法保存", "Could not save"), isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) { Button("OK") { model.error = nil } } message: { Text(model.error ?? "") }
+    }
+
+    @ViewBuilder private func page(_ tab: HomeTab) -> some View {
+        switch tab {
+        case .start: StartPage()
+        case .plugins: PluginsPage()
+        case .settings: SettingsPage()
+        case .me: MePage()
+        }
+    }
+}
+
+/// Whose session is stored on this device. It is read from the keychain and the service is not asked, so a
+/// session that was ended elsewhere still shows as signed in until the account page is opened.
+enum HomeAccount: Equatable {
+    /// Not read yet.
+    case unknown
+    case signedOut
+    /// `email` is empty for an account that has no address.
+    case signedIn(email: String)
+
+    @MainActor static func stored() async -> HomeAccount {
+        #if DEBUG
+        if let preview = DevelopmentSmoke.accountPreview { return preview }
+        #endif
+        guard let session = await ServiceAccount.sharedOnDevice().credentials() else { return .signedOut }
+        return .signedIn(email: session.email.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+}
+
+/// 首页: what the app is and who is signed in, the typing stats last saved from the keyboard, and the first
+/// things to do.
+private struct StartPage: View {
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var account = HomeAccount.unknown
+    /// The figures of the stats card last saved from the keyboard.
+    @State private var record: TypingCardRecord?
+    @State private var showingCard = false
+    var body: some View {
+        List {
+            Section {
+                HStack(spacing: 16) {
+                    Image("BrandLogo").resizable().scaledToFit()
+                        .frame(width: 72, height: 72)
+                        .clipShape(RoundedRectangle(cornerRadius: 16))
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("\(ProductBrand.name)").font(.system(size: 32, weight: .bold, design: .rounded))
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(L("世界对智者太过挑剔", "The world is too hard on the wise."))
+                            Text(L("好奇的人需要朋友", "Curious minds need friends."))
+                        }.font(.system(size: 13)).foregroundStyle(.secondary)
+                            .lineLimit(1).minimumScaleFactor(0.8)
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                }.padding(.vertical, 12)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("settings.home.hero")
+                // Accounts are shown wherever the account page is: see ServiceFeature.
+                if ServiceFeature.isEnabled() {
+                    NavigationLink { ServiceAccountView() } label: { accountLabel }
+                        .accessibilityIdentifier("settings.home.account")
+                }
+            }.listRowBackground(Color.teal.opacity(0.08))
+            // Whoever has stats sees them first; before that, setting the keyboard up comes first.
+            if record != nil { stats; setup } else { setup; stats }
+        }.navigationTitle(L("欢迎", "Welcome"))
+        .navigationDestination(isPresented: $showingCard) { TypingStatsCardView() }
+        .onAppear { reload() }
+        .onChange(of: phase) { _, value in if value == .active { reload() } }
+    }
+
+    /// The brand card's second row: who is signed in, or the way to sign in.
+    @ViewBuilder private var accountLabel: some View {
+        switch account {
+        case .signedIn(let email) where email.isEmpty:
+            Label(L("已登录", "Signed in"), systemImage: "person.crop.circle.fill")
+        case .signedIn(let email):
+            Label {
+                let state = Text(L("已登录", "Signed in")).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                // On one line when the address fits beside the state, otherwise the state goes under it. Only the
+                // largest text sizes let the address take more than one line.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { Text(email).lineLimit(1); Spacer(minLength: 0); state }
+                    VStack(alignment: .leading, spacing: 2) { Text(email).lineLimit(typeSize.isAccessibilitySize ? 3 : 1).truncationMode(.middle); state }
+                }
+            } icon: { Image(systemName: "person.crop.circle.fill") }
+        case .signedOut:
+            Label(L("登录或注册", "Sign in or register"), systemImage: "person.crop.circle")
+        case .unknown:
+            // Keeps the row's height until the session is read, without saying something that may be wrong.
+            Label(L("登录或注册", "Sign in or register"), systemImage: "person.crop.circle").hidden()
+        }
+    }
+
+    private var setup: some View {
+        Section(L("开始使用", "Get started")) {
+            NavigationLink { SetupView() } label: { Label(L("启用 \(ProductBrand.name) 键盘", "Enable \(ProductBrand.name) keyboard"), systemImage: "keyboard") }
+            NavigationLink { PlaygroundView() } label: { Label(L("输入体验", "Try typing"), systemImage: "square.and.pencil") }
+        }
+    }
+
+    /// The figures of the card last saved, as a mosaic of tiles. The card itself, to share, save or delete, is one
+    /// tap away: on the block or on the button in the header. With no card saved that page says how to get one.
+    private var stats: some View {
+        Section {
+            TypingStatsSummaryView(figures: record?.figures)
+                .contentShape(Rectangle()).onTapGesture { showingCard = true }
+                .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+                .accessibilityIdentifier("settings.home.stats")
+        } header: {
+            HStack {
+                Text(L("打字统计", "Typing stats"))
+                Spacer()
+                Button { showingCard = true } label: { Image(systemName: "square.and.arrow.up") }
+                    .accessibilityLabel(L("打字统计卡片", "Typing stats card"))
+                    .accessibilityIdentifier("settings.home.stats.card")
+            }
+        }
+    }
+
+    private func reload() {
+        record = TypingCardStore().record()
+        if ServiceFeature.isEnabled() { Task { account = await HomeAccount.stored() } }
+    }
+}
+
+/// The hosts that plugins belong to, in the order the 插件 page shows them. A host that comes to this phone
+/// later is one more case here, and so one more segment on the page, not one more page in the bar.
+private enum PluginHost: String, CaseIterable {
+    case buffer, extensions
+
+    var title: String {
+        switch self {
+        case .buffer: return L("缓冲区", "Buffer")
+        case .extensions: return L("内置扩展", "Built-in extensions")
+        }
+    }
+}
+
+/// 插件: pages inside the page. The switch at the top picks a host, and so does a swipe left or right.
+///
+/// Only the host being shown is in the view tree. A paging `TabView` was tried first and gave every list but
+/// the first the wrong side margins, so the pages are not laid side by side.
+private struct PluginsPage: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The host last shown, kept for the scene like the page itself.
+    @SceneStorage("plugins.host") private var host = PluginHost.buffer
+    /// Which way the last switch went. The host that comes in slides in from that side.
+    @State private var forward = true
+    var body: some View {
+        ZStack {
+            switch host {
+            case .buffer: BufferHostPage().transition(arrival)
+            case .extensions: ExtensionsHostPage().transition(arrival)
+            }
+        }
+        // Beside the list's own scrolling, not instead of it: only a clearly sideways drag changes the host.
+        .simultaneousGesture(DragGesture(minimumDistance: 30).onEnded { drag in
+            let across = drag.translation.width, down = drag.translation.height
+            guard abs(across) > 60, abs(across) > 2 * abs(down) else { return }
+            step(across < 0 ? 1 : -1)
+        })
+        .navigationTitle(HomeTab.plugins.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                Picker(HomeTab.plugins.title, selection: Binding(get: { host }, set: { show($0) })) {
+                    ForEach(PluginHost.allCases, id: \.self) { Text($0.title).tag($0) }
+                }.pickerStyle(.segmented).fixedSize()
+                    .accessibilityIdentifier("settings.plugins.host")
+            }
+        }
+    }
+
+    /// The host going away only fades, so its direction never has to be known; the one arriving also slides,
+    /// unless the person asked the system for less motion.
+    private var arrival: AnyTransition {
+        if reduceMotion { return .opacity }
+        return .asymmetric(insertion: .offset(x: forward ? 60 : -60).combined(with: .opacity), removal: .opacity)
+    }
+
+    private func show(_ next: PluginHost) {
+        let hosts = PluginHost.allCases
+        guard next != host, let from = hosts.firstIndex(of: host), let to = hosts.firstIndex(of: next) else { return }
+        forward = to > from
+        withAnimation(.snappy(duration: 0.25)) { host = next }
+    }
+
+    /// To the next host or the previous one; nothing happens past either end.
+    private func step(_ by: Int) {
+        let hosts = PluginHost.allCases
+        guard let index = hosts.firstIndex(of: host), hosts.indices.contains(index + by) else { return }
+        show(hosts[index + by])
+    }
+}
+
+/// 缓冲区: what the keyboard's Buffer can run.
+private struct BufferHostPage: View {
+    var body: some View {
+        List {
+            Section(L("AI 助手", "AI assistants")) {
+                NavigationLink { AssistantView() } label: { Label(L("AI 助手与快捷入口", "AI assistant & quick entrance"), systemImage: "wand.and.stars") }
+                NavigationLink { PoemLibraryView() } label: { Label(L("AI 作诗：句式与词卡", "AI Poem: patterns & word cards"), systemImage: "text.book.closed") }
+            }
+            Section(L("缓冲插件", "Buffer plugins")) {
+                NavigationLink { OfficialPluginsView(kind: "buffer") } label: { Label(L("官方插件", "Official plugins"), systemImage: "puzzlepiece.extension") }
+                NavigationLink { TranslationSetupView() } label: { Label(L("Apple 本地翻译语言包", "Apple translation languages"), systemImage: "translate") }
+            }
+        }
+    }
+}
+
+/// 内置扩展: features that work on typing itself.
+private struct ExtensionsHostPage: View {
+    var body: some View {
+        List {
+            Section {
+                NavigationLink { OfficialPluginsView(kind: "extension") } label: { Label(L("官方插件", "Official plugins"), systemImage: "puzzlepiece.extension") }
+            }
+            Section(L("并击", "Slide chords")) {
+                NavigationLink { ChordProfilesView() } label: { Label(L("滑动并击与键位", "Slide chords & mappings"), systemImage: "hand.draw") }
+            }
+        }
+    }
+}
+
+/// 设置: which scheme types, how the keyboard looks and behaves, the AI service, and this device's data.
+private struct SettingsPage: View {
     @EnvironmentObject private var model: SettingsModel
     /// isaac2026 is listed only while the slide-chord plugin is on.
     private var chordPluginOn: Bool { (try? MobileOfficialPlugins.makeStore().isEnabled(legacyID: "chord")) == true }
     var body: some View {
-        NavigationStack {
-            List {
+        List {
+            Section(L("输入方案", "Input schemes")) {
+                Picker(selection: $model.value.scheme) { ForEach(InputScheme.allCases.filter { $0 != .chord || chordPluginOn || model.value.scheme == .chord }) { Text($0.title).tag($0) } } label: { Label(L("默认方案", "Default scheme"), systemImage: "character.cursor.ibeam") }.onChange(of: model.value.scheme) { _,_ in do { try RimeSchemeStore().activate(nil); model.value.schemeSelectionRevision = UUID(); model.save() } catch { model.error = error.localizedDescription } }
+                NavigationLink { RimeSchemesView() } label: { Label(L("Rime 方案包与导入", "Rime schemes & import"), systemImage: "shippingbox") }
+                NavigationLink { ExtraSchemesSetupView() } label: { Label(L("语音与手写（实验）", "Voice & handwriting (experimental)"), systemImage: "mic") }
+            }
+            Section(L("键盘与外观", "Keyboard & appearance")) {
+                NavigationLink { InputHabitsView() } label: { Label(L("输入习惯", "Input preferences"), systemImage: "slider.horizontal.3") }
+                NavigationLink { KeyboardAppearanceView() } label: { Label(L("键盘布局与换肤", "Keyboard layout & skins"), systemImage: "keyboard") }
+                NavigationLink { StatusSkinsView() } label: { Label(L("宠物轮换", "Pet rotation"), systemImage: "pawprint") }
+            }
+            Section {
+                NavigationLink { ProvidersView() } label: { Label(L("AI 服务", "AI services"), systemImage: "sparkles") }
+                NavigationLink { DataManagementView() } label: { Label(L("数据管理", "Data management"), systemImage: "externaldrive") }
+            }
+        }.navigationTitle(HomeTab.settings.title)
+    }
+}
+
+/// 我的: the account and the app itself.
+private struct MePage: View {
+    var body: some View {
+        List {
+            if ServiceFeature.isEnabled() {
                 Section {
-                    HStack(spacing: 16) {
-                        Image("BrandLogo").resizable().scaledToFit()
-                            .frame(width: 72, height: 72)
-                            .clipShape(RoundedRectangle(cornerRadius: 16))
-                            .accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("\(ProductBrand.name)").font(.system(size: 32, weight: .bold, design: .rounded))
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(L("世界对智者太过挑剔", "The world is too hard on the wise."))
-                                Text(L("好奇的人需要朋友", "Curious minds need friends."))
-                            }.font(.system(size: 13)).foregroundStyle(.secondary)
-                                .lineLimit(1).minimumScaleFactor(0.8)
-                        }.frame(maxWidth: .infinity, alignment: .leading)
-                    }.padding(.vertical, 12)
-                        .accessibilityElement(children: .combine)
-                        .accessibilityIdentifier("settings.home.hero")
-                }.listRowBackground(Color.teal.opacity(0.08))
-                Section(L("开始使用", "Get started")) {
-                    NavigationLink { SetupView() } label: { Label(L("启用 \(ProductBrand.name) 键盘", "Enable \(ProductBrand.name) keyboard"), systemImage: "keyboard") }
-                    NavigationLink { PlaygroundView() } label: { Label(L("输入体验", "Try typing"), systemImage: "square.and.pencil") }
-                    NavigationLink { TypingStatsCardView() } label: { Label(L("打字统计卡片", "Typing stats card"), systemImage: "square.grid.3x3") }
+                    NavigationLink { ServiceAccountView() } label: { Label(L("服务与账号", "Service & account"), systemImage: "person.crop.circle") }
+                        .accessibilityIdentifier("settings.home.service")
                 }
-                Section(L("你的输入方式", "Your typing")) {
-                    NavigationLink { InputHabitsView() } label: { Label(L("输入习惯", "Input preferences"), systemImage: "slider.horizontal.3") }
-                    Picker(L("默认方案", "Default scheme"), selection: $model.value.scheme) { ForEach(InputScheme.allCases.filter { $0 != .chord || chordPluginOn || model.value.scheme == .chord }) { Text($0.title).tag($0) } }.onChange(of: model.value.scheme) { _,_ in do { try RimeSchemeStore().activate(nil); model.value.schemeSelectionRevision = UUID(); model.save() } catch { model.error = error.localizedDescription } }
-                    NavigationLink { ChordProfilesView() } label: { Label(L("滑动并击与键位", "Slide chords & mappings"), systemImage: "hand.draw") }
-                    NavigationLink { KeyboardAppearanceView() } label: { Label(L("键盘布局与换肤", "Keyboard layout & skins"), systemImage: "keyboard") }
-                    NavigationLink { RimeSchemesView() } label: { Label(L("Rime 方案包与导入", "Rime schemes & import"), systemImage: "shippingbox") }
-                    NavigationLink { TranslationSetupView() } label: { Label(L("Apple 本地翻译语言包", "Apple translation languages"), systemImage: "translate") }
-                    NavigationLink { ExtraSchemesSetupView() } label: { Label(L("语音与手写（实验）", "Voice & handwriting (experimental)"), systemImage: "hand.draw") }
-                    NavigationLink { OfficialPluginsView() } label: { Label(L("官方插件", "Official plugins"), systemImage: "puzzlepiece.extension") }
-                    NavigationLink { ProvidersView() } label: { Label(L("AI 服务", "AI services"), systemImage: "sparkles") }
-                    NavigationLink { AssistantView() } label: { Label(L("AI 助手与快捷入口", "AI assistant & quick entrance"), systemImage: "wand.and.stars") }
-                    NavigationLink { PoemLibraryView() } label: { Label(L("AI 作诗：句式与词卡", "AI Poem: patterns & word cards"), systemImage: "text.book.closed") }
-                    NavigationLink { StatusSkinsView() } label: { Label(L("宠物轮换", "Pet rotation"), systemImage: "pawprint") }
-                }
-                Section {
-                    if ServiceFeature.isEnabled() {
-                        NavigationLink { ServiceAccountView() } label: { Label(L("服务与账号", "Service & account"), systemImage: "person.crop.circle") }
-                            .accessibilityIdentifier("settings.home.service")
-                    }
-                    NavigationLink { DataManagementView() } label: { Label(L("数据管理", "Data management"), systemImage: "externaldrive") }
-                    NavigationLink { StoreUpdateView() } label: { Label(L("检查更新", "Software update"), systemImage: "arrow.down.circle") }
-                    NavigationLink(L("隐私与第三方许可", "Privacy & licenses")) { PrivacyView() }
-                    Text("\(ProductBrand.name) " + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.0")).font(.caption).foregroundStyle(.secondary)
-                } footer: {
-                    VStack(spacing: 0) {
-                        Link("xsime.com", destination: URL(string: "https://xsime.com")!)
-                            .accessibilityLabel(L("官网，xsime.com", "Website, xsime.com"))
-                            .accessibilityIdentifier("settings.home.website")
-                            .frame(minHeight: 44)
-                        Link("pm@scholay.com", destination: URL(string: "mailto:pm@scholay.com")!)
-                            .accessibilityLabel(L("联系邮箱，pm@scholay.com", "Email, pm@scholay.com"))
-                            .accessibilityIdentifier("settings.home.email")
-                            .frame(minHeight: 44)
-                    }.font(.footnote).frame(maxWidth: .infinity)
-                }
-            }.navigationTitle(L("欢迎", "Welcome"))
-            .alert(L("无法保存", "Could not save"), isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) { Button("OK") { model.error = nil } } message: { Text(model.error ?? "") }
-        }
+            }
+            Section {
+                NavigationLink { StoreUpdateView() } label: { Label(L("检查更新", "Software update"), systemImage: "arrow.down.circle") }
+                NavigationLink { PrivacyView() } label: { Label(L("隐私与第三方许可", "Privacy & licenses"), systemImage: "hand.raised") }
+                Text("\(ProductBrand.name) " + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.0")).font(.caption).foregroundStyle(.secondary)
+            } footer: {
+                VStack(spacing: 0) {
+                    Link("xsime.com", destination: URL(string: "https://xsime.com")!)
+                        .accessibilityLabel(L("官网，xsime.com", "Website, xsime.com"))
+                        .accessibilityIdentifier("settings.home.website")
+                        .frame(minHeight: 44)
+                    Link("pm@scholay.com", destination: URL(string: "mailto:pm@scholay.com")!)
+                        .accessibilityLabel(L("联系邮箱，pm@scholay.com", "Email, pm@scholay.com"))
+                        .accessibilityIdentifier("settings.home.email")
+                        .frame(minHeight: 44)
+                }.font(.footnote).frame(maxWidth: .infinity)
+            }
+        }.navigationTitle(HomeTab.me.title)
     }
 }
 struct SetupView: View {

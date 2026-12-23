@@ -57,6 +57,8 @@ final class KeyboardViewController: UIInputViewController {
     private lazy var returnHold = UILongPressGestureRecognizer(target: self, action: #selector(returnHeld(_:)))
     private var typingCardPreview: TypingCardPreview?
     private var typingCardPNG: Data?
+    /// The figures the card on screen was drawn from; saved with it.
+    private var typingCardFigures: TypingCardSnapshot?
     private var typingCardStore = TypingCardStore()
     private var typingCardSavingPhoto = false
     #if KEYBOARD_LAYOUT_TESTS
@@ -2108,7 +2110,7 @@ final class KeyboardViewController: UIInputViewController {
             let preview = TypingCardPreview(png: png, fullAccess: canExportTypingCard,
                                             blockText: TypingStatsText.matrix(snapshot), plainText: typingSignature() ?? "")
             cancelDeletes(); surface.cancel(); stopDefaultAutoSend()
-            typingCardPNG = png; typingCardPreview = preview
+            typingCardPNG = png; typingCardFigures = snapshot; typingCardPreview = preview
             preview.onClose = { [weak self] in self?.dismissTypingCard() }
             preview.onCopy = { [weak self] in self?.copyTypingCard() }
             preview.onSave = { [weak self] in self?.saveTypingCard() }
@@ -2124,7 +2126,7 @@ final class KeyboardViewController: UIInputViewController {
         } catch { status.text = error.localizedDescription; render() }
     }
     private func dismissTypingCard(resume: Bool = true) {
-        typingCardPreview?.removeFromSuperview(); typingCardPreview = nil; typingCardPNG = nil
+        typingCardPreview?.removeFromSuperview(); typingCardPreview = nil; typingCardPNG = nil; typingCardFigures = nil
         if resume { refreshDefaultBuffer() }
     }
     private func copyTypingCard() {
@@ -2136,14 +2138,14 @@ final class KeyboardViewController: UIInputViewController {
     private func saveTypingCard() {
         guard canExportTypingCard else { typingCardPreview?.showMessage(L("保存到 App 需要完全访问。", "Saving to the app needs Full Access.")); return }
         guard let png = typingCardPNG else { return }
-        do { try typingCardStore.save(png); typingCardPreview?.showMessage(L("已保存到 \(ProductBrand.name) → 打字统计卡片，可从那里保存到相册。", "Saved to \(ProductBrand.name) → Typing stats card, where you can save to Photos.")) }
+        do { try typingCardStore.save(png, figures: typingCardFigures); typingCardPreview?.showMessage(L("已保存到 \(ProductBrand.name) → 打字统计卡片，可从那里保存到相册。", "Saved to \(ProductBrand.name) → Typing stats card, where you can save to Photos.")) }
         catch { typingCardPreview?.showMessage(error.localizedDescription) }
     }
     private func saveTypingCardToPhotos() {
         guard canExportTypingCard else { typingCardPreview?.showMessage(L("键盘保存图片需要完全访问。", "Saving from the keyboard needs Full Access.")); return }
         guard !typingCardSavingPhoto, let png = typingCardPNG, let preview = typingCardPreview else { return }
         // Keep the explicitly exported PNG available if the system permission prompt dismisses the keyboard.
-        do { try typingCardStore.save(png) } catch { preview.showMessage(error.localizedDescription); return }
+        do { try typingCardStore.save(png, figures: typingCardFigures) } catch { preview.showMessage(error.localizedDescription); return }
         typingCardSavingPhoto = true; preview.setSaving(true)
         preview.showMessage(L("请允许添加照片，正在保存…", "Allow adding photos to save the image…"))
         Task { [weak self, weak preview] in
