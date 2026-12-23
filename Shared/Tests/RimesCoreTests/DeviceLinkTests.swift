@@ -652,6 +652,31 @@ final class DeviceLinkTests: XCTestCase {
         try await eventually { await cloud.listenerCount == 0 }
     }
 
+    /// As when an app is left and opened again at once, while a text is coming in: the connection
+    /// from before is still busy with it when the next one takes its place.
+    func testAConnectionFromBeforeDoesNotEndTheNextOne() async throws {
+        let (cloud, mac, phone) = try await pairedDevices()
+        await mac.link.start()
+        try await eventually { await cloud.listenerCount == 1 }
+        try await rest(mac)
+        let before = mac.connection.streamCount
+        mac.connection.onNextSend {
+            await mac.link.stop()
+            await mac.link.start()
+            try await self.eventually { mac.connection.streamCount == before + 1 }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        for text in ["正在收", "马上到", "也马上到"] {
+            try await phone.link.send(text, to: mac.id())
+            try await eventually { await mac.inbox.texts.last?.text == text }
+            try await rest(mac)
+        }
+        let listeners = await cloud.listenerCount
+        XCTAssertEqual(listeners, 1, "it closed the connection it had just opened")
+        XCTAssertEqual(mac.connection.streamCount, before + 1)
+        await mac.link.stop()
+    }
+
     func testAFailedFetchIsTriedAgainWhileTheConnectionStands() async throws {
         let (cloud, mac, phone) = try await pairedDevices()
         await mac.link.start()
