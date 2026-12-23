@@ -163,9 +163,10 @@ separate access requirements described below.
   Preview pauses automatic insertion and does not consume Buffer or totals. The
   stats tap only previews; images are an opt-in format. Only the latest
   explicitly saved PNG is retained in the App Group, with the five figures on it
-  beside it (`latest.json`) so the app's Home page can show them as text; both are
-  excluded from backup and deleted together in the app. Nothing is recorded
-  without that explicit save. Photos copies are managed separately in Photos.
+  beside it (`latest.json`) so the app's Home page can draw them in the card's
+  style; both are excluded from backup and deleted together in the app. Nothing
+  is recorded without that explicit save. Photos copies are managed separately
+  in Photos.
 - Compiled-in Buffer plugins with serial, cancellable, revision-bound execution.
   Apple on-device translation on iOS 26+ previews after a 400 ms pause; defaults
   to Simplified Chinese → English. Download languages in the containing app first.
@@ -173,8 +174,10 @@ separate access requirements described below.
 - Multiple HTTPS Chat Completions providers, manual model IDs, optional model lookup,
   endpoint consent, shared device-only Keychain credentials, cancellable streaming.
 - Containing app in four pages switched by a bottom tab bar, each with its own
-  navigation stack: Home (keyboard setup, typing playground, and the stats of the
-  card last saved from the keyboard), Plugins (one row per plugin host on the
+  navigation stack: Home (the brand card, which names the signed-in account or
+  leads to sign-in where accounts are offered; the figures of the stats card last
+  saved from the keyboard, drawn in the card's style; keyboard setup and typing
+  playground), Plugins (one row per plugin host on the
   phone: Buffer, with the AI assistants and the Buffer plugins, and Built-in
   extensions, with slide chords), Settings (schemes, profile import/export,
   keyboard layout and skins, AI services, data) and Me (account, updates, privacy

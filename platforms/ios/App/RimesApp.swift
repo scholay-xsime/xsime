@@ -72,13 +72,33 @@ struct HomeView: View {
     }
 }
 
-/// 首页: what the app is, the typing stats last saved from the keyboard, and the first things to do.
+/// Whose session is stored on this device. It is read from the keychain and the service is not asked, so a
+/// session that was ended elsewhere still shows as signed in until the account page is opened.
+enum HomeAccount: Equatable {
+    /// Not read yet.
+    case unknown
+    case signedOut
+    /// `email` is empty for an account that has no address.
+    case signedIn(email: String)
+
+    @MainActor static func stored() async -> HomeAccount {
+        #if DEBUG
+        if let preview = DevelopmentSmoke.accountPreview { return preview }
+        #endif
+        guard let session = await ServiceAccount.sharedOnDevice().credentials() else { return .signedOut }
+        return .signedIn(email: session.email.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+}
+
+/// 首页: what the app is and who is signed in, the typing stats last saved from the keyboard, and the first
+/// things to do.
 private struct StartPage: View {
     @Environment(\.scenePhase) private var phase
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var account = HomeAccount.unknown
     /// The figures of the stats card last saved from the keyboard.
     @State private var record: TypingCardRecord?
-    /// A card saved by an earlier version has no figures beside it.
-    @State private var cardWithoutFigures = false
+    @State private var showingCard = false
     var body: some View {
         List {
             Section {
@@ -98,12 +118,41 @@ private struct StartPage: View {
                 }.padding(.vertical, 12)
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("settings.home.hero")
+                // Accounts are shown wherever the account page is: see ServiceFeature.
+                if ServiceFeature.isEnabled() {
+                    NavigationLink { ServiceAccountView() } label: { accountLabel }
+                        .accessibilityIdentifier("settings.home.account")
+                }
             }.listRowBackground(Color.teal.opacity(0.08))
             // Whoever has stats sees them first; before that, setting the keyboard up comes first.
             if record != nil { stats; setup } else { setup; stats }
         }.navigationTitle(L("欢迎", "Welcome"))
+        .navigationDestination(isPresented: $showingCard) { TypingStatsCardView() }
         .onAppear { reload() }
         .onChange(of: phase) { _, value in if value == .active { reload() } }
+    }
+
+    /// The brand card's second row: who is signed in, or the way to sign in.
+    @ViewBuilder private var accountLabel: some View {
+        switch account {
+        case .signedIn(let email) where email.isEmpty:
+            Label(L("已登录", "Signed in"), systemImage: "person.crop.circle.fill")
+        case .signedIn(let email):
+            Label {
+                let state = Text(L("已登录", "Signed in")).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                // On one line when the address fits beside the state, otherwise the state goes under it. Only the
+                // largest text sizes let the address take more than one line.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { Text(email).lineLimit(1); Spacer(minLength: 0); state }
+                    VStack(alignment: .leading, spacing: 2) { Text(email).lineLimit(typeSize.isAccessibilitySize ? 3 : 1).truncationMode(.middle); state }
+                }
+            } icon: { Image(systemName: "person.crop.circle.fill") }
+        case .signedOut:
+            Label(L("登录或注册", "Sign in or register"), systemImage: "person.crop.circle")
+        case .unknown:
+            // Keeps the row's height until the session is read, without saying something that may be wrong.
+            Label(L("登录或注册", "Sign in or register"), systemImage: "person.crop.circle").hidden()
+        }
     }
 
     private var setup: some View {
@@ -113,29 +162,28 @@ private struct StartPage: View {
         }
     }
 
+    /// The figures, drawn the way the card draws them. The card itself, to share, save or delete, is one tap away:
+    /// on the block or on the button in the header. With no card saved that page says how to get one.
     private var stats: some View {
         Section {
             TypingStatsSummaryView(figures: record?.figures)
-            NavigationLink { TypingStatsCardView() } label: { Label(L("打字统计卡片", "Typing stats card"), systemImage: "square.grid.3x3") }
-        } header: { Text(L("打字统计", "Typing stats")) } footer: { Text(statsNote).accessibilityIdentifier("settings.home.stats.note") }
-    }
-
-    /// Says what the figures are: one saved session, not a running total.
-    private var statsNote: String {
-        if let record {
-            let day = record.savedAt.formatted(date: .abbreviated, time: .omitted)
-            return L("你在键盘里最近一次保存的统计，\(day)。", "The stats you last saved in the keyboard, \(day).")
+                .contentShape(Rectangle()).onTapGesture { showingCard = true }
+                .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+                .accessibilityIdentifier("settings.home.stats")
+        } header: {
+            HStack {
+                Text(L("打字统计", "Typing stats"))
+                Spacer()
+                Button { showingCard = true } label: { Image(systemName: "square.and.arrow.up") }
+                    .accessibilityLabel(L("打字统计卡片", "Typing stats card"))
+                    .accessibilityIdentifier("settings.home.stats.card")
+            }
         }
-        if cardWithoutFigures {
-            return L("已保存的卡片来自旧版本，没有带数字。在键盘里再保存一次，这里就会显示。", "The saved card comes from an earlier version, without its figures. Save one again in the keyboard to see them here.")
-        }
-        return L("在默认 Buffer 里打几个字，点统计状态框，切换到“图片”，再选“保存到 App”，这里就会显示那一次的统计。", "Type a little in Default Buffer, tap the stats readout, select Image, then choose Save to app. That session's stats then show here.")
     }
 
     private func reload() {
-        let store = TypingCardStore()
-        record = store.record()
-        cardWithoutFigures = record == nil && (try? store.load()) != nil
+        record = TypingCardStore().record()
+        if ServiceFeature.isEnabled() { Task { account = await HomeAccount.stored() } }
     }
 }
 

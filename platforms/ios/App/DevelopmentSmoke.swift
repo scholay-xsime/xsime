@@ -5,6 +5,13 @@ import RimesCore
 
 /// Explicit development diagnostic using the shipped engine and data. No customer content.
 @MainActor enum DevelopmentSmoke {
+    /// `--home-account-preview <address>` shows the home page as signed in with that address, or with `-` as an
+    /// account that has none. Display only: nothing is stored and no service is contacted.
+    static var accountPreview: HomeAccount? {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let index = arguments.firstIndex(of: "--home-account-preview"), arguments.indices.contains(index + 1) else { return nil }
+        return .signedIn(email: arguments[index + 1] == "-" ? "" : arguments[index + 1])
+    }
     static func runIfRequested() async {
         if ProcessInfo.processInfo.arguments.contains("--shared-storage-prepare") { sharedStorageSmoke(prepare: true) }
         if ProcessInfo.processInfo.arguments.contains("--shared-storage-verify") { sharedStorageSmoke(prepare: false) }
