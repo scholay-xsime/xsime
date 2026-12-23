@@ -234,7 +234,8 @@ private enum PluginHost: String, CaseIterable {
         switch self {
         case .buffer: return L("缓冲区", "Buffer")
         case .inbox: return L("信箱", "Inbox")
-        case .extensions: return L("内置扩展", "Built-in extensions")
+        // The longest name sets the width of all segments, and the button that empties the inbox stands beside them.
+        case .extensions: return L("内置扩展", "Extensions")
         }
     }
 }

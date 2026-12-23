@@ -34,7 +34,7 @@ struct DevicesView: View {
         .task(id: state.isSignedIn) { if state.isSignedIn { await devices.link.loadDevices() } }
         .refreshable { await devices.link.loadDevices(); await devices.link.refresh() }
         .fullScreenCover(isPresented: $isPairing) { DevicePairingView().environmentObject(devices) }
-        .alert(L("这台 iPhone 的名称", "This iPhone's name"), isPresented: $isRenaming) {
+        .alert(L("这部 iPhone 的名称", "This iPhone's name"), isPresented: $isRenaming) {
             TextField(L("名称", "Name"), text: $name).accessibilityIdentifier("devices.name.field")
             Button(L("好", "OK")) { let chosen = name; Task { await devices.link.rename(chosen) } }
             Button(L("取消", "Cancel"), role: .cancel) {}
@@ -44,7 +44,7 @@ struct DevicesView: View {
     }
 
     private var thisPhone: some View {
-        Section(L("这台 iPhone", "This iPhone")) {
+        Section(L("这部 iPhone", "This iPhone")) {
             Button { name = state.name; isRenaming = true } label: {
                 HStack {
                     Label { Text(state.name).foregroundStyle(Color.primary).lineLimit(2) } icon: { Image(systemName: "iphone") }

@@ -2772,7 +2772,7 @@ final class KeyboardViewController: UIInputViewController {
             // Several: the one used last is a tap away, the others are behind another.
             let others = computers.filter { $0 != direct }
             if !others.isEmpty {
-                items.append(UIMenu(title: direct == nil ? title : L("发送到其他电脑", "Send to another computer"), image: image, children: others.map { computer in
+                items.append(UIMenu(title: direct == nil ? L("发送到电脑", "Send to…") : L("发送到其他电脑", "Send to another computer"), image: image, children: others.map { computer in
                     UIAction(title: computer.name) { [weak self] _ in self?.sendToComputer(computer) }
                 }))
             }
