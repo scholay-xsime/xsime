@@ -1,30 +1,30 @@
-XSIME 1.2.2 updates the existing iPhone keyboard app (formerly RIMES / Lingxi IME). New: an optional account, XSIME AI, an Apple Watch app, sending text between your own devices, and settings sync. No ads, no in-app purchases. The app works the same in every region where it is offered.
+XSIME 1.2.2 updates the existing iPhone keyboard app (formerly RIMES / Lingxi IME). New: an optional account, XSIME AI, an Apple Watch app, sending text between your own devices, and settings sync. No ads, no in-app purchases. It works the same in every region.
 
 TYPING NEEDS NO ACCOUNT
 Settings > General > Keyboard > Keyboards > Add New Keyboard > XSIME. In the app open Home > Try typing, focus the field and choose XSIME with the globe key. Typing and Buffer (layers icon; the paper plane inserts) work signed out, offline and with Full Access off.
 
 ACCOUNT (OPTIONAL)
-Needed only for XSIME AI, sending text to your own devices and settings sync. Home > Sign in or register opens xsime.com in the system sign-in sheet. Email only; there is no third-party login. The demo account in App Review Information is a member, so every feature can be tried.
+Needed only for XSIME AI, sending text to your own devices and settings sync. Home > Sign in or register opens xsime.com in the system sign-in sheet. That page is in Chinese: enter email and password, tick the box, press 登录 (sign in), then 同意并回到应用 (agree and return to the app). There is no third-party login. The demo account in App Review Information is a member and can try everything.
 To delete an account in the app: Me > Service & account > Delete account, type the password, Delete for good.
 
 MEMBERSHIP IS NOT SOLD
-We give membership to some accounts free of charge. It has no price and cannot be bought in the app, on our website or anywhere else, so the app has no purchase, upgrade or code entry and no link to one. Members have a higher XSIME AI limit, can send text between their devices and can sync settings.
+We give membership to some accounts free of charge. It has no price and cannot be bought anywhere, so the app has no purchase, upgrade or code entry and no link to one. Members have a higher XSIME AI limit, can send text between their devices and can sync settings.
 
 XSIME AI
-Consent is given once, on the sign-in page of xsime.com. To register or sign in, the user has to tick a box that says (in Chinese): "I have read and agree to the privacy notice; what I send to XSIME AI is processed by Alibaba Cloud." In the app, XSIME AI does not work without signing in.
-To try it: turn on Full Access, open Buffer in the keyboard, choose Quick Q&A or Polisher with the sliders icon, type, and tap the play icon. Only text the user submits is sent. It goes through xsime.com to Alibaba Cloud Model Studio, which runs the model and checks the content; text that does not pass gets no answer. Answers stay marked "AI-generated" and are inserted only by a tap. Under Me > Service & account the user can turn off Help improve XSIME AI, delete the conversations and report an answer. Users can also set up their own HTTPS AI provider and key; that asks for consent of its own.
+Consent is given once, on that sign-in page. To register or sign in, the user has to tick a box that says: "I have read and agree to the privacy notice; what I send to XSIME AI is processed by Alibaba Cloud." In the app, XSIME AI does not work without signing in.
+To try it: turn on Full Access, open Buffer in the keyboard, choose Quick Q&A or Polisher with the sliders icon, type, and tap the play icon. Only text the user submits is sent. It goes through xsime.com to Alibaba Cloud Model Studio, which runs the model and refuses unsafe text. Answers stay marked "AI-generated" and are inserted only by a tap. Under Me > Service & account the user can turn off Help improve XSIME AI, delete the conversations and report an answer. Users can also set up their own HTTPS AI provider and key; that asks for consent of its own.
 
 APPLE WATCH
 Ask XSIME AI a question and read the answer. Sign in on the iPhone first; keep it unlocked and nearby.
 
 YOUR OWN DEVICES
-Text goes only between an iPhone and a Mac signed in to the same account. There are no contacts and no way to reach other people. The Mac app shows a QR code, the iPhone scans it under Me > My devices, the Mac confirms. The code only pairs the two devices; it unlocks nothing. To send, write in Buffer and choose Send to computer in the gear menu. Received text is under Plugins > Inbox and in the keyboard; it waits there until the user inserts or deletes it. Text is end-to-end encrypted. Settings sync (Settings > Settings sync) is off by default and stores a few settings, encrypted on the device.
+Text goes only between an iPhone and a Mac signed in to the same account. There are no contacts and no way to reach other people. The Mac app shows a QR code, the iPhone scans it under Me > My devices, the Mac confirms. The code only pairs the two devices; it unlocks nothing. To send, write in Buffer and choose Send to computer in the gear menu. Received text is under Plugins > Inbox and in the keyboard; it waits there until used or deleted. Text is end-to-end encrypted. Settings sync (Settings > Settings sync) is off by default and stores a few settings, encrypted on the device.
 
 PERMISSIONS
 Camera: only to scan that QR code; no picture is saved or sent. Photos: add only, on an explicit save. Microphone and speech recognition: experimental voice input. Full Access: AI, sending text from the keyboard, voice input, collecting clipboard text by an explicit Paste tap, saving a stats image. There is no keystroke logging or telemetry.
 
 EXPERIMENTAL VOICE AND HANDWRITING
-Enable them in the app under Settings > Voice & handwriting (experimental). Voice starts with a tap on the microphone key; the keyboard records through a hidden WKWebView and Apple Speech recognizes it, on Apple's servers if the device cannot. Handwriting is recognized on the device without Full Access.
+Enable them under Settings > Voice & handwriting (experimental). Voice starts with a tap on the microphone key; the keyboard records through a hidden WKWebView and Apple Speech recognizes it, on Apple's servers if the device cannot. Handwriting is recognized on the device without Full Access.
 
 APPLE TRANSLATION
 Needs iOS 26 and downloaded languages (Plugins > Buffer > Apple translation languages). It never falls back to AI.
