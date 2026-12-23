@@ -504,6 +504,7 @@ final class RimeEngine {
     private var inputHabitSessions: [UInt64: HabitSession] = [:]
     private var inputHabits: InputHabits?
     func reloadInputHabits() {
+        defer { NotificationCenter.default.post(name: .inputHabitsDidChange, object: nil) }
         inputHabits = inputHabitsStore.load()
         for session in Array(inputHabitSessions.keys) {
             inputHabitSessions[session]?.pending = true

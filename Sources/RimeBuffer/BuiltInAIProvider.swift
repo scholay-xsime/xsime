@@ -10,11 +10,9 @@ enum MacBuiltInAI {
     /// The service session, shared by the input method and the `service-account` window,
     /// which are separate processes. The lock file keeps them from refreshing together.
     static let account: ServiceAccount = {
-        let root = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/\(RimesPaths.directoryName)", isDirectory: true)
-        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        return ServiceAccount(store: KeychainServiceSecretStore(),
-                              refreshLock: root.appendingPathComponent("service-refresh.lock"))
+        let place = MacServicePlace.current
+        try? FileManager.default.createDirectory(at: place.directory, withIntermediateDirectories: true)
+        return ServiceAccount(store: KeychainServiceSecretStore(service: place.accountItem), refreshLock: place.refreshLock)
     }()
 
     /// The one route of the 犀术AI profile. Its ID never changes, so a selection made once
@@ -74,18 +72,22 @@ final class BuiltInAIDeferredRequest: AITextCancellable {
     private var task: Task<Void, Never>?
 
     /// Fetches a token, then calls `start` with it on the main thread. `fail` gets the
-    /// message when no token can be had or `start` throws.
+    /// message when the user has not agreed to the terms, no token can be had or `start` throws.
     init(account: ServiceAccount = MacBuiltInAI.account,
+         consent: BuiltInAIConsent = .shared,
          start: @escaping (String) throws -> any AITextCancellable,
          fail: @escaping (String) -> Void) {
         // The task keeps this object alive until the request has started or failed: callers
         // are free to drop the cancellable they get back.
         task = Task {
+            let signedInAt = await account.credentials()?.address
             let outcome: Result<String, Error>
             do { outcome = .success(try await account.accessToken().token) } catch { outcome = .failure(error) }
             await MainActor.run {
                 guard !self.isCancelled else { return }
                 switch outcome {
+                case .success where !consent.isGiven(to: signedInAt):
+                    fail(BuiltInAIConsent.missing)
                 case .success(let token):
                     do { self.adopt(try start(token)) }
                     catch let error as AITextProviderError { fail(error.userFacingMessage) }
@@ -127,6 +129,8 @@ final class BuiltInAIMessagesOperation: AITextCancellable {
     private var task: Task<Void, Never>?
     private let onEvent: (AITextProviderEvent) -> Void
     private let completion: (Result<[AITextProviderBlock], AITextProviderError>) -> Void
+    /// Words a refusal of the service, which can take one more question to it.
+    typealias Explain = @Sendable (ServiceError) async -> String
 
     /// `chatRequest` is what the chat-format builder made for this request.
     static func request(from chatRequest: URLRequest) throws -> URLRequest {
@@ -146,6 +150,7 @@ final class BuiltInAIMessagesOperation: AITextCancellable {
          outputContract: AITextProviderOutputContract,
          maximumAlternativeGuessCount: Int,
          sessionConfiguration: URLSessionConfiguration,
+         explain: @escaping Explain,
          onEvent: @escaping (AITextProviderEvent) -> Void,
          completion: @escaping (Result<[AITextProviderBlock], AITextProviderError>) -> Void) {
         self.onEvent = onEvent
@@ -157,7 +162,7 @@ final class BuiltInAIMessagesOperation: AITextCancellable {
         task = Task {
             self.emit(.activity(AITextProviderActivity(kind: .launching, message: "正在连接犀术AI")))
             do {
-                let text = try await client.generate(request) { text, reasoning in
+                let text = try await client.generate(request, explained: true) { text, reasoning in
                     self.progress(text: text, reasoning: reasoning, outputContract: outputContract, limit: limit)
                 }
                 self.emit(.activity(AITextProviderActivity(kind: .validating, message: "模型已完成，正在校验")))
@@ -167,6 +172,8 @@ final class BuiltInAIMessagesOperation: AITextCancellable {
                 case .alternativeGuesses:
                     self.settle(.success(try AITextResultDecoder.decodeAlternativeGuesses(text, maximumCount: limit)))
                 }
+            } catch let refusal as ServiceError {
+                self.settle(.failure(.invalidConfiguration(await explain(refusal))))
             } catch {
                 self.settle(.failure(Self.failure(error)))
             }
@@ -185,15 +192,12 @@ final class BuiltInAIMessagesOperation: AITextCancellable {
         }
     }
 
-    /// The service's refusals become the words the user can act on.
     private static func failure(_ error: Error) -> AITextProviderError {
         switch error {
         case let error as AITextProviderError: return error
         case is CancellationError: return .cancelled
         case let error as URLError where error.code == .cancelled: return .cancelled
         case let error as URLError where error.code == .timedOut: return .timedOut
-        case CoreError.response(let status):
-            return BuiltInAI.message(status: status, chinese: true).map { .invalidConfiguration($0) } ?? .failed
         case CoreError.tooLarge: return .resultTooLarge
         case CoreError.incomplete: return .invalidResult
         default: return .failed

@@ -352,7 +352,8 @@ final class MailboxStore {
     /// Creates a locally retained one-way push. Its composer supports notes,
     /// not an invented HTTP/MCP response channel.
     @discardableResult
-    func createInboundThread(source: MailboxSource,
+    func createInboundThread(id threadID: UUID = UUID(),
+                             source: MailboxSource,
                              title: String? = nil,
                              body: String,
                              format: AITextContentFormat = .plain,
@@ -362,7 +363,6 @@ final class MailboxStore {
             throw MailboxStoreError.invalidSource
         }
         let now = dateProvider()
-        let threadID = UUID()
         let message = MailboxMessage(
             role: .inbound,
             format: format,
@@ -372,6 +372,7 @@ final class MailboxStore {
         )
         return try mutate(change: .completedMessage(threadID: threadID)) { candidate in
             guard candidate.threads.count < limits.maximumThreads,
+                  candidate.threads.allSatisfy({ $0.id != threadID }),
                   candidate.nextSequence > 0,
                   candidate.nextSequence < Int.max else {
                 throw MailboxStoreError.capacityExceeded

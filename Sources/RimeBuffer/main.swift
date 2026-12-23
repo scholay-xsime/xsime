@@ -88,6 +88,8 @@ private enum StandaloneRimeCommandRules {
         "gateway-settings-render",
         "codex-settings-render",
         "claude-settings-render",
+        "account-render",
+        "account-e2e",
         "codex-buffer-render",
     ]
 
@@ -951,6 +953,10 @@ if CommandLine.arguments.contains("scholay-academic-smoke") {
 if CommandLine.arguments.contains("built-in-ai-e2e") {
     exit(runBuiltInAIEndToEnd() ? 0 : 1)
 }
+if CommandLine.arguments.contains("account-smoke") {
+    Task { @MainActor in exit(await runAccountSmokeTest() ? 0 : 1) }
+    RunLoop.main.run()
+}
 if CommandLine.arguments.contains("built-in-ai-smoke") {
     exit(runBuiltInAIProviderSmokeTest() ? 0 : 1)
 }
@@ -1473,6 +1479,22 @@ if let i = CommandLine.arguments.firstIndex(of: "codex-buffer-render"), i + 1 < 
     guard controller.renderForPreview(to: CommandLine.arguments[i + 1], scale: 2, panelWidth: 760) else { exit(1) }
     exit(controller.imageResultMailboxButtonForSmoke(outputPath: CommandLine.arguments[i + 1]) ? 0 : 1)
 }
+if let i = CommandLine.arguments.firstIndex(of: "account-render"), i + 1 < CommandLine.arguments.count {
+    isolatePreviewUserDir()
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    let directory = CommandLine.arguments[i + 1]
+    Task { @MainActor in exit(await renderAccountPages(to: directory) ? 0 : 1) }
+    app.run()
+}
+if let i = CommandLine.arguments.firstIndex(of: "account-e2e"), i + 1 < CommandLine.arguments.count {
+    isolatePreviewUserDir()
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    let directory = CommandLine.arguments[i + 1]
+    Task { @MainActor in exit(await runAccountEndToEnd(to: directory) ? 0 : 1) }
+    app.run()
+}
 if let i = CommandLine.arguments.firstIndex(of: "claude-settings-render"), i + 1 < CommandLine.arguments.count {
     isolatePreviewUserDir()
     let app = NSApplication.shared
@@ -1843,6 +1865,9 @@ InboundBus.shared.onChange = {
     MailboxWindowController.refreshIfOpen()
 }
 LocalGateway.shared.startIfEnabled()
+
+// This Mac as one of the account's devices: connects only once it has been used as one.
+MainActor.assumeIsolated { MacAccount.startIfUsed() }
 
 // No standalone NSStatusItem: ETInput's commands are supplied by
 // RIMESController.menu() under the system input-source icon.
@@ -6978,11 +7003,12 @@ private func runWorkbenchShelfAlignmentProbe() -> Bool {
     let statusIndicators = NSStackView()
     let functionMenu = NSView()
     let exchangeEdit = NSView()
+    let sendToPhone = NSView()
     let targetAssociation = NSView()
     let autoSend = NSView()
     let autoSendCloseAfterLast = NSView()
     let close = NSView()
-    for control in [functionMenu, exchangeEdit, autoSend,
+    for control in [functionMenu, exchangeEdit, sendToPhone, autoSend,
                     autoSendCloseAfterLast, targetAssociation, close] {
         control.translatesAutoresizingMaskIntoConstraints = false
         control.widthAnchor.constraint(equalToConstant: 22).isActive = true
@@ -6996,6 +7022,7 @@ private func runWorkbenchShelfAlignmentProbe() -> Bool {
         flexibleSpace: flexibleSpace,
         statusIndicators: statusIndicators,
         exchangeEdit: exchangeEdit,
+        sendToPhone: sendToPhone,
         autoSend: autoSend,
         autoSendCloseAfterLast: autoSendCloseAfterLast,
         targetAssociation: targetAssociation,
@@ -7965,11 +7992,11 @@ func runBufferWindowSmokeTest() -> Bool {
           BufferWorkbenchLayout.railOverlay
             == [.clipboardImport, .copyResult, .send],
           BufferWorkbenchLayout.toolbar
-            == [.functionMenu, .pluginActions, .status, .exchangeEdit,
+            == [.functionMenu, .pluginActions, .status, .exchangeEdit, .sendToPhone,
                 .autoSend, .autoSendCloseAfterLast, .targetAssociation, .close],
           BufferWorkbenchLayout.hoverControls
             == [.copyResult, .send, .clipboardImport, .functionMenu,
-                .pluginActions, .exchangeEdit, .autoSend, .close],
+                .pluginActions, .exchangeEdit, .sendToPhone, .autoSend, .close],
           BufferWorkbenchLayout.passiveControls
             == [.bufferRail, .status, .targetAssociation],
           BufferWorkbenchLayout.toolbarInitiallyExpanded,

@@ -81,8 +81,9 @@ struct SiteDeviceCloud: DeviceCloud {
                                                             "ciphertext": DeviceBase64.encode(bytes)])
     }
 
-    func inbox() async throws -> CloudInbox {
-        let json = try await call("GET", "api/relay/inbox", query: [URLQueryItem(name: "limit", value: "50")])
+    func inbox(after receipt: String?) async throws -> CloudInbox {
+        let last = receipt.map { [URLQueryItem(name: "after", value: $0)] } ?? []
+        let json = try await call("GET", "api/relay/inbox", query: [URLQueryItem(name: "limit", value: "50")] + last)
         guard let envelopes = json["envelopes"] as? [[String: Any]] else { throw DeviceCloudError.other("bad_response") }
         return CloudInbox(items: envelopes.compactMap { envelope in
             guard let receipt = envelope["receipt"] as? String else { return nil }
@@ -163,7 +164,8 @@ struct SiteDeviceCloud: DeviceCloud {
                         case "devices": continuation.yield(.devices)
                         case "end":
                             let reason = ((try? JSONSerialization.jsonObject(with: Data(data.utf8))) as? [String: Any])?["reason"] as? String
-                            return continuation.finish(throwing: reason == "signed_out" ? DeviceCloudError.signedOut : nil)
+                            let isOver = reason == "signed_out" || reason == "device_removed"
+                            return continuation.finish(throwing: isOver ? DeviceCloudError.signedOut : nil)
                         default: break
                         }
                         name = ""

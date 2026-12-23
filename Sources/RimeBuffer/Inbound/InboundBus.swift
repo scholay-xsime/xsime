@@ -89,6 +89,8 @@ final class InboundBus {
     private let mailboxStore: MailboxStore?
     private let interactionBridge: MailboxInteractionBridge?
     var onChange: (() -> Void)?
+    /// Told when an item has left `pending`, whichever way it went.
+    var onRoom: (() -> Void)?
 
     var pendingCount: Int { pending.count }
 
@@ -135,12 +137,19 @@ final class InboundBus {
         return id
     }
 
+    /// `threadID` names the item's place in the Mailbox. A source that may offer the same item
+    /// twice gives the same one again, and the second offer changes nothing.
     @discardableResult
     func submitDetailed(origin: Origin,
                         text: String,
                         title: String? = nil,
                         format: AITextContentFormat = .plain,
-                        pluginMetadata: BufferModel.PluginMetadata? = nil) -> SubmissionResult {
+                        pluginMetadata: BufferModel.PluginMetadata? = nil,
+                        threadID: UUID? = nil) -> SubmissionResult {
+        if let threadID {
+            if let item = pendingItem(mailboxThreadID: threadID) { return .pending(item.id) }
+            if mailboxStore?.snapshot.thread(id: threadID) != nil { return .pending(threadID) }
+        }
         let isPlugin: Bool
         if case .plugin = origin { isPlugin = true } else { isPlugin = false }
         let clean: String
@@ -189,7 +198,7 @@ final class InboundBus {
                                    format: format,
                                    pluginMetadata: pluginMetadata)
             pending.append(item)
-            let attached = attachMailboxThread(toItemAt: pending.count - 1)
+            let attached = attachMailboxThread(toItemAt: pending.count - 1, threadID: threadID)
             if mailboxStore != nil, !attached {
                 pending.removeAll(where: { $0.id == item.id })
                 IMELog.write(
@@ -331,6 +340,7 @@ final class InboundBus {
         pending.removeAll(where: { $0.id == id })
         streamItemID = streamItemID.filter { $0.value != id }
         onChange?()
+        onRoom?()
         return true
     }
 
@@ -358,6 +368,7 @@ final class InboundBus {
         IMELog.write("inbound rejected origin=\(item.origin.tag)")
         pending.removeAll(where: { $0.id == id })
         onChange?()
+        onRoom?()
         return true
     }
 
@@ -369,6 +380,7 @@ final class InboundBus {
             interactionBridge?.clearInboundReview(threadID: threadID)
         }
         onChange?()
+        onRoom?()
     }
 
     func pendingItem(mailboxThreadID: UUID) -> InboundItem? {
@@ -376,7 +388,7 @@ final class InboundBus {
     }
 
     @discardableResult
-    private func attachMailboxThread(toItemAt index: Int) -> Bool {
+    private func attachMailboxThread(toItemAt index: Int, threadID: UUID? = nil) -> Bool {
         guard pending.indices.contains(index),
               pending[index].mailboxThreadID == nil,
               !pending[index].streaming else { return false }
@@ -390,6 +402,7 @@ final class InboundBus {
         }
         do {
             let thread = try mailboxStore.createInboundThread(
+                id: threadID ?? UUID(),
                 source: mailboxSource(for: item.origin),
                 title: normalizedMailboxTitle(item.title),
                 body: item.text,
@@ -479,13 +492,8 @@ final class InboundBus {
                 identifier: normalizedMailboxName(id, fallback: "processor"),
                 replyCapability: .localNotesOnly
             )
-        case let .remotePeer(deviceID):
-            return MailboxSource(
-                kind: .other,
-                displayName: "配对设备",
-                identifier: normalizedMailboxName(deviceID, fallback: "remote-peer"),
-                replyCapability: .localNotesOnly
-            )
+        case let .remotePeer(deviceID, name):
+            return .device(id: deviceID, name: name)
         case .rime:
             return MailboxSource(
                 kind: .other,
@@ -520,7 +528,7 @@ final class InboundBus {
         case .marine: return "Marine Chrome"
         case .plugin: return "插件"
         case .processor: return "处理器"
-        case .remotePeer: return "配对设备"
+        case .remotePeer: return mailboxSource(for: origin).displayName
         case .rime: return "RIMES"
         case .localInput: return "本机输入"
         case .clipboard: return "剪贴板"
@@ -616,7 +624,9 @@ final class InboundBus {
             return .ssh(host: identity)
         case .plugin:
             return .plugin(id: identity)
-        case .codexCLI, .claudeCodeCLI, .openAICompatible, .other:
+        case .other:
+            return source.deviceID.map { .remotePeer(deviceID: $0, name: source.displayName) }
+        case .codexCLI, .claudeCodeCLI, .openAICompatible:
             return nil
         }
     }

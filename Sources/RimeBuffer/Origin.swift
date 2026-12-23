@@ -35,12 +35,13 @@ enum Origin: Equatable {
     case sse(feed: String)
     /// Streamed stdout of an `ssh <host> <command>` child process.
     case ssh(host: String)
-    /// Text received from a paired Mac over the encrypted LAN channel.
-    case remotePeer(deviceID: String)
+    /// Text sent from another device of the user's account, decrypted here. `name` is that
+    /// device's own claim, for display only.
+    case remotePeer(deviceID: String, name: String = "")
 
-    /// Whether a block of this origin may be mirrored to the paired Mac on
+    /// Whether a block of this origin may be mirrored to a paired device on
     /// delivery. Text that CAME from a peer must never be echoed back, or two
-    /// paired Macs bounce it forever — this is the echo guard, in one place.
+    /// paired devices bounce it forever — this is the echo guard, in one place.
     /// Everything else (local typing, agent drafts, network sources) mirrors
     /// as before.
     var allowsRemoteMirror: Bool {
@@ -50,6 +51,10 @@ enum Origin: Equatable {
         default: return true
         }
     }
+
+    /// Text from another device, and what was made of it, goes to the screen only
+    /// when the user sends it: the Buffer's countdown never does.
+    var requiresExplicitDelivery: Bool { !allowsRemoteMirror }
 
     /// Short tag for logs — never the content, only the provenance.
     var tag: String {

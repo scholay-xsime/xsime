@@ -122,13 +122,17 @@ final class DeviceLinkTests: XCTestCase {
         state = await phone.link.currentState.pairing
         XCTAssertEqual(state, .failed(.otherAccount))
 
-        // Clocks that are too far apart.
-        phone.clock.offset = 3_600
-        await phone.link.scan(try await mac.showCode())
-        try await eventually { await phone.link.currentState.pairing == .failed(.clocksDiffer) }
-        state = await mac.link.currentState.pairing
-        XCTAssertEqual(state, .failed(.clocksDiffer))
+        // Clocks that are too far apart, whichever of them is wrong, and by how the service sees it.
+        for (ofPhone, ofMac) in [(3_600, 0), (-3_600, 0), (0, 3_600), (0, -3_600)] {
+            phone.clock.offset = TimeInterval(ofPhone)
+            mac.clock.offset = TimeInterval(ofMac)
+            await phone.link.scan(try await mac.showCode())
+            try await eventually { await phone.link.currentState.pairing == .failed(.clocksDiffer) }
+            state = await mac.link.currentState.pairing
+            XCTAssertEqual(state, .failed(.clocksDiffer))
+        }
         phone.clock.offset = 0
+        mac.clock.offset = 0
 
         // Members only.
         await cloud.setMember(false)
@@ -332,6 +336,24 @@ final class DeviceLinkTests: XCTestCase {
         XCTAssertEqual(state, .delivered)
     }
 
+    func testTextsThatHaveToWaitDoNotHideWhatIsBehindThem() async throws {
+        let (cloud, mac, phone) = try await pairedDevices()
+        await mac.inbox.set(.later)
+        // More than one page of them.
+        await cloud.set(inboxPage: 3)
+        for number in 0..<7 { try await phone.link.send("第 \(number) 条", to: mac.id()) }
+        await mac.link.refresh()
+        let second = TestDevice(cloud, .ios, "第二台手机")
+        await second.link.scan(try await mac.showCode())
+        try await eventually { await mac.link.currentState.pairing == .asking(name: "第二台手机", platform: .ios) }
+        await mac.link.declinePairing()
+        await mac.inbox.set(.accepted)
+        await mac.link.inboxHasRoom()
+        try await eventually { await mac.inbox.texts.map(\.text) == (0..<7).map { "第 \($0) 条" } }
+        let id = try mac.id()
+        try await eventually { await cloud.waiting[id]?.isEmpty == true }
+    }
+
     func testSendingAgainSendsTheSameBytes() async throws {
         let (cloud, mac, phone) = try await pairedDevices()
         await cloud.setOffline(true)
@@ -440,6 +462,55 @@ final class DeviceLinkTests: XCTestCase {
         try await phone.link.send("晚一点到", to: mac.id())
         try await eventually { await mac.inbox.texts.map(\.text) == ["晚一点到"] }
         await mac.link.stop()
+    }
+
+    /// One event comes for each text. That of the second arrives while the receipt for the first
+    /// is on its way.
+    func testATextThatComesWhileTheReceiptIsSentIsFetched() async throws {
+        let (_, mac, phone) = try await pairedDevices()
+        let id = try mac.id()
+        try await phone.link.send("第一条", to: id)
+        mac.connection.onNextSend {
+            try await phone.link.send("第二条", to: id)
+            Task { await mac.link.fetch() }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        await mac.link.fetch()
+        try await eventually { await mac.inbox.texts.map(\.text) == ["第一条", "第二条"] }
+    }
+
+    func testTextsSentAtOnceAreAllSent() async throws {
+        let (cloud, mac, phone) = try await pairedDevices()
+        let id = try mac.id()
+        let states = try await withThrowingTaskGroup(of: DeviceTransfer.State.self) { group in
+            for number in 0..<8 { group.addTask { try await phone.link.send("第 \(number) 条", to: id).state } }
+            return try await group.reduce(into: []) { $0.append($1) }
+        }
+        XCTAssertEqual(states, Array(repeating: .sent, count: 8), "sent by the time the user is told how it went")
+        let waiting = await cloud.waiting[id]?.count
+        XCTAssertEqual(waiting, 8)
+    }
+
+    /// A page that asked for something may close before it is done.
+    func testWhatIsUnderWayOutlivesWhoeverAskedForIt() async throws {
+        let (_, mac, phone) = try await pairedDevices()
+        let id = try mac.id()
+        let asked = Task { try await phone.link.send("页面关了也要送到", to: id) }
+        phone.connection.onNextSend { asked.cancel() }
+        _ = try await asked.value
+        let state = await phone.link.currentState.transfers.first?.state
+        XCTAssertEqual(state, .sent)
+    }
+
+    func testAProblemWithTheServiceIsOverOnceItAnswers() async throws {
+        let (_, mac, _) = try await pairedDevices()
+        mac.connection.breakInbox(times: 1)
+        await mac.link.refresh()
+        var problem = await mac.link.currentState.problem
+        XCTAssertEqual(problem, .service(.offline))
+        await mac.link.refresh()
+        problem = await mac.link.currentState.problem
+        XCTAssertNil(problem)
     }
 
     func testNothingConnectsBeforeItIsUsed() async throws {
@@ -660,6 +731,7 @@ final class TestConnection: DeviceCloud, @unchecked Sendable {
     let session: UUID
     private let lock = NSLock()
     private var beforeWrite: (@Sendable () async throws -> Void)?
+    private var beforeSend: (@Sendable () async throws -> Void)?
     private var shown: CloudObject?
     private var brokenInboxes = 0
 
@@ -677,6 +749,8 @@ final class TestConnection: DeviceCloud, @unchecked Sendable {
 
     /// Runs once, after this device has read and before its write arrives.
     func onNextWrite(_ hook: @escaping @Sendable () async throws -> Void) { with { beforeWrite = hook } }
+    /// Runs once, before the next message of this device reaches the service.
+    func onNextSend(_ hook: @escaping @Sendable () async throws -> Void) { with { beforeSend = hook } }
     /// Shows this device something else than what is there.
     func show(_ object: CloudObject?) { with { shown = object } }
     func breakInbox(times: Int) { with { brokenInboxes = times } }
@@ -685,10 +759,14 @@ final class TestConnection: DeviceCloud, @unchecked Sendable {
     func register(record: Data) async throws { try await base.register(record: record) }
     func devices() async throws -> CloudDeviceList { try await base.devices() }
     func remove(_ device: DeviceID) async throws { try await base.remove(device) }
-    func send(_ bytes: Data, id: Data, to device: DeviceID, expiresAt: Date) async throws { try await base.send(bytes, id: id, to: device, expiresAt: expiresAt) }
-    func inbox() async throws -> CloudInbox {
+    func send(_ bytes: Data, id: Data, to device: DeviceID, expiresAt: Date) async throws {
+        let hook = with { () -> (@Sendable () async throws -> Void)? in defer { beforeSend = nil }; return beforeSend }
+        try await hook?()
+        try await base.send(bytes, id: id, to: device, expiresAt: expiresAt)
+    }
+    func inbox(after receipt: String?) async throws -> CloudInbox {
         if with({ brokenInboxes > 0 ? { brokenInboxes -= 1; return true }() : false }) { throw DeviceCloudError.offline }
-        return try await base.inbox()
+        return try await base.inbox(after: receipt)
     }
     func acknowledge(_ receipts: [String]) async throws { try await base.acknowledge(receipts) }
     func object(className: String, object: String) async throws -> CloudObject {

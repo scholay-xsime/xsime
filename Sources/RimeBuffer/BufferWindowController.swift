@@ -833,6 +833,7 @@ enum BufferWorkbenchControl: String, Equatable {
     case functionMenu
     case pluginActions
     case exchangeEdit
+    case sendToPhone
     case autoSend
     case autoSendCloseAfterLast
     case close
@@ -993,6 +994,7 @@ enum BufferWorkbenchShelfLayout {
                           flexibleSpace: NSView,
                           statusIndicators: NSView,
                           exchangeEdit: NSView,
+                          sendToPhone: NSView,
                           autoSend: NSView,
                           autoSendCloseAfterLast: NSView,
                           targetAssociation: NSView,
@@ -1024,8 +1026,8 @@ enum BufferWorkbenchShelfLayout {
                                                               for: .horizontal)
 
         [functionMenu, pluginActions, status, flexibleSpace, statusIndicators,
-         exchangeEdit, autoSend, autoSendCloseAfterLast, targetAssociation,
-         close].forEach {
+         exchangeEdit, sendToPhone, autoSend, autoSendCloseAfterLast,
+         targetAssociation, close].forEach {
             shelf.addArrangedSubview($0)
         }
     }
@@ -1038,12 +1040,12 @@ enum BufferWorkbenchLayout {
         .clipboardImport, .copyResult, .send,
     ]
     static let toolbar: [BufferWorkbenchControl] = [
-        .functionMenu, .pluginActions, .status, .exchangeEdit,
+        .functionMenu, .pluginActions, .status, .exchangeEdit, .sendToPhone,
         .autoSend, .autoSendCloseAfterLast, .targetAssociation, .close,
     ]
     static let hoverControls: Set<BufferWorkbenchControl> = [
         .copyResult, .send, .clipboardImport, .functionMenu,
-        .pluginActions, .exchangeEdit, .autoSend, .close,
+        .pluginActions, .exchangeEdit, .sendToPhone, .autoSend, .close,
     ]
     static let passiveControls: Set<BufferWorkbenchControl> = [
         .bufferRail, .status, .targetAssociation,
@@ -2178,6 +2180,8 @@ final class BufferWindowController: NSObject, NSWindowDelegate {
     private let targetApplicationIndicator = BufferTargetApplicationIndicatorView()
     private let sendButton = FirstMouseButton(title: "", target: nil, action: nil)
     private let exchangeEditButton = FirstMouseButton(title: "", target: nil, action: nil)
+    /// Only there while a phone is paired with this Mac.
+    private let sendToPhoneButton = FirstMouseButton(title: "", target: nil, action: nil)
     private let autoSendButton = FirstMouseButton(title: "", target: nil, action: nil)
     /// A second, independent setting rather than a row inside the cycle: it
     /// answers a different question (what happens after delivery, not how
@@ -2737,6 +2741,7 @@ final class BufferWindowController: NSObject, NSWindowDelegate {
         closeAfterLastDeliverySwitch.isHidden = true
         targetApplicationIndicator.isHidden = true
         exchangeEditSlot.isHidden = true
+        sendToPhoneButton.isHidden = true
         syncLayoutMode(.music(tracks: BufferMusicSession.shared.snapshot.loops.count))
         refreshPluginActions()
         applyAppearance()
@@ -3151,7 +3156,7 @@ final class BufferWindowController: NSObject, NSWindowDelegate {
                           railFoldedPreview: Bool = false) -> Bool {
         liveMetricsPreviewLine = liveMetricsPreview
         defer { liveMetricsPreviewLine = nil }
-        if railFoldedPreview { applyRailFold(true) }
+        applyRailFold(railFoldedPreview)
         defer { if railFoldedPreview { applyRailFold(false) } }
         setLiveMetricsRowAvailable(liveMetricsPreview?.isEmpty == false)
         liveMetricsLabel.stringValue = liveMetricsPreview ?? ""
@@ -3404,7 +3409,7 @@ final class BufferWindowController: NSObject, NSWindowDelegate {
             && (functionMenuButton.layer?.borderWidth ?? 0) > 0
         let interactiveAccessibilityLabelsAreReadable = [
             functionMenuButton, clipboardImportButton, copyResultButton,
-            sendButton, exchangeEditButton, closeButton,
+            sendButton, exchangeEditButton, sendToPhoneButton, closeButton,
         ].allSatisfy { button in
             guard let label = button.accessibilityLabel()?
                     .trimmingCharacters(in: .whitespacesAndNewlines),
@@ -4177,6 +4182,7 @@ final class BufferWindowController: NSObject, NSWindowDelegate {
             snapshot: derivedSnapshot,
             contentProtected: contentProtected
         )
+        refreshSendToPhone(contentProtected: contentProtected)
         refreshPluginActions()
         refreshInputOptionsControl(contentProtected: contentProtected)
         refreshRailActionOverlayGeometry()
@@ -4465,6 +4471,36 @@ final class BufferWindowController: NSObject, NSWindowDelegate {
             : nil
     }
 
+    private func refreshSendToPhone(contentProtected: Bool) {
+        let sending = MainActor.assumeIsolated { PhoneSending.current }
+        sendToPhoneButton.isHidden = sending == nil
+        guard let sending else { return }
+        MainActor.assumeIsolated {
+            sendToPhoneButton.isEnabled = sending.isAllowed && !contentProtected && textForPhone() != nil
+            sendToPhoneButton.toolTip = sending.help
+        }
+    }
+
+    var sendToPhoneButtonForSmoke: NSButton { sendToPhoneButton }
+
+    /// What would be copied: the generated result if there is one, else what is staged.
+    private func textForPhone() -> String? {
+        guard !sessionProtectionActive, !hiddenForSession,
+              !IsSecureEventInputEnabled() else { return nil }
+        if let result = BufferGeneratedResultCopyRules.freeze(protected: false) {
+            return BufferGeneratedResultCopyRules.revalidatedText(for: result, protected: false)
+        }
+        let text = BufferModel.shared.stagedText
+        return text.contains { !$0.isWhitespace } ? text : nil
+    }
+
+    /// The Buffer stays open and keeps its content: this is a copy for the phone.
+    @objc private func sendToPhoneTapped() {
+        MainActor.assumeIsolated {
+            PhoneSending.current?.send(from: sendToPhoneButton) { [weak self] in self?.textForPhone() }
+        }
+    }
+
     /// RIMES mode with a live application but no locked box: sending is
     /// refused, so copy takes its place for staged text.
     private var stagedCopyReplacesSending: Bool {
@@ -4748,6 +4784,13 @@ final class BufferWindowController: NSObject, NSWindowDelegate {
         )
         exchangeEditSlot.setControlVisible(false)
         configureIconButton(
+            sendToPhoneButton,
+            "iphone",
+            "发送到手机",
+            #selector(sendToPhoneTapped)
+        )
+        sendToPhoneButton.isHidden = true
+        configureIconButton(
             autoSendButton,
             "arrow.up.to.line.circle",
             "自动上屏",
@@ -4761,7 +4804,8 @@ final class BufferWindowController: NSObject, NSWindowDelegate {
             #selector(closeTapped)
         )
         [functionMenuButton, clipboardImportButton, copyResultButton,
-         sendButton, exchangeEditButton, autoSendButton, closeButton].forEach {
+         sendButton, exchangeEditButton, sendToPhoneButton, autoSendButton,
+         closeButton].forEach {
             $0.showsPersistentInteractionSurface = true
         }
 
@@ -4991,6 +5035,7 @@ final class BufferWindowController: NSObject, NSWindowDelegate {
             flexibleSpace: shelfFlexibleSpace,
             statusIndicators: contextualStatusControl,
             exchangeEdit: exchangeEditSlot,
+            sendToPhone: sendToPhoneButton,
             autoSend: autoSendButton,
             autoSendCloseAfterLast: closeAfterLastDeliverySwitch,
             targetAssociation: targetApplicationIndicator,
@@ -5211,6 +5256,7 @@ final class BufferWindowController: NSObject, NSWindowDelegate {
         case .functionMenu: return functionMenuButton
         case .pluginActions: return pluginActionsControl
         case .exchangeEdit: return exchangeEditSlot
+        case .sendToPhone: return sendToPhoneButton
         case .autoSend: return autoSendButton
         case .autoSendCloseAfterLast: return closeAfterLastDeliverySwitch
         case .close: return closeButton
@@ -5230,7 +5276,8 @@ final class BufferWindowController: NSObject, NSWindowDelegate {
         pluginActionsControl.layer?.borderWidth = RimeUI.isLiquidGlass
             ? 0 : 1 / max(panel.backingScaleFactor, 1)
         [functionMenuButton, clipboardImportButton, exchangeEditButton,
-         autoSendButton, closeButton, copyResultButton, sendButton].forEach {
+         sendToPhoneButton, autoSendButton, closeButton, copyResultButton,
+         sendButton].forEach {
             $0.contentTintColor = $0.isEnabled
                 ? RimeUI.textSecondary
                 : RimeUI.textMuted
@@ -5274,7 +5321,7 @@ final class BufferWindowController: NSObject, NSWindowDelegate {
 
     private func applyPreviewPointerState(_ hoveredControl: BufferWorkbenchControl?) {
         [functionMenuButton, copyResultButton, sendButton, clipboardImportButton,
-         exchangeEditButton, autoSendButton, closeButton].forEach {
+         exchangeEditButton, sendToPhoneButton, autoSendButton, closeButton].forEach {
             $0.setPreviewPointerState(nil)
         }
         pluginSelector.setPreviewPointerState(nil)
@@ -5303,6 +5350,8 @@ final class BufferWindowController: NSObject, NSWindowDelegate {
             pluginSelector.setPreviewPointerState(.hovered)
         case .exchangeEdit:
             exchangeEditButton.setPreviewPointerState(.hovered)
+        case .sendToPhone:
+            sendToPhoneButton.setPreviewPointerState(.hovered)
         case .autoSend:
             autoSendButton.setPreviewPointerState(.hovered)
         case .close:

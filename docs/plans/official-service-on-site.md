@@ -1,7 +1,7 @@
 # 官方服务：接入 xsime.com（账号与犀术AI）
 
 状态：客户端已实现（macOS、iOS、手表）。入口在所有构建里都显示，App Store 构建也一样；把 `ServiceAccountsEnabled` 设为 false
-可以在本机隐藏。macOS 目前只有 `RimeBuffer service-account` 命令这一个入口，设置里还没有。2026-12-15 写成，2026-12-23 加入会员、
+可以在本机隐藏。macOS 的入口是设置里的"账号"（侧栏第二项），`RimeBuffer service-account` 打开的是同一页。2026-12-15 写成，2026-12-23 加入会员、
 多个周期的次数、模型公示和对话保存的说明。站点一侧 2026-12-16 已经就绪（见下），客户端还没有发布过带账号入口的版本。
 
 背景见[官方服务提案](official-service-accounts-sync-ai.md)文首的更新：官方账号和内置 AI 不再由 `xsime-server` 提供，
@@ -88,12 +88,35 @@ App 内可以注销（App Store 要求）。已登录时设置页最下面有"�
   **接收的公司、保存期限或用途变了，就要改说明并换一个 `consentTerms`**，以前同意过的人会重新被问。
   更换阿里云百炼属于这种情况，要先发新版客户端。
 
+- macOS 在"账号"页点"使用犀术AI"时先给同意页，同意记在 `builtInAI.consent.v1`（`BuiltInAIConsent`），版本是
+  `consentTerms` 加 Mac 自己的编号，因为 Mac 上发送的内容更多：续聊会带前面的对话，网页插件会带页面内容，意识流输入会自动发送。
+  没有同意时，请求在发出之前就停下（`BuiltInAIDeferredRequest`），提示到"账号"页看说明。
+
+### 意识流输入和次数
+
+意识流输入（macOS）默认用"AI API"这个连接器，也就是用户选中的 AI 服务；选中犀术AI 时，它就用犀术AI。
+
+- 现在的按键先进 Rime 组词，每上一次词就**立即**把整段重新发一次，不等停顿；插件设置里的三档节奏（停顿 0.14 / 0.22 / 0.35 秒）
+  只对退格一类的改动起作用。英文模式下每个字母都会触发一次。同时最多两个请求在途，后来的合并。
+- 2026-12-23 用插件的真实代码和计时器、假的 AI 实测（平衡节奏，首字 0.6 秒、全文 1.5 秒）：
+
+  | 打字方式 | 一分钟的请求数 | 第 11 次请求出现在 |
+  | --- | --- | --- |
+  | 每次上两个字，每分钟 40 / 60 / 90 字 | 19 / 26 / 39 | 32 / 25 / 15 秒 |
+  | 整句（八个字）一次上，每分钟 40 / 60 / 90 字 | 4 / 7 / 9 | 没有到 |
+  | 英文模式，每分钟 200 个字母 | 85 | 6 秒 |
+
+- 站点默认每个账号每分钟 10 次（`perMinute`），第 11 次起回 429 `ai_rate_limited`，提示"请求太频繁，请等一分钟再试"。
+  原文不会丢，被拒绝的请求也不计次数，但猜测停在那里，到这一分钟结束才恢复。
+- 每次请求都算一次，中途被新请求顶掉的也算（模型已经开始回答时）。普通账号每天 30 次，逐词输入一两分钟就用完；会员每天 200 次，
+  按每分钟 10 次算，连续用 20 分钟。
+
 ### 模型公示
 
 - 网信办要求写明所用模型的名称和备案号。`GET /api/ai/session` 的 `disclosure: {model, filing}` 是所有者在 Center 填的原话，
   客户端照着显示；没填时用内置的 `BuiltInAI.bundledModelNotice`（通义千问大模型，ZheJiang-TongYiQianWen-20230901；
   来源是网信办 2024-04-02 公告的已备案名单和阿里云的公示页）。它只用来显示，请求里不用。
-- 显示的位置：账号页、设置里的 AI 服务、键盘的插件面板、手表。站点填了别的模型名时，说明里不再写阿里云百炼，改写"第三方 AI 服务"。
+- 显示的位置：账号页（两个平台）、iPhone 设置里的 AI 服务、键盘的插件面板、手表。站点填了别的模型名时，说明里不再写阿里云百炼，改写"第三方 AI 服务"。
 
 ### 对话的保存、标识和举报
 
@@ -152,7 +175,7 @@ iPhone 一侧的约定：
 | `Shared/Sources/RimesCore/ServiceSignInBrowser.swift` | 系统登录窗口的封装 |
 | `Shared/Sources/RimesCore/ServiceAI.swift` | 内置 AI 在 Provider 列表里的条目、次数的周期、模型公示、错误提示、删除保存的对话 |
 | `Shared/Sources/RimesCore/WatchAIHandoff.swift` | 手表向 iPhone 要访问令牌的约定 |
-| `Sources/RimeBuffer/ServiceAccountWindow.swift`、`platforms/ios/App/ServiceAccountView.swift` | 两个平台的账号页 |
+| `Sources/RimeBuffer/Account/`、`platforms/ios/App/ServiceAccountView.swift` | 两个平台的账号页。Mac 的这个目录还有同意页、我的设备、收发和设置同步 |
 | `platforms/ios/App/BuiltInAIConsentView.swift`、`ServiceAccountLink.swift` | iPhone 的同意页；账号和 Provider 列表的联动、没登录时的入口 |
 | `platforms/ios/Keyboard/BuiltInAIPlugin.swift` | 键盘里用犀术AI 执行插件，以及各种拒绝的提示 |
 
@@ -184,6 +207,7 @@ iPhone 一侧的约定：
   App 内隐私页和 `PrivacyInfo.xcprivacy` 已经按同一套事实改好，文字同样等所有者点头。
 - Center 的多周期次数和 `disclosure` 要设置好数值和文字；没设时客户端按"每天"显示，并用内置的模型公示。
 - 向阿里云确认线上型号在公示的备案范围内。
-- macOS 还缺：模型公示、AI 生成标识、按新说明重新征求同意。
+- macOS 还缺：AI 生成标识。
+- 意识流输入用犀术AI 时的次数（见上）：站点的 `perMinute` 和每天的次数要不要调，插件要不要改成停顿后再发，等所有者定。
 - 手表 App 要在真机上走一遍；只编译过，没有运行过。
 - Android、Windows、Linux 三端未接。

@@ -283,6 +283,16 @@ final class MailboxMessagesWorkspace: NSViewController, NSSearchFieldDelegate {
                     stage.isEnabled = adapter.review(threadID: thread.id).map { adapter.canSendToBuffer(reviewID: $0.id) } ?? false
                 }
                 actions.addArrangedSubview(stage)
+                if let sending = PhoneSending(.shared, except: thread.source.deviceID) {
+                    let phone = MailboxActionButton(sending.title, symbol: PhoneSending.symbol) {}
+                    phone.handler = { [weak self, weak phone] in
+                        guard let phone else { return }
+                        sending.send(from: phone, subject: thread.displayTitle, report: { text, _ in self?.feedback.stringValue = text }) { message.body }
+                    }
+                    phone.isEnabled = sending.isAllowed
+                    phone.toolTip = sending.help
+                    actions.addArrangedSubview(phone)
+                }
             }
             actions.addArrangedSubview(MailboxActionButton("存入 Capsule", symbol: "archivebox") { [weak self] in self?.saveToCapsule(message, title: thread.displayTitle) })
             if thread.review?.state == .pending {

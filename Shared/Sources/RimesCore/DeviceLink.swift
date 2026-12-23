@@ -268,7 +268,7 @@ public actor DeviceLink {
     private var isRunning = false
     private var connection: Task<Void, Never>?
     private var isFetching = false, fetchAgain = false
-    private var isFlushing = false, flushAgain = false
+    private var flushing: Task<Void, Never>?, flushAgain = false
     var isSyncing = false, syncAgain = false, wantsReset = false
     var syncDelay: Task<Void, Never>?
     private var retry: Task<Void, Never>?
@@ -823,9 +823,13 @@ public actor DeviceLink {
         endPairing(.failed(failure))
     }
 
-    /// Pairing messages are their own number: the same bytes are the same message.
+    /// Pairing messages are their own number: the same bytes are the same message. Each side
+    /// keeps the code's time by itself. The service keeps the message for a day, so that a clock
+    /// that is hours behind still gets it there, and the user hears that it is the clock.
     private func deliver(_ message: Data, to device: DeviceID) async throws {
-        try await cloud.send(message, id: Data(SHA256.hash(data: message).prefix(16)), to: device, expiresAt: now().addingTimeInterval(PairingCode.lifetime))
+        let expiresAt = now().addingTimeInterval(86_400), cloud = cloud
+        // In a task of its own, for the reason `flush` gives.
+        try await Task { try await cloud.send(message, id: Data(SHA256.hash(data: message).prefix(16)), to: device, expiresAt: expiresAt) }.value
     }
 
     /// Asks for what waits while a pairing is open, whether or not the connection works, and
@@ -850,7 +854,8 @@ public actor DeviceLink {
         }
         guard isPairing else { return false }
         if let guest, round.isMultiple(of: 8) { try? await deliver(guest.request, to: guest.code.computer) }
-        await fetch()
+        // Only when none is under way: a slow one would be asked for again and again, and never end.
+        if !isFetching { await fetch() }
         return isPairing
     }
 
@@ -982,13 +987,27 @@ public actor DeviceLink {
     }
 
     /// Sends what is left to send, and tells the service about removed devices.
+    ///
+    /// Like `fetch` and `syncNow`, it runs in a task of its own, to its end. What asks for it may
+    /// be over sooner: a page that closes, or the watch over a pairing, which the very answer it
+    /// fetched puts to an end. Requests that are cancelled fail without a word, and the other
+    /// device would wait for something that was never sent.
+    ///
+    /// Whoever asks while it runs waits for it, so that a text just written down has been tried
+    /// once this returns.
     func flush() async {
-        guard !isFlushing else {
+        if let flushing {
             flushAgain = true
-            return
+            return await flushing.value
         }
-        isFlushing = true
-        defer { isFlushing = false }
+        let task = Task { await flushAll() }
+        flushing = task
+        await task.value
+    }
+
+    private func flushAll() async {
+        // In one step with the end of the loop: what is asked for after it starts anew.
+        defer { flushing = nil }
         repeat {
             flushAgain = false
             do {
@@ -1047,28 +1066,43 @@ public actor DeviceLink {
             return
         }
         isFetching = true
+        await Task {
+            // Receipts, and answers to other devices.
+            if await fetchAll() { await flush() }
+        }.value
+    }
+
+    /// False when the service could not be asked.
+    private func fetchAll() async -> Bool {
+        // In one step with the end of the loop, and before anything is sent: an event that comes
+        // while a receipt is on its way must not be taken for one that is being looked after.
         defer { isFetching = false }
         repeat {
             fetchAgain = false
             do {
-                guard vault != nil else { return }
+                guard vault != nil else { return false }
                 try await register()
-                var page = try await cloud.inbox()
-                while !page.items.isEmpty {
+                var page = try await cloud.inbox(after: nil), left: Set<String> = []
+                while let last = page.items.last?.receipt {
                     var done: [String] = []
-                    for item in page.items where try await take(item.bytes) { done.append(item.receipt) }
+                    for item in page.items {
+                        if try await take(item.bytes) { done.append(item.receipt) } else { left.insert(item.receipt) }
+                    }
                     if !done.isEmpty { try await cloud.acknowledge(done) }
-                    guard page.more, !done.isEmpty else { break }
-                    page = try await cloud.inbox()
+                    // Texts that have to stay for now must not hide the pairing or the receipt behind them.
+                    guard page.more else { break }
+                    page = try await cloud.inbox(after: last)
+                    if page.items.contains(where: { left.contains($0.receipt) }) { break }
                 }
+                // The service answers again. A keyboard asks for nothing else that would say so.
+                publish { if case .service = $0.problem { $0.problem = nil } }
             } catch {
                 note(error)
                 retryLater(after: error)
-                return
+                return false
             }
         } while fetchAgain
-        // Receipts, and answers to other devices.
-        await flush()
+        return true
     }
 
     /// Deals with one item. False when it has to stay at the service for now.

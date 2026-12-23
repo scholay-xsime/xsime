@@ -131,15 +131,19 @@ func runBuiltInAIProviderSmokeTest() -> Bool {
         // Requests: the access token goes where a key would.
         let secrets = BuiltInAISmokeSecrets(), service = BuiltInAISmokeService()
         let account = ServiceAccount(store: secrets, transport: service)
+        let suite = "built-in-ai-smoke-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let consent = BuiltInAIConsent(defaults: defaults)
         let provider = AIProviderProfileTextProvider(
-            selectionStore: AITextConnectorSelectionStore(defaults: UserDefaults(suiteName: "built-in-ai-smoke-\(UUID().uuidString)")!),
+            selectionStore: AITextConnectorSelectionStore(defaults: defaults),
             catalogStore: catalog,
             sessionConfigurationFactory: {
                 let configuration = URLSessionConfiguration.ephemeral
                 configuration.protocolClasses = [BuiltInAISmokeGateway.self]
                 return configuration
             },
-            builtInAccount: { account })
+            builtInAccount: { account }, builtInConsent: consent)
         let route = try catalog.routeReference(profileID: BuiltInAI.providerID, routeID: MacBuiltInAI.routeID)
 
         func generate(cancelAtOnce: Bool = false) -> Result<[AITextProviderBlock], AITextProviderError>? {
@@ -159,7 +163,13 @@ func runBuiltInAIProviderSmokeTest() -> Bool {
         guard case .failure(.invalidConfiguration(let message))? = generate(), message.contains("登录"),
               BuiltInAISmokeGateway.requests.isEmpty else { return fail("a signed-out request was not refused") }
 
+        // Signed in, and the terms not agreed to for this service: nothing is sent either.
         try secrets.signIn(access: "xa_live", expiresIn: 3000)
+        consent.give(to: "https://other.test")
+        guard case .failure(.invalidConfiguration(BuiltInAIConsent.missing))? = generate(),
+              BuiltInAISmokeGateway.requests.isEmpty else { return fail("a request went out without the user's agreement") }
+
+        consent.give(to: "https://svc.test")
         guard case .success(let blocks)? = generate(), blocks.first?.text == "你好。",
               let sent = BuiltInAISmokeGateway.requests.last, BuiltInAISmokeGateway.requests.count == 1,
               sent.url == "https://svc.test/api/ai/v1/messages", sent.authorization == "Bearer xa_live",
@@ -172,7 +182,7 @@ func runBuiltInAIProviderSmokeTest() -> Bool {
 
         // A refusal from the service becomes words the user can act on.
         BuiltInAISmokeGateway.status = 429
-        guard case .failure(.invalidConfiguration(let limit))? = generate(), limit.contains("次数已用完")
+        guard case .failure(.invalidConfiguration(let limit))? = generate(), limit.contains("今天的次数已用完")
         else { return fail("a refusal was not explained") }
 
         // Cancelled while waiting for the token: no request is made.
@@ -216,41 +226,9 @@ func runBuiltInAIEndToEnd() -> Bool {
         return try result!.get()
     }
 
-    /// What the site's page does for a visitor who registers and agrees to this sign-in.
-    @Sendable func agree(to request: ServiceSignInRequest) async throws -> URL {
-        let browser = URLSession(configuration: .ephemeral)
-        func page(_ path: String, csrf: String? = nil, body: [String: Any]? = nil) async throws -> [String: Any] {
-            var call = URLRequest(url: URL(string: address + path)!)
-            if let body {
-                call.httpMethod = "POST"
-                call.httpBody = try JSONSerialization.data(withJSONObject: body)
-                call.setValue("application/json", forHTTPHeaderField: "Content-Type")
-                call.setValue(address, forHTTPHeaderField: "Origin")
-            }
-            if let csrf { call.setValue(csrf, forHTTPHeaderField: "X-RSSD-CSRF") }
-            let (data, response) = try await browser.data(for: call)
-            guard (200..<300).contains((response as? HTTPURLResponse)?.statusCode ?? 0),
-                  let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                throw ServiceError(status: (response as? HTTPURLResponse)?.statusCode ?? 0, code: "page_" + path, message: String(decoding: data, as: UTF8.self))
-            }
-            return json
-        }
-        guard let csrf = try await page("/api/account/session")["csrf"] as? String else { throw ServiceError.badResponse }
-        _ = try await page("/api/account/register", csrf: csrf, body: [
-            "email": "mac-\(UUID().uuidString.prefix(8).lowercased())@example.test", "password": "stand-in-only-\(UUID().uuidString)"])
-        let query = URLComponents(url: request.url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-        let value = { (name: String) in query.first { $0.name == name }?.value ?? "" }
-        let asked = ["clientId": value("client_id"), "redirectUri": value("redirect_uri"), "codeChallenge": value("code_challenge"),
-                     "codeChallengeMethod": value("code_challenge_method"), "state": value("state")]
-        _ = try await page("/api/account/authorize/check", csrf: csrf, body: asked)
-        guard let callback = (try await page("/api/account/authorize", csrf: csrf, body: asked)["callback"] as? String).flatMap(URL.init(string:))
-        else { throw ServiceError.badResponse }
-        return callback
-    }
-
     do {
         let request = try wait { try await account.beginSignIn(address: address) }
-        let callback = try wait { try await agree(to: request) }
+        let callback = try wait { try await SitePageVisitor(address: address).agree(to: request.url) }
         _ = try wait { try await account.completeSignIn(request, callback: callback, deviceName: "E2E Mac") }
         let before = try wait { try await account.aiStatus() }
         guard let offer = before.offer, let allowance = before.allowance else {
@@ -260,9 +238,14 @@ func runBuiltInAIEndToEnd() -> Bool {
         let catalog = AIProviderProfileCatalogStore(
             rootDirectory: root, legacyConfigurationStore: OpenAICompatibleConfigurationStore(rootDirectory: root))
         try MacBuiltInAI.sync(offer: offer, catalogStore: catalog)
+        let suite = "built-in-ai-e2e-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let consent = BuiltInAIConsent(defaults: defaults)
+        consent.give(to: address)
         let provider = AIProviderProfileTextProvider(
-            selectionStore: AITextConnectorSelectionStore(defaults: UserDefaults(suiteName: "built-in-ai-e2e-\(UUID().uuidString)")!),
-            catalogStore: catalog, builtInAccount: { account })
+            selectionStore: AITextConnectorSelectionStore(defaults: defaults),
+            catalogStore: catalog, builtInAccount: { account }, builtInConsent: consent)
 
         var ok = true
         let requests = 1

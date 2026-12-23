@@ -91,8 +91,9 @@ protocol DeviceCloud: Sendable {
     func remove(_ device: DeviceID) async throws
     /// The same id for the same recipient stores nothing twice.
     func send(_ bytes: Data, id: Data, to device: DeviceID, expiresAt: Date) async throws
-    /// Oldest first. Items stay until they are acknowledged.
-    func inbox() async throws -> CloudInbox
+    /// Oldest first, at most a page of them. Items stay until they are acknowledged. `receipt`,
+    /// that of an item seen before, asks for what lies behind it.
+    func inbox(after receipt: String?) async throws -> CloudInbox
     func acknowledge(_ receipts: [String]) async throws
     func object(className: String, object: String) async throws -> CloudObject
     /// Writes over `current`, if that is still what is there. The new version is one higher.
@@ -132,6 +133,7 @@ public actor MemoryDeviceCloud {
     var isOffline = false
     var isUnavailable = false
     var inboxLimit = 200
+    var inboxPage = 50
     /// Loses the answer of the next write after storing it.
     var losesNextWriteAnswer = false
     private(set) var devices: [DeviceID: Stored] = [:]
@@ -163,6 +165,7 @@ public actor MemoryDeviceCloud {
     }
     func set(account: String?) { self.account = account }
     func set(inboxLimit: Int) { self.inboxLimit = inboxLimit }
+    func set(inboxPage: Int) { self.inboxPage = inboxPage }
     func loseNextWriteAnswer() { losesNextWriteAnswer = true }
     /// What a service that turns against its users could do.
     func replaceObject(_ name: String, version: UInt64, bytes: Data) { objects[name] = (version, bytes); notify(.storage) }
@@ -203,6 +206,8 @@ public actor MemoryDeviceCloud {
     fileprivate func isEnded(_ id: UUID) -> Bool { sessions[id]?.ended ?? false }
 
     private func enter(_ id: UUID) throws {
+        // As a request over the network does.
+        try Task.checkCancellation()
         guard !isOffline else { throw DeviceCloudError.offline }
         guard !isEnded(id) else { throw DeviceCloudError.signedOut }
         guard !isUnavailable else { throw DeviceCloudError.unavailable }
@@ -263,10 +268,11 @@ public actor MemoryDeviceCloud {
         notify(.relay, device: to)
     }
 
-    fileprivate func inbox(_ id: UUID) throws -> CloudInbox {
+    fileprivate func inbox(_ id: UUID, after receipt: String?) throws -> CloudInbox {
         try enter(id)
-        let all = waiting[try device(of: id), default: []].filter { $0.expiresAt > now() }
-        return CloudInbox(items: all.prefix(50).map { .init(receipt: String($0.receipt), bytes: $0.bytes) }, more: all.count > 50)
+        let last = receipt.flatMap(Int.init) ?? 0
+        let all = waiting[try device(of: id), default: []].filter { $0.expiresAt > now() && $0.receipt > last }
+        return CloudInbox(items: all.prefix(inboxPage).map { .init(receipt: String($0.receipt), bytes: $0.bytes) }, more: all.count > inboxPage)
     }
 
     fileprivate func acknowledge(_ id: UUID, receipts: [String]) throws {
@@ -332,7 +338,7 @@ struct MemoryDeviceConnection: DeviceCloud {
     func send(_ bytes: Data, id: Data, to device: DeviceID, expiresAt: Date) async throws {
         try await cloud.send(session, bytes: bytes, id: id, to: device, expiresAt: expiresAt)
     }
-    func inbox() async throws -> CloudInbox { try await cloud.inbox(session) }
+    func inbox(after receipt: String?) async throws -> CloudInbox { try await cloud.inbox(session, after: receipt) }
     func acknowledge(_ receipts: [String]) async throws { try await cloud.acknowledge(session, receipts: receipts) }
     func object(className: String, object: String) async throws -> CloudObject { try await cloud.object(session, name: className + "/" + object) }
     func write(_ bytes: Data, className: String, object: String, over current: CloudObject) async throws -> CloudWrite {
