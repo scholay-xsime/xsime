@@ -23,6 +23,35 @@ import RimesCore
         XCTAssertEqual(clipboard.data(forPasteboardType: UTType.png.identifier), data)
         try store.remove(); XCTAssertNil(try store.load())
     }
+    /// The home page reads these figures, so they must always be the saved card's own.
+    func testASavedCardKeepsItsOwnFigures() throws {
+        let data = try png()
+        let figures = TypingCardSnapshot(characters: 8, average: 68, peak: 90, codeLength: 2.38, keysPerSecond: 2.7)
+        let day = Date(timeIntervalSince1970: 1_800_000_000)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = TypingCardStore(directory: directory)
+        XCTAssertNil(store.record())
+        try store.save(data, figures: figures, at: day)
+        XCTAssertEqual(store.record(), TypingCardRecord(figures: figures, savedAt: day))
+        // A save that fails changes nothing.
+        XCTAssertThrowsError(try store.save(Data("bad".utf8), figures: .init(characters: 1, average: nil, peak: nil, codeLength: nil, keysPerSecond: nil)))
+        XCTAssertEqual(store.record(), TypingCardRecord(figures: figures, savedAt: day))
+        // A figure that cannot be stated is left out, and reads back as unknown.
+        try store.save(data, figures: .init(characters: 3, average: .nan, peak: nil, codeLength: .infinity, keysPerSecond: -1), at: day)
+        XCTAssertEqual(store.record()?.figures, TypingCardSnapshot(characters: 3, average: nil, peak: nil, codeLength: nil, keysPerSecond: nil))
+        // A card saved without figures, as an earlier version saved it, takes the previous card's figures away.
+        try store.save(data)
+        XCTAssertNil(store.record()); XCTAssertEqual(try store.load(), data)
+        // Deleting the card deletes its figures.
+        try store.save(data, figures: figures, at: day); XCTAssertNotNil(store.record())
+        try store.remove()
+        XCTAssertNil(store.record()); XCTAssertNil(try store.load())
+        // A record that cannot be read is no record, and the card is still there.
+        try store.save(data, figures: figures, at: day)
+        try Data("{".utf8).write(to: directory.appendingPathComponent("latest.json"))
+        XCTAssertNil(store.record()); XCTAssertEqual(try store.load(), data)
+    }
     func testUnknownAndLargeMetrics() throws {
         XCTAssertNil(TypingCardSnapshot(session: TypingSessionTotals()))
         for value: Double? in [nil, .nan, .infinity, -1] { XCTAssertEqual(TypingCardSnapshot.number(value, decimals: 2), "—") }

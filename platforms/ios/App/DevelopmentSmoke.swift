@@ -62,10 +62,11 @@ import RimesCore
         let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         var report: [String: Any] = ["build": Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") ?? "", "scope": "synthetic stats only; no chat message sent"]
         do {
-            let png = try TypingStatsCard.render(.init(characters: 8, average: 68, peak: 90, codeLength: 2.38, keysPerSecond: 2.7), chinese: true)
+            let sample = TypingCardSnapshot(characters: 8, average: 68, peak: 90, codeLength: 2.38, keysPerSecond: 2.7)
+            let png = try TypingStatsCard.render(sample, chinese: true)
             let store = TypingCardStore(directory: documents.appendingPathComponent("typing-card-smoke"))
-            try store.save(png); report["passed"] = try store.load() == png; report["pngBytes"] = png.count
-            if ProcessInfo.processInfo.arguments.contains("--typing-card-preview-sample") { try TypingCardStore().save(png) }
+            try store.save(png, figures: sample); report["passed"] = try store.load() == png && store.record()?.figures == sample; report["pngBytes"] = png.count
+            if ProcessInfo.processInfo.arguments.contains("--typing-card-preview-sample") { try TypingCardStore().save(png, figures: sample) }
             if ProcessInfo.processInfo.arguments.contains("--typing-card-photos-smoke") {
                 do { try await TypingCardPhotos().save(png); report["savedToPhotos"] = true }
                 catch { report["savedToPhotos"] = false; report["photoError"] = error.localizedDescription }

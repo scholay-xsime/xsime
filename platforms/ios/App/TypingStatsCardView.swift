@@ -38,7 +38,7 @@ struct TypingStatsCardView: View {
                     ContentUnavailableView(L("还没有统计卡片", "No stats card yet"), systemImage: "square.grid.3x3", description: Text(L("在默认 Buffer 中打几个字，点击统计状态框，切换到“图片”，再选“保存到 App”。", "Type a little in Default Buffer, tap the stats readout, select Image, then choose Save to app.")))
                 }
                 if !message.isEmpty { Text(message).font(.callout).accessibilityIdentifier("typingCard.message") }
-                Text(L("图片是可选的分享方式。只保存你主动导出的最新一张统计图片，不含输入正文。", "Images are an optional sharing format. Only the latest card you explicitly save is kept, without typed text.")).font(.footnote).foregroundStyle(.secondary)
+                Text(L("图片是可选的分享方式。只保存你主动导出的最新一张统计图片和它上面的数字，不含输入正文。", "Images are an optional sharing format. Only the latest card you explicitly save is kept, with the figures on it and without typed text.")).font(.footnote).foregroundStyle(.secondary)
             }.padding()
         }.navigationTitle(L("打字统计卡片", "Typing stats card"))
         .task { reload() }.onChange(of: phase) { _, value in if value == .active { reload() } }
@@ -48,6 +48,44 @@ struct TypingStatsCardView: View {
         }
     }
     private func reload() { do { png = try store.load() } catch { png = nil; message = error.localizedDescription } }
+}
+/// A stats card's five figures as text, for the home page. Without figures every value is a dash, so the block
+/// shows what will be there.
+struct TypingStatsSummaryView: View {
+    let figures: TypingCardSnapshot?
+    @Environment(\.dynamicTypeSize) private var typeSize
+    var body: some View {
+        // Side by side, and one under another at the largest text sizes.
+        let row = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
+        VStack(alignment: .leading, spacing: 14) {
+            row {
+                figure(L("总字数", "Characters"), characters, L("字", ""), style: .title)
+                figure(L("平均速度", "Average"), TypingCardSnapshot.number(figures?.average, decimals: 0), L("字/分", "cpm"), style: .title)
+            }
+            row {
+                figure(L("峰值速度", "Peak"), TypingCardSnapshot.number(figures?.peak, decimals: 0), L("字/分", "cpm"), style: .title3)
+                figure(L("平均码长", "Keys / char"), TypingCardSnapshot.number(figures?.codeLength, decimals: 2), L("键/字", ""), style: .title3)
+                figure(L("击键频率", "Key rate"), TypingCardSnapshot.number(figures?.keysPerSecond, decimals: 1), L("键/秒", "keys/sec"), style: .title3)
+            }
+        }.padding(.vertical, 6)
+    }
+    private var characters: String {
+        guard let count = figures?.characters else { return "—" }
+        return count < 1_000_000_000 ? count.formatted() : TypingCardSnapshot.number(Double(count), decimals: 0)
+    }
+    private func figure(_ label: String, _ value: String, _ unit: String, style: Font.TextStyle) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label).font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
+            HStack(alignment: .firstTextBaseline, spacing: 3) {
+                Text(value).font(.system(style, design: .rounded).weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.5)
+                    .foregroundStyle(value == "—" ? HierarchicalShapeStyle.tertiary : .primary)
+                if !unit.isEmpty && value != "—" { Text(unit).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+            }
+        }.frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(label)
+            .accessibilityValue(value == "—" ? L("暂无", "None yet") : unit.isEmpty ? value : value + " " + unit)
+    }
 }
 private struct TypingCardDocument: FileDocument {
     static var readableContentTypes: [UTType] { [.png] }

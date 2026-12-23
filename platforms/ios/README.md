@@ -162,8 +162,10 @@ separate access requirements described below.
   to Photos, system sharing and file export. Image copying is a secondary action.
   Preview pauses automatic insertion and does not consume Buffer or totals. The
   stats tap only previews; images are an opt-in format. Only the latest
-  explicitly saved PNG is retained in the App Group, excluded from backup and
-  deletable in the app. Photos copies are managed separately in Photos.
+  explicitly saved PNG is retained in the App Group, with the five figures on it
+  beside it (`latest.json`) so the app's Home page can show them as text; both are
+  excluded from backup and deleted together in the app. Nothing is recorded
+  without that explicit save. Photos copies are managed separately in Photos.
 - Compiled-in Buffer plugins with serial, cancellable, revision-bound execution.
   Apple on-device translation on iOS 26+ previews after a 400 ms pause; defaults
   to Simplified Chinese → English. Download languages in the containing app first.

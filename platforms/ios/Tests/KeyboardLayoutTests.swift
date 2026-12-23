@@ -407,9 +407,11 @@ func L(_ zh: String, _ en: String) -> String { RIMES.L(zh, en) }
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = TypingCardStore(directory: directory)
-        controller.developmentSaveTypingCard(store: store); XCTAssertNil(try store.load())
+        controller.developmentSaveTypingCard(store: store); XCTAssertNil(try store.load()); XCTAssertNil(store.record())
         controller.developmentCardFullAccess = true
         controller.developmentSaveTypingCard(store: store); XCTAssertEqual(try store.load(), data)
+        // The card's own figures are saved with it, for the app's home page.
+        XCTAssertNotNil(store.record()); XCTAssertEqual(store.record()?.figures, TypingCardSnapshot(session: totals))
         controller.developmentCloseTypingCard(); XCTAssertNil(controller.developmentTypingCardPNG)
         XCTAssertEqual(controller.developmentTypingSession, totals)
         controller.developmentAutoTick(); clock += 2; controller.developmentAutoTick()
