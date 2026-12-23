@@ -26,13 +26,13 @@ struct RimesApp: App {
 /// The app's pages. The bar at the bottom switches between them, and each keeps its own
 /// navigation stack, so coming back to a page finds it where it was left.
 enum HomeTab: String, CaseIterable {
-    case start, typing, extras, me
+    case start, plugins, settings, me
 
     var title: String {
         switch self {
         case .start: return L("首页", "Home")
-        case .typing: return L("输入", "Typing")
-        case .extras: return L("AI 与插件", "AI & plugins")
+        case .plugins: return L("插件", "Plugins")
+        case .settings: return L("设置", "Settings")
         case .me: return L("我的", "Me")
         }
     }
@@ -40,8 +40,8 @@ enum HomeTab: String, CaseIterable {
     var symbol: String {
         switch self {
         case .start: return "house"
-        case .typing: return "keyboard"
-        case .extras: return "sparkles"
+        case .plugins: return "puzzlepiece.extension"
+        case .settings: return "gearshape"
         case .me: return "person.crop.circle"
         }
     }
@@ -65,8 +65,8 @@ struct HomeView: View {
     @ViewBuilder private func page(_ tab: HomeTab) -> some View {
         switch tab {
         case .start: StartPage()
-        case .typing: TypingPage()
-        case .extras: ExtrasPage()
+        case .plugins: PluginsPage()
+        case .settings: SettingsPage()
         case .me: MePage()
         }
     }
@@ -139,46 +139,88 @@ private struct StartPage: View {
     }
 }
 
-/// 输入: which scheme types, and how the keyboard looks and behaves.
-private struct TypingPage: View {
+/// 插件: the hosts that plugins belong to. A host that is on this phone has one row here and is
+/// entered from it, so a host added later is one more row, not one more page in the bar.
+private struct PluginsPage: View {
+    var body: some View {
+        List {
+            NavigationLink { BufferHostPage() } label: { HostRow(title: L("缓冲区", "Buffer"), detail: L("AI 助手与缓冲插件", "AI assistants and Buffer plugins"), symbol: "square.stack.3d.up") }
+                .accessibilityIdentifier("settings.plugins.buffer")
+            NavigationLink { ExtensionsHostPage() } label: { HostRow(title: L("内置扩展", "Built-in extensions"), detail: L("并击", "Slide chords"), symbol: "puzzlepiece") }
+                .accessibilityIdentifier("settings.plugins.extensions")
+        }.navigationTitle(HomeTab.plugins.title)
+    }
+}
+
+/// One host on the 插件 page: its name, and a line saying what is inside.
+private struct HostRow: View {
+    let title: String, detail: String, symbol: String
+    var body: some View {
+        Label {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                Text(detail).font(.footnote).foregroundStyle(.secondary)
+            }
+        } icon: { Image(systemName: symbol) }
+    }
+}
+
+/// 缓冲区: what the keyboard's Buffer can run.
+private struct BufferHostPage: View {
+    var body: some View {
+        List {
+            Section(L("AI 助手", "AI assistants")) {
+                NavigationLink { AssistantView() } label: { Label(L("AI 助手与快捷入口", "AI assistant & quick entrance"), systemImage: "wand.and.stars") }
+                NavigationLink { PoemLibraryView() } label: { Label(L("AI 作诗：句式与词卡", "AI Poem: patterns & word cards"), systemImage: "text.book.closed") }
+            }
+            Section(L("缓冲插件", "Buffer plugins")) {
+                NavigationLink { OfficialPluginsView(kind: "buffer") } label: { Label(L("官方插件", "Official plugins"), systemImage: "puzzlepiece.extension") }
+                NavigationLink { TranslationSetupView() } label: { Label(L("Apple 本地翻译语言包", "Apple translation languages"), systemImage: "translate") }
+            }
+        }.navigationTitle(L("缓冲区", "Buffer"))
+    }
+}
+
+/// 内置扩展: features that work on typing itself.
+private struct ExtensionsHostPage: View {
+    var body: some View {
+        List {
+            Section {
+                NavigationLink { OfficialPluginsView(kind: "extension") } label: { Label(L("官方插件", "Official plugins"), systemImage: "puzzlepiece.extension") }
+            }
+            Section(L("并击", "Slide chords")) {
+                NavigationLink { ChordProfilesView() } label: { Label(L("滑动并击与键位", "Slide chords & mappings"), systemImage: "hand.draw") }
+            }
+        }.navigationTitle(L("内置扩展", "Built-in extensions"))
+    }
+}
+
+/// 设置: which scheme types, how the keyboard looks and behaves, the AI service, and this device's data.
+private struct SettingsPage: View {
     @EnvironmentObject private var model: SettingsModel
     /// isaac2026 is listed only while the slide-chord plugin is on.
     private var chordPluginOn: Bool { (try? MobileOfficialPlugins.makeStore().isEnabled(legacyID: "chord")) == true }
     var body: some View {
         List {
-            Section(L("方案", "Schemes")) {
+            Section(L("输入方案", "Input schemes")) {
                 Picker(selection: $model.value.scheme) { ForEach(InputScheme.allCases.filter { $0 != .chord || chordPluginOn || model.value.scheme == .chord }) { Text($0.title).tag($0) } } label: { Label(L("默认方案", "Default scheme"), systemImage: "character.cursor.ibeam") }.onChange(of: model.value.scheme) { _,_ in do { try RimeSchemeStore().activate(nil); model.value.schemeSelectionRevision = UUID(); model.save() } catch { model.error = error.localizedDescription } }
-                NavigationLink { ChordProfilesView() } label: { Label(L("滑动并击与键位", "Slide chords & mappings"), systemImage: "hand.draw") }
                 NavigationLink { RimeSchemesView() } label: { Label(L("Rime 方案包与导入", "Rime schemes & import"), systemImage: "shippingbox") }
                 NavigationLink { ExtraSchemesSetupView() } label: { Label(L("语音与手写（实验）", "Voice & handwriting (experimental)"), systemImage: "mic") }
             }
-            Section(L("键盘", "Keyboard")) {
+            Section(L("键盘与外观", "Keyboard & appearance")) {
                 NavigationLink { InputHabitsView() } label: { Label(L("输入习惯", "Input preferences"), systemImage: "slider.horizontal.3") }
                 NavigationLink { KeyboardAppearanceView() } label: { Label(L("键盘布局与换肤", "Keyboard layout & skins"), systemImage: "keyboard") }
                 NavigationLink { StatusSkinsView() } label: { Label(L("宠物轮换", "Pet rotation"), systemImage: "pawprint") }
             }
-        }.navigationTitle(HomeTab.typing.title)
-    }
-}
-
-/// AI 与插件: what the keyboard can do beyond typing.
-private struct ExtrasPage: View {
-    var body: some View {
-        List {
-            Section("AI") {
+            Section {
                 NavigationLink { ProvidersView() } label: { Label(L("AI 服务", "AI services"), systemImage: "sparkles") }
-                NavigationLink { AssistantView() } label: { Label(L("AI 助手与快捷入口", "AI assistant & quick entrance"), systemImage: "wand.and.stars") }
-                NavigationLink { PoemLibraryView() } label: { Label(L("AI 作诗：句式与词卡", "AI Poem: patterns & word cards"), systemImage: "text.book.closed") }
+                NavigationLink { DataManagementView() } label: { Label(L("数据管理", "Data management"), systemImage: "externaldrive") }
             }
-            Section(L("插件与翻译", "Plugins & translation")) {
-                NavigationLink { OfficialPluginsView() } label: { Label(L("官方插件", "Official plugins"), systemImage: "puzzlepiece.extension") }
-                NavigationLink { TranslationSetupView() } label: { Label(L("Apple 本地翻译语言包", "Apple translation languages"), systemImage: "translate") }
-            }
-        }.navigationTitle(HomeTab.extras.title)
+        }.navigationTitle(HomeTab.settings.title)
     }
 }
 
-/// 我的: the account, this device's data, and the app itself.
+/// 我的: the account and the app itself.
 private struct MePage: View {
     var body: some View {
         List {
@@ -189,7 +231,6 @@ private struct MePage: View {
                 }
             }
             Section {
-                NavigationLink { DataManagementView() } label: { Label(L("数据管理", "Data management"), systemImage: "externaldrive") }
                 NavigationLink { StoreUpdateView() } label: { Label(L("检查更新", "Software update"), systemImage: "arrow.down.circle") }
                 NavigationLink { PrivacyView() } label: { Label(L("隐私与第三方许可", "Privacy & licenses"), systemImage: "hand.raised") }
                 Text("\(ProductBrand.name) " + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.0")).font(.caption).foregroundStyle(.secondary)

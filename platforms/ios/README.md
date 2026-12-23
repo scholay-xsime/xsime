@@ -174,8 +174,10 @@ separate access requirements described below.
   endpoint consent, shared device-only Keychain credentials, cancellable streaming.
 - Containing app in four pages switched by a bottom tab bar, each with its own
   navigation stack: Home (keyboard setup, typing playground, and the stats of the
-  card last saved from the keyboard), Typing (schemes, profile editor/import/export,
-  keyboard layout and skins), AI & plugins, and Me (account, data, updates, privacy
+  card last saved from the keyboard), Plugins (one row per plugin host on the
+  phone: Buffer, with the AI assistants and the Buffer plugins, and Built-in
+  extensions, with slide chords), Settings (schemes, profile import/export,
+  keyboard layout and skins, AI services, data) and Me (account, updates, privacy
   and license notices). English and simplified Chinese interface, light/dark,
   compact landscape keyboard.
 
