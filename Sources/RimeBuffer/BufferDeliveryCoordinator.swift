@@ -421,7 +421,8 @@ final class BufferDeliveryCoordinator {
         guard source.automaticDeliverySessionActive,
               !source.blocksDeliveryForIncompleteResult else { return nil }
         let blocks = source.deliveryPendingBlocks
-        guard !blocks.isEmpty,
+        // The countdown sends the first block. One from another device waits for the user.
+        guard blocks.first?.origin.requiresExplicitDelivery == false,
               !blocks.contains(where: {
                   invalidPluginMetadata(in: $0)
                     || $0.pluginMetadata?.stale == true

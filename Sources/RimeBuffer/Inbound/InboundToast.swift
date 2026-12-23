@@ -38,6 +38,9 @@ enum MailboxToastStateRules {
         if thread.source.kind.isAIConnector {
             return "\(thread.source.displayName) 已回复 · 点击查看"
         }
+        if thread.source.deviceID != nil {
+            return "收到来自“\(thread.source.displayName)”的文字 · 点击查看"
+        }
         return "\(thread.source.displayName) 发来新消息 · 点击查看"
     }
 }

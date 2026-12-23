@@ -13,7 +13,7 @@ private final class InputHabitPicker: NSPopUpButton {
 /// background intentionally sits outside `RimeThemePalette`: candidate and
 /// workbench surfaces use the product surfaces, while Settings uses the
 /// quieter macOS-like chrome defined by the design system.
-private enum SettingsVisualStyle {
+enum SettingsVisualStyle {
     static var cardRadius: CGFloat { RimeUI.isLiquidGlass ? 16 : 8 }
     static var panelRadius: CGFloat { RimeUI.isLiquidGlass ? 18 : 10 }
 
@@ -304,7 +304,7 @@ private final class SettingsSeparatorView: NSView {
     }
 }
 
-private final class SettingsIconTileView: NSView {
+final class SettingsIconTileView: NSView {
     private let imageView = NSImageView()
     private let explicitPalette: RimeThemePalette?
 
@@ -1189,11 +1189,24 @@ final class SettingsWindowController: NSObject, NSTextFieldDelegate, NSWindowDel
         }
     }
 
+    /// For `account-settings-render`: one of the account's pages as it is now.
+    func renderAccountPage(_ page: AccountPage, to path: String) -> Bool {
+        if window == nil { build() }
+        rebuildRouteCatalog()
+        reload()
+        selectPreviewTarget(routeID: SettingsCoreRoute.account.id,
+                            subpageID: SettingsSubpageID(rawValue: page.rawValue))
+        return renderCurrentView(to: path)
+    }
+
     private func selectPreviewTarget(routeID: SettingsRouteID,
                                      subpageID: SettingsSubpageID) {
         _ = navigation.selectRoute(routeID, catalog: routeCatalog)
         _ = navigation.selectSubpage(subpageID, catalog: routeCatalog)
         showCurrentRoute()
+        if routeID == SettingsCoreRoute.account.id {
+            MainActor.assumeIsolated { MacAccount.waitUntilLoaded() }
+        }
     }
 
     func validateSidebarLayoutForSmoke() -> Bool {
@@ -2404,6 +2417,8 @@ final class SettingsWindowController: NSObject, NSTextFieldDelegate, NSWindowDel
                               subpageID: String?) -> NSView {
         switch route {
         case .rimes: return rimesPage(subpageID: subpageID ?? "about")
+        case .account:
+            return MainActor.assumeIsolated { AccountSettingsPage(subpageID.flatMap(AccountPage.init) ?? .account, source: .shared) }
         case .inputMethod: return inputPage(subpageID: subpageID ?? "encoding")
         case .appearance: return appearancePage(subpageID: subpageID ?? "theme")
         case .buffer: return bufferPage(subpageID: subpageID ?? "buffer")

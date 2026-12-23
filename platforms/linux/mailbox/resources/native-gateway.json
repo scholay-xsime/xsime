@@ -184,7 +184,7 @@
   "schemaVersion": 1,
   "sources": {
     "Sources/RimeBuffer/Inbound/GatewayToken.swift": "fec5c09755ea8c9fe4fc6cbc166248055afb11ca1aff57dbd390534a2ae5affd",
-    "Sources/RimeBuffer/Inbound/InboundBus.swift": "a3d7e6d7b8f970be12084074ca11e2192ab3964349253aed807f69877c8d2da6",
+    "Sources/RimeBuffer/Inbound/InboundBus.swift": "763a604bf5714bde128052c0b8f0d05352c2710561a72b4ecae88438902a4a38",
     "Sources/RimeBuffer/Inbound/LocalGateway.swift": "e113b0bb248491d2480b8f7b2716773aa726e3cccb4ab3414b1411a5d3a54a10"
   }
 }
