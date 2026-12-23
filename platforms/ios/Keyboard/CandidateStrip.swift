@@ -86,6 +86,12 @@ final class CandidateStrip: UIView, ExpandReach {
     let expandCap = CapFaceView()
     private let content = CandidateContentView()
     private(set) var buttons: [CandidateButton] = []
+    /// Hidden buttons kept from earlier, longer lists. Committing a word empties the
+    /// strip; without these each new composition built up to sixty UIButtons again (#184).
+    private var spares: [CandidateButton] = []
+    #if DEBUG
+    private(set) var developmentButtonsMade = 0
+    #endif
     private var texts: [String] = []
     private var comments: [String] = []
     private var context = ""
@@ -240,12 +246,16 @@ final class CandidateStrip: UIView, ExpandReach {
         // Keep idle buttons across compositions instead of constructing sixty
         // UIKit controls on every key. A button under a finger is retired so its
         // eventual release cannot select a different word at the reused index.
-        while buttons.count > values.count { buttons.removeLast().removeFromSuperview() }
+        while buttons.count > values.count {
+            let spare = buttons.removeLast()
+            if spare.isTracking || spare.isHighlighted { spare.removeFromSuperview(); continue }
+            spare.isHidden = true; spares.append(spare)
+        }
         if !appending { scroll.setContentOffset(.zero, animated: false) }
         for (index, text) in values.enumerated() {
-            if index == buttons.count { buttons.append(makeButton(at: index)) }
+            if index == buttons.count { buttons.append(nextButton(at: index)) }
             else if buttons[index].isTracking || buttons[index].isHighlighted {
-                buttons[index].removeFromSuperview(); buttons[index] = makeButton(at: index)
+                buttons[index].removeFromSuperview(); buttons[index] = nextButton(at: index)
             }
             let button = buttons[index]
             if button.currentTitle != text { button.setTitle(text, for: .normal); button.accessibilityLabel = text }
@@ -253,14 +263,22 @@ final class CandidateStrip: UIView, ExpandReach {
         }
         setNeedsLayout()
     }
-    private func makeButton(at index: Int) -> CandidateButton {
-        let button = CandidateButton()
+    private func nextButton(at index: Int) -> CandidateButton {
+        let button = spares.popLast() ?? makeButton()
+        button.isHidden = false
         button.accessibilityIdentifier = "keyboard.candidate.\(index)"
+        return button
+    }
+    private func makeButton() -> CandidateButton {
+        let button = CandidateButton()
+        #if DEBUG
+        developmentButtonsMade += 1
+        #endif
         // No feedback on touch-down: swiping the row to scroll must stay silent. The
-        // controller gives one soft tick when a word is actually chosen.
+        // controller gives one soft tick when a word is actually chosen. A button moves
+        // between indices as it is reused, so its index is looked up when it is chosen.
         button.addAction(UIAction { [weak self, weak button] _ in
-            guard let self, self.buttons.indices.contains(index),
-                  self.buttons[index] === button else { return }
+            guard let self, let button, let index = self.buttons.firstIndex(where: { $0 === button }) else { return }
             self.onSelect?(index)
         }, for: .touchUpInside)
         content.addSubview(button)
@@ -305,10 +323,13 @@ final class CandidateStrip: UIView, ExpandReach {
         expandCap.isHidden = expandButton.isHidden
         expandButton.contentShiftX = expandCap.frame.midX - expandButton.frame.midX
         expandButton.symbol(expanded ? "chevron.down" : "chevron.up", label: expanded ? L("收起候选", "Collapse candidates") : L("展开候选", "Expand candidates"))
+        // Setting a font, even an equal one, lays the label out again; most keys change neither.
+        let font: UIFont = showsChineseMarks ? .chineseMarks(ofSize: landscape ? 18 : 20) : .systemFont(ofSize: landscape ? 18 : 20)
+        let commentFont = CandidateLayout.commentFont(landscape: landscape)
         for (button, frame) in zip(buttons, layout.frames) {
-            button.titleLabel?.font = showsChineseMarks ? .chineseMarks(ofSize: landscape ? 18 : 20) : .systemFont(ofSize: landscape ? 18 : 20)
-            button.commentLabel.font = CandidateLayout.commentFont(landscape: landscape)
-            button.frame = frame
+            if button.titleLabel?.font != font { button.titleLabel?.font = font }
+            if button.commentLabel.font != commentFont { button.commentLabel.font = commentFont }
+            if button.frame != frame { button.frame = frame }
         }
         if offset != scroll.contentOffset { scroll.contentOffset = offset }
     }

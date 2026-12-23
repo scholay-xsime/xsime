@@ -16,8 +16,8 @@ final class KeySurface: UIView {
     var profile = ChordProfile.builtIn { didSet { retire(); setNeedsLayout() } }
     var chordMode = false { didSet { retire(); setNeedsLayout() } }
     var numeric = false { didSet { retire(); setNeedsLayout() } }
-    var shifted = false { didSet { if oldValue != shifted { retire() }; setNeedsDisplay() } }
-    var englishInput = false { didSet { if oldValue != englishInput { retire() }; updateLanguageButton(); setNeedsDisplay() } }
+    var shifted = false { didSet { if oldValue != shifted { retire(); setNeedsDisplay() } } }
+    var englishInput = false { didSet { if oldValue != englishInput { retire(); setNeedsDisplay() }; updateLanguageButton() } }
     var directSwipeSymbols = false { didSet { if oldValue != directSwipeSymbols { cancel() } } }
     var numericNineGrid = false { didSet { if oldValue != numericNineGrid { cancel(); setNeedsLayout() } } }
     var longPressSwipeSymbols = false { didSet { if oldValue != longPressSwipeSymbols { cancel(); setNeedsLayout() } } }
@@ -125,9 +125,36 @@ final class KeySurface: UIView {
     }
     func showEmoji() { retire(); emojiMode = true }
 
-    private func redraw() {
-        setNeedsDisplay()
+    /// Keys drawn pressed as of the last invalidation.
+    private var drawnActive: Set<String> = []
+    /// Keys currently shown pressed: under a chord or under an ordinary finger.
+    private var activeKeys: Set<String> {
+        let selected = gesture.keys ?? []
+        return Set(boxes.lazy.map(\.0).filter { key in (key.first.map(selected.contains) ?? false) || self.ordinary.values.contains { $0.key == key } })
     }
+    /// A touch only changes the keys it presses or releases, so only those caps are
+    /// drawn again; redrawing all of them twice per keystroke was part of #184.
+    private func redraw() {
+        let now = activeKeys
+        let changed = now.symmetricDifference(drawnActive)
+        drawnActive = now
+        for (key, box) in boxes where changed.contains(key) { setNeedsDisplay(box.insetBy(dx: -1, dy: -1)) }
+        #if DEBUG
+        developmentInvalidatedKeys += changed.count
+        #endif
+    }
+    /// Everything changed (layout, theme, Shift): draw every cap again.
+    override func setNeedsDisplay() {
+        drawnActive = activeKeys
+        #if DEBUG
+        developmentFullRedraws += 1
+        #endif
+        super.setNeedsDisplay()
+    }
+    #if DEBUG
+    private(set) var developmentInvalidatedKeys = 0
+    private(set) var developmentFullRedraws = 0
+    #endif
     private func clearOrdinaryTouches() {
         holdTimers.values.forEach { $0.invalidate() }; holdTimers.removeAll(); ordinary.removeAll()
         callout.dismiss(animated: false)
@@ -204,11 +231,11 @@ final class KeySurface: UIView {
             orderedElements.append(contentsOf: visible.sorted(by: readingOrder))
         }
         accessibilityElements = orderedElements
-        redraw()
+        setNeedsDisplay()
     }
     override func draw(_ rect: CGRect) {
         let selected = gesture.keys ?? []
-        for (key, box) in boxes {
+        for (key, box) in boxes where box.insetBy(dx: -1, dy: -1).intersects(rect) {
             let active = (key.first.map(selected.contains) ?? false) || ordinary.values.contains { $0.key == key }
             let context = UIGraphicsGetCurrentContext()!
             context.saveGState()
@@ -245,8 +272,10 @@ final class KeySurface: UIView {
                 }
             }
             value.draw(at: origin, withAttributes: attr)
-            if let alternate = alternate(for: key) {
-                let hint: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: min(11, cap.height * 0.24)), .foregroundColor: (active ? theme.palette.accentInk : theme.palette.ink).withAlphaComponent(0.55)]
+            // Nine-key caps always carry their digit, small at the upper right; a slide up types it.
+            if let alternate = standardMode == .nineKey && !usesCustomLayout ? key : alternate(for: key) {
+                let hintPoints = standardMode == .nineKey ? cap.height * NineKeyProportions.digitHeight : cap.height * 0.24
+                let hint: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: min(11, hintPoints)), .foregroundColor: (active ? theme.palette.accentInk : theme.palette.ink).withAlphaComponent(0.55)]
                 let hintSize = alternate.size(withAttributes: hint)
                 alternate.draw(at: CGPoint(x: cap.maxX - hintSize.width - 4, y: cap.minY + 2), withAttributes: hint)
             }
@@ -358,7 +387,7 @@ final class KeySurface: UIView {
         guard let frame = boxes.first(where: { $0.0 == key })?.1 else { return }
         let token = NSObject(), start = CGPoint(x: frame.midX, y: frame.midY)
         let id = ObjectIdentifier(token), end = CGPoint(x: start.x + dx, y: start.y + dy)
-        beginOrdinary(id, key: key, point: start, at: 0, scheduleHold: false)
+        beginOrdinary(id, key: key, point: start, at: 0, scheduleHold: false); redraw()
         moveOrdinary(id, point: end, at: duration)
         beforeRelease?()
         endOrdinary(id, point: end, at: duration)
