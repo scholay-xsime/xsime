@@ -9,7 +9,7 @@ Compose and edit before inserting text into your app. Tap to insert one block, o
 Import readable text from the current input field, or collect clipboard text with the system Paste control. Saved clipboard entries stay in a separate local history that you can delete or clear.
 
 XSIME AI
-Sign in with an XSIME account to use it, with no model or key to set up: polish, rewrite, write a poem or ask a question. Only text you submit is sent. It goes through xsime.com to Alibaba Cloud Model Studio, where a Qwen model (通义千问大模型, China filing no. ZheJiang-TongYiQianWen-20230901) writes the answer. The text and the answer are kept for 30 days, for safety review and to find faults, and for up to six months only if you separately agree to help improve the answers; the app says so and asks before the first use. Each account has a limited number of requests. AI answers can be wrong, so check what matters.
+Sign in with an XSIME account to use it, with no model or key to set up: polish, rewrite, write a poem or ask a question. Only text you submit is sent. It goes through xsime.com to Alibaba Cloud Model Studio, where a Qwen model (通义千问大模型, China filing no. ZheJiang-TongYiQianWen-20230901) writes the answer. Each account has a limited number of requests. AI answers can be wrong, so check what matters.
 
 Or use your own HTTPS AI service with your model and API key. Your provider's data policy applies, and it may require a separate account or payment.
 
