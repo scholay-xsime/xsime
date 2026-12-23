@@ -295,7 +295,8 @@ private func checkImprovement() async throws -> String? {
     let title = "帮助改进犀术AI", note = "关掉后，对话只为安全审核保留 30 天。"
     func isOn(during action: AccountAction? = nil) -> Bool? {
         for case .row(let row) in AccountPage.account.items(source, during: action) where row.title == title {
-            guard case .toggle(let isOn, let next, let isEnabled) = row.control, row.value == note, next == .setImprovement(!isOn), isEnabled == (action == nil) else { return nil }
+            guard case .toggle(let isOn, let next, let isEnabled) = row.control, row.value == note, next == .setImprovement(!isOn),
+                  isEnabled == (action == nil && !source.account.busy) else { return nil }
             return isOn
         }
         return nil
@@ -343,6 +344,9 @@ private func checkImprovement() async throws -> String? {
     press()
     guard await AccountPreview.wait(until: { shown() == .toggle(isOn: true, action: .setImprovement(false), isEnabled: false) }), isOn() == false
     else { return "the page does not show what was just asked for" }
+    // Going to another page and back makes a new one, which knows nothing of what the old one asked for.
+    guard await AccountPreview.wait(until: { source.account.busy }), page.button(.account, .signOut)?.isEnabled == false,
+          page.button(.account, .forgetConversations)?.isEnabled == false else { return "a page opened meanwhile offers what would not be done" }
     preview.site.setRefused("/api/account/improve")
     preview.site.setHeld(nil)
     guard await AccountPreview.wait(until: { shown() == .toggle(isOn: false, action: .setImprovement(true), isEnabled: true) }) else { return "the page keeps what did not happen" }
@@ -350,6 +354,7 @@ private func checkImprovement() async throws -> String? {
     press()
     guard await AccountPreview.wait(until: { shown() == .toggle(isOn: true, action: .setImprovement(false), isEnabled: true) }), isOn() == true
     else { return "the page's switch does nothing" }
+    guard page.button(.account, .signOut)?.isEnabled == true else { return "signing out stays impossible" }
 
     // A service that does not offer the choice.
     preview.site.setImprovement(nil)
