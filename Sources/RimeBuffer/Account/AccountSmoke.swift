@@ -357,11 +357,13 @@ private func checkImprovement() async throws -> String? {
     else { return "the page's switch does nothing" }
     guard page.button(.account, .signOut)?.isEnabled == true else { return "signing out stays impossible" }
 
-    // A service that does not offer the choice.
+    // A service that does not offer the choice. Asked until it has said so: after a choice that
+    // failed the account asks by itself, and while that goes on nobody else does.
     preview.site.setImprovement(nil)
-    await source.account.refresh()
-    await AccountPreview.settle()
-    guard page.row(.account, title) == nil, page.row(.account, "删除我的对话") != nil, shown() == nil else { return "a switch without a service behind it" }
+    guard await AccountPreview.wait(until: {
+        await source.account.refresh()
+        return page.row(.account, title) == nil && shown() == nil
+    }), page.row(.account, "删除我的对话") != nil else { return "a switch without a service behind it" }
     return nil
 }
 
