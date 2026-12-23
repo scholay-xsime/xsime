@@ -131,8 +131,8 @@ struct ServiceAccountView: View {
                 .accessibilityIdentifier("service.signIn")
             }.padding(.vertical, 8)
         } footer: {
-            Text(L("账号是可选的，不登录不影响输入。登录和注册在 \(host) 的页面上进行，本应用看不到你的密码。登录会把这台设备的名称和类型发给该服务，不会上传输入内容、词库或设置。",
-                   "An account is optional; typing works without one. You sign in or register on a page of \(host); this app never sees your password. Signing in sends this device's name and type to that service. Typed text, dictionaries and settings are not uploaded."))
+            Text(L("账号是可选的，不登录不影响输入。登录和注册在 \(host) 的页面上进行，本应用看不到你的密码。登录会把这部 iPhone 登记为账号里的设备，把它的名称、类型和公钥发给 \(host)；不会上传输入内容、词库或设置。",
+                   "An account is optional; typing works without one. You sign in or register on a page of \(host); this app never sees your password. Signing in makes this iPhone one of your account's devices and sends its name, type and public keys to \(host). It does not upload typed text, dictionaries or settings."))
         }
     }
 
