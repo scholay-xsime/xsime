@@ -1,25 +1,32 @@
-XSIME 1.2.1 is an update of the existing iPhone app, formerly RIMES / Lingxi IME. Bundle IDs, App Group, Keychain group and persistent data locations are unchanged. No app account, subscription, ads or in-app purchases are included.
+XSIME 1.2.2 updates the existing iPhone keyboard app (formerly RIMES / Lingxi IME). New: an optional account, XSIME AI, an Apple Watch app, sending text between your own devices, and settings sync. No ads, no in-app purchases. The app works the same in every region where it is offered.
 
-SETUP / FULL ACCESS OFF
-In Settings > General > Keyboard > Keyboards, add XSIME (or its localized Chinese name). Open the app's Try typing page, focus a field and select XSIME using the system globe. Ordinary typing and Buffer work offline with Full Access off. Secure fields and apps prohibiting third-party keyboards use the system keyboard.
+TYPING NEEDS NO ACCOUNT
+Settings > General > Keyboard > Keyboards > Add New Keyboard > XSIME. In the app open Home > Try typing, focus the field and choose XSIME with the globe key. Typing and Buffer (layers icon; the paper plane inserts) work signed out, offline and with Full Access off.
 
-INPUT AND BUFFER
-The keyboard gear menu selects input schemes and layouts. Supported schemes include Pinyin, nine-key Pinyin, Ziranma, Wubi 86, XSIME Wubi, English and slide chords. Compatible Rime schemes and coded UTF-8 dictionaries can be imported and deployed locally.
+ACCOUNT (OPTIONAL)
+Needed only for XSIME AI, sending text to your own devices and settings sync. Home > Sign in or register opens xsime.com in the system sign-in sheet. Email only; there is no third-party login. The demo account in App Review Information is a member, so every feature can be tried.
+To delete an account in the app: Me > Service & account > Delete account, type the password, Delete for good.
 
-Tap the layers icon to enable Buffer. Type and select a candidate, then tap the paper plane to insert one block or hold for one second to insert remaining blocks. Default automatic insertion is optional and off by default; translation and AI results require explicit insertion. Insertion does not send a message in the host app. Ending the keyboard session clears the draft.
+MEMBERSHIP IS NOT SOLD
+We give membership to some accounts free of charge. It has no price and cannot be bought in the app, on our website or anywhere else, so the app has no purchase, upgrade or code entry and no link to one. Members have a higher XSIME AI limit, can send text between their devices and can sync settings.
 
-The local clipboard collects text only after an explicit native Paste-control tap with Full Access. Opening history does not read the system clipboard. Saved entries remain separately in local history and can be deleted or cleared.
+XSIME AI
+After sign-in the app says who receives the text (xsime.com, then Alibaba Cloud Model Studio, which runs the model) and how long it is kept, and asks for permission. If it was not given there, the keyboard asks before the first request. Turn on Full Access, open Buffer in the keyboard, choose Quick Q&A or Polisher with the sliders icon, type, and tap the play icon. Only text the user submits is sent. Text and answers are kept for 30 days for safety review; text that fails it gets no answer. A separate switch, off by default, keeps them for up to six months to improve the answers, and nothing depends on it. Answers stay marked "AI-generated" and are inserted only by a tap. Under Me > Service & account the user can turn the permission and that switch off and report an answer. Users can also set up their own HTTPS AI provider and key.
+
+APPLE WATCH
+Ask XSIME AI a question and read the answer. Sign in and give permission on the iPhone first; keep it unlocked and nearby.
+
+YOUR OWN DEVICES
+Text goes only between an iPhone and a Mac signed in to the same account. There are no contacts and no way to reach other people. The Mac app shows a QR code, the iPhone scans it under Me > My devices, the Mac confirms. The code only pairs the two devices; it unlocks nothing. To send, write in Buffer and choose Send to computer in the gear menu. Received text is under Plugins > Inbox and in the keyboard; it waits there until the user inserts or deletes it. Text is end-to-end encrypted. Settings sync (Settings > Settings sync) is off by default and stores a few settings, encrypted on the device.
+
+PERMISSIONS
+Camera: only to scan that QR code; no picture is saved or sent. Photos: add only, on an explicit save. Microphone and speech recognition: experimental voice input. Full Access: AI, sending text from the keyboard, voice input, collecting clipboard text by an explicit Paste tap, saving a stats image. There is no keystroke logging or telemetry.
 
 EXPERIMENTAL VOICE AND HANDWRITING
-In the containing app, open Voice & handwriting (experimental) and enable the desired scheme. Handwriting uses the included on-device Tegaki model and does not require Full Access. Voice requires Full Access and explicit microphone and speech-recognition permissions requested from the containing app. Select Voice from the keyboard input-scheme menu and tap the microphone to start or stop. The experimental keyboard path uses a hidden WKWebView for microphone capture and Apple Speech for recognition; audio may be sent to Apple if on-device recognition is unavailable.
+Enable them in the app under Settings > Voice & handwriting (experimental). Voice starts with a tap on the microphone key; the keyboard records through a hidden WKWebView and Apple Speech recognizes it, on Apple's servers if the device cannot. Handwriting is recognized on the device without Full Access.
 
-APPLE TRANSLATION AND OPTIONAL EXTERNAL AI
-Apple translation requires iOS 26 or later and supported, downloaded language models. Prepare languages in the containing app, then select translation in Buffer; there is no automatic external-AI fallback.
+APPLE TRANSLATION
+Needs iOS 26 and downloaded languages (Plugins > Buffer > Apple translation languages). It never falls back to AI.
 
-External AI uses the user's HTTPS endpoint, model and API key. Full Access and explicit consent to the displayed recipient are required; only text the user submits is sent. No provider credentials or AI subscription are bundled. Requests do not follow redirects.
-
-PERMISSIONS AND PRIVACY
-Full Access is needed for experimental voice input, external AI, keyboard clipboard collection and keyboard image export. An explicit Save to Photos action requests add-only Photos access. Privacy and third-party licenses are available in the app and on the support site. No keyboard-text telemetry or automatic clipboard monitoring is used.
-
-THIS UPDATE
-Version 1.2.1 refines the keyboard status and candidate bars, adds a persistent Buffer plugin menu, and updates the host Return key after externally entered text. It also includes optional experimental voice and handwriting schemes. To review, try normal typing and Buffer with Full Access off, then enable the optional experimental schemes in the containing app.
+EXTERNAL SERVICES
+xsime.com (our server: account, AI gateway, storage of encrypted text and settings), Alibaba Cloud Model Studio (AI model), Apple Speech and Translation.
