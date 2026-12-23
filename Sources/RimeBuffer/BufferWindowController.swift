@@ -4514,7 +4514,7 @@ final class BufferWindowController: NSObject, NSWindowDelegate {
     }
 
     /// The selected plug-in's toolbar with all it can hold: a result to go back from, its label
-    /// and a paired phone. Gives what the indicators say, and how wide the window then is.
+    /// and a paired phone. Gives what the indicators say, and how wide the window has to be for it.
     func fullToolbarForSmoke(width: CGFloat, picture: String) -> (indicators: [String], width: CGFloat)? {
         let frame = panel.frame, wasAdjusting = adjustingFrame
         adjustingFrame = true
@@ -4528,7 +4528,8 @@ final class BufferWindowController: NSObject, NSWindowDelegate {
         sendToPhoneButton.isHidden = false
         reconcileContextualStatusIndicators([AIGeneratedLabel.indicator])
         let shown = indicatorsForSmoke
-        return renderCurrentContent(to: picture, scale: 2) ? (shown, panel.frame.width) : nil
+        // The toolbar grows first, and takes the window along when it is next laid out.
+        return renderCurrentContent(to: picture, scale: 2) ? (shown, max(panel.frame.width, utilityShelf.frame.width)) : nil
     }
 
     /// What would be copied: the generated result if there is one, else what is staged. And
