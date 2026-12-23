@@ -883,6 +883,37 @@ final class DeviceLinkTests: XCTestCase {
         XCTAssertEqual(texts, ["我回来了"])
     }
 
+    /// The user signs out on the phone, signs in again and pairs anew. The page lists the old one
+    /// until it is removed. A menu with the same name twice would leave the user to guess.
+    func testAPhoneThatCameBackAsANewDeviceIsOfferedOnce() async throws {
+        let (cloud, mac, phone) = try await pairedDevices(), was = try phone.id()
+        await phone.link.signedOut()
+        await phone.connection.signOut()
+        await mac.link.loadDevices()
+        var state = await mac.link.currentState
+        XCTAssertEqual(state.devices.map(\.status), [.away])
+        XCTAssertEqual(state.phones.map(\.id), [was], "the only one there is")
+
+        let back = phone.signedInAgain(cloud)
+        await back.link.loadDevices()
+        try await pair(mac, back)
+        await mac.link.loadDevices()
+        state = await mac.link.currentState
+        XCTAssertEqual(state.devices.map(\.status), [.paired, .away])
+        XCTAssertEqual(state.phones.map(\.id), [try back.id()])
+
+        // For all anybody can tell, another name is another phone. So is another kind of device.
+        await back.link.rename("新手机")
+        await mac.link.loadDevices()
+        state = await mac.link.currentState
+        XCTAssertEqual(state.phones.map(\.name), ["新手机", "测试 iPhone"])
+        let tablet = TestDevice(cloud, .android, phone.name)
+        try await pair(mac, tablet)
+        await mac.link.loadDevices()
+        state = await mac.link.currentState
+        XCTAssertEqual(state.phones.map(\.platform), [.android, .ios, .ios])
+    }
+
     func testAnotherAccountStartsAnew() async throws {
         let (_, _, phone) = try await pairedDevices()
         let before = try phone.id(), elsewhere = MemoryDeviceCloud()

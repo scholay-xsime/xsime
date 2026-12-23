@@ -185,8 +185,14 @@ public struct DeviceLinkState: Equatable, Sendable {
 
     public init() {}
 
-    /// The devices a text can be sent to now.
-    public var recipients: [LinkedDevice] { devices.filter { $0.status == .paired || $0.status == .away } }
+    /// The devices a text can be sent to now. One that signed out and came back is a new device.
+    /// The old one, which nothing reaches any more, is not offered beside it under the same name.
+    public var recipients: [LinkedDevice] {
+        let here = devices.filter { $0.status == .paired }
+        return devices.filter { device in
+            device.status == .paired || device.status == .away && !here.contains { $0.name == device.name && $0.platform == device.platform }
+        }
+    }
     public var phones: [LinkedDevice] { recipients.filter { !$0.platform.isComputer } }
     public var computers: [LinkedDevice] { recipients.filter(\.platform.isComputer) }
 }
