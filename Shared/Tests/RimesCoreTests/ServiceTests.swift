@@ -31,8 +31,9 @@ private final class Clock: @unchecked Sendable {
 }
 
 /// Stands in for a site's `/api/account` and `/api/ai` routes, following the Center's rules
-/// for clients: a code works once and only with its verifier, a refresh replaces both tokens,
-/// and a refresh token shown twice ends the sign-in.
+/// for clients: a code works once and only with its verifier, and a refresh replaces both tokens.
+/// The refresh token it was made with stays good until the new pair is first used; shown after
+/// that, it ends the sign-in.
 private final class FakeSite: ServiceTransport, @unchecked Sendable {
     private let lock = NSLock()
     var models = ["fast", "deep"]
@@ -47,7 +48,12 @@ private final class FakeSite: ServiceTransport, @unchecked Sendable {
     var offline = false
     /// Makes a refresh slow enough for two callers to overlap.
     var refreshDelay: UInt64 = 0
+    /// Runs while the answer to a refresh is on its way, with how many were asked for by then.
+    /// Throwing loses the answer; the site has given it all the same.
+    var whileAnswering: (@Sendable (_ refresh: Int) async throws -> Void)?
     private(set) var refreshCalls = 0
+    /// Why the sign-in ended, where the site says so.
+    private var endReason: String?
     /// How often the kept conversations were deleted.
     private(set) var forgotten = 0
     private(set) var revoked: [String] = []
@@ -73,6 +79,8 @@ private final class FakeSite: ServiceTransport, @unchecked Sendable {
     private var generation = 0
     private var live = false
     private var spent: Set<String> = []
+    /// The refresh token the newest pair was given for, until that pair is first used.
+    private var traded: String?
     var access: String { lock.withLock { "rssd_at_\(generation)" } }
     var refresh: String { lock.withLock { "rssd_rt_\(generation)" } }
 
@@ -89,6 +97,9 @@ private final class FakeSite: ServiceTransport, @unchecked Sendable {
     /// What the site's own page does when the visitor deletes the account there.
     func deleteOnSite() { lock.withLock { deleted = true; live = false } }
 
+    /// Another of the account's devices takes this one off the list, which ends its sign-in.
+    func removeDevice() { lock.withLock { live = false; endReason = "device_removed" } }
+
     /// Ends the access token without the client knowing, as a refresh elsewhere would.
     func expireAccessToken() { lock.withLock { generation += 1 } }
 
@@ -98,7 +109,9 @@ private final class FakeSite: ServiceTransport, @unchecked Sendable {
         if refreshDelay > 0, body["grantType"] as? String == "refresh_token" { try await Task.sleep(nanoseconds: refreshDelay) }
         if meDelay > 0, request.url?.path == "/api/account/me" { try await Task.sleep(nanoseconds: meDelay) }
         if let beforeMe, request.url?.path == "/api/account/me" { await beforeMe() }
-        return handle(request, body)
+        let answer = handle(request, body)
+        if let whileAnswering, body["grantType"] as? String == "refresh_token" { try await whileAnswering(lock.withLock { refreshCalls }) }
+        return answer
     }
 
     private func reply(_ request: URLRequest, _ status: Int, _ json: [String: Any]) -> (Data, HTTPURLResponse) {
@@ -106,8 +119,17 @@ private final class FakeSite: ServiceTransport, @unchecked Sendable {
          HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
     }
 
-    private func failure(_ request: URLRequest, _ status: Int, _ code: String) -> (Data, HTTPURLResponse) {
-        reply(request, status, ["error": ["code": code, "message": code]])
+    private func failure(_ request: URLRequest, _ status: Int, _ code: String, reason: String? = nil) -> (Data, HTTPURLResponse) {
+        var error = ["code": code, "message": code]
+        error["reason"] = reason
+        return reply(request, status, ["error": error])
+    }
+
+    /// The first call with the newest pair uses up the refresh token it was given for.
+    private func isSignedIn(_ bearer: String?) -> Bool {
+        guard live, bearer == "rssd_at_\(generation)" else { return false }
+        traded = nil
+        return true
     }
 
     /// The account as every answer describes it.
@@ -147,13 +169,19 @@ private final class FakeSite: ServiceTransport, @unchecked Sendable {
                         .replacingOccurrences(of: "=", with: "") == challenge
                 else { return failure(request, 400, "account_grant_invalid") }
                 if let name = body["deviceName"] as? String { deviceNames.append(name) }
+                traded = nil
+                endReason = nil
                 return issue(request)
             }
             guard body["grantType"] as? String == "refresh_token", body["clientId"] as? String == "xsime",
                   let token = body["refreshToken"] as? String else { return failure(request, 400, "account_invalid_request") }
             refreshCalls += 1
-            if spent.contains(token) { live = false } // a replay ends the sign-in
-            guard live, token == "rssd_rt_\(generation)" else { return failure(request, 400, "account_grant_invalid") }
+            let isNewest = token == "rssd_rt_\(generation)"
+            guard live, isNewest || token == traded else {
+                if spent.contains(token) { live = false } // a replay ends the sign-in
+                return failure(request, 400, "account_grant_invalid", reason: endReason)
+            }
+            if isNewest { traded = token }
             return issue(request)
         case ("POST", "/api/account/token/revoke"):
             if let token = body["refreshToken"] as? String {
@@ -164,10 +192,10 @@ private final class FakeSite: ServiceTransport, @unchecked Sendable {
         case ("GET", "/api/account/me"):
             meCalls += 1
             if withoutMe { return failure(request, 404, "not_found") }
-            guard live, bearer == "rssd_at_\(generation)" else { return failure(request, 401, "account_token_invalid") }
+            guard isSignedIn(bearer) else { return failure(request, 401, "account_token_invalid") }
             return reply(request, 200, meAnswer ?? ["account": account(), "client": ["id": "xsime"]])
         case ("POST", "/api/account/delete"):
-            guard live, bearer == "rssd_at_\(generation)" else { return failure(request, 401, "account_token_invalid") }
+            guard isSignedIn(bearer) else { return failure(request, 401, "account_token_invalid") }
             // An account without a password is deleted only from the site's page.
             if passwordless { return failure(request, 403, "account_reauth_required") }
             guard body["password"] as? String == password else { return failure(request, 403, "account_wrong_password") }
@@ -177,7 +205,7 @@ private final class FakeSite: ServiceTransport, @unchecked Sendable {
             return reply(request, 201, ["deleted": true, "signedIn": false, "account": NSNull()])
         case ("GET", "/api/ai/session"):
             if aiOff { return failure(request, 403, "service_unavailable") }
-            guard live, bearer == "rssd_at_\(generation)" else { return failure(request, 401, "account_token_invalid") }
+            guard isSignedIn(bearer) else { return failure(request, 401, "account_token_invalid") }
             var json: [String: Any] = ["signedIn": true, "day": "2026-12-15", "limit": limit, "remaining": remaining, "ownKey": false]
             if let windows { json["windows"] = windows }
             if let modelNotice { json["disclosure"] = modelNotice }
@@ -185,7 +213,7 @@ private final class FakeSite: ServiceTransport, @unchecked Sendable {
             return reply(request, 200, json)
         case ("POST", "/api/ai/v1/messages"):
             if aiOff { return failure(request, 403, "service_unavailable") }
-            guard live, bearer == "rssd_at_\(generation)" else { return failure(request, 401, "account_token_invalid") }
+            guard isSignedIn(bearer) else { return failure(request, 401, "account_token_invalid") }
             // Nothing else is asked through this stand-in: the answers are `FakeAI`'s.
             guard body.count == 1, body["conversation_consent"] as? String == "withdrawn" else { return failure(request, 400, "ai_invalid_request") }
             forgotten += 1
@@ -454,6 +482,11 @@ final class ServiceMembershipTests: XCTestCase {
             XCTAssertFalse(bare.contains("（") || bare.contains("("), bare)
             XCTAssertTrue(ServiceText.aiKept(chinese: chinese).contains(chinese ? "6 个月" : "six months"))
         }
+        // The full notice is the service's own page, whatever path its AI answers at. An entry
+        // of the user's own has no such page here.
+        let entry = BuiltInAI.provider(for: ServiceAIOffer(baseURL: "https://xsime.example/api/ai/v1"), name: "犀术AI")
+        XCTAssertEqual(BuiltInAI.privacyPage(entry)?.absoluteString, "https://xsime.example/privacy/")
+        XCTAssertNil(BuiltInAI.privacyPage(ProviderConfiguration(name: "Own", baseURL: "https://ai.example/v1", model: "m")))
         // Both words the labelling rules ask for.
         XCTAssertTrue(ServiceText.aiGenerated(chinese: true).contains("AI") && ServiceText.aiGenerated(chinese: true).contains("生成"))
     }
@@ -506,8 +539,23 @@ final class ServiceMembershipTests: XCTestCase {
 }
 
 final class ServiceAccountTests: XCTestCase {
-    private func make(_ site: FakeSite, store: MemoryStore = MemoryStore(), clock: Clock = Clock(), lock: URL? = nil) -> ServiceAccount {
-        ServiceAccount(store: store, transport: site, refreshLock: lock, now: { clock.now })
+    private func make(_ site: FakeSite, store: MemoryStore = MemoryStore(), clock: Clock = Clock(), lock: URL? = nil,
+                      patience: TimeInterval = 10, time: BackgroundTime = .unlimited) -> ServiceAccount {
+        ServiceAccount(store: store, transport: site, refreshLock: lock, patience: patience, backgroundTime: time, now: { clock.now })
+    }
+
+    /// A lock file's place for one test.
+    private func lockFile() -> URL {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("refresh-\(UUID()).lock")
+        addTeardownBlock { try? FileManager.default.removeItem(at: file) }
+        return file
+    }
+
+    /// Holds the lock as another process would, until the descriptor is closed.
+    private func hold(_ lock: URL) throws -> Int32 {
+        let file = open(lock.path, O_CREAT | O_RDWR, 0o600)
+        guard file >= 0, flock(file, LOCK_EX | LOCK_NB) == 0 else { throw POSIXError(.EWOULDBLOCK) }
+        return file
     }
 
     @discardableResult
@@ -589,10 +637,10 @@ final class ServiceAccountTests: XCTestCase {
         let site = FakeSite(), store = MemoryStore(), clock = Clock(), account = make(site, store: store, clock: clock)
         let first = try await signIn(account, site)
         clock.advance(3590)
-        _ = try await account.accessToken()
+        _ = try await account.aiStatus()
         XCTAssertEqual(site.refreshCalls, 1)
 
-        // An old copy of the session is put back, as a restored backup would do.
+        // The new pair is in use. An old copy of the session is put back, as a restored backup would do.
         try store.write(try JSONEncoder().encode(first), key: ServiceAccount.credentialsKey)
         do { _ = try await account.accessToken(); XCTFail("a spent refresh token was accepted") }
         catch let error as ServiceError { XCTAssertTrue(error.isUnauthorized); XCTAssertEqual(error.code, "account_grant_invalid") }
@@ -668,6 +716,242 @@ final class ServiceAccountTests: XCTestCase {
         XCTAssertEqual(site.refreshCalls, 1)
         let saved = await app.credentials()
         XCTAssertEqual(saved?.refreshToken, "rssd_rt_2")
+    }
+
+    /// The other process takes longer over its answer than this one waits. Going ahead without the
+    /// lock would show the service the same refresh token twice, and the sign-in would be over.
+    func testWaitingTooLongForAnotherProcessKeepsTheSession() async throws {
+        let site = FakeSite(), store = MemoryStore(), clock = Clock(), lock = lockFile(), asked = Gate(), answer = Gate()
+        let app = make(site, store: store, clock: clock, lock: lock), keyboard = make(site, store: store, clock: clock, lock: lock, patience: 0.3)
+        let saved = try await signIn(app, site)
+        clock.advance(3590)
+        site.whileAnswering = { refresh in
+            guard refresh == 1 else { return }
+            await asked.open()
+            await answer.wait()
+        }
+        async let first = app.accessToken()
+        await asked.wait()
+        await expect("refresh_busy") { _ = try await keyboard.accessToken() }
+        await expect("refresh_busy") { _ = try await keyboard.aiStatus() }
+        XCTAssertEqual(site.refreshCalls, 1, "one refresh token must not be shown twice")
+        let kept = await keyboard.credentials()
+        XCTAssertEqual(kept, saved)
+        XCTAssertFalse(ServiceError.refreshBusy.isUnauthorized || ServiceError.refreshBusy.endsSession)
+
+        await answer.open()
+        let token = try await first.token
+        XCTAssertEqual(token, "rssd_at_2")
+        // Its turn comes, and the new pair is there.
+        let taken = try await keyboard.accessToken().token
+        XCTAssertEqual(taken, "rssd_at_2")
+        XCTAssertEqual(site.refreshCalls, 1)
+    }
+
+    /// The other process has stored its answer but not let go of the lock yet.
+    func testTokensStoredDuringTheWaitAreTaken() async throws {
+        let site = FakeSite(), store = MemoryStore(), clock = Clock(), lock = lockFile()
+        let keyboard = make(site, store: store, clock: clock, lock: lock, patience: 0.5)
+        var saved = try await signIn(keyboard, site)
+        clock.advance(3590)
+        let held = try hold(lock)
+        defer { close(held) }
+        async let token = keyboard.accessToken().token
+        try await Task.sleep(nanoseconds: 200_000_000)
+        saved.accessToken = "rssd_at_other"; saved.refreshToken = "rssd_rt_other"; saved.accessExpiresAt = clock.now.addingTimeInterval(3600)
+        try store.write(JSONEncoder().encode(saved), key: ServiceAccount.credentialsKey)
+        let taken = try await token
+        XCTAssertEqual(taken, "rssd_at_other")
+        XCTAssertEqual(site.refreshCalls, 0)
+    }
+
+    /// What the service says of the account is written only in turn. Written at any other time it
+    /// could put tokens back that the other process has just replaced.
+    func testTheAccountIsWrittenOnlyInTurn() async throws {
+        let site = FakeSite(), store = MemoryStore(), clock = Clock(), lock = lockFile()
+        let account = make(site, store: store, clock: clock, lock: lock, patience: 0.2)
+        let saved = try await signIn(account, site)
+        site.membership = memberJSON
+        let held = try hold(lock)
+        var known = try await account.refreshAccount()
+        XCTAssertEqual(known, saved)
+        var stored = await account.credentials()
+        XCTAssertEqual(stored, saved)
+        close(held)
+        known = try await account.refreshAccount()
+        XCTAssertEqual(known.membership, member)
+        stored = await account.credentials()
+        XCTAssertEqual(stored, known)
+
+        // A lock file that cannot be opened is no turn either. Tokens are still traded, because
+        // there would be no signed-in use at all otherwise.
+        let nowhere = lock.appendingPathComponent("refresh.lock"), other = MemoryStore()
+        let unguarded = make(site, store: other, clock: clock, lock: nowhere)
+        site.membership = NSNull()
+        try await signIn(unguarded, site)
+        site.membership = memberJSON
+        known = try await unguarded.refreshAccount()
+        XCTAssertNil(known.membership)
+        clock.advance(3590)
+        let token = try await unguarded.accessToken().token
+        XCTAssertEqual(token, site.access)
+        XCTAssertEqual(site.refreshCalls, 1)
+    }
+
+    /// The service gave new tokens and the answer never came. The old refresh token is good until
+    /// the new pair is used, so asking again goes on with the sign-in.
+    func testALostAnswerIsAskedForAgain() async throws {
+        let site = FakeSite(), clock = Clock(), account = make(site, clock: clock)
+        let saved = try await signIn(account, site)
+        clock.advance(3590)
+        site.whileAnswering = { refresh in if refresh == 1 { throw URLError(.networkConnectionLost) } }
+        do { _ = try await account.accessToken(); XCTFail("an answer that was lost came") } catch { XCTAssertTrue(error is URLError, "\(error)") }
+        let kept = await account.credentials()
+        XCTAssertEqual(kept, saved)
+        let status = try await account.aiStatus()
+        XCTAssertNotNil(status.offer)
+        XCTAssertEqual(site.refreshCalls, 2)
+        let next = await account.credentials()
+        XCTAssertEqual(next?.refreshToken, "rssd_rt_3")
+    }
+
+    /// Signed out in the app while the keyboard's new tokens are on their way: they are not stored.
+    func testTokensThatComeAfterSigningOutAreDropped() async throws {
+        let site = FakeSite(), store = MemoryStore(), clock = Clock(), asked = Gate(), answer = Gate()
+        let app = make(site, store: store, clock: clock), keyboard = make(site, store: store, clock: clock)
+        try await signIn(app, site)
+        clock.advance(3590)
+        site.whileAnswering = { _ in await asked.open(); await answer.wait() }
+        let refresh = Task { try await keyboard.accessToken().token }
+        await asked.wait()
+        await app.signOut()
+        await answer.open()
+        await expect("signed_out") { _ = try await refresh.value }
+        let left = await keyboard.credentials()
+        XCTAssertNil(left)
+    }
+
+    /// Removed from the account on another device. The keyboard is the first to be told, and the app
+    /// says why on the account page until there is a new sign-in.
+    @MainActor
+    func testARemovedDeviceIsToldWhy() async throws {
+        let site = FakeSite(), store = MemoryStore()
+        let app = make(site, store: store), keyboard = make(site, store: store)
+        try await signIn(app, site)
+        site.removeDevice()
+        do { _ = try await keyboard.aiStatus(); XCTFail("a removed device was served") } catch let error as ServiceError {
+            XCTAssertEqual(error, ServiceError(status: 401, code: "account_grant_invalid", message: "account_grant_invalid", reason: "device_removed"))
+            XCTAssertTrue(error.isDeviceRemoved)
+            XCTAssertEqual(BuiltInAI.message(for: error, chinese: true), "这台设备已从账号里移除，请在 App 里重新登录")
+        }
+        let model = ServiceAccountModel(account: app, address: "https://svc.test", deviceName: nil)
+        await model.load()
+        XCTAssertEqual(model.phase, .signedOut)
+        XCTAssertTrue(model.loaded)
+        XCTAssertEqual(ServiceText.message(for: try XCTUnwrap(model.error), chinese: true), "这台设备已从账号里移除，请重新登录。")
+
+        await model.signIn { page, _ in
+            let state = URLComponents(url: page, resolvingAgainstBaseURL: false)!.queryItems!.first { $0.name == "state" }!.value!
+            return site.agree(to: ServiceSignInRequest(address: "https://svc.test", state: state, codeVerifier: "", url: page))
+        }
+        XCTAssertEqual(model.phase, .signedIn)
+        XCTAssertNil(model.error)
+        var ending = await app.ending()
+        XCTAssertNil(ending)
+
+        // Any other end gives no reason. Signing out leaves nothing to explain.
+        site.expireAccessToken()
+        await model.refresh()
+        XCTAssertEqual(model.phase, .signedOut)
+        XCTAssertEqual(model.error?.code, "account_grant_invalid")
+        XCTAssertEqual(model.error?.isDeviceRemoved, false)
+        ending = await app.ending()
+        XCTAssertEqual(ending?.code, "account_grant_invalid")
+        await model.signOut()
+        ending = await app.ending()
+        XCTAssertNil(ending)
+    }
+
+    // MARK: Time in the background
+
+    /// Stands in for the system that gives time and takes it back.
+    private final class FakeSystem: @unchecked Sendable {
+        private let lock = NSLock()
+        private var asked: [String] = [], expire: (@Sendable () -> Void)?
+        /// There is no time to have: the system says so before the work starts.
+        var isOutOfTime = false
+        /// Runs when the time is given back.
+        var onEnd: (@Sendable () -> Void)?
+        var log: [String] { lock.withLock { asked } }
+
+        var time: BackgroundTime {
+            BackgroundTime { [self] reason, expire in
+                lock.withLock { asked.append(reason); self.expire = expire }
+                if isOutOfTime { expire() }
+                return { [self] in
+                    onEnd?()
+                    lock.withLock { asked.append("end") }
+                }
+            }
+        }
+        func runOut() { lock.withLock { expire }?() }
+    }
+
+    /// The process is kept from being suspended from before the refresh is sent until its answer is
+    /// stored and the lock is free again.
+    func testTokensAreTradedAndStoredInTimeAskedFor() async throws {
+        let site = FakeSite(), store = MemoryStore(), clock = Clock(), lock = lockFile(), system = FakeSystem()
+        let account = make(site, store: store, clock: clock, lock: lock, time: system.time)
+        try await signIn(account, site)
+        XCTAssertEqual(system.log, [])
+        clock.advance(3590)
+        site.whileAnswering = { _ in XCTAssertEqual(system.log, ["Refresh the sign-in"]) }
+        system.onEnd = {
+            let stored = (try? store.read(ServiceAccount.credentialsKey)).flatMap { try? JSONDecoder().decode(ServiceCredentials.self, from: $0) }
+            XCTAssertEqual(stored?.refreshToken, "rssd_rt_2")
+            let file = open(lock.path, O_RDWR)
+            XCTAssertEqual(flock(file, LOCK_EX | LOCK_NB), 0, "still locked")
+            close(file)
+        }
+        _ = try await account.accessToken()
+        XCTAssertEqual(system.log, ["Refresh the sign-in", "end"])
+    }
+
+    /// The time runs out before the answer is there: the request is dropped, the lock is let go of
+    /// and the sign-in stays for the next try.
+    func testRunningOutOfTimeKeepsTheSession() async throws {
+        let site = FakeSite(), store = MemoryStore(), clock = Clock(), lock = lockFile(), system = FakeSystem(), asked = Gate()
+        let account = make(site, store: store, clock: clock, lock: lock, time: system.time)
+        let saved = try await signIn(account, site)
+        clock.advance(3590)
+        site.whileAnswering = { refresh in
+            guard refresh == 1 else { return }
+            await asked.open()
+            // As `URLSession` reports a request that was called off.
+            do { try await Task.sleep(nanoseconds: 60_000_000_000) } catch { throw URLError(.cancelled) }
+        }
+        let refresh = Task { try await account.accessToken().token }
+        await asked.wait()
+        system.runOut()
+        await expect("refresh_busy") { _ = try await refresh.value }
+        XCTAssertEqual(system.log, ["Refresh the sign-in", "end"])
+        let kept = await account.credentials()
+        XCTAssertEqual(kept, saved)
+        close(try hold(lock))
+        let token = try await account.accessToken().token
+        XCTAssertEqual(token, site.access)
+    }
+
+    func testNothingIsAskedWithoutTime() async throws {
+        let site = FakeSite(), clock = Clock(), system = FakeSystem()
+        let account = make(site, clock: clock, lock: lockFile(), time: system.time)
+        let saved = try await signIn(account, site)
+        clock.advance(3590)
+        system.isOutOfTime = true
+        await expect("refresh_busy") { _ = try await account.accessToken() }
+        XCTAssertEqual(site.refreshCalls, 0)
+        let kept = await account.credentials()
+        XCTAssertEqual(kept, saved)
     }
 
     func testAIStatusFollowsTheService() async throws {
@@ -981,6 +1265,8 @@ final class ServiceAccountTests: XCTestCase {
         await model.load()
         XCTAssertEqual(model.phase, .signedIn)
         XCTAssertNotNil(model.ai)
+        var leaves = 0
+        model.onLeave = { leaves += 1 }
 
         var gone = await model.deleteAccount(password: "")
         XCTAssertFalse(gone)
@@ -991,9 +1277,11 @@ final class ServiceAccountTests: XCTestCase {
         XCTAssertFalse(ServiceText.message(for: try XCTUnwrap(model.error), chinese: true).contains("account_wrong_password"))
         model.clearError()
         XCTAssertNil(model.error)
+        XCTAssertEqual(leaves, 0)
 
         gone = await model.deleteAccount(password: site.password)
         XCTAssertTrue(gone)
+        XCTAssertEqual(leaves, 1)
         XCTAssertEqual(model.phase, .signedOut)
         XCTAssertTrue(model.accountDeleted)
         XCTAssertNil(model.credentials)
@@ -1028,6 +1316,9 @@ final class ServiceAccountTests: XCTestCase {
         XCTAssertEqual(model.phase, .signedIn)
         XCTAssertNotNil(model.ai)
 
+        var leaves = 0
+        model.onLeave = { leaves += 1 }
+
         // The service refuses a client's deletion of such an account; the session stays.
         var gone = await model.deleteAccount(password: "anything")
         XCTAssertFalse(gone)
@@ -1050,10 +1341,12 @@ final class ServiceAccountTests: XCTestCase {
         XCTAssertEqual(model.phase, .signedIn)
         XCTAssertEqual(model.error?.code, "network")
         site.offline = false
+        XCTAssertEqual(leaves, 0)
 
         site.deleteOnSite()
         gone = await model.confirmDeletedOnSite()
         XCTAssertTrue(gone)
+        XCTAssertEqual(leaves, 1)
         XCTAssertEqual(model.phase, .signedOut)
         XCTAssertTrue(model.accountDeleted)
         XCTAssertNil(model.credentials)
@@ -1258,15 +1551,21 @@ final class ServiceAccountTests: XCTestCase {
         XCTAssertNotNil(model.ai)
         site.offline = false
 
-        // The sign-in ended at the service: the screen goes back to signed out.
+        // The sign-in ended at the service: the screen goes back to signed out. That is not the
+        // user giving the account up, which only signing out here is.
+        var leaves = 0
+        model.onLeave = { leaves += 1 }
+        again.onLeave = { leaves += 1 }
         site.expireAccessToken()
         await model.refresh()
         XCTAssertEqual(model.phase, .signedOut)
         XCTAssertNil(model.ai)
         XCTAssertNil(model.aiModel)
+        XCTAssertEqual(leaves, 0)
 
         await again.signOut()
         XCTAssertEqual(again.phase, .signedOut)
+        XCTAssertEqual(leaves, 1)
     }
 
     /// The whole sign-in against a running stand-in of a site (rssd's
@@ -1392,7 +1691,7 @@ final class ServiceAccountTests: XCTestCase {
     }
 
     func testMessagesCoverTheServiceCodes() {
-        for code in ["invalid_address", "bad_response", "sign_in_mismatch", "account_client_unknown", "account_grant_invalid",
+        for code in ["invalid_address", "bad_response", "sign_in_mismatch", "account_client_unknown", "account_grant_invalid", "refresh_busy",
                      "account_rate_limited", "ai_rate_limited", "account_wrong_password", "account_reauth_required", "service_unavailable", "account_token_invalid", "signed_out"] {
             let error = ServiceError(status: 400, code: code, message: "")
             XCTAssertFalse(ServiceText.message(for: error, chinese: true).contains(code), code)

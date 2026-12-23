@@ -52,6 +52,10 @@ public final class ServiceAccountModel: ObservableObject {
     @Published public private(set) var loaded = false
     /// The account was deleted from this screen. Cleared by the next sign-in.
     @Published public private(set) var accountDeleted = false
+    /// Called when the user has given the account up on this device, by signing out or deleting
+    /// it: `DeviceLink.signedOut()` belongs here. Not called for a sign-in that the service
+    /// ended by itself, which signing in again goes on from.
+    public var onLeave: (@MainActor () async -> Void)?
 
     public let address: String
     private let account: ServiceAccount
@@ -94,7 +98,7 @@ public final class ServiceAccountModel: ObservableObject {
         do {
             try await action()
         } catch {
-            let failure = Self.failure(error)
+            let failure = await explained(Self.failure(error))
             // Closing the sign-in page is a choice, not something to report.
             if failure != .signInCancelled { self.error = failure }
             if await hasEnded(failure) { showSignedOut() }
@@ -104,6 +108,13 @@ public final class ServiceAccountModel: ObservableObject {
 
     private static func failure(_ error: Error) -> ServiceError {
         error as? ServiceError ?? ServiceError(status: 0, code: "network", message: error.localizedDescription)
+    }
+
+    /// A session that is gone may have been ended by the service while the keyboard was asking,
+    /// or another part of the app. That is what to say then, not only that nobody is signed in.
+    private func explained(_ failure: ServiceError) async -> ServiceError {
+        guard failure.code == ServiceError.signedOut.code else { return failure }
+        return await account.ending() ?? failure
     }
 
     /// The service has ended the sign-in. A session that only cannot be read now has not ended.
@@ -128,7 +139,13 @@ public final class ServiceAccountModel: ObservableObject {
     /// cannot be read (the device is locked) nothing changes.
     public func load() async {
         guard let stored = await account.credentials() else {
-            if await account.isReadable() { showSignedOut() }
+            guard await account.isReadable() else { return }
+            let ending = await account.ending()
+            loaded = true
+            // A sign-in that has begun meanwhile says by itself how it goes.
+            guard !busy else { return }
+            showSignedOut()
+            if let ending { error = ending }
             return
         }
         credentials = stored
@@ -169,7 +186,7 @@ public final class ServiceAccountModel: ObservableObject {
             if let old = refreshFailure, error == old { error = nil }
             refreshFailure = nil
         } catch {
-            let failure = Self.failure(error)
+            let failure = await explained(Self.failure(error))
             let ended = await hasEnded(failure)
             guard asked == session else { return }
             self.error = failure
@@ -210,6 +227,7 @@ public final class ServiceAccountModel: ObservableObject {
         if deleted {
             showSignedOut()
             accountDeleted = true
+            await onLeave?()
         }
         return deleted
     }
@@ -225,8 +243,10 @@ public final class ServiceAccountModel: ObservableObject {
             credentials = await account.credentials()
         }
         guard phase == .signedOut else { return false }
+        await account.forget()
         error = nil
         accountDeleted = true
+        await onLeave?()
         return true
     }
 
@@ -245,6 +265,7 @@ public final class ServiceAccountModel: ObservableObject {
     public func signOut() async {
         await run { await account.signOut() }
         showSignedOut()
+        await onLeave?()
     }
 }
 
@@ -252,16 +273,16 @@ public enum ServiceText {
     /// What deleting the account does, shown before the user confirms with the password.
     public static func deleteConsequences(email: String, host: String, chinese: Bool) -> String {
         chinese
-            ? "将永久注销账号 \(email)，无法恢复。\n\n这个账号属于 \(host) 的账号体系：注销后，所有使用这个账号的网站和应用都不能再用它登录，所有设备上的登录立即失效。会员和保存的犀术AI 对话会一起删除，只留下不含邮箱的操作记录和用量计数。同一个邮箱以后可以重新注册，但那是一个新账号，会员不会跟过去。\n\n本机的输入法数据（词库、设置、短语等）不受影响。\n\n请输入这个账号的密码确认。密码只用于这一次确认，不会保存。"
-            : "The account \(email) will be deleted for good. This cannot be undone.\n\nThe account belongs to the account system of \(host): once deleted, no site or app that uses it can sign in with it, and every sign-in on every device ends at once. The membership and the kept XSIME AI conversations are deleted with it. Only a log of account actions and usage counts, without your email address, remain. The same email can register again later, as a new account without the membership.\n\nInput method data on this device (dictionaries, settings, phrases) is not affected.\n\nEnter the account's password to confirm. It is used for this confirmation only and is not stored."
+            ? "将永久注销账号 \(email)，无法恢复。\n\n这个账号属于 \(host) 的账号体系：注销后，所有使用这个账号的网站和应用都不能再用它登录，所有设备上的登录立即失效。会员、保存的犀术AI 对话、设备列表、还没取走的文字和同步的设置会一起删除，只留下不含邮箱的操作记录和用量计数。同一个邮箱以后可以重新注册，但那是一个新账号，会员不会跟过去。\n\n本机的输入法数据（词库、设置、短语等）不受影响。\n\n请输入这个账号的密码确认。密码只用于这一次确认，不会保存。"
+            : "The account \(email) will be deleted for good. This cannot be undone.\n\nThe account belongs to the account system of \(host): once deleted, no site or app that uses it can sign in with it, and every sign-in on every device ends at once. The membership, the kept XSIME AI conversations, your device list, text still waiting to be fetched and the synced settings are deleted with it. Only a log of account actions and usage counts, without your email address, remain. The same email can register again later, as a new account without the membership.\n\nInput method data on this device (dictionaries, settings, phrases) is not affected.\n\nEnter the account's password to confirm. It is used for this confirmation only and is not stored."
     }
 
     /// The same, for an account that has no password: there is nothing to type here, so the
     /// service deletes it on its own page, shortly after a fresh sign-in with the platform.
     public static func deleteOnSiteConsequences(account: String, host: String, chinese: Bool) -> String {
         chinese
-            ? "将永久注销账号 \(account)，无法恢复。\n\n这个账号属于 \(host) 的账号体系：注销后，所有使用这个账号的网站和应用都不能再用它登录，所有设备上的登录立即失效。会员和保存的犀术AI 对话会一起删除，只留下不含邮箱的操作记录和用量计数。\n\n本机的输入法数据（词库、设置、短语等）不受影响。\n\n这个账号没有密码，注销要在 \(host) 的账号页上完成：打开账号页，用原来的方式重新登录一次，十分钟内在页面上注销。完成后回到这里点“我已注销”。"
-            : "The account \(account) will be deleted for good. This cannot be undone.\n\nThe account belongs to the account system of \(host): once deleted, no site or app that uses it can sign in with it, and every sign-in on every device ends at once. The membership and the kept XSIME AI conversations are deleted with it. Only a log of account actions and usage counts, without your email address, remain.\n\nInput method data on this device (dictionaries, settings, phrases) is not affected.\n\nThis account has no password, so it is deleted on the account page of \(host): open the page, sign in again the way you did before, and delete the account there within ten minutes. Then come back and choose \u{201C}I have deleted it\u{201D}."
+            ? "将永久注销账号 \(account)，无法恢复。\n\n这个账号属于 \(host) 的账号体系：注销后，所有使用这个账号的网站和应用都不能再用它登录，所有设备上的登录立即失效。会员、保存的犀术AI 对话、设备列表、还没取走的文字和同步的设置会一起删除，只留下不含邮箱的操作记录和用量计数。\n\n本机的输入法数据（词库、设置、短语等）不受影响。\n\n这个账号没有密码，注销要在 \(host) 的账号页上完成：打开账号页，用原来的方式重新登录一次，十分钟内在页面上注销。完成后回到这里点“我已注销”。"
+            : "The account \(account) will be deleted for good. This cannot be undone.\n\nThe account belongs to the account system of \(host): once deleted, no site or app that uses it can sign in with it, and every sign-in on every device ends at once. The membership, the kept XSIME AI conversations, your device list, text still waiting to be fetched and the synced settings are deleted with it. Only a log of account actions and usage counts, without your email address, remain.\n\nInput method data on this device (dictionaries, settings, phrases) is not affected.\n\nThis account has no password, so it is deleted on the account page of \(host): open the page, sign in again the way you did before, and delete the account there within ten minutes. Then come back and choose \u{201C}I have deleted it\u{201D}."
     }
 
     /// How long a membership lasts, for the account screen. The day named is the last one it
@@ -396,6 +417,7 @@ public enum ServiceText {
     /// A message for the user. The service's own messages are not shown: they are in one language only.
     public static func message(for error: ServiceError, chinese: Bool) -> String {
         func pick(_ zh: String, _ en: String) -> String { chinese ? zh : en }
+        if error.isDeviceRemoved { return pick("这台设备已从账号里移除，请重新登录。", "This device was removed from the account. Sign in again.") }
         switch error.code {
         case "invalid_address": return pick("服务地址需要是 HTTPS 地址。", "The service address must be an HTTPS address.")
         case "bad_response": return pick("服务返回了无法识别的内容。", "The service sent an unexpected response.")
@@ -407,6 +429,7 @@ public enum ServiceText {
         case "account_rate_limited", "ai_rate_limited": return pick("请求太频繁，请稍后再试。", "Too many requests. Try again later.")
         case "service_unavailable": return pick("这个服务暂未开放账号功能。", "This service does not offer accounts right now.")
         case "account_token_invalid", "account_grant_invalid", "signed_out": return pick("登录已失效，请重新登录。", "You have been signed out. Sign in again.")
+        case "refresh_busy": return pick("登录正在更新，请稍后再试。", "The sign-in is being renewed. Try again in a moment.")
         case "network": return pick("无法连接服务：", "Could not reach the service: ") + error.message
         default: return pick("操作失败（\(error.code)）。", "Something went wrong (\(error.code)).")
         }

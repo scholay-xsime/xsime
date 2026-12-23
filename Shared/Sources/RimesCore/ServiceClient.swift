@@ -6,11 +6,14 @@ public struct ServiceError: Error, Equatable {
     public var status: Int
     public var code: String
     public var message: String
+    /// More about the same `code`, where the service gives it: why a sign-in ended, for one.
+    public var reason: String?
 
-    public init(status: Int, code: String, message: String) {
+    public init(status: Int, code: String, message: String, reason: String? = nil) {
         self.status = status
         self.code = code
         self.message = message
+        self.reason = reason
     }
 
     /// Reads the refusal in an answer. The account routes and both formats of the AI routes put
@@ -18,7 +21,8 @@ public struct ServiceError: Error, Equatable {
     init(status: Int, body: Data) {
         let json = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
         let error = json?["error"] as? [String: Any]
-        self.init(status: status, code: error?["code"] as? String ?? "http_\(status)", message: error?["message"] as? String ?? "")
+        self.init(status: status, code: error?["code"] as? String ?? "http_\(status)", message: error?["message"] as? String ?? "",
+                  reason: error?["reason"] as? String)
     }
 
     public static let invalidAddress = ServiceError(status: 0, code: "invalid_address", message: "The service address must be an HTTPS address.")
@@ -28,8 +32,15 @@ public struct ServiceError: Error, Equatable {
     /// The page came back with something this sign-in did not ask for.
     public static let signInMismatch = ServiceError(status: 0, code: "sign_in_mismatch", message: "The sign-in answer does not belong to this request.")
     public static let signedOut = ServiceError(status: 401, code: "signed_out", message: "")
+    /// The tokens could not be traded just now: the app or the keyboard is at it, or the system
+    /// gave no more time. The sign-in stands and the next request tries again. It counts as
+    /// trouble at the service (5xx), so whoever waits and retries then does so here too.
+    public static let refreshBusy = ServiceError(status: 503, code: "refresh_busy", message: "")
 
     public var isUnauthorized: Bool { status == 401 }
+    /// This device was removed from the account, from here or from another device, and its
+    /// sign-in ended with that.
+    public var isDeviceRemoved: Bool { reason == "device_removed" }
     /// The service no longer accepts this sign-in: the user has to sign in again.
     public var endsSession: Bool { status == 401 || code == "account_grant_invalid" || code == "account_client_unknown" }
 }
@@ -298,7 +309,10 @@ public struct ServiceClient: Sendable {
         return tokens
     }
 
-    /// Replaces both tokens. The old pair stops working at once, so the caller keeps the answer.
+    /// Replaces both tokens. The old access token stops working at once. The old refresh token is
+    /// good until the new pair is first used, so a lost answer is asked for again with it; shown
+    /// after that, it ends the sign-in. So the answer is stored before it is used, and two
+    /// processes never ask at the same time: of two answers only the later one is good.
     public func refresh(refreshToken: String) async throws -> ServiceTokens {
         let json = try await request("POST", "api/account/token",
                                      body: ["grantType": "refresh_token", "refreshToken": refreshToken, "clientId": Self.clientID])

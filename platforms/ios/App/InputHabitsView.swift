@@ -2,6 +2,7 @@ import SwiftUI
 import RimesCore
 
 struct InputHabitsView: View {
+    @EnvironmentObject private var devices: DeviceLinkModel
     @State private var values = InputHabits()
     @State private var selection = ""
     @State private var error: String?
@@ -50,6 +51,7 @@ struct InputHabitsView: View {
                         do {
                             try mobileInputHabitsStore().set(index == 0 ? nil : index == 2, schema: selection, option: option.name)
                             values = mobileInputHabitsStore().load()
+                            Task { await devices.link.settingsChanged() }
                         } catch { self.error = L("未能保存，原设置保持不变。", "Could not save. Your previous settings are preserved.") }
                     })) {
                         Text(L("跟随方案", "Use scheme default")).tag(0)
@@ -70,6 +72,8 @@ struct InputHabitsView: View {
                 selection = profiles.contains(where: { $0.id == current }) ? current : (profiles.first?.id ?? "")
             }
         }
+        // Another device may have changed them.
+        .onChange(of: devices.state.sync) { values = mobileInputHabitsStore().load() }
         .alert(L("无法保存", "Could not save"), isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button(L("好", "OK")) { error = nil }
         } message: { Text(error ?? "") }

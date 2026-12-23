@@ -82,11 +82,12 @@ final class ConfigurationStore: ConfigurationStorage {
 extension ServiceAccount {
     /// The service session shared by the app and the keyboard: one keychain group for the
     /// tokens, and a lock file in the App Group so the two never refresh at the same moment.
-    static func sharedOnDevice() -> ServiceAccount {
+    /// `backgroundTime` is how the calling process asks for time: `.app` or `.keyboard`.
+    static func sharedOnDevice(backgroundTime: BackgroundTime) -> ServiceAccount {
         let group = (Bundle.main.object(forInfoDictionaryKey: "RIMESKeychainGroup") as? String).flatMap { $0.contains("$(") ? nil : $0 }
         let lock = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: ConfigurationStore.groupID)?
             .appendingPathComponent("service-refresh.lock")
-        return ServiceAccount(store: KeychainServiceSecretStore(accessGroup: group), refreshLock: lock)
+        return ServiceAccount(store: KeychainServiceSecretStore(accessGroup: group), refreshLock: lock, backgroundTime: backgroundTime)
     }
 }
 final class KeychainStore: ProviderSecretStore {

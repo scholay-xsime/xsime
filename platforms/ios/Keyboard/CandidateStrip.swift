@@ -581,6 +581,10 @@ final class PluginShortcutBar: UIView {
     private let overflow = ShortcutCapButton()
     var overflowMenu: UIMenu? { didSet { overflow.menu = overflowMenu; overflow.isHidden = overflowMenu == nil; setNeedsLayout() } }
     var overflowSelected = false { didSet { overflow.isSelected = overflowSelected } }
+    /// 信箱, while it has something new. It stands still at the row's end, so that a text coming in
+    /// never moves the plugins under a finger.
+    private let inbox = ShortcutCapButton()
+    var onInbox: (() -> Void)?
     var onSelect: ((KeyboardPlugin) -> Void)?
     /// Holding a shortcut opens that plugin's settings.
     var onSettings: ((KeyboardPlugin) -> Void)?
@@ -590,7 +594,7 @@ final class PluginShortcutBar: UIView {
     /// Shortcuts are keys: they follow the keyboard skin like every other cap.
     var theme: StatusSkin = .rhino { didSet { if oldValue != theme { allCaps.forEach { $0.theme = theme } } } }
     var legacyKey = false { didSet { if oldValue != legacyKey { allCaps.forEach { $0.legacyKey = legacyKey } } } }
-    private var allCaps: [ShortcutCapButton] { buttons.compactMap { $0.button as? ShortcutCapButton } + [overflow] }
+    private var allCaps: [ShortcutCapButton] { buttons.compactMap { $0.button as? ShortcutCapButton } + [overflow, inbox] }
     override init(frame: CGRect) {
         super.init(frame: frame)
         scroll.showsHorizontalScrollIndicator = false; addSubview(scroll); scroll.hideEdgeEffects()
@@ -599,7 +603,22 @@ final class PluginShortcutBar: UIView {
         overflow.showsMenuAsPrimaryAction = true; overflow.accentCap = true; overflow.isHidden = true
         overflow.addAction(UIAction { [weak self] _ in self?.onPress?() }, for: .touchDown)
         scroll.addSubview(overflow)
+        inbox.setImage(UIImage(systemName: "tray.full"), for: .normal)
+        inbox.accessibilityIdentifier = "keyboard.shortcut.inbox"
+        inbox.accentCap = true; inbox.isHidden = true
+        inbox.addAction(UIAction { [weak self] _ in self?.onPress?() }, for: .touchDown)
+        inbox.addAction(UIAction { [weak self] _ in self?.onInbox?() }, for: .touchUpInside)
+        addSubview(inbox)
         setPlugins(KeyboardPlugin.builtIn)
+    }
+    /// Shown while there are new texts, and while their list is open.
+    func setInbox(new count: Int, isOpen: Bool) {
+        let title = count == 0 ? nil : count > 99 ? "99+" : "\(count)", isHidden = count == 0 && !isOpen
+        inbox.isSelected = isOpen
+        guard inbox.title(for: .normal) != title || inbox.isHidden != isHidden else { return }
+        inbox.setTitle(title, for: .normal); inbox.isHidden = isHidden
+        inbox.accessibilityLabel = count == 0 ? L("信箱", "Inbox") : L("信箱，\(count) 条新的", "Inbox, \(count) new")
+        setNeedsLayout()
     }
     /// Rebuilds the bar when the user's entrance list changes; unchanged lists keep their buttons.
     func setPlugins(_ plugins: [KeyboardPlugin]) {
@@ -635,15 +654,17 @@ final class PluginShortcutBar: UIView {
     }
     override func layoutSubviews() {
         super.layoutSubviews()
-        scroll.frame = bounds
         // Full-height caps on the row's left edge, 4 pt apart like the side keys.
         let height = bounds.height, gap: CGFloat = 4
+        let inboxWidth = inbox.isHidden ? 0 : max(height * 1.6, inbox.fittingWidth)
+        inbox.frame = CGRect(x: bounds.width - inboxWidth, y: 0, width: inboxWidth, height: height)
+        scroll.frame = CGRect(x: 0, y: 0, width: max(0, bounds.width - (inbox.isHidden ? 0 : inboxWidth + gap)), height: height)
         var x: CGFloat = 0
         for cap in buttons.compactMap({ $0.button as? ShortcutCapButton }) + (overflow.isHidden ? [] : [overflow]) {
             let width = max(height * 1.6, cap.fittingWidth)
             cap.frame = CGRect(x: x, y: 0, width: width, height: height); x += width + gap
         }
-        scroll.contentSize = CGSize(width: max(bounds.width, x - gap), height: bounds.height)
+        scroll.contentSize = CGSize(width: max(scroll.bounds.width, x - gap), height: bounds.height)
     }
 }
 
@@ -656,7 +677,7 @@ final class ShortcutCapButton: KeycapButton {
     }
     required init?(coder: NSCoder) { fatalError() }
     private var imageSize: CGSize { currentImage == nil ? .zero : (imageView?.intrinsicContentSize ?? .zero) }
-    private var textWidth: CGFloat { ceil(titleLabel?.intrinsicContentSize.width ?? 0) }
+    private var textWidth: CGFloat { currentTitle == nil ? 0 : ceil(titleLabel?.intrinsicContentSize.width ?? 0) }
     private var spacing: CGFloat { imageSize.width > 0 && textWidth > 0 ? 4 : 0 }
     /// Glyph, title and 10 pt either side.
     var fittingWidth: CGFloat { ceil(imageSize.width + spacing + textWidth) + 20 }

@@ -1,0 +1,116 @@
+import Combine
+import RimesCore
+import SwiftUI
+import UIKit
+
+extension DeviceLinkModel {
+    /// This iPhone as one of the user's devices, for the app's pages.
+    static func makeForApp() -> DeviceLinkModel {
+        DeviceLinkModel(link: .onThisPhone(inbox: DeviceInboxStore(), settings: MobileSyncedSettings(), backgroundTime: .app))
+    }
+}
+
+/// 信箱 as the app's pages show it.
+@MainActor final class DeviceInboxModel: ObservableObject {
+    @Published private(set) var items: [DeviceInboxStore.Item] = []
+    let store: DeviceInboxStore
+    private var changes: AnyCancellable?
+    /// The beginnings of the texts whose rows were on the screen.
+    private var previews: [String: DeviceInboxStore.Preview] = [:]
+
+    init(store: DeviceInboxStore = .init()) {
+        self.store = store
+        changes = NotificationCenter.default.publisher(for: .deviceInboxChanged).receive(on: DispatchQueue.main).sink { [weak self] _ in self?.reload() }
+    }
+
+    var unread: Int { items.reduce(0) { $0 + ($1.isNew ? 1 : 0) } }
+    var isFull: Bool { store.isFull(items) }
+
+    /// Looks again: the keyboard may have taken texts in, or marked some as seen.
+    func reload() {
+        let next = store.items()
+        if next != items { items = next }
+    }
+
+    func preview(_ item: DeviceInboxStore.Item) -> DeviceInboxStore.Preview? {
+        if let known = previews[item.id] { return known }
+        guard let read = store.preview(item) else { return nil }
+        if previews.count >= 200 { previews.removeAll() }
+        previews[item.id] = read
+        return read
+    }
+
+    /// Deletes them, and lets the service know if a full inbox has room again.
+    func delete(_ gone: [DeviceInboxStore.Item], link: DeviceLink) {
+        let wasFull = isFull
+        store.remove(gone)
+        gone.forEach { previews[$0.id] = nil }
+        reload()
+        if wasFull, !isFull { Task { await link.inboxHasRoom() } }
+    }
+}
+
+/// Runs this iPhone's part among the user's devices while the app is in front: takes in what was
+/// sent to it, sends what is left to send, and syncs settings. Nothing runs while signed out.
+struct DeviceLinkLife: ViewModifier {
+    @EnvironmentObject private var account: ServiceAccountModel
+    @EnvironmentObject private var devices: DeviceLinkModel
+    @EnvironmentObject private var inbox: DeviceInboxModel
+    @Environment(\.scenePhase) private var phase
+    @State private var isRunning = false
+
+    private struct Known: Equatable {
+        var loaded: Bool, signedIn: Bool
+        var membership: ServiceMembership?
+    }
+    private var known: Known { Known(loaded: account.loaded, signedIn: account.phase == .signedIn, membership: account.membership) }
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { account.onLeave = { [link = devices.link] in await link.signedOut() } }
+            .onChange(of: phase, initial: true) { _, now in
+                switch now {
+                case .active: come()
+                case .background: rest()
+                default: break
+                }
+            }
+            .onChange(of: known) { old, now in follow(old, now) }
+            // The connection is often the first to be told that the service has ended the sign-in.
+            .onChange(of: devices.state.isSignedIn) { _, isSignedIn in
+                if !isSignedIn, account.phase == .signedIn { Task { await account.load() } }
+            }
+    }
+
+    private func come() {
+        inbox.reload()
+        guard ServiceFeature.isEnabled() else { return }
+        isRunning = true
+        Task { await devices.link.start() }
+    }
+
+    /// iOS ends an app that is suspended while it holds a file lock, and the link holds one while
+    /// it writes down what it did. So the app stays up until what was under way has been cut
+    /// short and put away.
+    private func rest() {
+        guard isRunning else { return }
+        isRunning = false
+        Task { [link = devices.link] in
+            try? await BackgroundTime.app.run("DeviceLink") {
+                await link.stop()
+                try await Task.sleep(for: .seconds(3))
+            }
+        }
+    }
+
+    /// The account page and the service say who is signed in, and as what. Reading the stored
+    /// session for the first time is not a sign-in.
+    private func follow(_ old: Known, _ now: Known) {
+        guard ServiceFeature.isEnabled(), old.loaded, now.loaded else { return }
+        Task {
+            if now.signedIn, !old.signedIn { await devices.link.accountChanged() }
+            else if now.signedIn { await devices.link.refresh() }
+            else { await devices.link.look() }
+        }
+    }
+}

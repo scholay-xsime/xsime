@@ -2,3 +2,4 @@
 "CFBundleName" = "犀術IME";
 "NSMicrophoneUsageDescription" = "實驗性語音輸入只在你於 XSIME 鍵盤上打開麥克風鍵時錄音，把你說的話轉成 Buffer 文字。";
 "NSSpeechRecognitionUsageDescription" = "實驗性語音輸入使用 Apple 語音辨識把你說的話轉成 Buffer 文字，裝置支援時在本機完成。";
+"NSCameraUsageDescription" = "相機只用來掃描 Mac 上犀術IME 顯示的 QR Code，讓兩台裝置配對。畫面不保存，也不上傳。";
