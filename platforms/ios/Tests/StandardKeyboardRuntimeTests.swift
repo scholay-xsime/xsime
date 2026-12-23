@@ -171,9 +171,9 @@ import RimesCore
                 let enter = try XCTUnwrap(geometry.controls[.enter])
                 for frame in row { XCTAssertEqual(frame.maxY, geometry.height, accuracy: 0.01) }
                 XCTAssertEqual(enter.maxY, geometry.height, accuracy: 0.01)
-                XCTAssertLessThan(row[0].minX, row[1].minX)
-                XCTAssertLessThan(row[1].minX, row[2].minX)
-                XCTAssertLessThan(row[2].minX, enter.minX)
+                // QWERTY: 123 | 中/英 | space | return. Nine-key follows its reference: 123 | space | 中/英 | 换行.
+                let order = mode == .nineKey ? [row[0], row[2], row[1], enter] : row + [enter]
+                for (left, right) in zip(order, order.dropFirst()) { XCTAssertLessThan(left.minX, right.minX, "\(mode)") }
             }
         }
     }
@@ -358,38 +358,51 @@ import RimesCore
         keyboard.developmentLanguage(); keyboard.developmentNumeric(); keyboard.developmentType(",")
         XCTAssertEqual(keyboard.layoutProxy.native.text, ","); XCTAssertEqual(keyboard.layoutViews.keys.standardMode, .numeric)
     }
-    func testNineKeyPunctuationKeyOffersMarksInTheCandidateRow() async throws {
+    func testNineKeyPunctuationListAndOneKeyInsertMarksAndSymbols() async throws {
         for buffered in [false, true] {
             let (window, keyboard) = host(); defer { window.isHidden = true }
             keyboard.developmentOrdinaryAppearance(layout: .nineKey); keyboard.developmentChoose(.pinyin)
             if buffered { keyboard.developmentBuffer("") }
-            let key = try XCTUnwrap(keyboard.developmentStandardFunctions[.punctuation] as? UIControl)
+            let list = try XCTUnwrap(keyboard.developmentStandardFunctions[.punctuation] as? NineKeyPunctuationList)
             let strip = keyboard.layoutViews.candidates
             func marks() -> [String] { strip.buttons.compactMap(\.currentTitle) }
             func text() -> String { buffered ? keyboard.developmentBufferSource.text : keyboard.layoutProxy.native.text }
-            XCTAssertFalse(keyboard.developmentShortcuts.isHidden)
-            key.sendActions(for: .touchUpInside)
-            XCTAssertEqual(marks(), PunctuationLayout.strip)
-            XCTAssertTrue(key.isSelected); XCTAssertTrue(keyboard.developmentShortcuts.isHidden)
-            strip.buttons[4].sendActions(for: .touchUpInside)
-            XCTAssertEqual(text(), "、"); XCTAssertTrue(marks().isEmpty); XCTAssertFalse(key.isSelected)
-            XCTAssertEqual(keyboard.layoutViews.keys.standardMode, .nineKey)
+            XCTAssertFalse(list.isHidden)
+            XCTAssertEqual(list.buttons.prefix(4).compactMap(\.currentTitle), ["，", "。", "？", "！"])
+            list.buttons[1].sendActions(for: .touchUpInside)
+            XCTAssertEqual(text(), "。"); XCTAssertEqual(keyboard.layoutViews.keys.standardMode, .nineKey)
             // While composing, a mark first confirms the top candidate.
             keyboard.developmentType("64426")
             let top = try XCTUnwrap(strip.buttons.first?.currentTitle)
-            key.sendActions(for: .touchUpInside); XCTAssertEqual(marks(), PunctuationLayout.strip)
-            strip.buttons[0].sendActions(for: .touchUpInside)
+            list.buttons[0].sendActions(for: .touchUpInside)
             await keyboard.developmentWaitForDelivery()
-            XCTAssertEqual(text(), "、" + top + "，"); XCTAssertTrue(keyboard.developmentRaw.isEmpty)
-            // Any typing key puts the strip away without typing a mark.
-            key.sendActions(for: .touchUpInside); XCTAssertTrue(key.isSelected)
-            keyboard.layoutViews.keys.onTypingPress?()
-            XCTAssertFalse(key.isSelected); XCTAssertTrue(marks().isEmpty)
-            // So does leaving the nine-key letters.
-            key.sendActions(for: .touchUpInside); keyboard.developmentNumeric()
-            XCTAssertFalse(key.isSelected); XCTAssertTrue(marks().isEmpty)
-            XCTAssertEqual(text(), "、" + top + "，")
+            XCTAssertEqual(text(), "。" + top + "，"); XCTAssertTrue(keyboard.developmentRaw.isEmpty)
+            // 1 (@#) offers symbols in the candidate row; any typing key puts them away.
+            keyboard.developmentType("1")
+            XCTAssertEqual(marks(), KeyboardViewController.nineKeySymbols)
+            strip.buttons[0].sendActions(for: .touchUpInside)
+            XCTAssertEqual(text(), "。" + top + "，@"); XCTAssertTrue(marks().isEmpty)
+            keyboard.developmentType("1"); keyboard.layoutViews.keys.onTypingPress?()
+            XCTAssertTrue(marks().isEmpty)
+            // While composing, 1 separates syllables instead, once.
+            keyboard.developmentType("64"); keyboard.developmentType("1"); keyboard.developmentType("1")
+            XCTAssertEqual(keyboard.developmentRaw, "64'")
+            // 重输 clears the composition without typing anything.
+            let reset = try XCTUnwrap(keyboard.developmentStandardFunctions[.reset] as? UIControl)
+            reset.sendActions(for: .touchUpInside)
+            XCTAssertTrue(keyboard.developmentRaw.isEmpty); XCTAssertEqual(text(), "。" + top + "，@")
         }
+    }
+    func testNineKeySpellingStripShowsWhileComposing() throws {
+        let (window, keyboard) = host(); defer { window.isHidden = true }
+        keyboard.developmentOrdinaryAppearance(layout: .nineKey); keyboard.developmentChoose(.pinyin)
+        let spellings = try XCTUnwrap(descendants(keyboard.view).first { $0.accessibilityIdentifier == "keyboard.nineKey.spellings" })
+        XCTAssertTrue(spellings.isHidden)
+        keyboard.developmentType("64"); keyboard.view.layoutIfNeeded()
+        XCTAssertFalse(spellings.isHidden)
+        XCTAssertLessThan(spellings.frame.maxY, keyboard.layoutViews.keys.frame.minY, "Spellings sit above the keys, in the candidate area")
+        keyboard.developmentEnter()
+        XCTAssertTrue(spellings.isHidden)
     }
     private func host() -> (UIWindow, KeyboardViewController) {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 900))

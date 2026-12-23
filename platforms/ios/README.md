@@ -162,16 +162,27 @@ separate access requirements described below.
   to Photos, system sharing and file export. Image copying is a secondary action.
   Preview pauses automatic insertion and does not consume Buffer or totals. The
   stats tap only previews; images are an opt-in format. Only the latest
-  explicitly saved PNG is retained in the App Group, excluded from backup and
-  deletable in the app. Photos copies are managed separately in Photos.
+  explicitly saved PNG is retained in the App Group, with the five figures on it
+  beside it (`latest.json`) so the app's Home page can show them; both are
+  excluded from backup and deleted together in the app. Nothing
+  is recorded without that explicit save. Photos copies are managed separately
+  in Photos.
 - Compiled-in Buffer plugins with serial, cancellable, revision-bound execution.
   Apple on-device translation on iOS 26+ previews after a 400 ms pause; defaults
   to Simplified Chinese → English. Download languages in the containing app first.
   iOS 17–25 retain offline input and existing AI. No automatic cloud fallback.
 - Multiple HTTPS Chat Completions providers, manual model IDs, optional model lookup,
   endpoint consent, shared device-only Keychain credentials, cancellable streaming.
-- Containing app with keyboard setup, typing playground, profile editor/import/export,
-  privacy and license notices. English and simplified Chinese interface, light/dark,
+- Containing app in four pages switched by a bottom tab bar, each with its own
+  navigation stack: Home (the brand card, which names the signed-in account or
+  leads to sign-in where accounts are offered; the figures of the stats card last
+  saved from the keyboard, as a mosaic of tiles in the app's colours; keyboard
+  setup and typing playground), Plugins (pages inside the page, one per plugin host on the
+  phone, picked with the segmented switch at the top or by swiping sideways:
+  Buffer, with the AI assistants and the Buffer plugins, and Built-in
+  extensions, with slide chords), Settings (schemes, profile import/export,
+  keyboard layout and skins, AI services, data) and Me (account, updates, privacy
+  and license notices). English and simplified Chinese interface, light/dark,
   compact landscape keyboard.
 
 Excluded: Xiaohe, Yoyo/Zhemei/Hanmei, runtime scripts, Mailbox, Capsule, clipboard

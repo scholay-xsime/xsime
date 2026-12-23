@@ -27,6 +27,34 @@ struct TypingCardSnapshot: Equatable {
     }
 }
 
+/// The figures are written beside a saved card. A figure that cannot be stated is left out.
+extension TypingCardSnapshot: Codable {
+    private enum Key: String, CodingKey { case characters, average, peak, codeLength, keysPerSecond }
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: Key.self)
+        self.init(characters: try values.decode(Int.self, forKey: .characters),
+                  average: try values.decodeIfPresent(Double.self, forKey: .average),
+                  peak: try values.decodeIfPresent(Double.self, forKey: .peak),
+                  codeLength: try values.decodeIfPresent(Double.self, forKey: .codeLength),
+                  keysPerSecond: try values.decodeIfPresent(Double.self, forKey: .keysPerSecond))
+    }
+    func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: Key.self)
+        func stated(_ value: Double?) -> Double? { value.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil } }
+        try values.encode(characters, forKey: .characters)
+        try values.encodeIfPresent(stated(average), forKey: .average)
+        try values.encodeIfPresent(stated(peak), forKey: .peak)
+        try values.encodeIfPresent(stated(codeLength), forKey: .codeLength)
+        try values.encodeIfPresent(stated(keysPerSecond), forKey: .keysPerSecond)
+    }
+}
+
+/// What the app's home page shows: the figures of the card last saved to the app, and when that was.
+struct TypingCardRecord: Codable, Equatable {
+    var figures: TypingCardSnapshot
+    var savedAt: Date
+}
+
 enum TypingCardError: LocalizedError {
     case render, unavailable, invalidImage
     var errorDescription: String? {
@@ -136,6 +164,7 @@ struct TypingCardStore {
         }
         return root.appendingPathComponent("latest.png")
     }
+    private func recordURL() throws -> URL { try fileURL().deletingLastPathComponent().appendingPathComponent("latest.json") }
     static func validate(_ data: Data) throws {
         guard data.count <= 8 * 1024 * 1024, let source = CGImageSourceCreateWithData(data as CFData, nil),
               CGImageSourceGetType(source) as String? == UTType.png.identifier,
@@ -143,16 +172,33 @@ struct TypingCardStore {
               properties[kCGImagePropertyPixelWidth] as? Int == 1024, properties[kCGImagePropertyPixelHeight] as? Int == 1024,
               CGImageSourceCreateImageAtIndex(source, 0, nil) != nil else { throw TypingCardError.invalidImage }
     }
-    func save(_ data: Data) throws {
+    /// `figures` are the numbers on this card. They are kept beside it so the app can show them without reading
+    /// the picture. They are written after the card: keeping them is a convenience that must not fail the save,
+    /// but an earlier card's figures never stay behind to describe this one.
+    func save(_ data: Data, figures: TypingCardSnapshot? = nil, at now: Date = Date()) throws {
         try Self.validate(data); let file = try fileURL(); var folder = file.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         var values = URLResourceValues(); values.isExcludedFromBackup = true; try folder.setResourceValues(values)
         try data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        let record = try recordURL()
+        let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .iso8601
+        if let figures, let encoded = try? encoder.encode(TypingCardRecord(figures: figures, savedAt: now)),
+           (try? encoded.write(to: record, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])) != nil { return }
+        try? FileManager.default.removeItem(at: record)
+    }
+    /// The saved card's figures; nil when no card is saved, or it was saved without them (by an earlier version).
+    func record() -> TypingCardRecord? {
+        guard let file = try? recordURL(), let data = try? Data(contentsOf: file) else { return nil }
+        let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .iso8601
+        return try? decoder.decode(TypingCardRecord.self, from: data)
     }
     func load() throws -> Data? {
         let file = try fileURL(); guard FileManager.default.fileExists(atPath: file.path) else { return nil }
         guard (try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) <= 8 * 1024 * 1024 else { throw TypingCardError.invalidImage }
         let data = try Data(contentsOf: file); try Self.validate(data); return data
     }
-    func remove() throws { let file = try fileURL(); if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) } }
+    func remove() throws {
+        let file = try fileURL(); if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }
+        let record = try recordURL(); if FileManager.default.fileExists(atPath: record.path) { try FileManager.default.removeItem(at: record) }
+    }
 }

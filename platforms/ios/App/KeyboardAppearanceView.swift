@@ -168,23 +168,22 @@ private struct KeyboardAppearancePreview: View {
     }
     private func label(_ action: StandardKeyControl) -> String {
         switch action {
-        case .space: return layout == .nineKey ? "选定" : "空格"
+        case .space: return "空格"
         case .backspace: return "⌫"
-        case .enter: return layout == .nineKey ? "确认" : "换行"
+        case .enter: return "换行"
         case .shift: return "⇧"
         case .numbers: return "123"
-        case .language: return layout == .nineKey ? "ABC" : "英"
+        case .language: return layout == .nineKey ? "中/英" : "英"
         case .emoji: return "☺"
         case .buffer: return "Buffer"
-        case .symbols: return "#+="
-        case .separator: return "分隔"
-        case .spelling: return "选拼音"
-        case .punctuation: return "，。?!"
+        case .symbols: return layout == .nineKey ? "符号" : "#+="
+        case .punctuation: return "，\n。\n？\n！"
+        case .reset: return "重输"
         }
     }
     private func cap(_ title: String, functional: Bool) -> some View {
         Text(title).font(.system(size: 16, weight: skin == .system ? .regular : .medium, design: skin == .system ? .default : .monospaced))
-            .minimumScaleFactor(0.6).lineLimit(1).frame(maxWidth: .infinity, maxHeight: .infinity)
+            .minimumScaleFactor(0.6).lineLimit(title.contains("\n") ? nil : 1).frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color(uiColor: functional ? theme.palette.functional : theme.palette.key))
             .clipShape(RoundedRectangle(cornerRadius: skin == .system ? 5 : 6))
             .shadow(color: .black.opacity(0.22), radius: skin == .system ? 0 : 1, y: 1)
