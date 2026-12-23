@@ -81,6 +81,8 @@ struct ServiceAccountView: View {
         .navigationTitle(L("服务与账号", "Service & account"))
         .disabled(model.busy)
         .task { await model.load() }
+        // "Try again" needs a way to, on a page that is already open.
+        .refreshable { if model.phase == .signedIn { await model.refresh() } }
         // The keyboard and the watch use requests too, so the numbers are asked for again on coming
         // back. Not under the delete sheet, which asks for itself.
         .onChange(of: phase) { _, now in if now == .active, model.phase == .signedIn, !deleting { Task { await model.refresh() } } }

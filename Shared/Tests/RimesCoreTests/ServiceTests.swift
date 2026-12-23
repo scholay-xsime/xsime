@@ -5,13 +5,17 @@ import XCTest
 private final class MemoryStore: ServiceSecretStore, @unchecked Sendable {
     private let lock = NSLock()
     private var items: [String: Data] = [:]
-    private var closed = false
+    private var closed = false, refusal: Int?
     /// Stands for the keychain of a locked device: nothing can be read, not even that nothing is there.
     var isClosed: Bool { get { lock.withLock { closed } } set { lock.withLock { closed = newValue } } }
+    /// What the keychain answers to whatever it is given to keep, when it does not keep it.
+    var writingFails: Int? { get { lock.withLock { refusal } } set { lock.withLock { refusal = newValue } } }
     func read(_ key: String) throws -> Data? {
         try lock.withLock { if closed { throw NSError(domain: NSOSStatusErrorDomain, code: -25308) }; return items[key] }
     }
-    func write(_ data: Data, key: String) throws { lock.withLock { items[key] = data } }
+    func write(_ data: Data, key: String) throws {
+        try lock.withLock { if let refusal { throw NSError(domain: NSOSStatusErrorDomain, code: refusal) }; items[key] = data }
+    }
     func delete(_ key: String) throws { lock.withLock { items[key] = nil } }
 }
 
@@ -1707,6 +1711,37 @@ final class ServiceAccountTests: XCTestCase {
         XCTAssertNil(model.error)
     }
 
+    /// Only a missing network sends the user to look for one. The system's own words, which are
+    /// often in another language, are not shown.
+    @MainActor
+    func testTroubleOnTheDeviceIsNotCalledTheNetwork() async throws {
+        let site = FakeSite(), store = MemoryStore()
+        let model = ServiceAccountModel(account: make(site, store: store), address: "https://svc.test", deviceName: nil)
+        await model.load()
+        func signIn() async {
+            await model.signIn { page, _ in
+                let state = URLComponents(url: page, resolvingAgainstBaseURL: false)!.queryItems!.first { $0.name == "state" }!.value!
+                return site.agree(to: ServiceSignInRequest(address: "https://svc.test", state: state, codeVerifier: "", url: page))
+            }
+        }
+
+        store.writingFails = -34018
+        await signIn()
+        XCTAssertEqual(model.phase, .signedOut)
+        XCTAssertEqual(ServiceText.message(for: try XCTUnwrap(model.error), chinese: true), "操作失败（NSOSStatusErrorDomain -34018）。")
+
+        store.writingFails = nil
+        site.offline = true
+        await signIn()
+        XCTAssertEqual(ServiceText.message(for: try XCTUnwrap(model.error), chinese: true), "无法连接服务，请检查网络后再试。")
+        XCTAssertEqual(ServiceText.message(for: try XCTUnwrap(model.error), chinese: false), "Could not reach the service. Check the network and try again.")
+
+        site.offline = false
+        await signIn()
+        XCTAssertEqual(model.phase, .signedIn)
+        XCTAssertNil(model.error)
+    }
+
     @MainActor
     func testModelSignsInThroughTheBrowser() async throws {
         let site = FakeSite(), account = make(site)
@@ -1913,7 +1948,7 @@ final class ServiceAccountTests: XCTestCase {
     }
 
     func testMessagesCoverTheServiceCodes() {
-        for code in ["invalid_address", "bad_response", "sign_in_mismatch", "account_client_unknown", "account_grant_invalid", "refresh_busy",
+        for code in ["network", "invalid_address", "bad_response", "sign_in_unavailable", "sign_in_mismatch", "account_client_unknown", "account_grant_invalid", "refresh_busy",
                      "account_rate_limited", "ai_rate_limited", "account_wrong_password", "account_reauth_required", "service_unavailable", "account_token_invalid", "signed_out"] {
             let error = ServiceError(status: 400, code: code, message: "")
             XCTAssertFalse(ServiceText.message(for: error, chinese: true).contains(code), code)
