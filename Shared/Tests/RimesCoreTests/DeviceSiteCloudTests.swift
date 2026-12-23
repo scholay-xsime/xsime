@@ -1,0 +1,371 @@
+import XCTest
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+@testable import RimesCore
+
+private final class SessionStore: ServiceSecretStore, @unchecked Sendable {
+    private let lock = NSLock()
+    private var items: [String: Data] = [:]
+    func read(_ key: String) throws -> Data? { lock.lock(); defer { lock.unlock() }; return items[key] }
+    func write(_ data: Data, key: String) throws { lock.lock(); defer { lock.unlock() }; items[key] = data }
+    func delete(_ key: String) throws { lock.lock(); defer { lock.unlock() }; items[key] = nil }
+}
+
+/// A site that takes and answers what the Center's contract (`rssd/SITE-SERVICES.md`: Devices,
+/// Notifications, The device relay, Storage) says, and nothing else, over the service in memory.
+private final class ContractSite: ServiceTransport, DeviceStreamTransport, @unchecked Sendable {
+    struct Refusal { var status: Int, code: String, extra: [String: Any] = [:] }
+
+    let cloud: MemoryDeviceCloud
+    private let lock = NSLock()
+    private var connections: [String: MemoryDeviceConnection] = [:]
+    private var refusals: [Refusal] = []
+    private var lines: [String]?
+    private(set) var problems: [String] = []
+    private(set) var paths: [String] = []
+
+    init(_ cloud: MemoryDeviceCloud) { self.cloud = cloud }
+
+    private func with<T>(_ work: () -> T) -> T { lock.lock(); defer { lock.unlock() }; return work() }
+    private func complain(_ text: String) { with { problems.append(text) } }
+
+    /// Refuses the next request with this.
+    func refuse(_ status: Int, _ code: String, _ extra: [String: Any] = [:]) { with { refusals.append(.init(status: status, code: code, extra: extra)) } }
+    /// What the next stream says, and then ends.
+    func say(_ text: [String]) { with { lines = text } }
+
+    func signIn(token: String = "at-" + UUID().uuidString) -> (cloud: SiteDeviceCloud, session: UUID, store: SessionStore) {
+        let connection = cloud.signIn(), store = SessionStore()
+        with { connections[token] = connection }
+        let membership = ServiceMembership(plan: "member", entitlements: ["ai", "relay", "sync"])
+        let credentials = ServiceCredentials(address: "https://site.example", email: "a@example.test", accessToken: token, accessExpiresAt: Date() + 3_600,
+                                             refreshToken: "rt-" + token, identities: nil, membership: membership)
+        try! store.write(JSONEncoder().encode(credentials), key: "site-credentials")
+        return (SiteDeviceCloud(account: ServiceAccount(store: store, transport: self), stream: self), connection.session, store)
+    }
+
+    // MARK: Requests
+
+    private func connection(_ request: URLRequest) -> MemoryDeviceConnection? {
+        guard let header = request.value(forHTTPHeaderField: "Authorization"), header.hasPrefix("Bearer ") else { return nil }
+        return with { connections[String(header.dropFirst(7))] }
+    }
+
+    private func reply(_ request: URLRequest, _ status: Int, _ json: [String: Any]) -> (Data, HTTPURLResponse) {
+        (try! JSONSerialization.data(withJSONObject: json), HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
+    }
+
+    private func refusal(_ error: Error, storage: Bool) throws -> Refusal {
+        switch error as? DeviceCloudError {
+        case .offline: throw URLError(.notConnectedToInternet)
+        case .signedOut: return .init(status: 401, code: "account_token_invalid")
+        case .notRegistered: return .init(status: 409, code: "relay_device_required")
+        case .deviceBound: return .init(status: 409, code: "account_device_bound")
+        case .staleRecord(let sequence): return .init(status: 409, code: "account_device_stale", extra: ["seq": String(sequence)])
+        case .membership: return .init(status: 403, code: storage ? "storage_membership_required" : "relay_membership_required")
+        case .unknownRecipient: return .init(status: 404, code: "relay_recipient_unknown")
+        case .recipientFull: return .init(status: 409, code: "relay_inbox_full")
+        case .tooLarge: return .init(status: 413, code: "relay_too_large")
+        case .epochChanged: return .init(status: 409, code: "storage_epoch_changed", extra: ["epoch": 2])
+        case .other(let code): return .init(status: 400, code: code)
+        default: throw error
+        }
+    }
+
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        let path = request.url!.path
+        with { paths.append(request.httpMethod! + " " + path) }
+        // Tokens are not what is tested here: a refresh ends the sign-in.
+        if !path.hasPrefix("/api/relay/"), !path.hasPrefix("/api/storage/"), !path.hasPrefix("/api/account/device") { return reply(request, 400, ["error": ["code": "account_grant_invalid", "message": "x"]]) }
+        var failure = with { refusals.isEmpty ? nil : refusals.removeFirst() }
+        if failure == nil, request.url!.scheme != "https" { complain("not HTTPS") }
+        if failure == nil {
+            guard let connection = connection(request) else { return reply(request, 401, ["error": ["code": "account_token_invalid", "message": "x"]]) }
+            do {
+                return reply(request, 200, try await handle(request, path, connection))
+            } catch {
+                failure = try refusal(error, storage: path.hasPrefix("/api/storage/"))
+            }
+        }
+        var body: [String: Any] = ["code": failure!.code, "message": "在页面上显示的文字"]
+        body.merge(failure!.extra) { $1 }
+        return reply(request, failure!.status, ["error": body])
+    }
+
+    private func body(_ request: URLRequest, _ fields: Set<String>) throws -> [String: Any] {
+        guard request.httpMethod == "POST", request.value(forHTTPHeaderField: "Content-Type") == "application/json",
+              let json = request.httpBody.flatMap({ try? JSONSerialization.jsonObject(with: $0) }) as? [String: Any], Set(json.keys) == fields
+        else {
+            complain("body of \(request.url!.path)")
+            throw DeviceCloudError.other("invalid_request")
+        }
+        return json
+    }
+
+    private func bytes(_ value: Any?, _ what: String) throws -> Data {
+        guard let text = value as? String, let data = DeviceBase64.decode(text), !data.isEmpty else {
+            complain(what)
+            throw DeviceCloudError.other("invalid_request")
+        }
+        return data
+    }
+
+    private static func time(_ date: Date) -> String {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter.string(from: date)
+    }
+
+    private func query(_ request: URLRequest) -> [String: String] {
+        Dictionary(uniqueKeysWithValues: (URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+    }
+
+    private func object(_ object: CloudObject) -> [String: Any] {
+        ["version": object.version, "deleted": false, "ciphertext": object.bytes.map { DeviceBase64.encode($0) as Any } ?? NSNull(), "updatedAt": Self.time(Date())]
+    }
+
+    private func handle(_ request: URLRequest, _ path: String, _ connection: MemoryDeviceConnection) async throws -> [String: Any] {
+        switch request.httpMethod! + " " + path {
+        case "POST /api/account/device":
+            try await connection.register(record: bytes(body(request, ["signedRecord"])["signedRecord"], "signedRecord"))
+            return ["device": [String: Any]()]
+        case "GET /api/account/devices":
+            let list = try await connection.devices()
+            return ["devices": list.devices.map { device -> [String: Any] in
+                let record = try! DeviceRecord(signed: device.record)
+                return ["deviceId": record.id.text, "signedRecord": DeviceBase64.encode(device.record), "platform": record.platform.rawValue, "name": record.name,
+                        "registeredAt": Self.time(Date()), "lastSeenAt": Self.time(device.lastSeen ?? Date()), "current": device.isCurrent]
+            }]
+        case "POST /api/account/devices/remove":
+            guard let device = (try body(request, ["deviceId"])["deviceId"] as? String).flatMap(DeviceID.init(text:)) else { throw DeviceCloudError.other("invalid_request") }
+            try await connection.remove(device)
+            return ["removed": true]
+        case "POST /api/relay/send":
+            let json = try body(request, ["to", "id", "expiresAt", "ciphertext"])
+            guard let to = (json["to"] as? String).flatMap(DeviceID.init(text:)), let id = json["id"] as? String, (16...64).contains(id.count),
+                  id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }),
+                  let expires = (json["expiresAt"] as? String).flatMap(ServiceClient.date)
+            else {
+                complain("send")
+                throw DeviceCloudError.other("relay_invalid_request")
+            }
+            try await connection.send(bytes(json["ciphertext"], "ciphertext"), id: Data(id.utf8), to: to, expiresAt: expires)
+            return ["id": id, "stored": true, "expiresAt": Self.time(expires)]
+        case "GET /api/relay/inbox":
+            guard let limit = query(request)["limit"].flatMap(Int.init), (1...50).contains(limit) else { throw DeviceCloudError.other("relay_invalid_request") }
+            let inbox = try await connection.inbox()
+            return ["envelopes": inbox.items.map { ["receipt": $0.receipt, "id": "x", "from": "x", "sentAt": Self.time(Date()), "expiresAt": Self.time(Date()), "ciphertext": DeviceBase64.encode($0.bytes)] },
+                    "more": inbox.more]
+        case "POST /api/relay/ack":
+            guard let receipts = try body(request, ["receipts"])["receipts"] as? [String], (1...200).contains(receipts.count) else { throw DeviceCloudError.other("relay_invalid_request") }
+            try await connection.acknowledge(receipts)
+            return ["deleted": receipts.count]
+        case "GET /api/storage/changes":
+            guard let collection = query(request)["collection"] else { throw DeviceCloudError.other("storage_invalid_request") }
+            // The object comes on the second page.
+            let found = try await connection.object(className: collection, object: "shared")
+            if query(request)["after"] == "0" { return ["epoch": found.epoch, "cursor": 7, "more": true, "changes": [["collection": collection, "id": "other", "version": 1, "deleted": true, "ciphertext": NSNull()]]] }
+            var change = object(found)
+            change["collection"] = collection
+            change["id"] = "shared"
+            return ["epoch": found.epoch, "cursor": 8, "more": false, "changes": found.version == 0 ? [] : [change]]
+        case "POST /api/storage/write":
+            let json = try body(request, ["epoch", "writes"])
+            guard let epoch = json["epoch"] as? Int, let writes = json["writes"] as? [[String: Any]], writes.count == 1, let entry = writes.first,
+                  Set(entry.keys) == ["collection", "id", "base", "ciphertext"], let name = entry["collection"] as? String, let id = entry["id"] as? String, let base = entry["base"] as? UInt64
+            else {
+                complain("write")
+                throw DeviceCloudError.other("storage_invalid_request")
+            }
+            var result: [String: Any] = ["collection": name, "id": id]
+            switch try await connection.write(bytes(entry["ciphertext"], "ciphertext"), className: name, object: id, over: CloudObject(epoch: epoch, version: base, bytes: nil)) {
+            case .written(let version): result["version"] = version
+            case .conflict(let current):
+                result["error"] = "storage_conflict"
+                result["current"] = object(current)
+            }
+            return ["epoch": epoch, "cursor": 9, "results": [result]]
+        default:
+            complain(path)
+            throw DeviceCloudError.other("invalid_request")
+        }
+    }
+
+    // MARK: The stream
+
+    func open(_ request: URLRequest) async throws -> (lines: AsyncThrowingStream<String, Error>, response: HTTPURLResponse) {
+        with { paths.append(request.httpMethod! + " " + request.url!.path) }
+        if request.url!.path != "/api/account/events" || request.httpMethod != "GET" { complain("stream") }
+        func answer(_ status: Int, _ lines: AsyncThrowingStream<String, Error>) -> (lines: AsyncThrowingStream<String, Error>, response: HTTPURLResponse) {
+            (lines, HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
+        }
+        func text(_ all: [String]) -> AsyncThrowingStream<String, Error> { AsyncThrowingStream { continuation in all.forEach { continuation.yield($0) }; continuation.finish() } }
+        if let refusal = with({ refusals.isEmpty ? nil : refusals.removeFirst() }) { return answer(refusal.status, text([#"{"error":{"code":""# + refusal.code + #"","message":"x"}}"#])) }
+        if let said = with({ () -> [String]? in defer { lines = nil }; return lines }) { return answer(200, text(said)) }
+        guard let connection = connection(request) else { return answer(401, text([#"{"error":{"code":"account_token_invalid","message":"x"}}"#])) }
+        let events = try await connection.events()
+        return answer(200, AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    for try await event in events {
+                        switch event {
+                        case .ready: continuation.yield("event: ready"); continuation.yield(#"data: {"relay":{"waiting":false},"storage":{"epoch":1,"cursor":0},"heartbeat":25}"#)
+                        case .relay: continuation.yield("event: relay"); continuation.yield(#"data: {"waiting":true}"#)
+                        case .storage: continuation.yield("event: storage"); continuation.yield(#"data: {"epoch":1,"cursor":43}"#)
+                        case .devices: continuation.yield("event: devices"); continuation.yield("data: {}")
+                        }
+                    }
+                } catch DeviceCloudError.signedOut {
+                    continuation.yield("event: end")
+                    continuation.yield(#"data: {"reason":"signed_out"}"#)
+                } catch {
+                    return continuation.finish(throwing: URLError(.networkConnectionLost))
+                }
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        })
+    }
+}
+
+/// The devices over the site's routes.
+final class DeviceSiteCloudTests: XCTestCase {
+    private func device(_ site: ContractSite, _ platform: DevicePlatform, _ name: String, settings: [String: SyncedSettingValue] = [:]) -> TestDevice {
+        let (cloud, session, _) = site.signIn()
+        return TestDevice(TestConnection(cloud, session: session), platform, name, settings: settings)
+    }
+
+    func testTwoDevicesOverTheSitesRoutes() async throws {
+        let site = ContractSite(MemoryDeviceCloud()), habit = SyncedSettings.habit(scheme: "wubi86", option: "full_shape")
+        let mac = device(site, .macos, "测试 Mac", settings: [habit: .flag(true)]), phone = device(site, .ios, "测试 iPhone")
+        try await pair(mac, phone)
+        await mac.link.start()
+        try await eventually { await site.cloud.listenerCount == 1 }
+        let text = String(repeating: "字", count: 20_000)
+        try await phone.link.send(text, title: "标题", to: mac.id())
+        try await eventually { await mac.inbox.texts.map(\.text) == [text] }
+        try await eventually {
+            await phone.link.refresh()
+            return await phone.link.currentState.transfers.map(\.state) == [.delivered]
+        }
+
+        await mac.link.setSync(true)
+        await phone.link.setSync(true)
+        try await eventually {
+            await phone.link.refresh()
+            return await phone.settings.current[habit] == .flag(true)
+        }
+        // A change made here is written over what the other has written meanwhile.
+        phone.connection.onNextWrite {
+            await mac.settings.set(SyncedSettings.speakTranslation, .flag(true))
+            await mac.link.syncNow()
+        }
+        await phone.settings.set(habit, .flag(false))
+        await phone.link.refresh()
+        try await eventually { await mac.settings.current[habit] == .flag(false) }
+        let spoken = await phone.settings.current[SyncedSettings.speakTranslation]
+        XCTAssertEqual(spoken, .flag(true))
+
+        // Removing ends the phone's sign-in.
+        await mac.link.remove(try phone.id())
+        await phone.link.refresh()
+        let state = await phone.link.currentState
+        XCTAssertFalse(state.isSignedIn)
+        await mac.link.stop()
+        XCTAssertEqual(site.problems, [])
+        for path in ["POST /api/account/device", "GET /api/account/devices", "POST /api/account/devices/remove", "GET /api/account/events", "POST /api/relay/send",
+                     "GET /api/relay/inbox", "POST /api/relay/ack", "GET /api/storage/changes", "POST /api/storage/write"] {
+            XCTAssertTrue(site.paths.contains(path), path)
+        }
+    }
+
+    func testRefusals() async throws {
+        let site = ContractSite(MemoryDeviceCloud()), to = DeviceIdentity().id
+        let cases: [(Int, String, DeviceCloudError)] = [
+            (400, "relay_invalid_request", .other("relay_invalid_request")), (403, "service_unavailable", .unavailable), (403, "relay_membership_required", .membership),
+            (404, "relay_recipient_unknown", .unknownRecipient), (404, "not_found", .unavailable), (409, "relay_device_required", .notRegistered), (409, "relay_inbox_full", .recipientFull),
+            (409, "account_device_bound", .deviceBound), (409, "account_device_removed", .deviceRemoved), (413, "relay_too_large", .tooLarge), (429, "relay_rate_limited", .busy),
+            (429, "anything", .busy), (500, "anything", .offline), (502, "", .offline), (503, "account_events_busy", .busy), (409, "storage_epoch_changed", .epochChanged),
+        ]
+        let (cloud, _, _) = site.signIn()
+        for (status, code, expected) in cases {
+            site.refuse(status, code)
+            do {
+                try await cloud.send(Data([1]), id: DeviceRandom.bytes(16), to: to, expiresAt: Date() + 60)
+                XCTFail(code)
+            } catch {
+                XCTAssertEqual(error as? DeviceCloudError, expected, "\(status) \(code)")
+            }
+        }
+        site.refuse(409, "account_device_stale", ["seq": "18446744073709551615"])
+        do {
+            try await cloud.register(record: Data([1]))
+            XCTFail("stale")
+        } catch {
+            XCTAssertEqual(error as? DeviceCloudError, .staleRecord(.max))
+        }
+        await site.cloud.setOffline(true)
+        do {
+            _ = try await cloud.inbox()
+            XCTFail("offline")
+        } catch {
+            XCTAssertEqual(error as? DeviceCloudError, .offline)
+        }
+    }
+
+    func testASignInThatIsOverLeavesNothingBehind() async throws {
+        let site = ContractSite(MemoryDeviceCloud()), (cloud, _, store) = site.signIn()
+        site.refuse(401, "account_token_invalid")
+        do {
+            _ = try await cloud.devices()
+            XCTFail("signed out")
+        } catch {
+            XCTAssertEqual(error as? DeviceCloudError, .signedOut)
+        }
+        XCTAssertNil(try store.read("site-credentials"))
+        let entitlements = await cloud.entitlements()
+        XCTAssertNil(entitlements)
+    }
+
+    func testTheStream() async throws {
+        let site = ContractSite(MemoryDeviceCloud()), (cloud, _, _) = site.signIn()
+        func events() async throws -> ([DeviceCloudEvent], DeviceCloudError?) {
+            var seen: [DeviceCloudEvent] = []
+            do {
+                for try await event in try await cloud.events() { seen.append(event) }
+                return (seen, nil)
+            } catch {
+                return (seen, error as? DeviceCloudError)
+            }
+        }
+        site.say([": a comment", "event: ready", #"data: {"relay":null,"storage":null,"heartbeat":25}"#, "", "event: ping", "data: {}", "event:relay", "data:{}", "event: later", "data: {}",
+                  "data: {}", "event: storage", "data: {}", "event: devices", "data: {}", "event: end", #"data: {"reason":"replaced"}"#, "event: relay", "data: {}"])
+        var (seen, error) = try await events()
+        XCTAssertEqual(seen, [.ready, .relay, .storage, .devices])
+        XCTAssertNil(error)
+        site.say(["event: ready", "data: {}", "event: end", #"data: {"reason":"signed_out"}"#])
+        (seen, error) = try await events()
+        XCTAssertEqual(seen, [.ready])
+        XCTAssertEqual(error, .signedOut)
+        site.refuse(503, "account_events_busy")
+        (seen, error) = try await events()
+        XCTAssertEqual(seen, [])
+        XCTAssertEqual(error, .busy)
+    }
+
+    func testAMembershipThatIsOverGivesNothing() async throws {
+        let site = ContractSite(MemoryDeviceCloud()), (cloud, _, store) = site.signIn()
+        var credentials = try JSONDecoder().decode(ServiceCredentials.self, from: XCTUnwrap(store.read("site-credentials")))
+        var entitlements = await cloud.entitlements()
+        XCTAssertEqual(entitlements, ["ai", "relay", "sync"])
+        credentials.membership?.until = Date() - 1
+        try store.write(JSONEncoder().encode(credentials), key: "site-credentials")
+        entitlements = await cloud.entitlements()
+        XCTAssertEqual(entitlements, [])
+        credentials.membership = nil
+        try store.write(JSONEncoder().encode(credentials), key: "site-credentials")
+        entitlements = await cloud.entitlements()
+        XCTAssertEqual(entitlements, [])
+    }
+}
