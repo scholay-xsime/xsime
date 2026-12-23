@@ -688,6 +688,8 @@ final class DeviceSyncTests: XCTestCase {
                 await cloud.emptyStorage()
                 mac.connection.onNextWrite { throw DeviceCloudError.offline }
                 await mac.link.resetSync()
+                // It may have arrived all the same, so its key is used up as well.
+                keys.append(try XCTUnwrap(mac.vault().sync?.pending))
                 await mac.link.resetSync()
             default:
                 await mac.link.resetSync()

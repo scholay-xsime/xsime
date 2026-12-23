@@ -165,6 +165,8 @@ public actor MemoryDeviceCloud {
         isOffline = offline
         if offline { sessions.keys.forEach { close($0, error: .offline) } }
     }
+    /// Ends every sign-in, as when the user signs out everywhere.
+    public func endSignIns() { for id in Array(sessions.keys) { endSession(id) } }
     func set(account: String) { self.account = account }
     func set(inboxLimit: Int) { self.inboxLimit = inboxLimit }
     func set(inboxPage: Int) { self.inboxPage = inboxPage }

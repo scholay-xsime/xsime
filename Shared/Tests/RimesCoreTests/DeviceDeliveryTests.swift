@@ -408,6 +408,35 @@ final class DeviceDeliveryTests: XCTestCase {
         XCTAssertNotNil(before.vault.peer(try phone.id()))
     }
 
+    /// What has been seen is noted until it has expired. A clock that runs ahead for a while
+    /// clears it away too early.
+    func testWhatWasClearedAwayTooEarlyIsNotTakenAgain() async throws {
+        let (cloud, mac, phone) = try await pairedDevices(), days: TimeInterval = 9 * 86_400
+        try await mac.link.send("只有一次", to: phone.id())
+        let seen = try await XCTUnwrapAsync(await cloud.sent.last), record = try mac.ownRecord()
+        let id = try DeviceEnvelope.authenticate(seen, recipient: phone.id(), sender: { _ in record }, now: phone.clock.now).id
+        func isNoted() throws -> Bool { try phone.storage.replayLog(now: UInt64(phone.clock.now.timeIntervalSince1970)).entries[id] != nil }
+        await phone.link.refresh()
+        XCTAssertTrue(try isNoted())
+        pass(days, mac, phone)
+        try await mac.link.send("两边都快了九天", to: phone.id())
+        await phone.link.refresh()
+        XCTAssertFalse(try isNoted())
+        pass(-days, mac, phone)
+
+        let answers = try await waiting(cloud, mac)
+        await cloud.inject(seen, to: try phone.id(), from: try mac.id())
+        await phone.link.refresh()
+        let after = try await waiting(cloud, mac)
+        XCTAssertEqual(after, answers, "taken as if it were new")
+        // What is really new still arrives.
+        pass(60, mac, phone)
+        try await mac.link.send("时间改对以后", to: phone.id())
+        await phone.link.refresh()
+        let last = await phone.inbox.texts.last?.text
+        XCTAssertEqual(last, "时间改对以后")
+    }
+
     func testAppAndKeyboardWithTheSameTextInHand() async throws {
         let (cloud, mac, phone) = try await pairedDevices(), keyboard = phone.sameDevice()
         await phone.inbox.hold()
@@ -649,6 +678,8 @@ final class DeviceDeliveryTests: XCTestCase {
 
     func testManyWhoAskAtOnceRegisterOnce() async throws {
         let cloud = MemoryDeviceCloud(), phone = TestDevice(cloud, .ios, "手机")
+        // Long enough for all the others to have asked as well.
+        phone.connection.onNextRegistration { try await Task.sleep(nanoseconds: 500_000_000) }
         await withTaskGroup(of: Void.self) { group in
             for _ in 0..<6 {
                 group.addTask { await phone.link.loadDevices() }

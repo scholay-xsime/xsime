@@ -1021,6 +1021,7 @@ final class TestConnection: DeviceCloud, @unchecked Sendable {
     private let lock = NSLock()
     private var beforeWrite: (@Sendable () async throws -> Void)?
     private var beforeSend: (@Sendable () async throws -> Void)?
+    private var beforeRegistration: (@Sendable () async throws -> Void)?
     private var shown: CloudObject?
     private var brokenInboxes = 0, brokenSends = 0
     private var staleRecord: UInt64?
@@ -1043,6 +1044,8 @@ final class TestConnection: DeviceCloud, @unchecked Sendable {
     func onNextWrite(_ hook: @escaping @Sendable () async throws -> Void) { with { beforeWrite = hook } }
     /// Runs once, before the next message of this device reaches the service.
     func onNextSend(_ hook: @escaping @Sendable () async throws -> Void) { with { beforeSend = hook } }
+    /// Runs once, before the next record of this device reaches the service.
+    func onNextRegistration(_ hook: @escaping @Sendable () async throws -> Void) { with { beforeRegistration = hook } }
     /// Shows this device something else than what is there.
     func show(_ object: CloudObject?) { with { shown = object } }
     func breakInbox(times: Int) { with { brokenInboxes = times } }
@@ -1057,6 +1060,8 @@ final class TestConnection: DeviceCloud, @unchecked Sendable {
     func signOut() async { await base.signOut() }
     func register(record: Data) async throws {
         if let stale = with({ () -> UInt64? in registrations += 1; defer { staleRecord = nil }; return staleRecord }) { throw DeviceCloudError.staleRecord(stale) }
+        let hook = with { () -> (@Sendable () async throws -> Void)? in defer { beforeRegistration = nil }; return beforeRegistration }
+        try await hook?()
         try await base.register(record: record)
     }
     func devices() async throws -> CloudDeviceList { try await base.devices() }
