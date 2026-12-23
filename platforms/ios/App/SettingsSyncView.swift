@@ -13,12 +13,15 @@ struct SettingsSyncView: View {
     @State private var isClearing = false
     @State private var cleared: Cleared?
     private var state: DeviceLinkState { devices.state }
+    /// A clock that is wrong, here or on another device. What else can be wrong, `status` tells.
+    private var clock: DeviceLinkProblem? { state.problem.flatMap { $0 == .clock || $0 == .clockBehind ? $0 : nil } }
 
     private enum Cleared: Equatable { case done, failed(String) }
 
     var body: some View {
         List {
             if state.isSignedIn {
+                DeviceProblemSection(problem: clock)
                 sync
                 synced
                 onTheServer
@@ -46,14 +49,18 @@ struct SettingsSyncView: View {
             })) { Label(L("在我的设备之间同步设置", "Sync settings between my devices"), systemImage: "arrow.triangle.2.circlepath") }
                 .disabled(state.sync == .off && !state.canSync)
                 .accessibilityIdentifier("sync.switch")
-            status
-            if state.sync == .waitingForKey, state.recipients.isEmpty {
-                NavigationLink { DevicesView() } label: { Label(L("我的设备", "My devices"), systemImage: "laptopcomputer.and.iphone") }
-            }
-            if state.sync.canReset {
-                Button(L("重置同步…", "Reset sync…"), role: .destructive) { isAskingReset = true }
-                    .disabled(!state.canSync)
-                    .accessibilityIdentifier("sync.reset")
+            // Until the clock is right the key cannot come, whatever the other devices do, and a reset would
+            // only throw away what they have synced.
+            if clock == nil || state.sync != .waitingForKey {
+                status
+                if state.sync == .waitingForKey, state.recipients.isEmpty {
+                    NavigationLink { DevicesView() } label: { Label(L("我的设备", "My devices"), systemImage: "laptopcomputer.and.iphone") }
+                }
+                if state.sync.canReset {
+                    Button(L("重置同步…", "Reset sync…"), role: .destructive) { isAskingReset = true }
+                        .disabled(!state.canSync)
+                        .accessibilityIdentifier("sync.reset")
+                }
             }
         } footer: {
             if state.sync == .off, !state.canSync {
