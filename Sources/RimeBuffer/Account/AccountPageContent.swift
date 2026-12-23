@@ -277,8 +277,12 @@ extension AccountPage {
             problem = DeviceLinkText.sync(state.sync, hasDevices: !state.recipients.isEmpty, chinese: true)
         }
         var items: [AccountPageItem] = []
-        // Then it is not the other devices that the key is waiting for.
-        if let clock = state.problem, clock == .clock || clock == .clockBehind { items.append(self.problem(DeviceLinkText.problem(clock, chinese: true))) }
+        if let clock = state.problem, clock == .clock || clock == .clockBehind {
+            items.append(self.problem(DeviceLinkText.problem(clock, chinese: true)))
+            // Until it is right no key can come, whatever the other devices do, and a reset would
+            // only throw away what they have synced.
+            if state.sync == .waitingForKey { problem = nil }
+        }
         items += [
             .heading("设置同步"),
             .row(AccountRow(symbol: "arrow.triangle.2.circlepath", title: "在我的设备之间同步设置", value: value,

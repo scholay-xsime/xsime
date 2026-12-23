@@ -10,7 +10,7 @@ func runAccountSmokeTest() async -> Bool {
         ("place", checkAccountPlace), ("machine", checkMachine), ("account", checkAccountPage), ("text AI", checkTextAI),
         ("improvement", checkImprovement), ("questions", checkQuestions), ("devices", checkAccountDevices),
         ("question", checkPairingQuestion), ("ended", checkEndedSignIn),
-        ("inbox", checkDeviceInbox), ("settings", checkSyncedSettings), ("sync", checkAccountSync),
+        ("inbox", checkDeviceInbox), ("settings", checkSyncedSettings), ("sync", checkAccountSync), ("sync-key", checkSyncKey),
     ]
     // Side by side: each has an account and stores of its own, and most of the time is waiting.
     let running = checks.map { name, check in
@@ -357,11 +357,13 @@ private func checkImprovement() async throws -> String? {
     else { return "the page's switch does nothing" }
     guard page.button(.account, .signOut)?.isEnabled == true else { return "signing out stays impossible" }
 
-    // A service that does not offer the choice.
+    // A service that does not offer the choice. Asked until it has said so: after a choice that
+    // failed the account asks by itself, and while that goes on nobody else does.
     preview.site.setImprovement(nil)
-    await source.account.refresh()
-    await AccountPreview.settle()
-    guard page.row(.account, title) == nil, page.row(.account, "删除我的对话") != nil, shown() == nil else { return "a switch without a service behind it" }
+    guard await AccountPreview.wait(until: {
+        await source.account.refresh()
+        return page.row(.account, title) == nil && shown() == nil
+    }), page.row(.account, "删除我的对话") != nil else { return "a switch without a service behind it" }
     return nil
 }
 
@@ -796,6 +798,45 @@ private func checkSyncedSettings() async throws -> String? {
     // A file that cannot be read must not pass for one without preferences.
     try Data("{".utf8).write(to: habits.file)
     guard (try? await settings.values()) == nil else { return "an unreadable file passed for an empty one" }
+    return nil
+}
+
+/// The key of the settings comes from another device, and a reset is for when none is left. While
+/// the clock is wrong neither is what the user has to know.
+@MainActor
+private func checkSyncKey() async throws -> String? {
+    for isLate in [false, true] {
+        let preview = AccountPreview(isMember: true, settings: AccountPreviewSettings(), phoneSettings: AccountPreviewSettings())
+        defer { preview.remove() }
+        let source = preview.source, page = AccountReader(source: source), phone = preview.demo.phone
+        func isUpToDate(_ device: DeviceLinkModel) -> Bool { if case .upToDate = device.state.sync { return true } else { return false } }
+        try preview.site.signIn()
+        await source.account.load()
+        await preview.demo.pair()
+        await phone.link.setSync(true)
+        guard await AccountPreview.wait(until: { isUpToDate(phone) }) else { return "the phone does not sync" }
+        await phone.link.stop()
+        if isLate { await preview.demo.cloud.setClock(ahead: 8 * 86_400) }
+        await source.link.setSync(true)
+        guard await AccountPreview.wait(until: { source.devices.state.sync == .waitingForKey && (source.devices.state.problem == .clockBehind) == isLate })
+        else { return "the Mac does not wait for the key: \(source.devices.state.sync), \(String(describing: source.devices.state.problem))" }
+        guard page.shows(.sync, "这台设备的时间不对") == isLate, page.shows(.sync, "正在等另一台设备交来密钥") != isLate, (page.button(.sync, .resetSync) != nil) != isLate
+        else { return isLate ? "with a wrong clock it goes on about the key" : "it does not say what it waits for" }
+
+        // It goes on by itself once the time is right and the phone is there.
+        await preview.demo.cloud.setClock(ahead: 0)
+        await phone.link.start()
+        await source.link.refresh()
+        guard await AccountPreview.wait(15, until: { isUpToDate(source.devices) }), !page.shows(.sync, "时间不对"), page.button(.sync, .resetSync) == nil
+        else { return "the key does not come: \(source.devices.state.sync)" }
+
+        // What the server has lost no clock brings back: there a reset is the way on, whatever the time.
+        guard isLate else { continue }
+        try await phone.link.clearSync()
+        await source.link.refresh()
+        guard await AccountPreview.wait(until: { source.devices.state.sync == .failed(.rolledBack) }), await preview.fallBehind() else { return "the settings are not gone from the server" }
+        guard page.shows(.sync, "这台设备的时间不对"), page.button(.sync, .resetSync) != nil else { return "with a wrong clock there is no way on from settings that are gone" }
+    }
     return nil
 }
 

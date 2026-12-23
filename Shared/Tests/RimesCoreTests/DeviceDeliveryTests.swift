@@ -211,25 +211,26 @@ final class DeviceDeliveryTests: XCTestCase {
         let cloud = MemoryDeviceCloud(), mac = TestDevice(cloud, .macos, "Mac"), phone = TestDevice(cloud, .ios, "手机")
         await phone.link.scan(try await mac.showCode())
         try await eventually { await mac.link.currentState.pairing == .asking(name: "手机", platform: .ios) }
+        phone.connection.loseSends(true)
         await mac.link.allowPairing()
         await mac.link.closePairing()
         try await eventually { await phone.link.currentState.pairing == .paired(name: "Mac") }
         await phone.link.closePairing()
-        await phone.link.flush()
-        await cloud.loseWaiting()
+        try await rest(mac, phone)
+        phone.connection.loseSends(false)
         await mac.link.refresh()
         var devices = await mac.link.currentState.devices.map(\.status)
         XCTAssertEqual(devices, [.waiting])
         XCTAssertEqual(try phone.vault().peers.map(\.needsHello), [true])
 
+        // The computer's answer gets lost as well.
+        mac.connection.loseSends(true)
         pass(aMinute, phone, mac)
         await phone.restarted().link.refresh()
         await mac.link.refresh()
+        mac.connection.loseSends(false)
         devices = await mac.link.currentState.devices.map(\.status)
         XCTAssertEqual(devices, [.paired])
-
-        // The computer's answer gets lost as well.
-        await cloud.loseWaiting()
         await phone.link.refresh()
         XCTAssertEqual(try phone.vault().peers.map(\.needsHello), [true])
         pass(anHour, phone, mac)
@@ -343,10 +344,12 @@ final class DeviceDeliveryTests: XCTestCase {
             let (cloud, mac, phone) = try await pairedDevices()
             await phone.link.start()
             try await eventually { await cloud.listenerCount == 1 }
-            phone.connection.onNextSend { throw refusal }
-            let text = try await phone.link.send("过一会儿再发", to: mac.id()), problem = await phone.link.currentState.problem
+            phone.connection.refuseSends(with: refusal)
+            let text = try await phone.link.send("过一会儿再发", to: mac.id())
             XCTAssertEqual(text.state, .waiting)
-            XCTAssertEqual(problem, .service(refusal))
+            // What a new connection prompts may go on meanwhile, and an answer to that ends the problem for now.
+            try await eventually("it says so") { await phone.link.currentState.problem == .service(refusal) }
+            phone.connection.refuseSends(with: nil)
             try await eventually("\(refusal)") {
                 let state = await phone.link.currentState
                 return state.transfers.map(\.state) == [.sent] && state.problem == nil

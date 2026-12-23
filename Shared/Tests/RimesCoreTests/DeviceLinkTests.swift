@@ -149,13 +149,13 @@ final class DeviceLinkTests: XCTestCase {
         let (cloud, mac, friend) = try await pairedDevices(), phone = TestDevice(cloud, .ios, "手机")
         await phone.link.scan(try await mac.showCode())
         try await eventually { await mac.link.currentState.pairing == .asking(name: "手机", platform: .ios) }
+        // Its hello is lost, so the computer still waits for it.
+        phone.connection.loseSends(true)
         await mac.link.allowPairing()
         await mac.link.closePairing()
         try await eventually { await phone.link.currentState.pairing == .paired(name: "测试 Mac") }
         await phone.link.closePairing()
-        await phone.link.flush()
-        // Its hello is lost, so the computer still waits for it.
-        await cloud.loseWaiting()
+        try await rest(mac, phone)
         let id = try phone.id()
         XCTAssertEqual(try mac.vault().peer(id)?.confirmed, false)
         await mac.link.remove(id)
@@ -173,6 +173,7 @@ final class DeviceLinkTests: XCTestCase {
         XCTAssertEqual(state.devices, [])
         XCTAssertEqual(state.pairing, .failed(.declined))
         XCTAssertNotNil(try mac.vault().peer(friend.id()))
+        phone.connection.loseSends(false)
         try await pair(mac, phone)
     }
 
@@ -1088,6 +1089,7 @@ final class TestConnection: DeviceCloud, @unchecked Sendable {
     private var beforeRegistration: (@Sendable () async throws -> Void)?
     private var shown: CloudObject?
     private var brokenInboxes = 0, brokenSends = 0
+    private var losesSends = false, refusal: DeviceCloudError?
     private var staleRecord: UInt64?
     private var registrations = 0
     private var attempts = 0
@@ -1115,6 +1117,11 @@ final class TestConnection: DeviceCloud, @unchecked Sendable {
     func show(_ object: CloudObject?) { with { shown = object } }
     func breakInbox(times: Int) { with { brokenInboxes = times } }
     func breakSends(times: Int) { with { brokenSends = times } }
+    /// Whether the service loses what this device sends, although it says that it has taken it.
+    /// Who asks for it, and when, makes no difference then.
+    func loseSends(_ loses: Bool) { with { losesSends = loses } }
+    /// The service refuses all that this device sends, until this is nil again.
+    func refuseSends(with error: DeviceCloudError?) { with { refusal = error } }
     /// Says once that the service already has a record with this number.
     func claimRecord(_ sequence: UInt64) { with { staleRecord = sequence } }
     var registrationCount: Int { with { registrations } }
@@ -1137,6 +1144,8 @@ final class TestConnection: DeviceCloud, @unchecked Sendable {
         let hook = with { () -> (@Sendable () async throws -> Void)? in attempts += 1; defer { beforeSend = nil }; return beforeSend }
         try await hook?()
         if with({ brokenSends > 0 ? { brokenSends -= 1; return true }() : false }) { throw DeviceCloudError.offline }
+        if let refusal = with({ refusal }) { throw refusal }
+        if with({ losesSends }) { return }
         try await base.send(bytes, id: id, to: device, expiresAt: expiresAt)
     }
     func inbox(after receipt: String?) async throws -> CloudInbox {
@@ -1237,6 +1246,10 @@ final class TestDevice: @unchecked Sendable {
     }
 }
 
+extension DeviceLink {
+    var isAtWork: Bool { isFetching || flushing != nil || isSyncing }
+}
+
 extension XCTestCase {
     func eventually(_ message: String = "", timeout: TimeInterval = 8, file: StaticString = #filePath, line: UInt = #line, _ condition: () async throws -> Bool) async throws {
         let end = Date().addingTimeInterval(timeout)
@@ -1250,6 +1263,13 @@ extension XCTestCase {
 
     func XCTUnwrapAsync<T>(_ value: T?, file: StaticString = #filePath, line: UInt = #line) async throws -> T { try XCTUnwrap(value, file: file, line: line) }
 
+    /// Waits for what nobody waits for any more, such as a fetch that a pairing began. On a slow
+    /// machine it could still take in what the test is about to lose.
+    func rest(_ devices: TestDevice..., file: StaticString = #filePath, line: UInt = #line) async throws {
+        for device in devices { try await eventually("still at work", file: file, line: line) { await !device.link.isAtWork } }
+    }
+
+    /// Nothing is under way any more when this returns.
     func pair(_ host: TestDevice, _ guest: TestDevice, computer: Bool = true) async throws {
         let code = try await host.showCode()
         await guest.link.scan(code)
@@ -1260,12 +1280,14 @@ extension XCTestCase {
         await host.link.closePairing()
         await guest.link.closePairing()
         // The computer answers hello. A phone that shows the code does not.
-        guard host.platform.isComputer else { return }
-        let id = try host.id()
-        try await eventually("the phone is answered") {
-            await guest.link.refresh()
-            return try guest.vault().peer(id)?.needsHello == false
+        if host.platform.isComputer {
+            let id = try host.id()
+            try await eventually("the phone is answered") {
+                await guest.link.refresh()
+                return try guest.vault().peer(id)?.needsHello == false
+            }
         }
+        try await rest(host, guest)
     }
 
     func pairedDevices(macSettings: [String: SyncedSettingValue] = [:], phoneSettings: [String: SyncedSettingValue] = [:]) async throws -> (MemoryDeviceCloud, TestDevice, TestDevice) {
