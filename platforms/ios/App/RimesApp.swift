@@ -747,7 +747,7 @@ struct PrivacyView: View {
             }
             Section(L("Apple 本地翻译", "Apple on-device translation")) { Text(L("翻译在设备上使用已下载的 Apple 语言模型。下载语言包可能需要联网；翻译不可用时不会自动改用 AI 服务。", "Translation uses downloaded Apple language models on your device. Preparing languages may need a network connection. Unavailable translations never fall back to an AI service automatically.")) }
             Section {
-                Link(L("隐私政策", "Privacy policy"), destination: URL(string: "https://scholay.github.io/rimes/ios/privacy/")!)
+                Link(L("iPhone 版隐私政策", "iPhone privacy policy"), destination: URL(string: "https://scholay.github.io/rimes/ios/privacy/")!)
                 Link(L("使用帮助与联系", "Help & contact"), destination: URL(string: "https://scholay.github.io/rimes/ios/support/")!)
             }
             Section(L("第三方声明", "Third-party notices")) { Text(Bundle.main.url(forResource:"THIRD_PARTY",withExtension:"txt").flatMap { try? String(contentsOf:$0,encoding:.utf8) } ?? L("许可文件缺失", "License file missing")).font(.caption).textSelection(.enabled) }
