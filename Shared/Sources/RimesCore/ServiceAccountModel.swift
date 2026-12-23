@@ -52,6 +52,10 @@ public final class ServiceAccountModel: ObservableObject {
     @Published public private(set) var loaded = false
     /// The account was deleted from this screen. Cleared by the next sign-in.
     @Published public private(set) var accountDeleted = false
+    /// Called when the user has given the account up on this device, by signing out or deleting
+    /// it: `DeviceLink.signedOut()` belongs here. Not called for a sign-in that the service
+    /// ended by itself, which signing in again goes on from.
+    public var onLeave: (@MainActor () async -> Void)?
 
     public let address: String
     private let account: ServiceAccount
@@ -210,6 +214,7 @@ public final class ServiceAccountModel: ObservableObject {
         if deleted {
             showSignedOut()
             accountDeleted = true
+            await onLeave?()
         }
         return deleted
     }
@@ -227,6 +232,7 @@ public final class ServiceAccountModel: ObservableObject {
         guard phase == .signedOut else { return false }
         error = nil
         accountDeleted = true
+        await onLeave?()
         return true
     }
 
@@ -245,6 +251,7 @@ public final class ServiceAccountModel: ObservableObject {
     public func signOut() async {
         await run { await account.signOut() }
         showSignedOut()
+        await onLeave?()
     }
 }
 

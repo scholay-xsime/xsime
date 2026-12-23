@@ -981,6 +981,8 @@ final class ServiceAccountTests: XCTestCase {
         await model.load()
         XCTAssertEqual(model.phase, .signedIn)
         XCTAssertNotNil(model.ai)
+        var leaves = 0
+        model.onLeave = { leaves += 1 }
 
         var gone = await model.deleteAccount(password: "")
         XCTAssertFalse(gone)
@@ -991,9 +993,11 @@ final class ServiceAccountTests: XCTestCase {
         XCTAssertFalse(ServiceText.message(for: try XCTUnwrap(model.error), chinese: true).contains("account_wrong_password"))
         model.clearError()
         XCTAssertNil(model.error)
+        XCTAssertEqual(leaves, 0)
 
         gone = await model.deleteAccount(password: site.password)
         XCTAssertTrue(gone)
+        XCTAssertEqual(leaves, 1)
         XCTAssertEqual(model.phase, .signedOut)
         XCTAssertTrue(model.accountDeleted)
         XCTAssertNil(model.credentials)
@@ -1028,6 +1032,9 @@ final class ServiceAccountTests: XCTestCase {
         XCTAssertEqual(model.phase, .signedIn)
         XCTAssertNotNil(model.ai)
 
+        var leaves = 0
+        model.onLeave = { leaves += 1 }
+
         // The service refuses a client's deletion of such an account; the session stays.
         var gone = await model.deleteAccount(password: "anything")
         XCTAssertFalse(gone)
@@ -1050,10 +1057,12 @@ final class ServiceAccountTests: XCTestCase {
         XCTAssertEqual(model.phase, .signedIn)
         XCTAssertEqual(model.error?.code, "network")
         site.offline = false
+        XCTAssertEqual(leaves, 0)
 
         site.deleteOnSite()
         gone = await model.confirmDeletedOnSite()
         XCTAssertTrue(gone)
+        XCTAssertEqual(leaves, 1)
         XCTAssertEqual(model.phase, .signedOut)
         XCTAssertTrue(model.accountDeleted)
         XCTAssertNil(model.credentials)
@@ -1258,15 +1267,21 @@ final class ServiceAccountTests: XCTestCase {
         XCTAssertNotNil(model.ai)
         site.offline = false
 
-        // The sign-in ended at the service: the screen goes back to signed out.
+        // The sign-in ended at the service: the screen goes back to signed out. That is not the
+        // user giving the account up, which only signing out here is.
+        var leaves = 0
+        model.onLeave = { leaves += 1 }
+        again.onLeave = { leaves += 1 }
         site.expireAccessToken()
         await model.refresh()
         XCTAssertEqual(model.phase, .signedOut)
         XCTAssertNil(model.ai)
         XCTAssertNil(model.aiModel)
+        XCTAssertEqual(leaves, 0)
 
         await again.signOut()
         XCTAssertEqual(again.phase, .signedOut)
+        XCTAssertEqual(leaves, 1)
     }
 
     /// The whole sign-in against a running stand-in of a site (rssd's

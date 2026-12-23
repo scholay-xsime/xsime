@@ -2,3 +2,4 @@
 "CFBundleName" = "犀术IME";
 "NSMicrophoneUsageDescription" = "实验性语音输入只在你于 XSIME 键盘上打开麦克风键时录音，把你说的话转成 Buffer 文字。";
 "NSSpeechRecognitionUsageDescription" = "实验性语音输入使用 Apple 语音识别把你说的话转成 Buffer 文字，设备支持时在本机完成。";
+"NSCameraUsageDescription" = "相机只用来扫描 Mac 上犀术IME 显示的二维码，让两台设备配对。画面不保存，也不上传。";

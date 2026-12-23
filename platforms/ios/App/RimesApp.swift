@@ -8,9 +8,12 @@ struct RimesApp: App {
     @StateObject private var model = SettingsModel()
     /// One session for the whole app: every page shows the same account.
     @StateObject private var account = ServiceAccountModel.makeForApp()
+    /// This iPhone as one of the user's devices, and what the others sent to it.
+    @StateObject private var devices = DeviceLinkModel.makeForApp()
+    @StateObject private var inbox = DeviceInboxModel()
     /// The watch app may wake this app in the background to borrow 犀术AI (WatchBridge).
     init() { WatchBridge.shared.start() }
-    var body: some Scene { WindowGroup { HomeView().modifier(ServiceAccountLink()).environmentObject(model).environmentObject(account).tint(.teal).task {
+    var body: some Scene { WindowGroup { HomeView().modifier(ServiceAccountLink()).modifier(DeviceLinkLife()).environmentObject(model).environmentObject(account).environmentObject(devices).environmentObject(inbox).tint(.teal).task {
         #if DEBUG
         await DevelopmentSmoke.runIfRequested()
         #endif
@@ -65,6 +68,7 @@ enum HomeTab: String, CaseIterable {
 
 struct HomeView: View {
     @EnvironmentObject private var model: SettingsModel
+    @EnvironmentObject private var inbox: DeviceInboxModel
     /// The page last shown, kept for the scene so the app reopens where it was.
     @SceneStorage("home.tab") private var tab = HomeTab.start
     var body: some View {
@@ -72,6 +76,7 @@ struct HomeView: View {
             ForEach(HomeTab.allCases, id: \.self) { item in
                 NavigationStack { page(item) }
                     .tabItem { Label(item.title, systemImage: item.symbol) }
+                    .badge(item == .plugins ? inbox.unread : 0)
                     .tag(item)
             }
         }
@@ -220,11 +225,15 @@ private struct StartPage: View {
 /// The hosts that plugins belong to, in the order the 插件 page shows them. A host that comes to this phone
 /// later is one more case here, and so one more segment on the page, not one more page in the bar.
 private enum PluginHost: String, CaseIterable {
-    case buffer, extensions
+    case buffer, inbox, extensions
+
+    /// 信箱 is there with the account, and as long as it holds something.
+    static func shown(hasTexts: Bool) -> [PluginHost] { allCases.filter { $0 != .inbox || hasTexts || ServiceFeature.isEnabled() } }
 
     var title: String {
         switch self {
         case .buffer: return L("缓冲区", "Buffer")
+        case .inbox: return L("信箱", "Inbox")
         case .extensions: return L("内置扩展", "Built-in extensions")
         }
     }
@@ -236,6 +245,7 @@ private enum PluginHost: String, CaseIterable {
 /// the first the wrong side margins, so the pages are not laid side by side.
 private struct PluginsPage: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @EnvironmentObject private var inbox: DeviceInboxModel
     /// The host last shown, kept for the scene like the page itself.
     @SceneStorage("plugins.host") private var host = PluginHost.buffer
     /// Which way the last switch went. The host that comes in slides in from that side.
@@ -244,6 +254,7 @@ private struct PluginsPage: View {
         ZStack {
             switch host {
             case .buffer: BufferHostPage().transition(arrival)
+            case .inbox: InboxHostPage().transition(arrival)
             case .extensions: ExtensionsHostPage().transition(arrival)
             }
         }
@@ -258,12 +269,14 @@ private struct PluginsPage: View {
         .toolbar {
             ToolbarItem(placement: .principal) {
                 Picker(HomeTab.plugins.title, selection: Binding(get: { host }, set: { show($0) })) {
-                    ForEach(PluginHost.allCases, id: \.self) { Text($0.title).tag($0) }
+                    ForEach(hosts, id: \.self) { Text($0 == .inbox && $0 != host && inbox.unread > 0 ? "\($0.title) \(inbox.unread)" : $0.title).tag($0) }
                 }.pickerStyle(.segmented).fixedSize()
                     .accessibilityIdentifier("settings.plugins.host")
             }
         }
     }
+
+    private var hosts: [PluginHost] { PluginHost.shown(hasTexts: !inbox.items.isEmpty) }
 
     /// The host going away only fades, so its direction never has to be known; the one arriving also slides,
     /// unless the person asked the system for less motion.
@@ -273,7 +286,6 @@ private struct PluginsPage: View {
     }
 
     private func show(_ next: PluginHost) {
-        let hosts = PluginHost.allCases
         guard next != host, let from = hosts.firstIndex(of: host), let to = hosts.firstIndex(of: next) else { return }
         forward = to > from
         withAnimation(.snappy(duration: 0.25)) { host = next }
@@ -281,7 +293,6 @@ private struct PluginsPage: View {
 
     /// To the next host or the previous one; nothing happens past either end.
     private func step(_ by: Int) {
-        let hosts = PluginHost.allCases
         guard let index = hosts.firstIndex(of: host), hosts.indices.contains(index + by) else { return }
         show(hosts[index + by])
     }
@@ -320,6 +331,7 @@ private struct ExtensionsHostPage: View {
 /// 设置: which scheme types, how the keyboard looks and behaves, the AI service, and this device's data.
 private struct SettingsPage: View {
     @EnvironmentObject private var model: SettingsModel
+    @EnvironmentObject private var devices: DeviceLinkModel
     /// isaac2026 is listed only while the slide-chord plugin is on.
     private var chordPluginOn: Bool { (try? MobileOfficialPlugins.makeStore().isEnabled(legacyID: "chord")) == true }
     var body: some View {
@@ -336,6 +348,12 @@ private struct SettingsPage: View {
             }
             Section {
                 NavigationLink { ProvidersView() } label: { Label(L("AI 服务", "AI services"), systemImage: "sparkles") }
+                if ServiceFeature.isEnabled() {
+                    NavigationLink { SettingsSyncView() } label: {
+                        LabeledContent { if let summary = devices.state.sync.summary { Text(summary) } }
+                            label: { Label(L("设置同步", "Settings sync"), systemImage: "arrow.triangle.2.circlepath") }
+                    }.accessibilityIdentifier("settings.sync")
+                }
                 NavigationLink { DataManagementView() } label: { Label(L("数据管理", "Data management"), systemImage: "externaldrive") }
             }
         }.navigationTitle(HomeTab.settings.title)
@@ -345,6 +363,7 @@ private struct SettingsPage: View {
 /// 我的: the account and the app itself.
 private struct MePage: View {
     @EnvironmentObject private var account: ServiceAccountModel
+    @EnvironmentObject private var devices: DeviceLinkModel
     var body: some View {
         List {
             if ServiceFeature.isEnabled() {
@@ -352,6 +371,12 @@ private struct MePage: View {
                     NavigationLink { ServiceAccountView() } label: { accountCard }
                         .accessibilityIdentifier("settings.home.service")
                 }.listRowBackground(Color.teal.opacity(0.08))
+                Section {
+                    NavigationLink { DevicesView() } label: {
+                        LabeledContent { if !devices.state.recipients.isEmpty { Text(L("已配对 \(devices.state.recipients.count) 台", "\(devices.state.recipients.count) paired")) } }
+                            label: { Label(L("我的设备", "My devices"), systemImage: "laptopcomputer.and.iphone") }
+                    }.accessibilityIdentifier("me.devices")
+                }
             }
             Section {
                 NavigationLink { StoreUpdateView() } label: { Label(L("检查更新", "Software update"), systemImage: "arrow.down.circle") }
@@ -410,7 +435,7 @@ struct SetupView: View {
                 Button(L("打开设置", "Open Settings")) { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }
             }
             Section(L("完全访问是可选的", "Full Access is optional")) {
-                Text(L("普通输入、Buffer 和统计图片预览可离线使用。键盘内图片导出、剪贴板和联网 AI 需要完全访问；保存到相册时只申请添加照片的权限，AI 发送还会单独征求同意。", "Typing, Buffer and stats previews work offline. Image export, clipboard access and online AI in the keyboard need Full Access. Saving to Photos requests add-only access; AI sends require separate consent."))
+                Text(L("普通输入、Buffer 和统计图片预览可离线使用。键盘内图片导出、剪贴板、联网 AI 和在自己的设备之间传文字需要完全访问；保存到相册时只申请添加照片的权限，AI 发送还会单独征求同意。", "Typing, Buffer and stats previews work offline. Image export, clipboard access, online AI and passing text between your own devices need Full Access in the keyboard. Saving to Photos requests add-only access; AI sends require separate consent."))
                 Text(L("密码等安全输入框、禁止第三方键盘的 App 将使用系统键盘。", "Secure fields and apps that disallow third-party keyboards use the system keyboard."))
             }
         }.navigationTitle(L("启用键盘", "Enable keyboard"))
