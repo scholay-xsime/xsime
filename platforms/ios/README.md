@@ -172,8 +172,11 @@ separate access requirements described below.
   iOS 17–25 retain offline input and existing AI. No automatic cloud fallback.
 - Multiple HTTPS Chat Completions providers, manual model IDs, optional model lookup,
   endpoint consent, shared device-only Keychain credentials, cancellable streaming.
-- Containing app with keyboard setup, typing playground, profile editor/import/export,
-  privacy and license notices. English and simplified Chinese interface, light/dark,
+- Containing app in four pages switched by a bottom tab bar, each with its own
+  navigation stack: Home (keyboard setup, typing playground, and the stats of the
+  card last saved from the keyboard), Typing (schemes, profile editor/import/export,
+  keyboard layout and skins), AI & plugins, and Me (account, data, updates, privacy
+  and license notices). English and simplified Chinese interface, light/dark,
   compact landscape keyboard.
 
 Excluded: Xiaohe, Yoyo/Zhemei/Hanmei, runtime scripts, Mailbox, Capsule, clipboard
