@@ -1947,14 +1947,17 @@ final class ServiceAccountTests: XCTestCase {
         XCTAssertNotEqual(after["signedIn"] as? Bool, true)
     }
 
+    /// A code without a sentence of its own is shown in brackets. None of these may be.
     func testMessagesCoverTheServiceCodes() {
         for code in ["network", "invalid_address", "bad_response", "sign_in_unavailable", "sign_in_mismatch", "account_client_unknown", "account_grant_invalid", "refresh_busy",
                      "account_rate_limited", "ai_rate_limited", "account_wrong_password", "account_reauth_required", "service_unavailable", "account_token_invalid", "signed_out"] {
             let error = ServiceError(status: 400, code: code, message: "")
-            XCTAssertFalse(ServiceText.message(for: error, chinese: true).contains(code), code)
-            XCTAssertFalse(ServiceText.message(for: error, chinese: false).contains(code), code)
+            XCTAssertFalse(ServiceText.message(for: error, chinese: true).contains("（\(code)）"), code)
+            XCTAssertFalse(ServiceText.message(for: error, chinese: false).contains("(\(code))"), code)
         }
-        XCTAssertTrue(ServiceText.message(for: ServiceError(status: 500, code: "new_code", message: ""), chinese: false).contains("new_code"))
+        let unknown = ServiceError(status: 500, code: "new_code", message: "")
+        XCTAssertTrue(ServiceText.message(for: unknown, chinese: true).contains("（new_code）"))
+        XCTAssertTrue(ServiceText.message(for: unknown, chinese: false).contains("(new_code)"))
         for status in [401, 403, 429, 502, 503] { XCTAssertNotNil(BuiltInAI.message(status: status, chinese: true)) }
         XCTAssertNil(BuiltInAI.message(status: 400, chinese: true))
     }
