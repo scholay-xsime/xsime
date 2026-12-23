@@ -420,8 +420,10 @@ private func streamInputNoteProblem() throws -> String? {
     guard let defaults = UserDefaults(suiteName: suite) else { return "no defaults for the note" }
     defer { defaults.removePersistentDomain(forName: suite) }
     var asksBuiltInAI = true
-    let controller = PluginConfigurationViewController(model: try PluginConfigurationCatalog.makeStreamInputModel(
-        defaults: defaults, notificationCenter: NotificationCenter(), asksBuiltInAI: { asksBuiltInAI }))
+    let model = try withChosenAI(builtIn: true) {
+        try PluginConfigurationCatalog.makeStreamInputModel(defaults: defaults, notificationCenter: NotificationCenter(), asksBuiltInAI: { asksBuiltInAI })
+    }
+    let controller = PluginConfigurationViewController(model: model)
     let sheet = PluginConfigurationSheetFactory.make(contentViewController: controller, title: "Note smoke")
     defer { sheet.close() }
 
@@ -431,6 +433,11 @@ private func streamInputNoteProblem() throws -> String? {
     guard let popup = views.compactMap({ $0 as? RimeFixedAccentPopUpButton }).first(where: { popup in
         popup.itemArray.contains { $0.representedObject as? String == AITextProviderKind.openAICompatible.rawValue }
     }) else { return "there is no choice of who guesses" }
+    // The choice has the name the user knows, as has everything that says who answers.
+    guard popup.titleOfSelectedItem == "犀术AI" else { return "who guesses is called \(popup.titleOfSelectedItem ?? "nothing")" }
+    let own = try withChosenAI(builtIn: false) { try PluginConfigurationCatalog.makeStreamInputModel(defaults: defaults, notificationCenter: NotificationCenter()) }
+    guard case .choice(let names)? = own.schema.fields.first(where: { $0.id == StreamInputPluginConfigurationFieldID.connector })?.kind,
+          names.map(\.title) == ["ChatGPT", "Claude", "通用 Open API（OpenAI 兼容）"] else { return "another service has the name of 犀术AI" }
     func choose(_ kind: AITextProviderKind) {
         popup.select(popup.itemArray.first { $0.representedObject as? String == kind.rawValue })
         popup.sendAction(popup.action, to: popup.target)

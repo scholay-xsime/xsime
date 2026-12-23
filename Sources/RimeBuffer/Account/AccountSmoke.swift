@@ -243,7 +243,7 @@ private func checkTextAI() async throws -> String? {
     await AccountPreview.settle()
     guard !first.source.usesBuiltInAI, page.button(.account, .useBuiltInAI)?.title == "用作文本 AI" else { return "the user's choice was undone" }
     // 意识流输入 has a choice of its own, which goes by the AI service, not by the text AI in use.
-    guard first.selection.asksBuiltInAI(catalogStore: first.catalog) else { return "意识流输入 does not ask 犀术AI any more" }
+    guard first.selection.asksBuiltInAI(catalogStore: first.catalog), first.selection.isBuiltInAIChosen else { return "意识流输入 does not ask 犀术AI any more" }
 
     let others: [(String, (AccountPreview) -> Void)] = [
         ("a chosen one", { $0.selection.select(.codexCLI) }),
@@ -260,10 +260,11 @@ private func checkTextAI() async throws -> String? {
         guard let preview = await signedIn(prepare) else { return "\(what): 犀术AI is not on the page" }
         defer { preview.remove() }
         let page = AccountReader(source: preview.source)
-        guard !preview.source.usesBuiltInAI, page.row(.account, "文本 AI")?.value == "", page.button(.account, .useBuiltInAI)?.title == "用作文本 AI"
-        else { return "\(what) was replaced by signing in" }
+        guard !preview.source.usesBuiltInAI, !preview.selection.isBuiltInAIChosen, page.row(.account, "文本 AI")?.value == "",
+              page.button(.account, .useBuiltInAI)?.title == "用作文本 AI" else { return "\(what) was replaced by signing in" }
         await preview.source.perform(.useBuiltInAI, ask: answers.ask)
-        guard preview.source.usesBuiltInAI, page.row(.account, "文本 AI")?.value == "正在使用" else { return "\(what): 犀术AI was not chosen" }
+        guard preview.source.usesBuiltInAI, preview.selection.isBuiltInAIChosen, page.row(.account, "文本 AI")?.value == "正在使用"
+        else { return "\(what): 犀术AI was not chosen" }
     }
 
     // Without an allowance there is nothing to use yet. It is there as soon as there is one.

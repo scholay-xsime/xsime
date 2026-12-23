@@ -617,13 +617,15 @@ enum PluginConfigurationCatalog {
         return min(max(value, 60), 600)
     }
 
-    private static let aiConnectorChoices =
+    /// Made anew for each form: what the generic connector is called can change.
+    private static var aiConnectorChoices: [PluginConfigurationChoice] {
         AITextProviderKind.allCases.map {
             PluginConfigurationChoice(
                 value: $0.rawValue,
                 title: $0.displayName
             )
         }
+    }
 
     static var defaultMyPromptDataRoot: URL {
         let environment = ProcessInfo.processInfo.environment

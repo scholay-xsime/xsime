@@ -2,7 +2,7 @@
   "purpose": "public-codex-settings",
   "schemaVersion": 1,
   "sources": {
-    "Sources/RimeBuffer/SettingsWindow.swift": "e04b081ed0eed5ac3767a85fb94f8bd37410970c97d0601f03d4697edbe23973"
+    "Sources/RimeBuffer/SettingsWindow.swift": "f15d12ead7432d92a93a98947a96ac9f6f030a5512915f0c25b2e06561f726e2"
   },
   "states": [
     {
