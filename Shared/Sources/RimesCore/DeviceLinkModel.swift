@@ -101,7 +101,7 @@ public enum DeviceLinkText {
     // MARK: Pairing
 
     public static func pairingSteps(chinese: Bool) -> String {
-        pick(chinese, "在 iPhone 上打开犀术输入法，登录同一个账号，在“我的设备”里扫描这个二维码。二维码 5 分钟内有效，只能用一次。",
+        pick(chinese, "在 iPhone 上打开犀术IME，登录同一个账号，在“我的设备”里扫描这个二维码。二维码 5 分钟内有效，只能用一次。",
              "On your iPhone, open XSIME, sign in to the same account and scan this code under My devices. The code is good for five minutes and works once.")
     }
 
@@ -124,8 +124,8 @@ public enum DeviceLinkText {
         case .clocksDiffer: return pick(chinese, "两台设备的时间相差超过 10 分钟，请把时间设为自动后再试。", "The clocks of the two devices are more than ten minutes apart. Set both to automatic and try again.")
         case .removedBefore: return pick(chinese, "这台手机以前被移除过，现在已换成新的身份，请再扫一次。", "This phone had been removed before. It has a new identity now: scan once more.")
         case .codeSeenElsewhere: return pick(chinese, "有另一台设备也用了这个二维码，这次配对已作废。请确认周围没有别人在拍屏幕，再重新配对。", "Another device used the same code, so this pairing was cancelled. Make sure nobody else can see the screen, then start again.")
-        case .notACode: return pick(chinese, "这不是犀术输入法的配对二维码。", "This is not an XSIME pairing code.")
-        case .needsUpdate: return pick(chinese, "电脑上的版本较新，请先更新这台设备上的犀术输入法。", "The computer runs a newer version. Update XSIME on this device first.")
+        case .notACode: return pick(chinese, "这不是犀术IME 的配对二维码。", "This is not an XSIME pairing code.")
+        case .needsUpdate: return pick(chinese, "电脑上的版本较新，请先更新这台设备上的犀术IME。", "The computer runs a newer version. Update XSIME on this device first.")
         case .otherAccount: return pick(chinese, "电脑没有登录同一个账号。两台设备要登录同一个账号才能配对。", "The computer is not signed in to the same account. Both devices need the same one.")
         case .storage: return pick(chinese, "配对信息没能保存，请重试。", "The pairing could not be saved. Try again.")
         case .service(let error): return service(error, chinese: chinese)
@@ -157,7 +157,7 @@ public enum DeviceLinkText {
         case .empty: return pick(chinese, "没有可以发送的文字。", "There is no text to send.")
         case .tooLong: return pick(chinese, "文字太长，一次最多发送 20,000 字。", "The text is too long: at most 20,000 characters at a time.")
         case .notPaired: return pick(chinese, "还没有和那台设备配对。", "That device is not paired.")
-        case .notConfirmed: return pick(chinese, "手机还没有确认配对，请在手机上打开犀术输入法。", "The phone has not confirmed the pairing yet. Open XSIME on it.")
+        case .notConfirmed: return pick(chinese, "手机还没有确认配对，请在手机上打开犀术IME。", "The phone has not confirmed the pairing yet. Open XSIME on it.")
         case .membership: return membersOnly(chinese: chinese)
         case .signedOut: return pick(chinese, "请先登录。", "Sign in first.")
         case .storage: return pick(chinese, "没能保存待发送的内容，请重试。", "The text could not be saved for sending. Try again.")
@@ -167,16 +167,16 @@ public enum DeviceLinkText {
     /// How texts are protected, and what that does not cover.
     public static func protection(chinese: Bool) -> String {
         pick(chinese,
-             "文字在发出前加密，只有收件的那台设备能解开，服务器读不到内容。服务器能看到是哪些设备在收发、大小、时间和 IP 地址；没有取走的内容最多保留 7 天。",
-             "Text is encrypted before it leaves this device, and only the receiving device can open it; the server cannot read it. The server does see which devices send and receive, the size, the time and the IP address. What is not fetched is kept for seven days at most.")
+             "文字在发出前加密，只有收件的那台设备能解开，服务器读不到内容。服务器能看到是哪些设备在收发、大小、时间和 IP 地址。对方取走后，服务器就删除这份密文；没有取走的最多保留 7 天。",
+             "Text is encrypted before it leaves this device, and only the receiving device can open it; the server cannot read it. The server does see which devices send and receive, the size, the time and the IP address. It deletes the encrypted text once it is fetched, and after seven days at the latest.")
     }
 
     // MARK: Settings sync
 
     public static func syncExplanation(chinese: Bool) -> String {
         pick(chinese,
-             "打开后，这台设备会改成和其他设备一样的设置；别处没有设过的，用这台设备的。只同步下面这些，内容加密后才上传。API key、词库、剪贴板和窗口位置都不同步。",
-             "Turned on, this device takes over the settings of your other devices, and adds its own where nothing has been set. Only what is listed here syncs, encrypted before it is uploaded. API keys, dictionaries, the clipboard and window positions never do.")
+             "打开后，这台设备会改成和其他设备一样的设置；别处没有设过的，用这台设备的。只同步列出的这些，加密后才上传，服务器读不到，只能看到大小、时间和是哪台设备改的。关闭后，服务器上的那份留给其他设备用，可以另外清空。API key、词库、剪贴板和窗口位置都不同步。",
+             "Turned on, this device takes over the settings of your other devices, and adds its own where nothing has been set. Only what is listed syncs. It is encrypted before it is uploaded: the server cannot read it, and sees only its size, the time and which device changed it. Turned off, the copy on the server stays for your other devices until you clear it. API keys, dictionaries, the clipboard and window positions never sync.")
     }
 
     public static func sync(_ state: SettingsSyncState, hasDevices: Bool, chinese: Bool) -> String {
@@ -186,15 +186,15 @@ public enum DeviceLinkText {
         case .upToDate: return pick(chinese, "已同步", "Up to date")
         case .waitingForKey:
             return hasDevices
-                ? pick(chinese, "正在等另一台设备交来密钥。请在打开了设置同步的设备上打开犀术输入法。", "Waiting for the key from another device. Open XSIME on one where settings sync is on.")
+                ? pick(chinese, "正在等另一台设备交来密钥。请让打开了设置同步的设备连上网络，手机上要打开犀术IME。", "Waiting for the key from another device. One where settings sync is on has to be online; on a phone, open XSIME.")
                 : pick(chinese, "云端已有同步的设置，要先和一台打开了设置同步的设备配对才能读取。那些设备都不在了的话，可以重置同步。", "There are synced settings already. Pair with a device where settings sync is on to read them. If none of those devices is left, you can reset sync.")
         case .failed(let problem):
             switch problem {
             case .rolledBack: return pick(chinese, "云端的设置比这台设备见过的旧，或者已经不在了，所以停止了同步。这台设备上的设置没有改动。可以重置同步。", "What the service holds is older than what this device has seen, or gone, so sync has stopped. Nothing was changed here. You can reset sync.")
-            case .needsUpdate: return pick(chinese, "同步的设置来自更新的版本，请先更新犀术输入法。", "The synced settings are from a newer version. Update XSIME first.")
+            case .needsUpdate: return pick(chinese, "同步的设置来自更新的版本，请先更新犀术IME。", "The synced settings are from a newer version. Update XSIME first.")
             case .unreadable: return pick(chinese, "云端的设置读不出来，这台设备上的设置没有改动。可以重置同步。", "The synced settings cannot be read. Nothing was changed here. You can reset sync.")
             case .couldNotApply: return pick(chinese, "设置没能应用，已恢复原样。", "The settings could not be applied. They are as they were.")
-            case .membership: return pick(chinese, "写入同步是会员功能。已同步的设置仍可读取。", "Writing synced settings is for members. What is there can still be read.")
+            case .membership: return pick(chinese, "写入同步是会员功能。已同步的设置还可以读取，会员结束 90 天后删除。", "Writing synced settings is for members. What is there can still be read, and is deleted 90 days after the membership ends.")
             case .storage: return pick(chinese, "同步状态没能保存，请稍后再试。", "The state of sync could not be saved. Try again later.")
             case .service(let error): return service(error, chinese: chinese)
             }
@@ -206,13 +206,20 @@ public enum DeviceLinkText {
         pick(chinese, "云端现有的同步设置会被这台设备的设置取代，不能撤销。", "What the service holds is replaced by this device's settings. This cannot be undone.")
     }
 
+    /// Asked before what the service holds is deleted.
+    public static func clearConsequences(chinese: Bool) -> String {
+        pick(chinese,
+             "服务器上同步的设置会删除，这台设备的设置同步会关闭。每台设备上现有的设置都不变。其他打开了设置同步的设备会停下来，想继续时在其中一台上重置同步。",
+             "The synced settings are deleted from the server, and settings sync is turned off here. No device loses a setting. Others where it is on stop syncing; to go on, reset sync on one of them.")
+    }
+
     // MARK: Problems
 
     public static func problem(_ problem: DeviceLinkProblem, chinese: Bool) -> String {
         switch problem {
         case .clock: return pick(chinese, "有一条内容因为时间不对被丢弃。请把两台设备的时间都设为自动。", "A message was dropped because the clocks do not match. Set both devices to automatic time.")
         case .storage: return pick(chinese, "暂时读不到这台设备的配对信息。", "The pairing data of this device cannot be read right now.")
-        case .newerData: return pick(chinese, "配对信息由更新的版本写入，请更新犀术输入法。", "The pairing data was written by a newer version. Update XSIME.")
+        case .newerData: return pick(chinese, "配对信息由更新的版本写入，请更新犀术IME。", "The pairing data was written by a newer version. Update XSIME.")
         case .service(let error): return service(error, chinese: chinese)
         }
     }

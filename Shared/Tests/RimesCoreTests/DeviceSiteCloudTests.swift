@@ -186,6 +186,10 @@ private final class ContractSite: ServiceTransport, DeviceStreamTransport, @unch
                 result["current"] = object(current)
             }
             return ["epoch": epoch, "cursor": 9, "results": [result]]
+        case "POST /api/storage/reset":
+            guard let epoch = try body(request, ["epoch"])["epoch"] as? Int else { throw DeviceCloudError.other("storage_invalid_request") }
+            try await connection.clear(epoch: epoch)
+            return ["epoch": epoch + 1, "cursor": 0]
         default:
             complain(path)
             throw DeviceCloudError.other("invalid_request")
@@ -268,6 +272,9 @@ final class DeviceSiteCloudTests: XCTestCase {
         XCTAssertEqual(spoken, .flag(true))
 
         // Removing ends the phone's sign-in.
+        try await phone.link.clearSync()
+        let objects = await site.cloud.objects.count
+        XCTAssertEqual(objects, 0)
         await mac.link.remove(try phone.id())
         await phone.link.refresh()
         let state = await phone.link.currentState
@@ -275,7 +282,7 @@ final class DeviceSiteCloudTests: XCTestCase {
         await mac.link.stop()
         XCTAssertEqual(site.problems, [])
         for path in ["POST /api/account/device", "GET /api/account/devices", "POST /api/account/devices/remove", "GET /api/account/events", "POST /api/relay/send",
-                     "GET /api/relay/inbox", "POST /api/relay/ack", "GET /api/storage/changes", "POST /api/storage/write"] {
+                     "GET /api/relay/inbox", "POST /api/relay/ack", "GET /api/storage/changes", "POST /api/storage/write", "POST /api/storage/reset"] {
             XCTAssertTrue(site.paths.contains(path), path)
         }
     }

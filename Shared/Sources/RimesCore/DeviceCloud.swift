@@ -97,6 +97,8 @@ protocol DeviceCloud: Sendable {
     func object(className: String, object: String) async throws -> CloudObject
     /// Writes over `current`, if that is still what is there. The new version is one higher.
     func write(_ bytes: Data, className: String, object: String, over current: CloudObject) async throws -> CloudWrite
+    /// Deletes every object the account has stored, if nobody did since `epoch`.
+    func clear(epoch: Int) async throws
     /// Says that something waits, never what. Ends when the connection does. There is one per
     /// sign-in: a second one ends the first.
     func events() async throws -> AsyncThrowingStream<DeviceCloudEvent, Error>
@@ -294,6 +296,12 @@ public actor MemoryDeviceCloud {
         return .written(version: version + 1)
     }
 
+    fileprivate func clear(_ id: UUID, epoch known: Int) throws {
+        try enter(id)
+        guard known == epoch else { throw DeviceCloudError.epochChanged }
+        emptyStorage()
+    }
+
     fileprivate func events(_ id: UUID) throws -> AsyncThrowingStream<DeviceCloudEvent, Error> {
         try enter(id)
         close(id, error: nil)
@@ -330,6 +338,7 @@ struct MemoryDeviceConnection: DeviceCloud {
     func write(_ bytes: Data, className: String, object: String, over current: CloudObject) async throws -> CloudWrite {
         try await cloud.write(session, bytes: bytes, name: className + "/" + object, over: current)
     }
+    func clear(epoch: Int) async throws { try await cloud.clear(session, epoch: epoch) }
     func events() async throws -> AsyncThrowingStream<DeviceCloudEvent, Error> { try await cloud.events(session) }
 }
 

@@ -202,7 +202,7 @@ struct PairingHost: Sendable {
         for (applies, reason) in [(difference > DeviceEnvelope.clockTolerance, PairingMessage.Reason.clocksDiffer), (removed.contains(sender.id), .removed)] where applies {
             return .answer(try decline(reason, now: now).answer, to: sender.id, refused: reason)
         }
-        return .ask(name: sender.name, platform: sender.platform)
+        return .ask(name: sender.shownName, platform: sender.platform)
     }
 
     /// The user allowed it: store the record first, then send the answer.

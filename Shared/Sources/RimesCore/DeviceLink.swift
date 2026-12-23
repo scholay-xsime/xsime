@@ -317,7 +317,7 @@ public actor DeviceLink {
         next.devices = (vault?.peers ?? []).reversed().compactMap { peer in
             guard let record = vault?.record(of: peer.id) else { return nil }
             let seen = listed?[peer.id]
-            return LinkedDevice(id: peer.id, name: record.name, platform: record.platform,
+            return LinkedDevice(id: peer.id, name: record.shownName, platform: record.platform,
                                 status: !peer.confirmed ? .waiting : listed != nil && seen == nil ? .away : .paired,
                                 pairedAt: peer.pairedAt, lastSeen: seen?.lastSeen)
         }
@@ -348,7 +348,7 @@ public actor DeviceLink {
         case .rejected: state = .refused
         case .failed(let failure): state = .failed(failure)
         }
-        return DeviceTransfer(id: DeviceBase64.encode(entry.id), device: entry.recipient, deviceName: vault?.record(of: entry.recipient)?.name ?? "",
+        return DeviceTransfer(id: DeviceBase64.encode(entry.id), device: entry.recipient, deviceName: vault?.record(of: entry.recipient)?.shownName ?? "",
                               createdAt: entry.createdAt, state: state)
     }
 
@@ -642,7 +642,7 @@ public actor DeviceLink {
         var seen: [DeviceID: LinkedDevice] = [:]
         for device in list.devices {
             guard let record = try? DeviceRecord(signed: device.record), record.id != me else { continue }
-            seen[record.id] = LinkedDevice(id: record.id, name: record.name, platform: record.platform, status: .unpaired, lastSeen: device.lastSeen)
+            seen[record.id] = LinkedDevice(id: record.id, name: record.shownName, platform: record.platform, status: .unpaired, lastSeen: device.lastSeen)
         }
         listed = seen
     }
@@ -904,7 +904,7 @@ public actor DeviceLink {
                 // This is what the computer waits for.
                 try queue(.hello, to: [computer.id], vault: next)
             }
-            endPairing(.paired(name: computer.name))
+            endPairing(.paired(name: computer.shownName))
             await flush()
         } catch {
             failPairing(error)
@@ -1149,7 +1149,7 @@ public actor DeviceLink {
         guard text.count <= Self.maximumCharacters else { return .tooLarge }
         guard let inbox else { return .later }
         return await inbox.receive(ReceivedDeviceText(id: DeviceBase64.encode(envelope.id), text: text, title: title, device: envelope.sender.id,
-                                                      deviceName: envelope.sender.name, platform: envelope.sender.platform,
+                                                      deviceName: envelope.sender.shownName, platform: envelope.sender.platform,
                                                       sentAt: Date(timeIntervalSince1970: TimeInterval(envelope.createdAt))))
     }
 

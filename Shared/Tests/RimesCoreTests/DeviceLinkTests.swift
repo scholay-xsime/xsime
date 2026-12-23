@@ -57,6 +57,27 @@ final class DeviceLinkTests: XCTestCase {
         await phone.link.closePairing()
     }
 
+    func testNothingIsSentToAPhoneThatHasNotConfirmed() async throws {
+        let cloud = MemoryDeviceCloud(), mac = TestDevice(cloud, .macos, "Mac"), phone = TestDevice(cloud, .ios, "手机")
+        await phone.link.scan(try await mac.showCode())
+        try await eventually { await mac.link.currentState.pairing == .asking(name: "手机", platform: .ios) }
+        await phone.link.closePairing()
+        await mac.link.allowPairing()
+        let state = await mac.link.currentState
+        XCTAssertEqual(state.devices.map(\.status), [.waiting])
+        XCTAssertEqual(state.phones, [])
+        let before = await cloud.sent.count
+        do {
+            try await mac.link.send("给谁？", to: phone.id())
+            XCTFail("sent before the phone confirmed")
+        } catch {
+            XCTAssertEqual(error as? DeviceSendError, .notConfirmed)
+        }
+        let after = await cloud.sent.count
+        XCTAssertEqual(before, after)
+        await mac.link.closePairing()
+    }
+
     func testASecondDeviceWithTheSameCodeUndoesThePairing() async throws {
         let cloud = MemoryDeviceCloud(), mac = TestDevice(cloud, .macos, "Mac"), phone = TestDevice(cloud, .ios, "手机"), other = TestDevice(cloud, .ios, "别人的")
         let code = try await mac.showCode()
@@ -563,6 +584,15 @@ final class DeviceLinkTests: XCTestCase {
         XCTAssertEqual(name, "测试 iPhone")
     }
 
+    func testANameCannotRearrangeTheQuestion() throws {
+        let identity = DeviceIdentity(), name = "我的\u{202E}enohPi\u{2066} \u{2028}👨\u{200D}👩\u{200D}👧"
+        let record = try DeviceRecord(identity: identity, platform: .ios, name: name, sequence: 1)
+        XCTAssertEqual(record.name, name)
+        XCTAssertEqual(record.shownName, "我的enohPi 👨\u{200D}👩\u{200D}👧")
+        XCTAssertEqual(try DeviceRecord(identity: identity, platform: .ios, name: "\u{202E}", sequence: 1).shownName, "ios")
+        XCTAssertThrowsError(try DeviceRecord(identity: identity, platform: .ios, name: "a\nb", sequence: 1))
+    }
+
     // MARK: Privacy
 
     func testNothingSecretIsPrinted() async throws {
@@ -670,6 +700,7 @@ final class TestConnection: DeviceCloud, @unchecked Sendable {
         try await hook?()
         return try await base.write(bytes, className: className, object: object, over: current)
     }
+    func clear(epoch: Int) async throws { try await base.clear(epoch: epoch) }
     func events() async throws -> AsyncThrowingStream<DeviceCloudEvent, Error> { try await base.events() }
 }
 

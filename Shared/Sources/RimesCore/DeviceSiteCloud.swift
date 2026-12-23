@@ -128,6 +128,10 @@ struct SiteDeviceCloud: DeviceCloud {
         return .conflict(try Self.object(now, epoch: epoch))
     }
 
+    func clear(epoch: Int) async throws {
+        _ = try await call("POST", "api/storage/reset", body: ["epoch": epoch])
+    }
+
     // MARK: Notifications
 
     func events() async throws -> AsyncThrowingStream<DeviceCloudEvent, Error> {

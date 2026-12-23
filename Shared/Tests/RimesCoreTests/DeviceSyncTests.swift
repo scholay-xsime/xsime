@@ -346,6 +346,58 @@ final class DeviceSyncTests: XCTestCase {
         XCTAssertEqual(mine, .flag(true))
     }
 
+    func testClearingWhatTheServiceHolds() async throws {
+        let (cloud, mac, phone) = try await syncedDevices(mac: [commit: .flag(true)])
+        try await mac.link.clearSync()
+        await settle(mac, phone)
+        let states = await [mac.link.currentState.sync, phone.link.currentState.sync], kept = await [value(mac, commit), value(phone, commit)]
+        var count = await cloud.objects.count
+        XCTAssertEqual(states, [.off, .failed(.rolledBack)])
+        XCTAssertEqual(kept, [.flag(true), .flag(true)])
+        XCTAssertEqual(count, 0)
+        // Turned on again, the others follow by themselves.
+        await mac.settings.set(width, .flag(true))
+        await mac.link.setSync(true)
+        await settle(mac, phone)
+        var done = await [isUpToDate(mac), isUpToDate(phone)], theirs = await value(phone, width)
+        XCTAssertEqual(done, [true, true])
+        XCTAssertEqual(theirs, .flag(true))
+        XCTAssertEqual(try mac.vault().sync?.key?.generation, 2)
+
+        // Also when it was a device that never had sync on.
+        let other = TestDevice(cloud, .ios, "另一部手机")
+        try await pair(mac, other)
+        try await other.link.clearSync()
+        await other.link.setSync(true)
+        await settle(mac, phone, other, mac)
+        done = await [isUpToDate(mac), isUpToDate(other)]
+        XCTAssertEqual(done, [true, true])
+        XCTAssertEqual(try mac.vault().sync?.key?.generation, 3)
+
+        // Without a connection nothing is cleared, and the user is told so.
+        await cloud.setOffline(true)
+        do {
+            try await other.link.clearSync()
+            XCTFail("cleared without a connection")
+        } catch {
+            XCTAssertEqual(error as? DeviceCloudError, .offline)
+        }
+        count = await cloud.objects.count
+        XCTAssertEqual(count, 1)
+        theirs = await value(other, width)
+        XCTAssertEqual(theirs, .flag(true))
+    }
+
+    func testTurningItOffWhileItRuns() async throws {
+        let (_, mac, _) = try await syncedDevices()
+        mac.connection.onNextWrite { await mac.link.setSync(false) }
+        await mac.settings.set(commit, .flag(true))
+        await mac.link.refresh()
+        let state = await mac.link.currentState.sync
+        XCTAssertEqual(state, .off)
+        XCTAssertEqual(try mac.vault().sync?.enabled, false)
+    }
+
     func testResettingWhenNobodyHasTheKey() async throws {
         let (cloud, mac, phone) = try await pairedDevices(macSettings: [commit: .flag(true)], phoneSettings: [width: .flag(true)])
         await mac.link.setSync(true)
@@ -422,6 +474,25 @@ final class DeviceSyncTests: XCTestCase {
             XCTAssertEqual(try phone.vault().sync?.needsNewKey, false)
             try await assertLockedOut(lost, cloud, generation: 2)
         }
+    }
+
+    func testAComputerNobodyToldLearnsOfTheRemovalWithTheKey() async throws {
+        let (cloud, mac, phone, lost) = try await threeDevices()
+        // Computers are not paired with each other: this one hears of the removal only from the phone.
+        let other = TestDevice(cloud, .macos, "另一台 Mac")
+        try await pair(other, phone)
+        try await pair(other, lost)
+        await other.link.setSync(true)
+        await settle(other, phone, lost, mac)
+        let ready = await isUpToDate(other)
+        XCTAssertTrue(ready)
+        await mac.link.remove(try lost.id())
+        await settle(mac, phone, other)
+        XCTAssertEqual(try other.vault().sync?.key, try mac.vault().sync?.key)
+        XCTAssertEqual(try other.vault().removed, [try lost.id()], "or it would hand the new key to the lost phone")
+        let phones = await other.link.currentState.phones.map(\.id)
+        XCTAssertEqual(phones, [try phone.id()])
+        try await assertLockedOut(lost, cloud, generation: 2)
     }
 
     func testTwoDevicesReplacingTheKeyAtOnceAgreeInTheEnd() async throws {

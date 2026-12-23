@@ -81,6 +81,27 @@ extension DeviceLink {
         await syncNow()
     }
 
+    /// Turns sync off here and deletes what the service holds of it, for every device. No device
+    /// loses a setting. Ask first.
+    public func clearSync() async throws {
+        if vault?.sync?.enabled == true { await setSync(false) }
+        var generation: UInt32 = 0
+        for attempt in 1...3 {
+            let object = try await readObject()
+            generation = max(generation, object.bytes.flatMap { try? SettingsSyncObject.head(of: $0).generation } ?? 0)
+            do {
+                try await cloud.clear(epoch: object.epoch)
+                break
+            } catch DeviceCloudError.epochChanged where attempt < 3 {}
+        }
+        guard vault != nil else { return }
+        try await locked { stored in
+            // Turned on again some day, sync starts under a key that the others can tell is a newer one.
+            let known = [stored.sync?.key?.generation, stored.sync?.pending?.generation, stored.sync?.mark?.generation, generation]
+            try keep(stored, DeviceVault.Sync(enabled: false, pending: SettingsSyncKey(generation: (known.compactMap { $0 }.max() ?? 0) + 1)))
+        }
+    }
+
     /// A setting that syncs was changed on this device. Several changes in a row are synced once.
     public func settingsChanged() {
         guard vault?.sync?.enabled == true else { return }

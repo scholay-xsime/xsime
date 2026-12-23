@@ -253,10 +253,19 @@ struct DeviceRecord: Equatable, Sendable {
         signingKey == stored.signingKey && agreementKey == stored.agreementKey && sequence >= stored.sequence
     }
 
-    /// Fits a name from the system into a record: no control characters, at most 128 bytes.
+    /// The name as it may be shown. The other device wrote it, so nothing in it may rearrange
+    /// the sentence around it.
+    var shownName: String { Self.displayName(name, fallback: platform.rawValue) }
+
+    /// Fits a name into a record and a sentence: no control characters, line breaks or marks
+    /// that change the direction of text, and at most 128 bytes.
     static func displayName(_ name: String, fallback: String) -> String {
-        let clean = String(String.UnicodeScalarView(name.unicodeScalars.filter { $0.properties.generalCategory != .control }))
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let clean = String(String.UnicodeScalarView(name.unicodeScalars.filter { scalar in
+            switch scalar.value {
+            case 0x061C, 0x200E, 0x200F, 0x2028...0x202E, 0x2066...0x2069: return false
+            default: return scalar.properties.generalCategory != .control
+            }
+        })).trimmingCharacters(in: .whitespacesAndNewlines)
         let short = clean.prefix(utf8Bytes: 128)
         return short.isEmpty ? fallback : short
     }
