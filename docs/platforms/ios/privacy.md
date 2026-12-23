@@ -32,9 +32,12 @@ AI 功能可选。你配置自己的 HTTPS 服务地址、模型和 API Key，�
 不能替该服务承诺。请仅配置你信任的服务。
 
 测试版（TestFlight）提供可选的犀术账号。注册和登录在系统网页窗口里的 xsime.com 完成，
-App 接触不到密码，只在本机 Keychain 保存登录令牌并显示邮箱。登录后可主动把 Buffer 文本
-提交给犀术AI：文本和操作指令经 xsime.com 转给回答的模型服务，犀术只按天计数，不保存正文
-和回答，也不显示背后的模型。注销账号需要密码，删除账号并结束所有设备上的登录。
+App 接触不到密码，只在本机 Keychain 保存登录令牌并显示邮箱。服务器保存邮箱、加盐散列后的密码、
+注册和登录时间、登录时发来的设备名称、会员身份（如果有），以及账号的操作记录。登录后可主动把
+Buffer 文本提交给犀术AI：文本和操作指令经 xsime.com 交给阿里云百炼的模型回答。从 2026 年 12 月 23 日起，
+提交的文字和回答会保存，最长 6 个月，连同时间和用量，用来查找故障原因和改进回答，只有运营者
+本人能看。想提前删除，可以写信到 pm@scholay.com，或者注销账号。注销账号需要密码，会删除
+账号和保存的对话，并结束所有设备上的登录；用量计数和操作记录会留下，它们不含邮箱。
 App Store 版本暂不显示账号入口。
 
 Apple Watch 上的犀术AI 借用这部 iPhone 的登录：手表向 iPhone App 要犀术AI 的地址和一枚
@@ -87,11 +90,17 @@ the provider's behalf. Configure only providers you trust.
 
 Test builds (TestFlight) offer an optional XSIME account. Registration and sign-in
 happen on xsime.com in a system web sheet, so the app never sees the password; it
-keeps only sign-in tokens in the Keychain and shows the email address. Signed in, you
-may explicitly submit Buffer text to XSIME AI: the text and instruction pass through
-xsime.com to the answering model service, which is not named. XSIME counts requests
-per day without storing text or answers. Deleting the account needs the password and
-ends every sign-in on all devices. App Store builds do not show the account yet.
+keeps only sign-in tokens in the Keychain and shows the email address. The server keeps
+the email address, the password as a salted hash, the times of registration and sign-ins,
+the name the device gives at sign-in, a membership if one was given, and a log of actions
+on the account. Signed in, you may explicitly submit Buffer text to XSIME AI: the text
+and instruction pass through xsime.com to Alibaba Cloud Model Studio, whose model
+answers. Since 23 December 2026 the text submitted and the answer are kept for up to six
+months, with the time and the amount used, to find the cause of faults and to make the
+answers better. Only the operator can read them; write to pm@scholay.com to have them
+deleted earlier. Deleting the account needs the password, deletes the kept conversations
+and ends every sign-in on all devices; the usage counts and the log of actions, which
+hold no email address, remain. App Store builds do not show the account yet.
 
 Keys stay in this device's Keychain, outside configuration exports and backups.
 Requests do not follow redirects. You can delete a provider and its key, withdraw
