@@ -231,5 +231,51 @@ import RimesCore
         XCTAssertEqual(restored.chordLayout, .splitOrthogonal); XCTAssertEqual(restored.hapticStrength, .strongest)
         XCTAssertTrue(restored.englishInput); XCTAssertEqual(restored.lastChineseScheme, .chord)
     }
+    func testImportedLearnedWordsStayOutOfBackupInNewAndExistingDirectories() throws {
+        let files = FileManager.default
+        // Resource values are cached per URL value, so every check reads through a new one.
+        func excluded(_ url: URL) throws -> Bool? {
+            try URL(fileURLWithPath: url.path).resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup
+        }
+        // What a version that never set the flag left behind.
+        func legacy(_ packages: [String]) throws -> URL {
+            let base = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            for id in packages {
+                let user = base.appendingPathComponent("RimeImported/\(id)", isDirectory: true)
+                try files.createDirectory(at: user, withIntermediateDirectories: true)
+                try Data("learned words".utf8).write(to: user.appendingPathComponent("fixture.userdb"))
+            }
+            return base
+        }
+        let selected = UUID().uuidString, deleted = UUID().uuidString
+        let base = try legacy([selected, deleted]); defer { try? files.removeItem(at: base) }
+        let root = base.appendingPathComponent("RimeImported", isDirectory: true)
+
+        // Selecting a package marks its existing directory and the parent that holds every package.
+        let user = try MobileEngine.importedUserDirectory(packageID: selected, in: base)
+        XCTAssertEqual(user.path, root.appendingPathComponent(selected).path)
+        XCTAssertEqual(try excluded(user), true); XCTAssertEqual(try excluded(root), true)
+        // A package selected for the first time gets its directory created and marked.
+        let created = try MobileEngine.importedUserDirectory(packageID: UUID().uuidString, in: base)
+        XCTAssertEqual(try created.resourceValues(forKeys: [.isDirectoryKey]).isDirectory, true)
+        XCTAssertEqual(try excluded(created), true)
+        for id in [selected, deleted] {
+            XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent("\(id)/fixture.userdb")), Data("learned words".utf8))
+        }
+
+        // Engine start marks what is on disk without any imported scheme being selected,
+        // and creates nothing where no scheme was ever imported.
+        let unselected = try legacy([deleted]); defer { try? files.removeItem(at: unselected) }
+        try MobileEngine.excludeImportedUserDataFromBackup(in: unselected)
+        XCTAssertEqual(try excluded(unselected.appendingPathComponent("RimeImported")), true)
+        let empty = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try? MobileEngine.excludeImportedUserDataFromBackup(in: empty)
+        XCTAssertFalse(files.fileExists(atPath: empty.path))
+
+        // A directory that cannot be prepared is an error, so the scheme does not load.
+        try files.createDirectory(at: empty, withIntermediateDirectories: true); defer { try? files.removeItem(at: empty) }
+        try Data().write(to: empty.appendingPathComponent("RimeImported"))
+        XCTAssertThrowsError(try MobileEngine.importedUserDirectory(packageID: selected, in: empty))
+    }
 
 }
