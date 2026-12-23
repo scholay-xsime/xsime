@@ -170,6 +170,19 @@ final class DeviceInboxStoreTests: XCTestCase {
         XCTAssertEqual(store.items().compactMap { store.text($0) }, ["第二条"])
     }
 
+    /// The app is left and opened again before the main thread got round to either. If what closes
+    /// the connection came after what opens the next one, texts would stay away from an open app.
+    @MainActor func testComingBackToTheAppAtOnceKeepsTheConnection() async throws {
+        let store = DeviceInboxStore(root: root), demo = DeviceLinkDemo(phoneInbox: store)
+        await demo.pair()
+        demo.phone.rest()
+        demo.phone.come()
+        try await Task.sleep(nanoseconds: 300_000_000)
+        let paired = await demo.computer.link.currentState.phones.first?.id
+        _ = try await demo.computer.link.send("还连着", title: "", to: try XCTUnwrap(paired))
+        try await waitUntil { store.items().count == 1 }
+    }
+
     private func waitUntil(_ condition: () -> Bool) async throws {
         for _ in 0..<100 where !condition() { try await Task.sleep(nanoseconds: 50_000_000) }
         XCTAssertTrue(condition())

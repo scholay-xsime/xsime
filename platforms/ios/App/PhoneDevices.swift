@@ -8,6 +8,19 @@ extension DeviceLinkModel {
     static func makeForApp() -> DeviceLinkModel {
         DeviceLinkModel(link: .onThisPhone(inbox: DeviceInboxStore(), settings: MobileSyncedSettings(), backgroundTime: .app))
     }
+
+    /// The app is in front.
+    func come() { Task { await link.start() } }
+
+    /// The app is left. That leaves a moment for what is under way, such as the receipt for a text
+    /// that has just come in. The link itself sees to it that iOS never suspends the app while it
+    /// holds a file lock.
+    func rest() {
+        Task { try? await BackgroundTime.app.run("DeviceLink") { try await Task.sleep(for: .seconds(3)) } }
+        // On its own, and not inside: there the start of an app that is back at once could overtake
+        // it, and it would close the connection while the app is in front.
+        Task { await link.stop() }
+    }
 }
 
 /// 信箱 as the app's pages show it.
@@ -91,20 +104,13 @@ struct DeviceLinkLife: ViewModifier {
         inbox.reload()
         guard ServiceFeature.isEnabled() else { return }
         isRunning = true
-        Task { await devices.link.start() }
+        devices.come()
     }
 
-    /// Leaves a moment for what is under way, such as the receipt for a text that has just come in.
-    /// The link itself sees to it that iOS never suspends the app while it holds a file lock.
     private func rest() {
         guard isRunning else { return }
         isRunning = false
-        Task { [link = devices.link] in
-            try? await BackgroundTime.app.run("DeviceLink") {
-                await link.stop()
-                try await Task.sleep(for: .seconds(3))
-            }
-        }
+        devices.rest()
     }
 
     /// The account page and the service say who is signed in, and as what. Reading the stored
