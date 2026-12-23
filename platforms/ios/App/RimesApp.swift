@@ -162,8 +162,8 @@ private struct StartPage: View {
         }
     }
 
-    /// The figures, drawn the way the card draws them. The card itself, to share, save or delete, is one tap away:
-    /// on the block or on the button in the header. With no card saved that page says how to get one.
+    /// The figures of the card last saved, as a mosaic of tiles. The card itself, to share, save or delete, is one
+    /// tap away: on the block or on the button in the header. With no card saved that page says how to get one.
     private var stats: some View {
         Section {
             TypingStatsSummaryView(figures: record?.figures)

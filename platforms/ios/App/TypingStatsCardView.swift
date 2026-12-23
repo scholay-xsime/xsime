@@ -49,68 +49,72 @@ struct TypingStatsCardView: View {
     }
     private func reload() { do { png = try store.load() } catch { png = nil; message = error.localizedDescription } }
 }
-/// A stats card's five figures for the home page, drawn the way the card draws them: blocks of colour inside an
-/// ink frame, two over three. It leaves out the card's title bar and address, which the page around it already
-/// gives. Without figures every value is a dash, so the block shows what will be there.
+/// A stats card's five figures for the home page, as a mosaic of five tiles in the app's own colours, two over
+/// three. The card's poster stays on the card page. Without figures every value is a dash, so the block shows
+/// what will be there.
 struct TypingStatsSummaryView: View {
     let figures: TypingCardSnapshot?
     @Environment(\.dynamicTypeSize) private var typeSize
-    @ScaledMetric(relativeTo: .largeTitle) private var large: CGFloat = 46
-    @ScaledMetric(relativeTo: .title) private var medium: CGFloat = 32
-    // The card's own colours. Like the card, the block is the same in light and dark.
-    private static let ink = Color(red: 0.16, green: 0.17, blue: 0.17)
-    private static let ivory = Color(red: 0.97, green: 0.96, blue: 0.93)
-    private static let gray = Color(red: 0.88, green: 0.89, blue: 0.88)
-    private static let orange = Color(red: 1, green: 0.49, blue: 0.24)
-    private static let line: CGFloat = 1.5
+    @Environment(\.colorScheme) private var scheme
+    @ScaledMetric(relativeTo: .largeTitle) private var large: CGFloat = 40
+    @ScaledMetric(relativeTo: .title) private var medium: CGFloat = 28
+    private static let gap: CGFloat = 6
+    /// Text on the two bright tiles, the same in light and dark.
+    private static let ink = Color(red: 0.04, green: 0.15, blue: 0.19)
+    /// The one warm tile: the orange of the mascot's cap.
+    private static let warm = Color(red: 1.0, green: 0.66, blue: 0.30)
+    /// The dark tile. It is lighter in dark mode, where the page behind it is black.
+    private var deep: Color { scheme == .dark ? Color(red: 0.07, green: 0.25, blue: 0.31) : Color(red: 0.05, green: 0.17, blue: 0.21) }
+    private var pale: Color { Color.teal.opacity(scheme == .dark ? 0.26 : 0.18) }
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
-        Group {
-            if typeSize.isAccessibilitySize {
-                // One block under another at the largest text sizes.
-                VStack(spacing: Self.line) { total; average; peak; codeLength; keyRate }
-            } else {
-                VStack(spacing: Self.line) {
-                    TypingStatsColumns(weights: [1, 1], spacing: Self.line) { total; average }
-                    // The card's own proportions: three, three and two of its eight columns.
-                    TypingStatsColumns(weights: [3, 3, 2], spacing: Self.line) { peak; codeLength; keyRate }
-                }
+        if typeSize.isAccessibilitySize {
+            // One tile under another at the largest text sizes.
+            VStack(spacing: Self.gap) { total; average; peak; codeLength; keyRate }
+        } else {
+            VStack(spacing: Self.gap) {
+                TypingStatsColumns(weights: [1, 1], spacing: Self.gap) { total; average }
+                TypingStatsColumns(weights: [3, 3, 2], spacing: Self.gap) { peak; codeLength; keyRate }
             }
         }
-        // The gaps between the blocks show this ink as their dividing lines.
-        .background(Self.ink).clipShape(shape).overlay(shape.strokeBorder(Self.ink, lineWidth: Self.line))
     }
     private var total: some View {
         let count = figures?.characters
         let value = count.map { $0 < 1_000_000_000 ? $0.formatted() : TypingCardSnapshot.number(Double($0), decimals: 0) } ?? "—"
-        return block(L("总字数", "Characters"), value, L("字", "characters"), size: large, fill: Self.orange)
+        return tile(L("总字数", "Characters"), value, L("字", "characters"), spoken: L("字", "characters"),
+                    size: large, fill: .teal, text: Self.ink, bright: true)
     }
     private var average: some View {
-        block(L("平均速度", "Average"), TypingCardSnapshot.number(figures?.average, decimals: 0), L("字 / 分钟", "characters / min"), size: large, fill: Self.ivory)
+        tile(L("平均速度", "Average"), TypingCardSnapshot.number(figures?.average, decimals: 0), L("字 / 分钟", "characters / min"),
+             spoken: L("字每分钟", "characters per minute"), size: large, fill: deep, text: .white, bright: false)
     }
     private var peak: some View {
-        block(L("峰值速度", "Peak"), TypingCardSnapshot.number(figures?.peak, decimals: 0), L("字 / 分钟", "characters / min"), size: medium, fill: Self.ivory)
+        tile(L("峰值速度", "Peak"), TypingCardSnapshot.number(figures?.peak, decimals: 0), L("字 / 分钟", "characters / min"),
+             spoken: L("字每分钟", "characters per minute"), size: medium, fill: pale, text: .primary, bright: false)
     }
     private var codeLength: some View {
-        block(L("平均码长", "Keys / char"), TypingCardSnapshot.number(figures?.codeLength, decimals: 2), L("键 / 字", "keys / character"), size: medium, fill: Self.gray)
+        tile(L("平均码长", "Keys / char"), TypingCardSnapshot.number(figures?.codeLength, decimals: 2), L("键 / 字", "keys / character"),
+             spoken: L("键每字", "keys per character"), size: medium, fill: Color(.secondarySystemGroupedBackground), text: .primary, bright: false)
     }
     private var keyRate: some View {
-        block(L("击键频率", "Key rate"), TypingCardSnapshot.number(figures?.keysPerSecond, decimals: 1), L("键 / 秒", "keys / sec"), size: medium, fill: Self.orange)
+        tile(L("击键频率", "Key rate"), TypingCardSnapshot.number(figures?.keysPerSecond, decimals: 1), L("键 / 秒", "keys / sec"),
+             spoken: L("键每秒", "keys per second"), size: medium, fill: Self.warm, text: Self.ink, bright: true)
     }
-    /// One figure in its block: what it is, the figure, and its unit along the bottom.
-    private func block(_ label: String, _ value: String, _ unit: String, size: CGFloat, fill: Color) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(label).font(.caption.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7)
-            Text(value).font(.system(size: size, weight: .bold).width(.condensed)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.4)
+    /// One figure on its tile: what it is, the figure, and its unit along the bottom. `spoken` is the unit as
+    /// VoiceOver says it. On a `bright` tile the label and the unit stay closer to the full ink, which the small
+    /// text needs against a saturated colour.
+    private func tile(_ label: String, _ value: String, _ unit: String, spoken: String, size: CGFloat, fill: Color, text: Color, bright: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(label).font(.caption.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7).opacity(bright ? 0.9 : 0.78)
+            Text(value).font(.system(size: size, weight: .heavy, design: .rounded)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.4)
                 .opacity(value == "—" ? 0.3 : 1)
-            Text(unit).font(.caption2.weight(.medium)).lineLimit(1).minimumScaleFactor(0.7).opacity(0.65)
-        }.foregroundStyle(Self.ink)
+            Text(unit).font(.caption2.weight(.medium)).lineLimit(1).minimumScaleFactor(0.7).opacity(bright ? 0.85 : 0.62)
+        }.foregroundStyle(text)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            .padding(.horizontal, 12).padding(.vertical, 10)
-            .background(fill)
+            .padding(.horizontal, 12).padding(.vertical, 9)
+            .background(fill, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(label)
-            .accessibilityValue(value == "—" ? L("暂无", "None yet") : value + " " + unit)
+            .accessibilityValue(value == "—" ? L("暂无", "None yet") : value + " " + spoken)
     }
 }
 /// Lays blocks side by side, their widths in the ratio of `weights`, each as tall as the tallest.
