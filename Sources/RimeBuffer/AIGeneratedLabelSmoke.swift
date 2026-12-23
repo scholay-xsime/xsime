@@ -70,6 +70,16 @@ func aiGeneratedLabelProblem(pictures: URL) -> String? {
     guard shown(workspace) == [label] else { return "what the AI says while it works has no label" }
     workspace.railSnapshot = answer
     guard shown(workspace) == [label], shown(workspace) == [label] else { return "a result in the workbench has no label" }
+    // Of an answer that was taken back the reason is left, and no label for what is not there.
+    let refused = "这段内容没有通过审核，请换个说法再试。", takenBack = TranslationOutputBlock(id: UUID(), text: AITextProviderBlock.takenBack)
+    let stopped = LabelSmokeWorkspace(StreamInputWorkspace.shared.workspacePluginKey, writesWithAI: true, answer)
+    guard shown(stopped) == [label], window.railForSmoke.texts.contains(answer.outputBlocks[0].text) else { return "a guess is not in the workbench" }
+    stopped.railSnapshot = TranslationRailSnapshot(sourceText: "睡眠不足会影响记忆", outputBlocks: [takenBack], phase: .failed, message: refused)
+    guard shown(stopped).isEmpty else { return "an answer that was taken back keeps the label" }
+    guard !window.railForSmoke.texts.contains(AITextProviderBlock.takenBack), window.railForSmoke.marks == [refused] else { return "of an answer that was taken back the workbench shows \(window.railForSmoke)" }
+    // Typing on redraws the rail by itself.
+    window.showCompositionForSmoke("ni")
+    guard !window.railForSmoke.texts.contains(AITextProviderBlock.takenBack), window.railForSmoke.marks == [refused] else { return "typing on brings back an answer that was taken back" }
     // It can be read in full beside each plug-in's menus, and does not make the narrowest window wider.
     for (number, workspace) in all.enumerated() where workspace.writesWithAI {
         for width: CGFloat in [760, BufferWindowGeometry.standardMinimumWidth] {

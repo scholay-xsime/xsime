@@ -125,12 +125,36 @@ final class BuiltInAIDeferredRequest: AITextCancellable {
     }
 }
 
+extension AITextProviderBlock {
+    /// What stands in a block whose text was taken back.
+    static let takenBack = "…"
+}
+
+extension DerivedBufferWorkspace {
+    /// The rail as the workbench shows it. Of an answer that was taken back only the reason is
+    /// left, which the rail then has room for.
+    var shownSnapshot: TranslationRailSnapshot {
+        let rail = railSnapshot
+        func isGone(_ block: TranslationOutputBlock) -> Bool { block.text == AITextProviderBlock.takenBack }
+        guard rail.phase == .failed, rail.outputBlocks.contains(where: isGone) else { return rail }
+        let rows = rail.outputRows.filter { !$0.blocks.allSatisfy(isGone) }
+        return TranslationRailSnapshot(
+            sourceText: rail.sourceText, sourceSelected: rail.sourceSelected, showsSourceRail: rail.showsSourceRail, sourceRailPinned: rail.sourceRailPinned,
+            outputBlocks: rail.outputBlocks.filter { !isGone($0) }, outputRows: rows.isEmpty ? nil : rows, outputRowsAreIndependent: rail.outputRowsAreIndependent,
+            phase: rail.phase, message: rail.message, transientThought: rail.transientThought, sourceRole: rail.sourceRole, targetRole: rail.targetRole,
+            sourceEmptyText: rail.sourceEmptyText, targetEmptyText: rail.targetEmptyText, waitingText: rail.waitingText,
+            processingText: rail.processingText, updatingText: rail.updatingText)
+    }
+}
+
 /// One 犀术AI request. The service is asked in the messages format: the request is built as
 /// for any provider, then turned into that format, and the answer is read with RimesCore's
 /// decoder for it. Events and the result are the same as any provider's.
 final class BuiltInAIMessagesOperation: AITextCancellable {
     private let lock = NSLock()
     private var settled = false
+    /// The blocks of the answer that have been shown while it was arriving.
+    private var shown = Set<Int>()
     private var task: Task<Void, Never>?
     private let onEvent: (AITextProviderEvent) -> Void
     private let completion: (Result<[AITextProviderBlock], AITextProviderError>) -> Void
@@ -181,6 +205,7 @@ final class BuiltInAIMessagesOperation: AITextCancellable {
                     self.settle(.success(try AITextResultDecoder.decodeAlternativeGuesses(text, maximumCount: limit)))
                 }
             } catch let refusal as ServiceError {
+                if refusal.isContentRefused { self.takeBack() }
                 self.settle(.failure(.invalidConfiguration(await explain(refusal))))
             } catch {
                 self.settle(.failure(Self.failure(error)))
@@ -196,7 +221,17 @@ final class BuiltInAIMessagesOperation: AITextCancellable {
         emit(.activity(AITextProviderActivity(kind: .composing, message: "犀术AI 正在流式返回")))
         for block in AITextProviderStreamingOutput.blocks(from: text, outputContract: outputContract,
                                                          maximumAlternativeGuessCount: limit) {
+            _ = lock.withLock { shown.insert(block.index) }
             emit(.blockSnapshot(block))
+        }
+    }
+
+    /// The service's review can stop an answer on its way. What was shown of it must not stay.
+    /// Most of the Mac clears an answer that failed; consciousness-stream input leaves it standing
+    /// and goes on from it. A block cannot be removed by its connector, only be overwritten.
+    private func takeBack() {
+        for index in lock.withLock({ shown }).sorted() {
+            emit(.blockSnapshot(AITextProviderBlock(index: index, text: AITextProviderBlock.takenBack, title: nil)))
         }
     }
 

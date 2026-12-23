@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import RimesCore
 
 private final class BuiltInAISmokeSecrets: ServiceSecretStore, @unchecked Sendable {
@@ -61,7 +61,18 @@ private final class BuiltInAISmokeGateway: URLProtocol {
     private static var answer = 200
     /// The status the next requests are answered with.
     static var status: Int { get { lock.withLock { answer } } set { lock.withLock { answer = newValue } } }
-    static func reset() { lock.withLock { seen = []; answer = 200 } }
+    /// How the next answers end.
+    enum Ending {
+        case whole
+        /// The review stops the answer after this much of it, or the connection is lost there.
+        case refused(after: [String]), lost(after: [String])
+        /// The review does not let the question through.
+        case refusedAtOnce
+    }
+    private static var end = Ending.whole
+    static var ending: Ending { get { lock.withLock { end } } set { lock.withLock { end = newValue } } }
+    static func reset() { lock.withLock { seen = []; answer = 200; end = .whole } }
+    private static let refusal = #"{"type":"error","error":{"type":"invalid_request_error","code":"ai_content_refused","message":"x"}}"#
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -71,15 +82,16 @@ private final class BuiltInAISmokeGateway: URLProtocol {
         // The messages format: the instruction travels in `system`, not as a message.
         let model = json["system"] is String && (json["messages"] as? [[String: Any]])?.allSatisfy({ $0["role"] as? String != "system" }) == true
             ? json["model"] as? String ?? "" : "not-the-messages-format"
-        let status = Self.lock.withLock { () -> Int in
+        let (ending, status) = Self.lock.withLock { () -> (Ending, Int) in
             Self.seen.append((request.url?.absoluteString ?? "", request.value(forHTTPHeaderField: "Authorization") ?? "", model, json))
-            return Self.answer
+            if case .refusedAtOnce = Self.end { return (Self.end, 400) }
+            return (Self.end, Self.answer)
         }
         let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1",
                                        headerFields: ["Content-Type": status == 200 ? "text/event-stream" : "application/json"])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         guard status == 200 else {
-            client?.urlProtocol(self, didLoad: Data(#"{"type":"error","error":{"type":"rate_limit_error","code":"ai_daily_limit","message":"x"}}"#.utf8))
+            client?.urlProtocol(self, didLoad: Data((status == 400 ? Self.refusal : #"{"type":"error","error":{"type":"rate_limit_error","code":"ai_daily_limit","message":"x"}}"#).utf8))
             client?.urlProtocolDidFinishLoading(self)
             return
         }
@@ -88,8 +100,22 @@ private final class BuiltInAISmokeGateway: URLProtocol {
             Data("event: \(value["type"]!)\ndata: ".utf8) + (try! JSONSerialization.data(withJSONObject: value)) + Data("\n\n".utf8)
         }
         client?.urlProtocol(self, didLoad: event(["type": "message_start", "message": ["model": BuiltInAI.model]])
-            + event(["type": "content_block_start", "index": 0, "content_block": ["type": "text", "text": ""]])
-            + event(["type": "content_block_delta", "index": 0, "delta": ["type": "text_delta", "text": reply]])
+            + event(["type": "content_block_start", "index": 0, "content_block": ["type": "text", "text": ""]]))
+        switch ending {
+        case .whole, .refusedAtOnce: break
+        case .refused(let pieces), .lost(let pieces):
+            for piece in pieces { client?.urlProtocol(self, didLoad: event(["type": "content_block_delta", "index": 0, "delta": ["type": "text_delta", "text": piece]])) }
+            guard case .refused = ending else {
+                // A failure overtakes what was sent just before it.
+                Thread.sleep(forTimeInterval: 0.2)
+                client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
+                return
+            }
+            client?.urlProtocol(self, didLoad: Data("event: error\ndata: \(Self.refusal)\n\n".utf8))
+            client?.urlProtocolDidFinishLoading(self)
+            return
+        }
+        client?.urlProtocol(self, didLoad: event(["type": "content_block_delta", "index": 0, "delta": ["type": "text_delta", "text": reply]])
             + event(["type": "content_block_stop", "index": 0])
             + event(["type": "message_delta", "delta": ["stop_reason": "end_turn"]])
             + event(["type": "message_stop"]))
@@ -227,6 +253,79 @@ func runBuiltInAIProviderSmokeTest() -> Bool {
         guard case .success? = generate(), let asked = BuiltInAISmokeGateway.requests.last,
               Set(asked.body.keys) == ["model", "stream", "messages", "system"]
         else { return fail("an ordinary request carried something else") }
+
+        // The service's review can turn a question down, or stop an answer when a part of it is on
+        // the screen. That part goes. What came of an answer that was merely cut off stays.
+        let refused = "这段内容没有通过审核，请换个说法再试。"
+        let halves = [#"{"blocks":[{"text":"前半句"#, #"，后半句","title":null},{"text":"第二个"#]
+        func watched(_ contract: AITextProviderOutputContract, _ ending: BuiltInAISmokeGateway.Ending)
+            -> (shown: Set<String>, left: [String], result: Result<[AITextProviderBlock], AITextProviderError>?) {
+            BuiltInAISmokeGateway.reset()
+            BuiltInAISmokeGateway.ending = ending
+            var shown = Set<String>(), left: [Int: String] = [:], result: Result<[AITextProviderBlock], AITextProviderError>?
+            _ = provider.generate(
+                AITextProviderRequest(requestID: UUID(), sourceText: "你好", providerRoute: route, outputContract: contract),
+                onEvent: { event in
+                    guard case .blockSnapshot(let block) = event else { return }
+                    shown.insert(block.text)
+                    left[block.index] = block.text
+                }, completion: { result = $0 })
+            let deadline = Date().addingTimeInterval(5)
+            while result == nil, Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
+            return (shown, left.sorted { $0.key < $1.key }.map(\.value), result)
+        }
+        for contract in [AITextProviderOutputContract.semanticBlocks, .alternativeGuesses] {
+            let stopped = watched(contract, .refused(after: halves))
+            guard case .failure(.invalidConfiguration(refused))? = stopped.result, stopped.shown.contains("前半句，后半句"), stopped.shown.contains("第二个"),
+                  stopped.left == [AITextProviderBlock.takenBack, AITextProviderBlock.takenBack], BuiltInAISmokeGateway.requests.count == 1
+            else { return fail("a refused answer (\(contract)) left \(stopped)") }
+            let turnedDown = watched(contract, .refusedAtOnce)
+            guard case .failure(.invalidConfiguration(refused))? = turnedDown.result, turnedDown.shown.isEmpty, BuiltInAISmokeGateway.requests.count == 1
+            else { return fail("a refused question (\(contract)) gave \(turnedDown)") }
+            let lost = watched(contract, .lost(after: halves))
+            guard case .failure(.failed)? = lost.result, lost.left == ["前半句，后半句", "第二个"] else { return fail("an answer that was cut off (\(contract)) gave \(lost)") }
+        }
+
+        // Consciousness-stream input leaves a failed guess standing and goes on from it. Of a
+        // refused one the workbench shows the reason only, and the next guess starts afresh.
+        selection.selectProviderRoute(profileID: BuiltInAI.providerID, routeID: MacBuiltInAI.routeID)
+        let writing = StreamInputWorkspace(
+            provider: provider, inferenceEngine: stream,
+            runtime: StreamInputRuntime(bufferEnabled: { true }, capturesFocus: { _ in true }, pluginSelected: { true }, secureInput: { false }, liveFocus: { _, _ in true }),
+            observesRuntimeNotifications: false)
+        writing.start()
+        defer { writing.stop() }
+        var epochs = FocusEpochState(), seen = Set<String>()
+        let focus = epochs.activate()
+        let watch = NotificationCenter.default.addObserver(forName: .derivedBufferWorkspaceDidChange, object: writing, queue: nil) { _ in
+            seen.formUnion(writing.outputBlocks.map(\.text))
+        }
+        defer { NotificationCenter.default.removeObserver(watch) }
+        func type(_ letters: String, until isDone: () -> Bool) -> Bool {
+            for letter in letters where !writing.capture(letter: letter, focusToken: focus) { return false }
+            guard writing.settleForReturn(focusToken: focus) else { return false }
+            let deadline = Date().addingTimeInterval(5)
+            while !isDone(), Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
+            return isDone()
+        }
+        BuiltInAISmokeGateway.reset()
+        BuiltInAISmokeGateway.ending = .refused(after: halves)
+        guard type("hao", until: { writing.phase == .failed(refused) }), seen.contains("前半句，后半句"),
+              writing.outputBlocks.allSatisfy({ $0.text == AITextProviderBlock.takenBack }), writing.deliveryPendingBlocks.isEmpty
+        else { return fail("consciousness-stream input is \(writing.phase), saw \(seen) and kept \(writing.outputBlocks.map(\.text))") }
+        let rail = writing.shownSnapshot
+        guard rail.phase == .failed, rail.message == refused, rail.outputBlocks.isEmpty, rail.outputRows.allSatisfy(\.blocks.isEmpty), rail.sourceText == writing.railSnapshot.sourceText
+        else { return fail("the workbench shows \(rail.outputBlocks.map(\.text)) beside the reason") }
+        guard !AIGeneratedLabel.isNeeded(workspace: writing, snapshot: rail, blocks: []) else { return fail("the workbench names an AI beside nothing it wrote") }
+        if let folder = ProcessInfo.processInfo.environment["RIMEBUFFER_LAYOUT_TRANSITION_RENDER_DIR"] {
+            _ = NSApplication.shared
+            let style = BufferDerivedPresentationRules.style(for: writing.workspacePluginKey)
+            guard BufferWindowController.shared.renderForPreview(to: folder + "/typing-refused.png", translationSnapshot: rail, presentationStyle: style)
+            else { return fail("no picture of a refused guess") }
+        }
+        BuiltInAISmokeGateway.reset()
+        guard type("ma", until: { writing.phase == .ready }), writing.outputBlocks.map(\.text) == ["你好。"], writing.shownSnapshot == writing.railSnapshot
+        else { return fail("after a refused guess the next one is \(writing.phase), \(writing.outputBlocks.map(\.text))") }
 
         // The user's own provider still uses its stored key.
         guard try catalog.secretStore.secret(for: own.id)?.apiKey == "synthetic-own-key",
