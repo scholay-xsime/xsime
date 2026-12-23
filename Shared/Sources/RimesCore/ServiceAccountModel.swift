@@ -116,8 +116,12 @@ public final class ServiceAccountModel: ObservableObject {
         busy = false
     }
 
+    /// Trouble on this device, as with the keychain, is known by the system's code: it must not
+    /// send anyone looking for a network.
     private static func failure(_ error: Error) -> ServiceError {
-        error as? ServiceError ?? ServiceError(status: 0, code: "network", message: error.localizedDescription)
+        if let error = error as? ServiceError { return error }
+        let system = error as NSError
+        return ServiceError(status: 0, code: error is URLError ? "network" : "\(system.domain) \(system.code)", message: system.localizedDescription)
     }
 
     /// A session that is gone may have been ended by the service while the keyboard was asking,
@@ -199,6 +203,8 @@ public final class ServiceAccountModel: ObservableObject {
             let failure = await explained(Self.failure(error))
             let ended = await hasEnded(failure)
             guard asked == session else { return }
+            // Whoever asked did not wait for the answer: a page was closed. Nothing has failed.
+            guard ended || !Task.isCancelled else { return }
             self.error = failure
             refreshFailure = failure
             if ended { showSignedOut() }
@@ -444,6 +450,7 @@ public enum ServiceText {
         case "invalid_address": return pick("服务地址需要是 HTTPS 地址。", "The service address must be an HTTPS address.")
         case "bad_response": return pick("服务返回了无法识别的内容。", "The service sent an unexpected response.")
         case "sign_in_cancelled": return pick("已取消登录。", "Sign-in was cancelled.")
+        case "sign_in_unavailable": return pick("登录页打不开，请再试一次。", "The sign-in page could not be opened. Try again.")
         case "sign_in_mismatch": return pick("登录页返回的内容与这次登录不符，已停止。请重新登录。", "The sign-in page answered for a different request. Sign in again.")
         case "account_client_unknown": return pick("这个服务还不接受本应用登录。", "This service does not accept sign-ins from this app yet.")
         case "account_wrong_password": return pick("密码不正确。", "The password is not correct.")
@@ -452,7 +459,7 @@ public enum ServiceText {
         case "service_unavailable": return pick("这个服务暂未开放账号功能。", "This service does not offer accounts right now.")
         case "account_token_invalid", "account_grant_invalid", "signed_out": return pick("登录已失效，请重新登录。", "You have been signed out. Sign in again.")
         case "refresh_busy": return pick("登录正在更新，请稍后再试。", "The sign-in is being renewed. Try again in a moment.")
-        case "network": return pick("无法连接服务：", "Could not reach the service: ") + error.message
+        case "network": return pick("无法连接服务，请检查网络后再试。", "Could not reach the service. Check the network and try again.")
         default: return pick("操作失败（\(error.code)）。", "Something went wrong (\(error.code)).")
         }
     }

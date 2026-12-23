@@ -42,6 +42,19 @@ final class DeviceInboxStoreTests: XCTestCase {
         XCTAssertEqual(store.items().map(\.isNew), [false])
     }
 
+    /// The app and the keyboard fetch at the same moment, and both are handed the same text.
+    func testTwoThatAreHandedTheSameTextAtOnceKeepOne() throws {
+        let stores = [DeviceInboxStore(root: root), DeviceInboxStore(root: root)]
+        for round in 0..<40 {
+            let text = try received("text \(round)"), now = start.addingTimeInterval(Double(round))
+            DispatchQueue.concurrentPerform(iterations: 4) { index in
+                XCTAssertEqual(stores[index % 2].receive(text, now: now.addingTimeInterval(Double(index) / 1_000)), .accepted)
+            }
+            XCTAssertEqual(stores[0].items().count, round + 1)
+        }
+        XCTAssertEqual(Set(stores[0].items().map(\.id)).count, 40)
+    }
+
     func testSeenAndDeletedAcrossTwoProcesses() throws {
         let app = DeviceInboxStore(root: root), keyboard = DeviceInboxStore(root: root)
         for (index, text) in ["one", "two", "three"].enumerated() {

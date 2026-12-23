@@ -36,6 +36,8 @@ public struct ServiceError: Error, Equatable {
     public static let badResponse = ServiceError(status: 0, code: "bad_response", message: "The service sent an unexpected response.")
     /// The user closed the sign-in page or chose not to agree.
     public static let signInCancelled = ServiceError(status: 0, code: "sign_in_cancelled", message: "Sign-in was cancelled.")
+    /// The system would not show the sign-in page.
+    public static let signInUnavailable = ServiceError(status: 0, code: "sign_in_unavailable", message: "The sign-in page could not be opened.")
     /// The page came back with something this sign-in did not ask for.
     public static let signInMismatch = ServiceError(status: 0, code: "sign_in_mismatch", message: "The sign-in answer does not belong to this request.")
     public static let signedOut = ServiceError(status: 401, code: "signed_out", message: "")

@@ -81,6 +81,10 @@ struct DeviceLinkLife: ViewModifier {
             .onChange(of: devices.state.isSignedIn) { _, isSignedIn in
                 if !isSignedIn, account.phase == .signedIn { Task { await account.load() } }
             }
+            // Or that the membership has: then the pages that still show one have to ask.
+            .onChange(of: devices.state.sync) { _, sync in
+                if sync == .failed(.membership), account.membership != nil { Task { await account.refresh() } }
+            }
     }
 
     private func come() {
@@ -90,9 +94,8 @@ struct DeviceLinkLife: ViewModifier {
         Task { await devices.link.start() }
     }
 
-    /// iOS ends an app that is suspended while it holds a file lock, and the link holds one while
-    /// it writes down what it did. So the app stays up until what was under way has been cut
-    /// short and put away.
+    /// Leaves a moment for what is under way, such as the receipt for a text that has just come in.
+    /// The link itself sees to it that iOS never suspends the app while it holds a file lock.
     private func rest() {
         guard isRunning else { return }
         isRunning = false

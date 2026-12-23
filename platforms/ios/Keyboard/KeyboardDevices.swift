@@ -170,9 +170,9 @@ import UIKit
 
     // MARK: Staying awake
 
-    /// iOS suspends a keyboard as soon as it is put away, and ends one that holds a file lock at
-    /// that moment. The link holds one while it writes down what it did, so this asks for the
-    /// time to finish.
+    /// iOS suspends a keyboard as soon as it is put away. This asks for the time to finish what the
+    /// user started, so that a text has left before the keyboard does. The link itself sees to it
+    /// that the keyboard is never suspended while it holds a file lock.
     private nonisolated static func keepingAwake<T: Sendable>(_ work: @escaping @Sendable () async throws -> T) async throws -> T {
         try await BackgroundTime.keyboard.run("Text between the user's devices", work)
     }

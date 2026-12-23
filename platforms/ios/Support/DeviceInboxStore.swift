@@ -119,8 +119,16 @@ struct DeviceInboxStore: Sendable {
         } catch {
             return .later
         }
+        dropCopies(of: id)
         changed()
         return .accepted
+    }
+
+    /// The app and the keyboard can be handed the same message at the same moment, when neither
+    /// finds the other's file yet. Each looks again once its own is written, so the last to look
+    /// sees both, and the earlier one stays.
+    private func dropCopies(of id: String) {
+        delete(items().filter { $0.id == id }.dropLast())
     }
 
     /// The user has opened a list that shows these.
@@ -133,9 +141,13 @@ struct DeviceInboxStore: Sendable {
 
     func remove(_ items: [Item]) {
         guard !items.isEmpty else { return }
-        // The other process may have marked it as seen meanwhile.
-        for item in items { for state in [Self.new, Self.seen] { try? FileManager.default.removeItem(at: url(item, state)) } }
+        delete(items[...])
         changed()
+    }
+
+    private func delete(_ items: ArraySlice<Item>) {
+        // The other process may have marked one as seen meanwhile.
+        for item in items { for state in [Self.new, Self.seen] { try? FileManager.default.removeItem(at: url(item, state)) } }
     }
 
     private func changed() {

@@ -4,6 +4,7 @@ import SwiftUI
 /// 设置同步: the few settings that can be the same on all of the user's devices. It is off until the
 /// user turns it on, and what the server holds can be cleared at any time.
 struct SettingsSyncView: View {
+    @EnvironmentObject private var account: ServiceAccountModel
     @EnvironmentObject private var devices: DeviceLinkModel
     /// What the switch was just set to, until the link has taken it over.
     @State private var wanted: Bool?
@@ -21,6 +22,12 @@ struct SettingsSyncView: View {
                 sync
                 synced
                 onTheServer
+                Section {
+                    NavigationLink(L("同步怎样进行", "How sync works")) {
+                        DeviceTextNote(title: L("同步怎样进行", "How sync works"),
+                                       text: DeviceLinkText.syncExplanation(chinese: isChinese) + L("这部 iPhone 在打开 App 时同步。", " This iPhone syncs while the app is open."))
+                    }.accessibilityIdentifier("sync.explanation")
+                }
             } else if state.isLoaded {
                 SignInFirstSection()
                 synced
@@ -28,6 +35,7 @@ struct SettingsSyncView: View {
         }
         .navigationTitle(L("设置同步", "Settings sync"))
         .navigationBarTitleDisplayMode(.inline)
+        .task { await account.lookForMembership(state.canSync) }
     }
 
     private var sync: some View {
@@ -48,9 +56,11 @@ struct SettingsSyncView: View {
                     .accessibilityIdentifier("sync.reset")
             }
         } footer: {
-            VStack(alignment: .leading, spacing: 8) {
-                if state.sync == .off, !state.canSync { Text(DeviceLinkText.membersOnly(chinese: isChinese)).accessibilityIdentifier("sync.membersOnly") }
-                Text(DeviceLinkText.syncExplanation(chinese: isChinese) + L("这部 iPhone 在打开 App 时同步。", " This iPhone syncs while the app is open."))
+            if state.sync == .off, !state.canSync {
+                Text(DeviceLinkText.membersOnly(chinese: isChinese)).accessibilityIdentifier("sync.membersOnly")
+            } else {
+                Text(L("打开后，这台设备会改成和其他设备一样的设置。加密后才上传，服务器读不到。",
+                       "Turned on, this device takes over the settings of your other devices. They are encrypted before they are uploaded, and the server cannot read them."))
             }
         }
         .alert(L("重置同步？", "Reset sync?"), isPresented: $isAskingReset) {
@@ -64,7 +74,7 @@ struct SettingsSyncView: View {
         switch state.sync {
         case .off: EmptyView()
         case .working: LabeledContent { ProgressView() } label: { Text(text) }.accessibilityIdentifier("sync.status")
-        case .upToDate(let date): LabeledContent { Text(date, format: .relative(presentation: .named)) } label: { Text(text) }.accessibilityIdentifier("sync.status")
+        case .upToDate(let date): LabeledContent { Ago(date: date) } label: { Text(text) }.accessibilityIdentifier("sync.status")
         case .waitingForKey, .failed(.membership): Text(text).foregroundStyle(.secondary).accessibilityIdentifier("sync.status")
         case .failed: Text(text).foregroundStyle(.orange).accessibilityIdentifier("sync.status")
         }
@@ -73,13 +83,12 @@ struct SettingsSyncView: View {
     private var synced: some View {
         Section(L("会同步的设置", "What syncs")) {
             ForEach(SyncedSettings.groups) { group in
-                Label {
+                BesideIcon(symbol: Self.symbols[group.id] ?? "gearshape") {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(group.title(chinese: isChinese))
                         Text(group.detail(chinese: isChinese)).font(.footnote).foregroundStyle(.secondary)
                     }
-                } icon: { Image(systemName: Self.symbols[group.id] ?? "gearshape") }
-                    .accessibilityElement(children: .combine)
+                }.accessibilityElement(children: .combine)
             }
         }
     }
@@ -135,7 +144,9 @@ extension SettingsSyncState {
         switch self {
         case .off: nil
         case .working, .upToDate, .failed(.service): L("已打开", "On")
-        case .waitingForKey, .failed: L("需要处理", "Needs attention")
+        // Only what the user can do something about. The rest goes on by itself, or is for members.
+        case .waitingForKey, .failed(.rolledBack), .failed(.needsUpdate), .failed(.unreadable): L("需要处理", "Needs attention")
+        case .failed: L("暂未同步", "Not syncing")
         }
     }
 }

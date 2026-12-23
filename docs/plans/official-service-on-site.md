@@ -208,6 +208,13 @@ iPhone 一侧的约定：
   XSIME_E2E_URL=http://127.0.0.1:8794 "$(swift build --show-bin-path)/RimeBuffer" built-in-ai-e2e
   ```
 
+- 也可以对着 Center 自己的代码跑（需要 rssd-center 仓库），设备、传文字和同步只有它有。第一次先 `npm ci --prefix rssd/local-site`。
+  它没有网站的转发层，要用犀术AI 时，前面得有一层把 `/api/ai/v1/` 转到 `/api/ai/`：
+
+  ```bash
+  node rssd/local-site/serve.cjs --port 8794 --client xsime=xsime://sign-in
+  ```
+
 - 手工试界面时，把服务地址指到假服务：macOS 用 `RimeBuffer service-account -ServiceAccountAddress http://127.0.0.1:8794`；
   iOS 在模拟器里给 App 写同名的默认值。正常使用不设这个值，地址固定是 `https://xsime.com`。
 

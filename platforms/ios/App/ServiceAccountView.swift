@@ -81,6 +81,8 @@ struct ServiceAccountView: View {
         .navigationTitle(L("服务与账号", "Service & account"))
         .disabled(model.busy)
         .task { await model.load() }
+        // "Try again" needs a way to, on a page that is already open.
+        .refreshable { if model.phase == .signedIn { await model.refresh() } }
         // The keyboard and the watch use requests too, so the numbers are asked for again on coming
         // back. Not under the delete sheet, which asks for itself.
         .onChange(of: phase) { _, now in if now == .active, model.phase == .signedIn, !deleting { Task { await model.refresh() } } }
@@ -112,12 +114,12 @@ struct ServiceAccountView: View {
         }
         Section {
             VStack(alignment: .leading, spacing: 16) {
-                Label {
+                BesideIcon(symbol: "sparkles") {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(L("犀术AI", "XSIME AI")).font(.headline)
                         Text(L("登录后，键盘和手表里直接能用，不用填 API Key。", "Once signed in, it works in the keyboard and on the watch. No API key needed.")).font(.subheadline).foregroundStyle(.secondary)
                     }
-                } icon: { Image(systemName: "sparkles").foregroundStyle(.tint) }
+                }
                 Button {
                     Task { await model.signIn { page, scheme in try await browser.open(page, scheme: scheme) } }
                 } label: {
