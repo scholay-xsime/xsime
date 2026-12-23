@@ -9,12 +9,15 @@ private final class BuiltInAISmokeSecrets: ServiceSecretStore, @unchecked Sendab
     func delete(_ key: String) throws { lock.withLock { values[key] = nil } }
 
     /// Stores a session as sign-in would, with an access token that expires `expiresIn` from now.
-    func signIn(access: String, expiresIn: TimeInterval) throws {
+    /// `improvement` is nil for a service from before that choice.
+    func signIn(access: String, expiresIn: TimeInterval, improvement: Bool? = true) throws {
         let now = Date().timeIntervalSinceReferenceDate
-        try write(JSONSerialization.data(withJSONObject: [
+        var credentials: [String: Any] = [
             "address": "https://svc.test", "email": "user@example.com",
             "accessToken": access, "accessExpiresAt": now + expiresIn, "refreshToken": "rssd_rt_1",
-        ]), key: "site-credentials")
+        ]
+        credentials["improvement"] = improvement
+        try write(JSONSerialization.data(withJSONObject: credentials), key: "site-credentials")
     }
 }
 
@@ -245,10 +248,15 @@ func runBuiltInAIProviderSmokeTest() -> Bool {
             while !done, Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
             return BuiltInAISmokeGateway.requests.count == 1 ? BuiltInAISmokeGateway.requests.last : nil
         }
-        guard let guess = typed(with: BuiltInAI.providerID, MacBuiltInAI.routeID), guess.url == "https://svc.test/api/ai/v1/messages",
-              guess.body["request_source"] as? String == "typing",
-              Set(guess.body.keys) == ["model", "stream", "messages", "system", "temperature", "thinking", "max_tokens", "request_source"]
-        else { return fail("what is sent while the user writes does not say so") }
+        for improvement in [true, false, nil] {
+            try secrets.signIn(access: "xa_live", expiresIn: 3000, improvement: improvement)
+            // A service that does not offer that choice does not know the word either.
+            guard let guess = typed(with: BuiltInAI.providerID, MacBuiltInAI.routeID), guess.url == "https://svc.test/api/ai/v1/messages",
+                  guess.body["request_source"] as? String == (improvement == nil ? nil : "typing"),
+                  Set(guess.body.keys).subtracting(["request_source"]) == ["model", "stream", "messages", "system", "temperature", "thinking", "max_tokens"]
+            else { return fail("what is sent while the user writes says \(BuiltInAISmokeGateway.requests.last?.body["request_source"] ?? "nothing") to a service whose choice is \(String(describing: improvement))") }
+        }
+        try secrets.signIn(access: "xa_live", expiresIn: 3000)
         guard let plain = typed(with: mine.id, mine.routes[0].id), plain.url == "https://own.example.com/v1/chat/completions",
               plain.body["model"] as? String == "m", plain.body["request_source"] == nil
         else { return fail("the user's own connector was told where the text came from") }

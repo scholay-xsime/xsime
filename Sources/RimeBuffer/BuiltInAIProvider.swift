@@ -80,21 +80,25 @@ final class BuiltInAIDeferredRequest: AITextCancellable {
     private var inner: (any AITextCancellable)?
     private var task: Task<Void, Never>?
 
-    /// Fetches a token, then calls `start` with it on the main thread. `fail` gets the
-    /// message when no token can be had or `start` throws.
+    /// Fetches a token, then calls `start` with it on the main thread, and with whether the
+    /// service can be told where a text comes from. `fail` gets the message when no token can
+    /// be had or `start` throws.
     init(account: ServiceAccount = MacBuiltInAI.account,
-         start: @escaping (String) throws -> any AITextCancellable,
+         start: @escaping (_ token: String, _ takesSource: Bool) throws -> any AITextCancellable,
          fail: @escaping (String) -> Void) {
         // The task keeps this object alive until the request has started or failed: callers
         // are free to drop the cancellable they get back.
         task = Task {
             let outcome: Result<String, Error>
             do { outcome = .success(try await account.accessToken().token) } catch { outcome = .failure(error) }
+            // That came with the choice to improve the answers. A service from before it would
+            // hand the word on to its model.
+            let takesSource = await account.credentials()?.improvement != nil
             await MainActor.run {
                 guard !self.isCancelled else { return }
                 switch outcome {
                 case .success(let token):
-                    do { self.adopt(try start(token)) }
+                    do { self.adopt(try start(token, takesSource)) }
                     catch let error as AITextProviderError { fail(error.userFacingMessage) }
                     catch let error as AIProviderProfileStoreError { fail(error.localizedDescription) }
                     catch { fail("Provider 配置不可用") }

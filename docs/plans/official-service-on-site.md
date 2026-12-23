@@ -109,7 +109,8 @@ App 内可以注销（App Store 要求）。已登录时设置页最下面有"�
   按每分钟 10 次算，连续用 20 分钟。
 - 意识流输入是唯一会自己发送文字的功能，所有者 2026-12-23 定：它的正文不保存。发给犀术AI 的每次请求都在请求体里带
   `"request_source": "typing"`，站点看到就不留这次的提问和回答，没通过安全审核的除外。其他功能不带；用户自己接的连接器也不带，
-  免得把多余的字段发给别家。从插件到实际发出的请求体，由 `built-in-ai-smoke` 检查。
+  免得把多余的字段发给别家。账号信息里没有 `improve` 时也不带：那是旧版站点，会把不认识的字段转给模型。
+  从插件到实际发出的请求体，由 `built-in-ai-smoke` 检查；站点真的没留，由 `account-e2e` 检查。
 - 插件设置里的"猜测模型"选了"通用 Open API（OpenAI 兼容）"，而选中的 AI 服务是犀术AI 时，下面有一行："打的字会自动发给犀术AI，正常内容不保存。"
   （`MacBuiltInAI.typingNote`）
 
@@ -208,11 +209,20 @@ iPhone 一侧的约定：
   XSIME_E2E_URL=http://127.0.0.1:8794 "$(swift build --show-bin-path)/RimeBuffer" built-in-ai-e2e
   ```
 
-- 也可以对着 Center 自己的代码跑（需要 rssd-center 仓库），设备、传文字和同步只有它有。第一次先 `npm ci --prefix rssd/local-site`。
-  它没有网站的转发层，要用犀术AI 时，前面得有一层把 `/api/ai/v1/` 转到 `/api/ai/`：
+- 也可以对着 Center 自己的代码跑（需要 rssd-center 仓库），设备、传文字、同步、"帮助改进"和内容审核只有它有。
+  第一次先 `npm ci --prefix rssd/local-site`：
 
   ```bash
   node rssd/local-site/serve.cjs --port 8794 --client xsime=xsime://sign-in
+  ```
+
+- `account-e2e` 用一台 Mac 和一部手机对着它走完登录、配对、收发、同步、犀术AI、会员到期和退出，截图放进给它的文件夹。
+  三个目录要用空的临时目录：这样它用单独的钥匙串项目，碰不到本机真正的登录。
+
+  ```bash
+  T=$(mktemp -d); mkdir -p "$T/user" "$T/local" "$T/plugins"; touch "$T/user/.rimes-migrated-from-rimebuffer"
+  XSIME_E2E_URL=http://127.0.0.1:8794 RIMEBUFFER_USER_DIR="$T/user" RIMEBUFFER_LOCAL_DATA_ROOT="$T/local" RIMEBUFFER_PLUGIN_ROOT="$T/plugins" \
+    "$(swift build --show-bin-path)/RimeBuffer" account-e2e "$T/pictures" -ServiceAccountAddress http://127.0.0.1:8794
   ```
 
 - 手工试界面时，把服务地址指到假服务：macOS 用 `RimeBuffer service-account -ServiceAccountAddress http://127.0.0.1:8794`；
@@ -229,7 +239,7 @@ iPhone 一侧的约定：
 
 - 用真实账号在两个平台上走一遍：登录、犀术AI、注销。目前只对着假服务验证过。
 - xsime.com 登录页的勾、《隐私说明》第 2 版，以及 Center 的 `improve` 和 `ai_content_refused` 要先上线。
-  Center 也要设好保存期限、到期真的删除，界面上写的 30 天才属实。客户端目前只对着本机替身验证过。
+  Center 也要设好保存期限、到期真的删除，界面上写的 30 天才属实。Mac 对着 Center 的代码（rssd-center 的 `0234939e`）走通过，线上没试过。
 - 隐私政策、商店隐私标签和审核说明按新的数据流更新，由上架材料一线起草，所有者点头后发布。审核要附一个测试账号。
   App 内隐私页和 `PrivacyInfo.xcprivacy` 已经按同一套事实改好，文字同样等所有者点头。
 - Center 的多周期次数和 `disclosure` 要设置好数值和文字；没设时客户端按"每天"显示，并用内置的模型公示。
