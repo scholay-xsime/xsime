@@ -373,7 +373,7 @@ private struct MePage: View {
                 }.listRowBackground(Color.teal.opacity(0.08))
                 Section {
                     NavigationLink { DevicesView() } label: {
-                        LabeledContent { if !devices.state.recipients.isEmpty { Text(L("已配对 \(devices.state.recipients.count) 台", "\(devices.state.recipients.count) paired")) } }
+                        LabeledContent { if devices.state.isSignedIn, !devices.state.recipients.isEmpty { Text(L("已配对 \(devices.state.recipients.count) 台", "\(devices.state.recipients.count) paired")) } }
                             label: { Label(L("我的设备", "My devices"), systemImage: "laptopcomputer.and.iphone") }
                     }.accessibilityIdentifier("me.devices")
                 }

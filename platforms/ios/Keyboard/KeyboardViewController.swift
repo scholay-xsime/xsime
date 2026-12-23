@@ -2718,11 +2718,16 @@ final class KeyboardViewController: UIInputViewController {
             PanelSection(title: "", custom: inboxView, customHeight: height, customKey: "\(browser.id)|\(height)")
         ])
     }
+    /// The keyboard asks the service when it comes up and when 信箱 opens, and never by itself after that.
+    private func deviceNote(_ problem: DeviceLinkProblem) -> String {
+        if case .service(let error) = problem { return DeviceLinkText.service(error, retries: false, chinese: showsChinese) }
+        return DeviceLinkText.problem(problem, chinese: showsChinese)
+    }
     private var inboxNote: String {
         if !clipboardMessage.isEmpty { return clipboardMessage }
         if devices.inbox.isFull(devices.items) { return L("信箱满了。删掉一些才能继续收。", "The inbox is full. Delete some to receive more.") }
         if !canUseDevices { return L("没开“完全访问”，这里只有 App 已经收下的文字。", "Without Full Access, this shows only what the app has already received.") }
-        if let problem = devices.state.problem { return DeviceLinkText.problem(problem, chinese: showsChinese) }
+        if let problem = devices.state.problem { return deviceNote(problem) }
         return L("点一条加入 Buffer，不会自动上屏。", "Tap a text to add it to the Buffer. Nothing is inserted by itself.")
     }
     private var emptyInboxNote: String {
@@ -2730,7 +2735,7 @@ final class KeyboardViewController: UIInputViewController {
             return L("键盘要有“完全访问”才能收取文字。可以在系统设置里为 \(ProductBrand.name) 开启，也可以打开 App，在“插件 → 信箱”里收取。",
                      "The keyboard needs Full Access to fetch text. Turn it on for \(ProductBrand.name) in Settings, or open the app and look under Plugins → Inbox.")
         }
-        if let problem = devices.state.problem { return DeviceLinkText.problem(problem, chinese: showsChinese) }
+        if let problem = devices.state.problem { return deviceNote(problem) }
         if devices.state.isLoaded, devices.computers.isEmpty { return pairFirstNote }
         return L("还没有收到文字。在电脑的缓冲区里点“发送到手机”，文字就会出现在这里。", "Nothing yet. Choose Send to phone in your computer's Buffer, and the text appears here.")
     }

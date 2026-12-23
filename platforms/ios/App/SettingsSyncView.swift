@@ -114,7 +114,7 @@ struct SettingsSyncView: View {
                 try await devices.link.clearSync()
                 cleared = .done
             } catch {
-                cleared = .failed((error as? DeviceCloudError).map { DeviceLinkText.service($0, chinese: isChinese) } ?? L("请稍后再试。", "Try again later."))
+                cleared = .failed((error as? DeviceCloudError).map { DeviceLinkText.service($0, retries: false, chinese: isChinese) } ?? L("请稍后再试。", "Try again later."))
             }
             isClearing = false
         }
