@@ -218,8 +218,8 @@ final class DeviceLinkTests: XCTestCase {
         state = await phone.link.currentState.pairing
         XCTAssertEqual(state, .failed(.otherAccount))
 
-        // Clocks that are too far apart, whichever of them is wrong, and by how the service sees it.
-        for (ofPhone, ofMac) in [(3_600, 0), (-3_600, 0), (0, 3_600), (0, -3_600)] {
+        // Clocks that are too far apart, whichever of them is wrong, by an hour or a month.
+        for (ofPhone, ofMac) in [3_600, -3_600, 30 * 86_400, -30 * 86_400].flatMap({ [($0, 0), (0, $0)] }) {
             phone.clock.offset = TimeInterval(ofPhone)
             mac.clock.offset = TimeInterval(ofMac)
             await phone.link.scan(try await mac.showCode())
@@ -1102,7 +1102,7 @@ final class TestConnection: DeviceCloud, @unchecked Sendable {
     }
     func devices() async throws -> CloudDeviceList { try await base.devices() }
     func remove(_ device: DeviceID) async throws { try await base.remove(device) }
-    func send(_ bytes: Data, id: Data, to device: DeviceID, expiresAt: Date) async throws {
+    func send(_ bytes: Data, id: Data, to device: DeviceID, expiresAt: Date?) async throws {
         let hook = with { () -> (@Sendable () async throws -> Void)? in attempts += 1; defer { beforeSend = nil }; return beforeSend }
         try await hook?()
         if with({ brokenSends > 0 ? { brokenSends -= 1; return true }() : false }) { throw DeviceCloudError.offline }

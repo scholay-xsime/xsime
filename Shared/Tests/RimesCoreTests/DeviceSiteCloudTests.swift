@@ -83,6 +83,7 @@ private final class ContractSite: ServiceTransport, DeviceStreamTransport, @unch
         case .unknownRecipient: return .init(status: 404, code: "relay_recipient_unknown")
         case .recipientFull: return .init(status: 409, code: "relay_inbox_full")
         case .tooLarge: return .init(status: 413, code: "relay_too_large")
+        case .expired: return .init(status: 400, code: "relay_invalid_request")
         case .epochChanged: return .init(status: 409, code: "storage_epoch_changed", extra: ["epoch": 2])
         case .other(let code): return .init(status: 400, code: code)
         default: throw error
@@ -120,9 +121,9 @@ private final class ContractSite: ServiceTransport, DeviceStreamTransport, @unch
         return reply(request, failure!.status, ["error": body])
     }
 
-    private func body(_ request: URLRequest, _ fields: Set<String>) throws -> [String: Any] {
+    private func body(_ request: URLRequest, _ fields: Set<String>, optional: Set<String> = []) throws -> [String: Any] {
         guard request.httpMethod == "POST", request.value(forHTTPHeaderField: "Content-Type") == "application/json",
-              let json = request.httpBody.flatMap({ try? JSONSerialization.jsonObject(with: $0) }) as? [String: Any], Set(json.keys) == fields
+              let json = request.httpBody.flatMap({ try? JSONSerialization.jsonObject(with: $0) }) as? [String: Any], Set(json.keys).subtracting(optional) == fields
         else {
             complain("body of \(request.url!.path)")
             throw DeviceCloudError.other("invalid_request")
@@ -171,16 +172,18 @@ private final class ContractSite: ServiceTransport, DeviceStreamTransport, @unch
             // The Center also answers this way when somebody else was quicker. That is no failure.
             return ["removed": isThere]
         case "POST /api/relay/send":
-            let json = try body(request, ["to", "id", "expiresAt", "ciphertext"])
+            let json = try body(request, ["to", "id", "ciphertext"], optional: ["expiresAt"]), expires = (json["expiresAt"] as? String).flatMap(ServiceClient.date)
             guard let to = (json["to"] as? String).flatMap(DeviceID.init(text:)), let id = json["id"] as? String, (16...64).contains(id.count),
-                  id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }),
-                  let expires = (json["expiresAt"] as? String).flatMap(ServiceClient.date)
+                  id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }), (json["expiresAt"] == nil) == (expires == nil)
             else {
                 complain("send")
                 throw DeviceCloudError.other("relay_invalid_request")
             }
-            try await connection.send(bytes(json["ciphertext"], "ciphertext"), id: Data(id.utf8), to: to, expiresAt: expires)
-            return ["id": id, "stored": true, "expiresAt": Self.time(expires)]
+            let sent = try bytes(json["ciphertext"], "ciphertext")
+            // An envelope says when it is over. A message of a pairing leaves that to the service.
+            if sent.starts(with: Data("XSP".utf8)) != (expires == nil) { complain("expiresAt") }
+            try await connection.send(sent, id: Data(id.utf8), to: to, expiresAt: expires)
+            return ["id": id, "stored": true, "expiresAt": Self.time(expires ?? Date() + 7 * 86_400)]
         case "GET /api/relay/inbox":
             let asked = query(request)
             guard let limit = asked["limit"].flatMap(Int.init), (1...50).contains(limit), asked["after"].map({ Int($0) != nil }) ?? true, Set(asked.keys).isSubset(of: ["limit", "after"])
@@ -327,7 +330,7 @@ final class DeviceSiteCloudTests: XCTestCase {
     func testRefusals() async throws {
         let site = ContractSite(MemoryDeviceCloud()), to = DeviceIdentity().id
         let cases: [(Int, String, DeviceCloudError)] = [
-            (400, "relay_invalid_request", .other("relay_invalid_request")), (403, "service_unavailable", .unavailable), (403, "relay_membership_required", .membership),
+            (400, "relay_invalid_request", .expired), (400, "invalid_request", .other("invalid_request")), (403, "service_unavailable", .unavailable), (403, "relay_membership_required", .membership),
             (404, "relay_recipient_unknown", .unknownRecipient), (404, "not_found", .unavailable), (409, "relay_device_required", .notRegistered), (409, "relay_inbox_full", .recipientFull),
             (409, "account_device_bound", .deviceBound), (409, "account_device_removed", .deviceRemoved), (413, "relay_too_large", .tooLarge), (429, "relay_rate_limited", .busy),
             (429, "anything", .busy), (500, "anything", .offline), (502, "", .offline), (503, "account_events_busy", .busy), (409, "storage_epoch_changed", .epochChanged),
@@ -341,6 +344,14 @@ final class DeviceSiteCloudTests: XCTestCase {
             } catch {
                 XCTAssertEqual(error as? DeviceCloudError, expected, "\(status) \(code)")
             }
+        }
+        // What names no time cannot have expired.
+        site.refuse(400, "relay_invalid_request")
+        do {
+            try await cloud.send(Data([1]), id: DeviceRandom.bytes(16), to: to, expiresAt: nil)
+            XCTFail("refused")
+        } catch {
+            XCTAssertEqual(error as? DeviceCloudError, .other("relay_invalid_request"))
         }
         site.refuse(409, "account_device_stale", ["seq": "18446744073709551615"])
         do {

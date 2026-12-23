@@ -582,6 +582,139 @@ final class DeviceDeliveryTests: XCTestCase {
         XCTAssertEqual(left, 0)
     }
 
+    // MARK: A clock that is days behind
+
+    /// What it seals has expired before it is sent. The user hears that it is the clock, not that
+    /// the text goes out later.
+    func testATextFromAClockThatIsDaysBehind() async throws {
+        let (_, mac, phone) = try await pairedDevices()
+        phone.clock.offset = -8 * 86_400
+        let refused = try await phone.link.send("时间慢了八天", to: mac.id())
+        XCTAssertEqual(refused.state, .failed(.clockBehind))
+        let problem = await phone.link.currentState.problem
+        XCTAssertNil(problem, "the text says it already")
+        let tries = phone.connection.sendCount
+        pass(anHour, phone)
+        await phone.link.refresh()
+        XCTAssertEqual(phone.connection.sendCount, tries, "it would be as late again")
+
+        phone.clock.offset = 0
+        let sent = try await phone.link.send("时间对了", to: mac.id())
+        XCTAssertEqual(sent.state, .sent)
+        await mac.link.refresh()
+        let texts = await mac.inbox.texts.map(\.text)
+        XCTAssertEqual(texts, ["时间对了"])
+    }
+
+    /// A text that waited for a connection until its very end has expired, and that is all.
+    func testWhatRunsOutOnTheWayIsNotTheClocksFault() async throws {
+        let (cloud, mac, phone) = try await pairedDevices()
+        await cloud.setOffline(true)
+        try await phone.link.send("七天没有网络", to: mac.id())
+        await cloud.setOffline(false)
+        // Over by the service's clock, and almost by the phone's.
+        await cloud.setClock(ahead: 7 * 86_400 + 60)
+        for (left, expected) in [(540, DeviceTransfer.State.waiting), (-60, .expired)] {
+            phone.clock.offset = TimeInterval(7 * 86_400 - left)
+            await phone.link.refresh()
+            let state = await phone.link.currentState
+            XCTAssertEqual(state.transfers.map(\.state), [expected])
+            XCTAssertNil(state.problem)
+        }
+    }
+
+    /// Nobody waits for these to go out, so it is the page that says what is wrong, for as long as
+    /// it is. Once the clock is right they are sealed anew.
+    func testANoticeFromAClockThatIsDaysBehind() async throws {
+        let (_, mac, phone) = try await pairedDevices(), gone = DeviceIdentity().id
+        mac.clock.offset = -8 * 86_400
+        await mac.link.remove(gone)
+        // Whatever the service answers to other things, and also where nothing is tried again yet.
+        for look in [{ await mac.link.refresh() }, { await mac.link.loadDevices() }, { await mac.link.fetch() }] {
+            await look()
+            let problem = await mac.link.currentState.problem
+            XCTAssertEqual(problem, .clockBehind)
+        }
+        let restarted = mac.restarted()
+        await restarted.link.look()
+        var problem = await restarted.link.currentState.problem
+        XCTAssertEqual(problem, .clockBehind)
+        await phone.link.refresh()
+        XCTAssertEqual(try phone.vault().removed, [])
+
+        // Still two days behind: that is as wrong.
+        mac.clock.offset = -2 * 86_400
+        await mac.link.look()
+        problem = await mac.link.currentState.problem
+        XCTAssertEqual(problem, .clockBehind)
+
+        mac.clock.offset = 0
+        await mac.link.refresh()
+        problem = await mac.link.currentState.problem
+        XCTAssertNil(problem)
+        await phone.link.refresh()
+        XCTAssertEqual(try phone.vault().removed, [gone])
+    }
+
+    /// The service has had this one, lost it, and says when it comes again that it is over. That is
+    /// the clock too, until the text is over by this clock as well.
+    func testATextThatRanOutWhileTheClockWasBehind() async throws {
+        let (cloud, mac, phone) = try await pairedDevices()
+        try await phone.link.send("早就发过", to: mac.id())
+        await cloud.loseWaiting()
+        await cloud.setClock(ahead: 8 * 86_400)
+        pass(anHour, phone)
+        await phone.link.refresh()
+        var state = await phone.link.currentState
+        XCTAssertEqual(state.transfers.map(\.state), [.sent])
+        XCTAssertEqual(state.problem, .clockBehind)
+        phone.clock.offset = 7 * 86_400 + 60
+        await phone.link.refresh()
+        state = await phone.link.currentState
+        XCTAssertEqual(state.transfers.map(\.state), [.expired])
+        XCTAssertNil(state.problem)
+    }
+
+    /// No event of the service tells of that either, and the next try may be half a day away.
+    func testAClockThatWasPutRightIsNoticedWhereNothingComesIn() async throws {
+        let (cloud, mac, phone) = try await pairedDevices(), gone = DeviceIdentity().id
+        mac.clock.offset = -8 * 86_400
+        await mac.link.remove(gone)
+        for _ in 0..<4 {
+            pass(anHour, mac)
+            await mac.link.refresh()
+        }
+        await mac.link.start()
+        try await eventually { await cloud.listenerCount == 1 }
+        // What a new connection prompts is over.
+        try await Task.sleep(nanoseconds: 500_000_000)
+        mac.clock.offset = 0
+        try await eventually(timeout: 20) {
+            await phone.link.refresh()
+            return try phone.vault().removed == [gone]
+        }
+        await mac.link.stop()
+    }
+
+    /// Also where there is nothing left to say to anybody by then, or no device any more.
+    func testAClockThatIsRightAgainIsNoProblem() async throws {
+        for signsOut in [false, true] {
+            let (_, mac, phone) = try await pairedDevices()
+            mac.clock.offset = -8 * 86_400
+            await mac.link.remove(DeviceIdentity().id)
+            var problem = await mac.link.currentState.problem
+            XCTAssertEqual(problem, .clockBehind)
+            if signsOut {
+                await mac.link.signedOut()
+            } else {
+                mac.clock.offset = 0
+                await mac.link.remove(try phone.id())
+            }
+            problem = await mac.link.currentState.problem
+            XCTAssertNil(problem)
+        }
+    }
+
     // MARK: One of many
 
     /// A computer that is switched off for days leaves the phone with much to send again.

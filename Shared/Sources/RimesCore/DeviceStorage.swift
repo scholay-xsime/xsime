@@ -376,6 +376,8 @@ struct DeviceOutbox: Equatable, Sendable, Codable {
         /// How often it was offered to the service, and when last.
         var tries = 0
         var triedAt: Date?
+        /// By the service's clock it was over already when it was last offered.
+        var wasLate: Bool?
 
         var isOpen: Bool { envelope != nil && (state == .waiting || state == .sent) }
         /// A text the service has not had yet. How that goes is told to the user.
@@ -414,6 +416,13 @@ struct DeviceOutbox: Equatable, Sendable, Codable {
         entries.filter { $0.isOpen && now <= $0.expiresAt }.map { $0.due(minute: minute, isFreshStart: false) }.min()
     }
 
+    /// Whether something here cannot be sent because this device's clock is behind. The service's
+    /// was past the end of it, and time does not run backwards: as long as this one is not there
+    /// yet, it is this one that is wrong.
+    func isClockBehind(now: Date) -> Bool {
+        entries.contains { $0.isOpen && $0.wasLate == true && $0.expiresAt > now }
+    }
+
     /// Notes that an entry was offered to the service, whether it was taken, and if not, why, as
     /// far as that is something to tell the user.
     mutating func tried(_ id: Data, wasTaken: Bool, _ failure: DeviceTransferFailure? = nil, now: Date) {
@@ -421,6 +430,7 @@ struct DeviceOutbox: Equatable, Sendable, Codable {
         guard let index = entries.firstIndex(where: { $0.id == id }), entries[index].isOpen else { return }
         entries[index].tries += 1
         entries[index].triedAt = now
+        entries[index].wasLate = failure == .clockBehind
         switch entries[index].kind {
         case .answer, .key:
             if wasTaken { entries.remove(at: index) }

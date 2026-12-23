@@ -80,9 +80,15 @@ struct SiteDeviceCloud: DeviceCloud {
 
     // MARK: Relay
 
-    func send(_ bytes: Data, id: Data, to device: DeviceID, expiresAt: Date) async throws {
-        _ = try await call("POST", "api/relay/send", body: ["to": device.text, "id": DeviceBase64.encode(id), "expiresAt": Self.text(expiresAt),
-                                                            "ciphertext": DeviceBase64.encode(bytes)])
+    func send(_ bytes: Data, id: Data, to device: DeviceID, expiresAt: Date?) async throws {
+        var body = ["to": device.text, "id": DeviceBase64.encode(id), "ciphertext": DeviceBase64.encode(bytes)]
+        body["expiresAt"] = expiresAt.map(Self.text)
+        do {
+            _ = try await call("POST", "api/relay/send", body: body)
+        } catch DeviceCloudError.other("relay_invalid_request") where expiresAt != nil {
+            // The rest of it is as the service wants it, whatever the user sends.
+            throw DeviceCloudError.expired
+        }
     }
 
     func inbox(after receipt: String?) async throws -> CloudInbox {

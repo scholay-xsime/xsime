@@ -448,6 +448,12 @@ private func checkAccountDevices() async throws -> String? {
     await source.perform(.rename, ask: name.ask)
     guard name.asked.first?.field == "书房的 Mac", await AccountPreview.wait(until: { page.row(.devices, "客厅的 Mac") != nil }) else { return "the name did not change" }
 
+    // A clock that is days behind: what the phone has to hear cannot go out, and both pages say why.
+    let late = "这台设备的时间不对，请设为自动。"
+    guard !page.shows(.devices, late), !page.shows(.sync, late) else { return "the time is called wrong" }
+    guard await preview.fallBehind() else { return "a clock that is behind goes unnoticed" }
+    guard page.shows(.devices, late), page.shows(.sync, late) else { return "a clock that is behind is not told" }
+
     // Removing asks first and says what it does.
     guard let device = source.devices.state.phones.first else { return "the phone is gone" }
     let no = AccountAnswers(nil)
@@ -726,6 +732,10 @@ private func checkPhoneSending() async throws -> String? {
     await preview.demo.cloud.setOffline(false)
     await preview.source.link.refresh()
     guard await arrives("没有网络") else { return "a text was not sent once there was a connection" }
+    await preview.demo.cloud.setClock(ahead: 8 * 86_400)
+    let late = await sending.result(of: "时间慢了八天", subject: "", to: phone)
+    guard late.isProblem, late.text.contains("时间不对") else { return "from a clock that is behind: \(late.text)" }
+    await preview.demo.cloud.setClock(ahead: 0)
 
     // Once the membership has ended it says only that this is for members.
     buffer.append("再来一段", origin: .rime)
@@ -826,6 +836,15 @@ private func checkAccountSync() async throws -> String? {
     BufferSpeechPreferences(defaults: defaults, notificationCenter: NotificationCenter()).isEnabled = true
     await source.link.settingsChanged()
     guard await AccountPreview.wait(15, until: { theirs.current[SyncedSettings.speakTranslation] == .flag(true) }) else { return "this Mac's setting did not reach the phone" }
+
+    // A service that does not have this yet: both pages say so, for as long as it is so.
+    let closed = "这个服务暂未开放。"
+    await preview.demo.cloud.setUnavailable(true)
+    await source.link.refresh()
+    guard await AccountPreview.wait(until: { page.shows(.devices, closed) && page.shows(.sync, closed) }) else { return "a service that is not offered is not told" }
+    await preview.demo.cloud.setUnavailable(false)
+    await source.link.refresh()
+    guard await AccountPreview.wait(until: { !page.shows(.devices, closed) && !page.shows(.sync, closed) }) else { return "a service that is offered now goes unnoticed" }
 
     await source.perform(.clearSync, ask: yes.ask)
     guard await AccountPreview.wait(until: { source.devices.state.sync == .off }), yes.asked.last?.title == "已清空服务器上的设置",
