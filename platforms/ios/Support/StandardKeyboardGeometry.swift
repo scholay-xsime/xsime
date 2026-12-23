@@ -8,9 +8,9 @@ enum StandardKeyControl: String, CaseIterable {
     case reset
 }
 
-/// Proportions of the nine-key layout, measured from the reference in
-/// `docs/plans/assets/nine-key-reference.webp`. Android copies these ratios, so
-/// change them here and nowhere else. Every width is relative to one letter column.
+/// Proportions of the nine-key layout, measured from the reference shown in
+/// pull request 369. Android copies these ratios, so change them here and
+/// nowhere else. Every width is relative to one letter column.
 enum NineKeyProportions {
     /// The punctuation list on the left and the Delete / 重输 / 换行 column on the right.
     static let sideColumn: CGFloat = 0.85

@@ -1714,7 +1714,7 @@ func L(_ zh: String, _ en: String) -> String { RIMES.L(zh, en) }
         XCTAssertEqual(controller.layoutProxy.insertions, ["😀", "😀"])
     }
     /// Renders the nine-key keyboard, idle and composing, in light and dark for review next to the reference.
-    /// The nine-key layout follows docs/plans/assets/nine-key-reference.webp:
+    /// The nine-key layout follows the reference shown in pull request 369:
     /// punctuation | 3×3 letters | ⌫ 重输 换行, then 符号 | 123 space 中/英 | 换行.
     func testNineKeyGeometryFollowsTheReferenceProportions() throws {
         for (width, landscape) in [(320.0, false), (393.0, false), (430.0, false), (852.0, true)] as [(CGFloat, Bool)] {
