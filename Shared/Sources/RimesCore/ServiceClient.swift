@@ -8,8 +8,6 @@ public struct ServiceError: Error, Equatable {
     public var message: String
     /// More about the same `code`, where the service gives it: why a sign-in ended, for one.
     public var reason: String?
-    /// It ended an answer of which a part had been shown by then. That part goes with it.
-    public var isMidAnswer = false
 
     public init(status: Int, code: String, message: String, reason: String? = nil) {
         self.status = status
@@ -50,8 +48,9 @@ public struct ServiceError: Error, Equatable {
     /// This device was removed from the account, from here or from another device, and its
     /// sign-in ended with that.
     public var isDeviceRemoved: Bool { reason == "device_removed" }
-    /// The site's safety review did not let the question, or the answer, through. Sending the same
-    /// text again changes nothing.
+    /// The site's safety review did not let the question, or the answer, through. It can come when
+    /// a part of the answer is on the screen: that part is removed. Sending the same text again
+    /// changes nothing.
     public var isContentRefused: Bool { code == "ai_content_refused" }
     /// The service did not take the request as it was written, so it may take it with a parameter
     /// spelled another way. Text the safety review refused is not sent a second time for that.
@@ -114,15 +113,6 @@ public struct ServiceMembership: Codable, Equatable, Sendable {
     public func isActive(at now: Date) -> Bool { until.map { $0 > now } ?? true }
 }
 
-/// Whether the account's owner lets the service keep questions and answers longer, to improve the
-/// answers. The choice is the account's: it holds on every device, and the service goes by it
-/// without being told again with each request. Nothing is kept for this unless they agreed.
-public enum ServiceImprovement: String, Codable, Sendable {
-    /// Not asked yet, which comes to the same as no.
-    case unasked
-    case agreed, declined
-}
-
 /// An account as the service describes it in an answer.
 public struct ServiceAccountInfo: Equatable, Sendable {
     /// Empty for an account made by signing in with a platform: it has no address and no
@@ -130,8 +120,9 @@ public struct ServiceAccountInfo: Equatable, Sendable {
     public var email: String
     public var identities: [ServiceIdentity] = []
     public var membership: ServiceMembership?
-    /// Nil where the service does not offer the choice, as an older one does not.
-    public var improvement: ServiceImprovement?
+    /// Whether the service may use the account's conversations to improve the answers. It may
+    /// until the account's owner says no. Nil from an older service, which has no such choice.
+    public var improvement: Bool?
 }
 
 public struct ServiceTokens: Equatable, Sendable {
@@ -204,6 +195,8 @@ public struct ServiceClient: Sendable {
     public var aiBaseURL: String { origin + "/api/ai/v1" }
     /// Where the user manages the account itself (password) in a browser.
     public var accountPage: URL { baseURL.appendingPathComponent("account/") }
+    /// Where the service says what it keeps, for how long, and how to have it deleted.
+    public var privacyPage: URL { baseURL.appendingPathComponent("privacy/") }
 
     static func normalize(_ address: String) throws -> URL {
         var text = address.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -303,16 +296,6 @@ public struct ServiceClient: Sendable {
         return ServiceMembership(plan: plan, until: until, entitlements: (json["entitlements"] as? [Any] ?? []).compactMap { $0 as? String })
     }
 
-    /// Reads the `improve` of an account: true, false, or null for one that has not been asked. A
-    /// site without the choice leaves the field out.
-    static func improvement(_ account: [String: Any]) -> ServiceImprovement? {
-        switch account["improve"] {
-        case is NSNull: return .unasked
-        case let agreed as Bool: return agreed ? .agreed : .declined
-        default: return nil
-        }
-    }
-
     /// Reads the `account` of an answer.
     static func account(_ value: Any?) -> ServiceAccountInfo? {
         guard let account = value as? [String: Any] else { return nil }
@@ -324,7 +307,7 @@ public struct ServiceClient: Sendable {
         // An account is known by its address or by a platform; one with neither is not an answer.
         guard !email.isEmpty || !identities.isEmpty else { return nil }
         return ServiceAccountInfo(email: email, identities: identities, membership: membership(account["membership"]),
-                                  improvement: improvement(account))
+                                  improvement: account["improve"] as? Bool)
     }
 
     private static func tokens(_ json: [String: Any]) -> ServiceTokens? {
@@ -364,15 +347,13 @@ public struct ServiceClient: Sendable {
         return account
     }
 
-    /// Says whether the site may keep the account's questions and answers longer, to improve the
-    /// answers. `notice` is the version of the terms the user was shown. Saying no also deletes
-    /// what was kept for this; what every request leaves for the safety review is not touched.
-    public func setImprovement(_ agree: Bool, notice: String, token: String) async throws -> ServiceImprovement {
+    /// Says whether the site may use the account's conversations to improve the answers. `notice` is
+    /// the version of the words the user was shown. Saying no also deletes what was kept for this;
+    /// what every request leaves for the safety review is not touched.
+    public func setImprovement(_ agree: Bool, notice: String, token: String) async throws {
         let json = try await request("POST", "api/account/improve", token: token, body: ["agree": agree, "notice": notice])
-        let choice = Self.improvement(json)
         // Any other answer would have the switch say something the service does not hold to.
-        guard choice == (agree ? .agreed : .declined), let choice else { throw ServiceError.badResponse }
-        return choice
+        guard json["improve"] as? Bool == agree else { throw ServiceError.badResponse }
     }
 
     /// Ends this device's sign-in at the service.

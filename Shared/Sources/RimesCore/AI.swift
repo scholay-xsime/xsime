@@ -11,12 +11,10 @@ public struct ProviderConfiguration: Codable, Identifiable, Equatable {
               u.user == nil, u.password == nil, u.query == nil, u.fragment == nil else { throw CoreError.invalidEndpoint }
         return u.appendingPathComponent(resource)
     }
-    /// What a consent to send text is given to: the address, and for 犀术AI also the terms that
-    /// were shown, so that new terms are agreed to again.
-    public var consentIdentity: String {
-        guard let address = try? endpoint("chat/completions").absoluteString else { return "" }
-        return id == BuiltInAI.providerID ? "\(address)#\(BuiltInAI.consentTerms)" : address
-    }
+    public var consentIdentity: String { (try? endpoint("chat/completions").absoluteString) ?? "" }
+    /// Whether the user is asked here before text goes to this provider, as for every one they
+    /// set up themselves. 犀术AI is agreed to on the service's own page when signing in.
+    public var needsConsent: Bool { id != BuiltInAI.providerID }
     /// 犀术AI's service is asked in the messages format; every other provider in the chat format.
     public var wireFormat: AIWireFormat { id == BuiltInAI.providerID ? .messages : .chat }
 }
@@ -346,10 +344,8 @@ public final class AIClient: @unchecked Sendable {
             }
             if !packet.isEmpty { try decoder.append(packet) }
             return try decoder.complete()
-        } catch var refusal as ServiceError {
-            guard explained else { throw CoreError.incomplete }
-            refusal.isMidAnswer = !previous.isEmpty
-            throw refusal
+        } catch is ServiceError where !explained {
+            throw CoreError.incomplete
         }
     }
     public func models(provider: ProviderConfiguration, key: String) async throws -> [String] {

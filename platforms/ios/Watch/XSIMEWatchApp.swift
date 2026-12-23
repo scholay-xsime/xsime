@@ -41,7 +41,6 @@ struct AskView: View {
                     }
                     if let notice = model.model {
                         Text(ServiceText.modelNotice(notice, chinese: L("zh", "en") == "zh")).font(.caption2).foregroundStyle(.secondary)
-                        Text(ServiceText.aiKept(chinese: L("zh", "en") == "zh")).font(.caption2).foregroundStyle(.secondary)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

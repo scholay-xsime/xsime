@@ -71,9 +71,9 @@ public struct ServiceCredentials: Codable, Equatable, Sendable {
     /// What the service's owner has granted the account, as the service last said. Absent for
     /// an ordinary account and in sessions stored before memberships existed.
     public var membership: ServiceMembership?
-    /// Whether its owner lets the service keep conversations to improve the answers. Absent where
-    /// the service does not offer the choice.
-    public var improvement: ServiceImprovement?
+    /// Whether the service may use the account's conversations to improve the answers. Absent
+    /// where the service does not offer the choice.
+    public var improvement: Bool?
 
     /// An account without an address has no password either: its owner signs in through a
     /// platform, and the service deletes it only from its own page.
@@ -400,18 +400,17 @@ public actor ServiceAccount {
         return current
     }
 
-    /// Says for the account whether the service may keep conversations to improve the answers, and
-    /// stores the choice. Taking it back also has the service delete what it kept for this. A
+    /// Says for the account whether the service may use its conversations to improve the answers,
+    /// and stores the choice. Saying no also has the service delete what it kept for this. A
     /// failure to reach the service leaves the choice as it was here; whether it was made there
     /// all the same, `refreshAccount` tells.
-    public func setImprovement(_ agree: Bool) async throws -> ServiceImprovement {
-        let choice = try await authorized { client, token in
-            try await client.setImprovement(agree, notice: BuiltInAI.consentTerms, token: token)
+    public func setImprovement(_ agree: Bool) async throws {
+        try await authorized { client, token in
+            try await client.setImprovement(agree, notice: BuiltInAI.improveNotice, token: token)
         }
         choices += 1
         // The service has it. Where it cannot be written here now, the next look at the account brings it.
-        _ = try? await amend { $0.improvement = choice }
-        return choice
+        _ = try? await amend { $0.improvement = agree }
     }
 
     /// Asks the service whether this sign-in still stands, by trading the refresh token for a

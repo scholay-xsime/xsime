@@ -436,7 +436,7 @@ struct SetupView: View {
                 Button(L("打开设置", "Open Settings")) { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }
             }
             Section(L("完全访问是可选的", "Full Access is optional")) {
-                Text(L("普通输入、Buffer 和统计图片预览可离线使用。键盘内图片导出、剪贴板、联网 AI 和在自己的设备之间传文字需要完全访问；保存到相册时只申请添加照片的权限，AI 发送还会单独征求同意。", "Typing, Buffer and stats previews work offline. Image export, clipboard access, online AI and passing text between your own devices need Full Access in the keyboard. Saving to Photos requests add-only access; AI sends require separate consent."))
+                Text(L("普通输入、Buffer 和统计图片预览可离线使用。键盘内图片导出、剪贴板、联网 AI 和在自己的设备之间传文字需要完全访问；保存到相册时只申请添加照片的权限。", "Typing, Buffer and stats previews work offline. Image export, clipboard access, online AI and passing text between your own devices need Full Access in the keyboard. Saving to Photos requests add-only access."))
                 Text(L("密码等安全输入框、禁止第三方键盘的 App 将使用系统键盘。", "Secure fields and apps that disallow third-party keyboards use the system keyboard."))
             }
         }.navigationTitle(L("启用键盘", "Enable keyboard"))
@@ -476,7 +476,6 @@ struct ProvidersView: View {
     @EnvironmentObject private var model: SettingsModel
     @EnvironmentObject private var account: ServiceAccountModel
     @State private var editing: ProviderConfiguration?
-    @State private var askingConsent = false
     /// Under the name: where 犀术AI comes from and the filed model behind it, or the model the user entered.
     private func detail(_ p: ProviderConfiguration) -> String {
         guard p.id == BuiltInAI.providerID else { return p.model }
@@ -496,7 +495,7 @@ struct ProvidersView: View {
             }
             Section {
                 ForEach(model.value.providers) { p in
-                    Button { if p.id == BuiltInAI.providerID { model.value.selectedProvider = p.id; model.save(); askingConsent = model.value.needsBuiltInAIConsent } else { editing = p } } label: { HStack { VStack(alignment:.leading) { Text(p.name).foregroundStyle(Color.primary); Text(detail(p)).font(.caption).foregroundStyle(Color.secondary) }; Spacer(); if model.value.selectedProvider == p.id { Image(systemName:"checkmark.circle.fill") } } }
+                    Button { if p.id == BuiltInAI.providerID { model.value.selectedProvider = p.id; model.save() } else { editing = p } } label: { HStack { VStack(alignment:.leading) { Text(p.name).foregroundStyle(Color.primary); Text(detail(p)).font(.caption).foregroundStyle(Color.secondary) }; Spacer(); if model.value.selectedProvider == p.id { Image(systemName:"checkmark.circle.fill") } } }
                     .swipeActions { if p.id != BuiltInAI.providerID { Button(role:.destructive) { do { try KeychainStore().delete(p.id); model.value.providers.removeAll { $0.id == p.id }; if model.value.selectedProvider == p.id { model.value.selectedProvider = model.value.providers.first?.id }; model.save() } catch { model.error = error.localizedDescription } } label: { Label(L("删除", "Delete"),systemImage:"trash") }.tint(.red) } }
                 }
                 Button { editing = ProviderConfiguration() } label: { Label(L("添加服务", "Add service"),systemImage:"plus") }
@@ -504,14 +503,13 @@ struct ProvidersView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(L("已选 AI 服务用于快问快答、AI 润色、AI 作诗和 AI 字符画。Apple 本地翻译使用本机语言包，单独在“Apple 本地翻译语言包”中准备。", "The selected AI service powers Quick Q&A, AI Polish, AI Poem and AI Text Art. Apple on-device translation uses language packs prepared separately under Apple translation languages."))
                     if model.value.providers.contains(where: { $0.id == BuiltInAI.providerID }) {
-                        Text(L("“犀术AI”来自已登录的服务，不需要 API Key；点一下即选用，发送许可在“服务与账号”里设置，退出登录后自动移除。", "XSIME AI comes from the service you are signed in to and needs no API key. Tap to select it; its sending permission is under Service & account, and it is removed when you sign out."))
+                        Text(L("“犀术AI”来自已登录的账号，不需要 API Key；点一下即选用，退出登录后自动移除。", "XSIME AI comes from the account you are signed in to and needs no API key. Tap to select it; it is removed when you sign out."))
                     }
                     Text(L("使用自己的 API Key。支持采用通用接口格式的 HTTPS AI 服务。Key 仅保存在本设备 Keychain。", "Bring your own API key. Supports HTTPS AI services using a general-purpose interface format. Keys stay in this device's Keychain."))
                 }
             }
         }.navigationTitle(L("AI 服务", "AI services"))
         .sheet(item:$editing) { ProviderEditor(provider:$0).environmentObject(model) }
-        .sheet(isPresented: $askingConsent) { BuiltInAIConsentView().environmentObject(model) }
     }
 }
 struct ProviderEditor: View {
@@ -735,39 +733,18 @@ struct ChordEditor: View {
     }
 }
 struct PrivacyView: View {
-    @EnvironmentObject private var settings: SettingsModel
-    /// Who receives the text is said in the same words as where the permission is given.
-    private var aiNote: String {
-        let zh = L("zh", "en") == "zh"
-        let host = settings.value.builtInAI.flatMap { URL(string: $0.baseURL)?.host } ?? "xsime.com"
-        return [ServiceText.aiRecipients(host: host, model: settings.value.serviceNote.shownModel, chinese: zh),
-                ServiceText.aiNeverSent(chinese: zh),
-                L("提交的文字和回答保存最长 6 个月，不带邮箱，你要求删除时能从账号找到；只有运营者能看，用来查找故障和改进回答。发送许可可以随时在“服务与账号”里收回，保存的对话也可以在那里删除。手表上的犀术AI 借用这部 iPhone 的登录，处理方式相同。回答由 AI 生成，可能有错。",
-                  "The text and the answer are kept for up to six months, without your email address, and can be found from the account to delete them when you ask; only the operator can read them, to find faults and improve the answers. Under Service & account you can take the permission back at any time and delete kept conversations. XSIME AI on Apple Watch uses this iPhone's sign-in and works the same way. Answers are generated by AI and can be wrong.")]
-            .joined(separator: zh ? "" : " ")
-    }
     var body: some View {
         List {
-            Section(L("本机输入", "On-device typing")) { Text(L("打字在设备上完成，不需要账号。学到的词和联想记录只留在这台设备上，不进系统备份，也不同步。没有广告，没有遥测，不记录输入正文。缓冲区的草稿不写入文件，键盘会话结束时清除。", "Typing runs on the device and needs no account. Learned words and associations stay on this device, are left out of backups and are not synced. No ads, no telemetry and no text logs. Buffer drafts are not written to files and are cleared when the keyboard session ends.")) }
+            Section(L("本机输入", "On-device typing")) { Text(L("词频只保存在设备。无遥测或输入正文日志。Buffer 草稿不会落盘；键盘会话结束时清除。", "Learning stays on your device. No telemetry or text logs. Buffer drafts are not saved to disk and are cleared when the keyboard session ends.")) }
             Section(L("本地剪贴板", "Local clipboard")) { Text(L("打开键盘设置或 Buffer 设置里的“本地剪贴板”。只有主动点收录才读取当前文字，需要完全访问；不会后台监听。最多 40 条、总共 128 KiB、单条 16 KiB，保存在键盘私有目录并排除备份，可逐条删除或清空。点条目只加入 Buffer，不自动上屏或联网；已保存的本地历史不需要完全访问。", "Open Local clipboard from the keyboard or Buffer settings. Only an explicit Collect tap reads current text and needs Full Access; there is no background monitoring. Up to 40 entries, 128 KiB total and 16 KiB each stay in the keyboard’s private storage, excluded from backup. Delete entries or clear the list. Tapping an entry only adds it to Buffer, without automatic insertion or networking. Saved local history works without Full Access.")) }
             Section(L("统计图片", "Stats images")) { Text(L("图片在本机生成，只含汇总统计，不含输入正文。保存时只申请相册添加权限，不读取你的照片；App 同时保留最新一张主动保存的卡片，不参与备份，可在卡片页面删除。相册中的副本请在照片 App 中删除。", "Images are generated on-device with aggregate statistics, without typed text. Saving requests add-only access and never reads your photos. The app keeps the latest explicitly saved card, excluded from backup and deletable on its page. Delete Photos copies in the Photos app.")) }
-            Section(L("你自己的 AI 服务", "Your own AI service")) { Text(L("只把你主动提交的缓冲区文字发到你填写并同意的服务。API Key 保存在这台设备的钥匙串里。请求不跟随重定向。服务方怎样保存和使用，由它的政策决定。", "Only Buffer text you submit is sent, to the service you entered and agreed to. The API key stays in this device's Keychain. Requests never follow redirects. How the provider keeps and uses the text is up to its policy.")) }
+            Section("AI") { Text(L("只发送你主动提交的 Buffer 文本到你配置并同意的服务；API Key 保存在仅限本设备的 Keychain 中。请求不会跟随重定向。", "Only explicitly submitted Buffer text goes to your configured, consented service. API keys stay in this device's Keychain. Requests never follow redirects.")) }
             if ServiceFeature.isEnabled() {
-                Section(L("犀术账号", "XSIME account")) { Text(L("账号可选，只有犀术AI、在自己的设备之间传文字和设置同步需要它。注册和登录在 xsime.com 完成，App 看不到密码；只有注销时需要在 App 里输入一次，不保存。服务器保存邮箱、加盐散列后的密码、注册和登录时间、你同意过的说明版本、会员身份、账号的操作记录，每台已登录设备的名称、类型、公钥、编号和最近在线时间，以及移除过的设备的编号。App 把登录令牌、邮箱和会员状态放在这台设备的钥匙串里。", "The account is optional. Only XSIME AI, sending text between your devices and settings sync need it. You register and sign in on xsime.com, where the app does not see your password; you type it in the app only to delete the account, and it is not stored. The server keeps your email address, a salted hash of the password, the times you registered and signed in, the versions of the notice you agreed to, your membership, a log of account actions, the name, type, public keys, number and last online time of each signed-in device, and the numbers of devices you removed. The app keeps the sign-in tokens, your email address and your membership in this device's Keychain.")) }
-                Section(L("犀术AI", "XSIME AI")) { Text(aiNote) }
-                Section(L("在自己的设备之间传文字", "Text between your devices")) { Text(L("文字在发出的设备上加密，只有收到的设备能解开。服务器只转交密文，读不到内容；它能看到账号、两台设备的编号、消息的大小和时间，以及 IP 地址。取走后就删除，没取走的最长留 7 天。收到的文字留在这台设备的信箱里等你处理，不会自动上屏，不进系统备份；退出登录后也还在，直到你删除。相机只用来扫描配对的二维码，画面不保存、不上传。", "Text is encrypted on the sending device and can be decrypted only on the receiving one. The server only passes the encrypted text on and cannot read it; it can see the account, the numbers of the two devices, the size and times of a message, and the IP address. It is deleted once fetched, and after seven days at the latest. Received text waits in this device's inbox and is never inserted on its own; it is left out of backups and stays after you sign out, until you delete it. The camera is used only to scan the pairing code; pictures are neither saved nor sent.")) }
-                Section(L("设置同步", "Settings sync")) { Text(L("默认关闭，在每台设备上分别打开。只同步五笔的输入习惯、翻译语言这类设置，不同步输入的文字、学到的词、剪贴板和 Key。设置在设备上加密，服务器只存密文，能看到大小、类别名、修改时间和是哪台设备改的。会员结束后保留 90 天再删除。", "Off until you turn it on, on each device. Only settings such as Wubi habits and translation languages are synced, never typed text, learned words, the clipboard or keys. They are encrypted on the device; the server stores only the encrypted form and can see its size, category name, time of change and which device changed it. It is kept for 90 days after a membership ends, then deleted.")) }
+                Section(L("犀术账号与犀术AI", "XSIME account & XSIME AI")) { Text(L("账号可选。注册和登录在 xsime.com 完成，App 只在本机 Keychain 保存登录令牌。犀术AI 只接收你主动提交的 Buffer 文本，经 xsime.com 转给模型服务；不保存正文和回答，只按天计数。可在“服务与账号”里退出登录或注销账号。", "The account is optional. You register and sign in on xsime.com; the app keeps only sign-in tokens in this device's Keychain. XSIME AI receives only Buffer text you submit, passed through xsime.com to the model service; text and answers are not stored, only daily counts. Sign out or delete the account under Service & account.")) }
             }
-            Section(L("语音与手写", "Voice & handwriting")) { Text(L("语音输入需要主动开始。设备支持时在本机识别，否则音频发给 Apple 识别；不保存录音文件。手写在设备上识别。", "Voice input starts only when you ask for it. Speech is recognized on the device when supported; otherwise the audio is sent to Apple. No recording is saved as a file. Handwriting is recognized on the device.")) }
             Section(L("Apple 本地翻译", "Apple on-device translation")) { Text(L("翻译在设备上使用已下载的 Apple 语言模型。下载语言包可能需要联网；翻译不可用时不会自动改用 AI 服务。", "Translation uses downloaded Apple language models on your device. Preparing languages may need a network connection. Unavailable translations never fall back to an AI service automatically.")) }
-            if ServiceFeature.isEnabled() {
-                Section(L("退出与注销", "Signing out and deleting")) { Text(L("退出登录结束这台设备上的登录，它也不再是你的设备：配对解除，设置同步关闭，还没取走的文字会丢失。注销账号会删除账号、会员、保存的对话、设备列表、还没取走的文字和同步的设置，只留下不含邮箱的操作记录和用量计数，它们到期也会删除，期限写在隐私政策里。除了等待取走的文字，删除的数据在加密备份里最多再留 8 周。要查看、导出或更正数据，写信到 pm@scholay.com。", "Signing out ends the sign-in on this device. It is then no longer one of your devices: its pairing ends, settings sync is turned off, and text still waiting is lost. Deleting the account removes the account, the membership, kept conversations, the device list, text still waiting and synced settings. A log of account actions and usage counts, without your email address, remain until their period ends; the privacy policy says how long that is. Except for text that was waiting, deleted data can stay in encrypted backups for up to eight weeks. To see, export or correct your data, write to pm@scholay.com.")) }
-            }
             Section {
                 Link(L("隐私政策", "Privacy policy"), destination: URL(string: "https://scholay.github.io/rimes/ios/privacy/")!)
-                if ServiceFeature.isEnabled() {
-                    Link(L("xsime.com 的隐私说明", "Privacy notice of xsime.com"), destination: URL(string: "https://xsime.com/privacy/")!)
-                }
                 Link(L("使用帮助与联系", "Help & contact"), destination: URL(string: "https://scholay.github.io/rimes/ios/support/")!)
             }
             Section(L("第三方声明", "Third-party notices")) { Text(Bundle.main.url(forResource:"THIRD_PARTY",withExtension:"txt").flatMap { try? String(contentsOf:$0,encoding:.utf8) } ?? L("许可文件缺失", "License file missing")).font(.caption).textSelection(.enabled) }

@@ -2852,9 +2852,9 @@ final class KeyboardViewController: UIInputViewController {
             return
         }
         if let pending = pendingAIConsent {
-            let name = pending.provider.name, builtIn = pending.provider.id == BuiltInAI.providerID
-            panel.show(title: builtIn ? L("发送到\(name)", "Send to \(name)") : L("发送到 AI 服务", "Send to AI service"), sections: [
-                PanelSection(title: builtIn ? "" : name, note: consentNote(pending.provider),
+            panel.show(title: L("发送到 AI 服务", "Send to AI service"), sections: [
+                PanelSection(title: pending.provider.name,
+                    note: pending.provider.consentIdentity + "\n\n" + L("仅发送当前 Buffer 原文，不读取宿主全文。接收方的数据政策适用。", "Only the current Buffer text will be sent. Host documents are not read. The recipient's data policy applies."),
                     items: [PanelItem(id: "cancel", title: L("取消", "Cancel"), symbol: "xmark"),
                             PanelItem(id: "agree", title: L("同意并发送", "Agree and send"), symbol: "paperplane")],
                     customKey: pending.id.uuidString, pinned: true) { [weak self] id in
@@ -2864,20 +2864,6 @@ final class KeyboardViewController: UIInputViewController {
             return
         }
         panel.show(title: L("Buffer 设置", "Buffer settings"), sections: panelSections())
-    }
-    /// Who gets the text and what is sent, said before the first send. 犀术AI passes the text on
-    /// to another company's model, which has to be named here; an own provider is shown by its address.
-    /// The model's filing number is left to the panel's “AI 服务” and the app, to keep this readable.
-    private func consentNote(_ provider: ProviderConfiguration) -> String {
-        guard provider.id == BuiltInAI.providerID else {
-            return provider.consentIdentity + "\n\n" + L("仅发送当前 Buffer 原文，不读取宿主全文。接收方的数据政策适用。", "Only the current Buffer text will be sent. Host documents are not read. The recipient's data policy applies.")
-        }
-        let host = URL(string: provider.baseURL)?.host ?? provider.baseURL
-        let model = ServiceAIModelNotice(name: config.serviceNote.shownModel.name)
-        return ServiceText.aiRecipients(host: host, model: model, chinese: showsChinese)
-            + "\n" + ServiceText.aiKept(chinese: showsChinese)
-            + "\n" + ServiceText.aiNeverSent(chinese: showsChinese)
-            + "\n" + L("可随时在 App 的“我的 → 服务与账号”里允许或收回。", "Allow it for good or take it back under Me → Service & account in the app.")
     }
     private func panelSections() -> [PanelSection] {
         var sections: [PanelSection] = []
@@ -3094,7 +3080,7 @@ final class KeyboardViewController: UIInputViewController {
         } catch let error as PoemError { status.text = error.message; return }
         catch { status.text = error.localizedDescription; return }
         let identity = provider.consentIdentity
-        guard config.consents.contains(identity) || consentThisSession.contains(identity) else {
+        guard !provider.needsConsent || config.consents.contains(identity) || consentThisSession.contains(identity) else {
             // Keyboard extensions cannot present UIAlertController on newer iOS.
             // Keep consent inside the existing key-area panel without resizing the host.
             dismissAIConsent()
