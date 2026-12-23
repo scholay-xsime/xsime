@@ -1003,7 +1003,19 @@ final class ServiceAccountTests: XCTestCase {
 }
 
 final class ServiceFeatureTests: XCTestCase {
-    /// TestFlight installs show the account entry; App Store installs do not.
+    /// Every build shows the account entry, an App Store build too, unless it was switched off by hand.
+    func testTheAccountEntryShowsUnlessSwitchedOff() throws {
+        let name = "service-feature-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        XCTAssertTrue(ServiceFeature.isEnabled(defaults: defaults))
+        defaults.set(false, forKey: ServiceFeature.defaultsKey)
+        XCTAssertFalse(ServiceFeature.isEnabled(defaults: defaults))
+        defaults.set(true, forKey: ServiceFeature.defaultsKey)
+        XCTAssertTrue(ServiceFeature.isEnabled(defaults: defaults))
+    }
+
+    /// The update screen tells a TestFlight install from an App Store one by its receipt.
     func testOnlyASandboxReceiptMarksATestFlightInstall() {
         let app = URL(fileURLWithPath: "/private/var/containers/Bundle/Application/X/RIMES.app/StoreKit")
         XCTAssertTrue(ServiceFeature.isTestFlight(receipt: app.appendingPathComponent("sandboxReceipt")))

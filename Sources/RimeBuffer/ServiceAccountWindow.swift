@@ -5,9 +5,8 @@ import SwiftUI
 
 /// Optional sign-in to the official service. Typing never depends on it.
 ///
-/// The feature is not announced yet, so this window is reachable only through the
-/// `service-account` command (see `ServiceAccountCommand`). It moves into Settings when the
-/// official service opens.
+/// On macOS this window is reachable only through the `service-account` command (see
+/// `ServiceAccountCommand`): Settings has no entry for it yet.
 struct ServiceAccountView: View {
     @ObservedObject var model: ServiceAccountModel
     /// The 犀术AI route ordinary text generation uses now, if it uses one.
@@ -228,7 +227,7 @@ final class ServiceAccountWindowController: NSWindowController {
 }
 
 /// `RimeBuffer service-account` opens the account window in its own process, without starting
-/// the input method. It is the only entry point while the feature is unannounced.
+/// the input method. It is the only entry point on macOS so far.
 enum ServiceAccountCommand {
     private final class Delegate: NSObject, NSApplicationDelegate {
         func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
@@ -237,7 +236,7 @@ enum ServiceAccountCommand {
     static func handleIfRequested(arguments: [String]) -> Int32? {
         guard arguments.dropFirst().first == "service-account" else { return nil }
         guard ServiceFeature.isEnabled() else {
-            FileHandle.standardError.write(Data("service accounts are not enabled in this build\n".utf8))
+            FileHandle.standardError.write(Data("service accounts are switched off on this Mac (\(ServiceFeature.defaultsKey))\n".utf8))
             return 2
         }
         // main.swift calls this on the main thread before any other AppKit startup.

@@ -1,6 +1,7 @@
 # 官方服务：接入 xsime.com（账号与犀术AI）
 
-状态：客户端已实现（macOS、iOS），入口仍只在调试构建或手动打开 `ServiceAccountsEnabled` 时显示。2026-12-15 写成，2026-12-23 加入会员。
+状态：客户端已实现（macOS、iOS）。入口在所有构建里都显示，App Store 构建也一样；把 `ServiceAccountsEnabled` 设为 false
+可以在本机隐藏。macOS 目前只有 `RimeBuffer service-account` 命令这一个入口，设置里还没有。2026-12-15 写成，2026-12-23 加入会员。
 服务端这一侧（给 xsime.com 开通账号和 AI、登记本客户端）尚未上线，上线前登录会被拒绝。
 
 背景见[官方服务提案](official-service-accounts-sync-ai.md)文首的更新：官方账号和内置 AI 不再由 `xsime-server` 提供，
@@ -115,8 +116,8 @@ App 内可以注销（App Store 要求）。已登录时设置页最下面有"�
 
 - 用真实账号在两个平台上走一遍：登录、犀术AI、注销。目前只对着假服务验证过。
 - 隐私政策和商店隐私标签按新的数据流更新：邮箱、设备名称、主动提交给 AI 的文本发往 xsime.com。
-  隐私政策（`docs/ios/privacy/`、`platforms/ios/AppStore/web/ios/privacy/`、`docs/platforms/ios/privacy.md`）写着
-  "App Store 版本暂不显示账号入口"，放开入口的版本提交审核前要改掉，并写上会员。
+  隐私政策（`docs/ios/privacy/`、`platforms/ios/AppStore/web/ios/privacy/`、`docs/platforms/ios/privacy.md`）现在还写着
+  "App Store 版本暂不显示账号入口"，带账号入口的版本提交审核前要改掉，并写上会员。
 - 审核说明 `platforms/ios/AppStore/review-notes.txt` 还写着没有账号。要改成：账号可选；会员只由运营者发放，
   App 内外都不出售；并附一个审核用的账号。
 - Center 这一侧的会员（发放界面、`membership` 字段、会员的每日次数）要先上线；xsime.com 要转发 `GET /api/account/me`。
