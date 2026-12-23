@@ -177,8 +177,9 @@ separate access requirements described below.
   navigation stack: Home (the brand card, which names the signed-in account or
   leads to sign-in where accounts are offered; the figures of the stats card last
   saved from the keyboard, drawn in the card's style; keyboard setup and typing
-  playground), Plugins (one row per plugin host on the
-  phone: Buffer, with the AI assistants and the Buffer plugins, and Built-in
+  playground), Plugins (pages inside the page, one per plugin host on the
+  phone, picked with the segmented switch at the top or by swiping sideways:
+  Buffer, with the AI assistants and the Buffer plugins, and Built-in
   extensions, with slide chords), Settings (schemes, profile import/export,
   keyboard layout and skins, AI services, data) and Me (account, updates, privacy
   and license notices). English and simplified Chinese interface, light/dark,

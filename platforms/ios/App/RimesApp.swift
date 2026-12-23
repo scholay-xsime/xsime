@@ -187,29 +187,73 @@ private struct StartPage: View {
     }
 }
 
-/// 插件: the hosts that plugins belong to. A host that is on this phone has one row here and is
-/// entered from it, so a host added later is one more row, not one more page in the bar.
-private struct PluginsPage: View {
-    var body: some View {
-        List {
-            NavigationLink { BufferHostPage() } label: { HostRow(title: L("缓冲区", "Buffer"), detail: L("AI 助手与缓冲插件", "AI assistants and Buffer plugins"), symbol: "square.stack.3d.up") }
-                .accessibilityIdentifier("settings.plugins.buffer")
-            NavigationLink { ExtensionsHostPage() } label: { HostRow(title: L("内置扩展", "Built-in extensions"), detail: L("并击", "Slide chords"), symbol: "puzzlepiece") }
-                .accessibilityIdentifier("settings.plugins.extensions")
-        }.navigationTitle(HomeTab.plugins.title)
+/// The hosts that plugins belong to, in the order the 插件 page shows them. A host that comes to this phone
+/// later is one more case here, and so one more segment on the page, not one more page in the bar.
+private enum PluginHost: String, CaseIterable {
+    case buffer, extensions
+
+    var title: String {
+        switch self {
+        case .buffer: return L("缓冲区", "Buffer")
+        case .extensions: return L("内置扩展", "Built-in extensions")
+        }
     }
 }
 
-/// One host on the 插件 page: its name, and a line saying what is inside.
-private struct HostRow: View {
-    let title: String, detail: String, symbol: String
+/// 插件: pages inside the page. The switch at the top picks a host, and so does a swipe left or right.
+///
+/// Only the host being shown is in the view tree. A paging `TabView` was tried first and gave every list but
+/// the first the wrong side margins, so the pages are not laid side by side.
+private struct PluginsPage: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The host last shown, kept for the scene like the page itself.
+    @SceneStorage("plugins.host") private var host = PluginHost.buffer
+    /// Which way the last switch went. The host that comes in slides in from that side.
+    @State private var forward = true
     var body: some View {
-        Label {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                Text(detail).font(.footnote).foregroundStyle(.secondary)
+        ZStack {
+            switch host {
+            case .buffer: BufferHostPage().transition(arrival)
+            case .extensions: ExtensionsHostPage().transition(arrival)
             }
-        } icon: { Image(systemName: symbol) }
+        }
+        // Beside the list's own scrolling, not instead of it: only a clearly sideways drag changes the host.
+        .simultaneousGesture(DragGesture(minimumDistance: 30).onEnded { drag in
+            let across = drag.translation.width, down = drag.translation.height
+            guard abs(across) > 60, abs(across) > 2 * abs(down) else { return }
+            step(across < 0 ? 1 : -1)
+        })
+        .navigationTitle(HomeTab.plugins.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                Picker(HomeTab.plugins.title, selection: Binding(get: { host }, set: { show($0) })) {
+                    ForEach(PluginHost.allCases, id: \.self) { Text($0.title).tag($0) }
+                }.pickerStyle(.segmented).fixedSize()
+                    .accessibilityIdentifier("settings.plugins.host")
+            }
+        }
+    }
+
+    /// The host going away only fades, so its direction never has to be known; the one arriving also slides,
+    /// unless the person asked the system for less motion.
+    private var arrival: AnyTransition {
+        if reduceMotion { return .opacity }
+        return .asymmetric(insertion: .offset(x: forward ? 60 : -60).combined(with: .opacity), removal: .opacity)
+    }
+
+    private func show(_ next: PluginHost) {
+        let hosts = PluginHost.allCases
+        guard next != host, let from = hosts.firstIndex(of: host), let to = hosts.firstIndex(of: next) else { return }
+        forward = to > from
+        withAnimation(.snappy(duration: 0.25)) { host = next }
+    }
+
+    /// To the next host or the previous one; nothing happens past either end.
+    private func step(_ by: Int) {
+        let hosts = PluginHost.allCases
+        guard let index = hosts.firstIndex(of: host), hosts.indices.contains(index + by) else { return }
+        show(hosts[index + by])
     }
 }
 
@@ -225,7 +269,7 @@ private struct BufferHostPage: View {
                 NavigationLink { OfficialPluginsView(kind: "buffer") } label: { Label(L("官方插件", "Official plugins"), systemImage: "puzzlepiece.extension") }
                 NavigationLink { TranslationSetupView() } label: { Label(L("Apple 本地翻译语言包", "Apple translation languages"), systemImage: "translate") }
             }
-        }.navigationTitle(L("缓冲区", "Buffer"))
+        }
     }
 }
 
@@ -239,7 +283,7 @@ private struct ExtensionsHostPage: View {
             Section(L("并击", "Slide chords")) {
                 NavigationLink { ChordProfilesView() } label: { Label(L("滑动并击与键位", "Slide chords & mappings"), systemImage: "hand.draw") }
             }
-        }.navigationTitle(L("内置扩展", "Built-in extensions"))
+        }
     }
 }
 
