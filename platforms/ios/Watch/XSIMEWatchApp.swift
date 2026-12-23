@@ -3,7 +3,7 @@ import RimesCore
 
 @main
 struct XSIMEWatchApp: App {
-    @StateObject private var model = AskModel()
+    @StateObject private var model = AskModel(borrow: PhoneLink().grant)
     var body: some Scene { WindowGroup { AskView().environmentObject(model) } }
 }
 

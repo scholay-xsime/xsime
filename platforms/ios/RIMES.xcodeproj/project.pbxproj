@@ -7,9 +7,11 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		02C8CA85953CDBA29FB36B86 /* AskModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1FD4D658E64E89A32B9B812E /* AskModel.swift */; };
 		05685AC03DB7773A2373189E /* TranslationChoice.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F82430314ACFFF8E33FC462 /* TranslationChoice.swift */; };
 		061AF7384B28E8EF7F2FFC29 /* RIMESKeyboard.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = B5C6E4AD5FD1AD736D377EAB /* RIMESKeyboard.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		07278CA48F1961A0966D176D /* KeyboardFeedback.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5069B7A0CE0CA7FA60C8A05B /* KeyboardFeedback.swift */; };
+		08DE526E40386351EB608EDC /* WatchAskTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A7642DC30CBF3660365C924 /* WatchAskTests.swift */; };
 		0D2AC110B49AAA2281D96057 /* KeyboardDictation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6CB179E5E5C8123C879E503F /* KeyboardDictation.swift */; };
 		0DB57EA1B7478C39D0CFC212 /* ProductBrandTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 47E0D793F01E6A5E2087E63B /* ProductBrandTests.swift */; };
 		0E3F096AF85A9F91E7741EBA /* BufferComposition.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E1C9123D22B409520688270 /* BufferComposition.swift */; };
@@ -251,6 +253,7 @@
 		06C0F09B9A5EF78FFA6770D4 /* OrdinaryKeyGestureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OrdinaryKeyGestureTests.swift; sourceTree = "<group>"; };
 		088F7357A3C10DF602055EE9 /* stream_wrapper.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = stream_wrapper.h; sourceTree = "<group>"; };
 		094027C185137066B9D1D1CE /* DevicePairingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevicePairingView.swift; sourceTree = "<group>"; };
+		0A7642DC30CBF3660365C924 /* WatchAskTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchAskTests.swift; sourceTree = "<group>"; };
 		0B300B8ECE6C517D1D40CEDA /* feature.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = feature.h; sourceTree = "<group>"; };
 		0C3DE7F743AE22B6E5C89175 /* WatchBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchBridge.swift; sourceTree = "<group>"; };
 		0E0C5D40A14C8EC2EBAB54BD /* zh-Hant */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hant"; path = "zh-Hant.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
@@ -482,6 +485,7 @@
 				0166AF62B01E99472F3442D9 /* TextClipboardInteractionTests.swift */,
 				BAB30B72DA39744075D69DB9 /* TextClipboardStoreTests.swift */,
 				49658F734EC498A2C9CB308B /* TypingStatsCardTests.swift */,
+				0A7642DC30CBF3660365C924 /* WatchAskTests.swift */,
 			);
 			path = Tests;
 			sourceTree = "<group>";
@@ -947,6 +951,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				02C8CA85953CDBA29FB36B86 /* AskModel.swift in Sources */,
 				93218DC1888F548CD8FA6D6D /* AssociationHistoryStoreTests.swift in Sources */,
 				F32727BE13CD4422370DC9C2 /* BackgroundTimeTests.swift in Sources */,
 				0E3F096AF85A9F91E7741EBA /* BufferComposition.swift in Sources */,
@@ -1001,6 +1006,7 @@
 				F6F9EC208A64EB40FE4C69D8 /* TextClipboardStoreTests.swift in Sources */,
 				E34EA7DC7E95C18CF5525159 /* TypingCardPreview.swift in Sources */,
 				8BF0710A48CF11F0504D6803 /* TypingStatsCardTests.swift in Sources */,
+				08DE526E40386351EB608EDC /* WatchAskTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
