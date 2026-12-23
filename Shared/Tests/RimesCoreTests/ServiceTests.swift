@@ -1658,6 +1658,34 @@ final class ServiceAccountTests: XCTestCase {
         XCTAssertNil(model.error, "signing out is not a failure to report")
     }
 
+    /// A sign-out that could not be done now must not look done: the keyboard would go on using
+    /// a sign-in that no page shows any more.
+    @MainActor
+    func testASignOutInTheMiddleOfSomethingElseIsNotShownAsDone() async throws {
+        let site = FakeSite(), account = make(site)
+        try await signIn(account, site)
+        let model = ServiceAccountModel(account: account, address: "https://svc.test", deviceName: nil)
+        var left = 0
+        model.onLeave = { left += 1 }
+        await model.load()
+        let asked = expectation(description: "asked"), answer = Gate()
+        site.whileAnswering = { _ in asked.fulfill(); await answer.wait() }
+        let other = Task { await model.confirmDeletedOnSite() }
+        await fulfillment(of: [asked], timeout: 5)
+        XCTAssertTrue(model.busy)
+        await model.signOut()
+        XCTAssertEqual(model.phase, .signedIn)
+        XCTAssertEqual(left, 0)
+        site.whileAnswering = nil
+        await answer.open()
+        _ = await other.value
+        await model.signOut()
+        XCTAssertEqual(model.phase, .signedOut)
+        XCTAssertEqual(left, 1)
+        let stored = await account.credentials()
+        XCTAssertNil(stored)
+    }
+
     /// The page that asked was closed before the answer came. That says nothing about the service.
     @MainActor
     func testARefreshThatIsCalledOffIsNoFailure() async throws {
