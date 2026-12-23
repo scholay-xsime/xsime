@@ -27,7 +27,7 @@ struct BuiltInAIConsent {
 
     /// On the Mac a request carries more than the user's words, and that is what is kept.
     private static let kept = "提交的内容和回答会保存最长 6 个月，用来查找故障和改进回答，只有运营者能看。提交的内容包括你的文字和操作指令；续聊时还有前面的对话，网页插件会带上页面内容。"
-    private static let streamInput = "使用意识流输入时，你在里面输入的字母会在停顿后自动发送。其他功能都要你操作后才发送。"
+    private static let streamInput = "使用意识流输入时，你写的内容会随着输入自动发送，不用点执行。其他功能都要你操作后才发送。"
 
     static func text(host: String, model: ServiceAIModelNotice) -> String {
         [ServiceText.aiRecipients(host: host, model: model, chinese: true), kept, streamInput].joined(separator: "\n\n")

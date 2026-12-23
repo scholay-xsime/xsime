@@ -89,6 +89,7 @@ private enum StandaloneRimeCommandRules {
         "codex-settings-render",
         "claude-settings-render",
         "account-render",
+        "account-e2e",
         "codex-buffer-render",
     ]
 
@@ -1484,6 +1485,14 @@ if let i = CommandLine.arguments.firstIndex(of: "account-render"), i + 1 < Comma
     app.setActivationPolicy(.accessory)
     let directory = CommandLine.arguments[i + 1]
     Task { @MainActor in exit(await renderAccountPages(to: directory) ? 0 : 1) }
+    app.run()
+}
+if let i = CommandLine.arguments.firstIndex(of: "account-e2e"), i + 1 < CommandLine.arguments.count {
+    isolatePreviewUserDir()
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    let directory = CommandLine.arguments[i + 1]
+    Task { @MainActor in exit(await runAccountEndToEnd(to: directory) ? 0 : 1) }
     app.run()
 }
 if let i = CommandLine.arguments.firstIndex(of: "claude-settings-render"), i + 1 < CommandLine.arguments.count {

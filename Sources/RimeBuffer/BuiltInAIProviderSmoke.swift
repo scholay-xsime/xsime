@@ -226,41 +226,9 @@ func runBuiltInAIEndToEnd() -> Bool {
         return try result!.get()
     }
 
-    /// What the site's page does for a visitor who registers and agrees to this sign-in.
-    @Sendable func agree(to request: ServiceSignInRequest) async throws -> URL {
-        let browser = URLSession(configuration: .ephemeral)
-        func page(_ path: String, csrf: String? = nil, body: [String: Any]? = nil) async throws -> [String: Any] {
-            var call = URLRequest(url: URL(string: address + path)!)
-            if let body {
-                call.httpMethod = "POST"
-                call.httpBody = try JSONSerialization.data(withJSONObject: body)
-                call.setValue("application/json", forHTTPHeaderField: "Content-Type")
-                call.setValue(address, forHTTPHeaderField: "Origin")
-            }
-            if let csrf { call.setValue(csrf, forHTTPHeaderField: "X-RSSD-CSRF") }
-            let (data, response) = try await browser.data(for: call)
-            guard (200..<300).contains((response as? HTTPURLResponse)?.statusCode ?? 0),
-                  let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                throw ServiceError(status: (response as? HTTPURLResponse)?.statusCode ?? 0, code: "page_" + path, message: String(decoding: data, as: UTF8.self))
-            }
-            return json
-        }
-        guard let csrf = try await page("/api/account/session")["csrf"] as? String else { throw ServiceError.badResponse }
-        _ = try await page("/api/account/register", csrf: csrf, body: [
-            "email": "mac-\(UUID().uuidString.prefix(8).lowercased())@example.test", "password": "stand-in-only-\(UUID().uuidString)"])
-        let query = URLComponents(url: request.url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-        let value = { (name: String) in query.first { $0.name == name }?.value ?? "" }
-        let asked = ["clientId": value("client_id"), "redirectUri": value("redirect_uri"), "codeChallenge": value("code_challenge"),
-                     "codeChallengeMethod": value("code_challenge_method"), "state": value("state")]
-        _ = try await page("/api/account/authorize/check", csrf: csrf, body: asked)
-        guard let callback = (try await page("/api/account/authorize", csrf: csrf, body: asked)["callback"] as? String).flatMap(URL.init(string:))
-        else { throw ServiceError.badResponse }
-        return callback
-    }
-
     do {
         let request = try wait { try await account.beginSignIn(address: address) }
-        let callback = try wait { try await agree(to: request) }
+        let callback = try wait { try await SitePageVisitor(address: address).agree(to: request.url) }
         _ = try wait { try await account.completeSignIn(request, callback: callback, deviceName: "E2E Mac") }
         let before = try wait { try await account.aiStatus() }
         guard let offer = before.offer, let allowance = before.allowance else {
