@@ -256,8 +256,11 @@ import XCTest
         try await waitUntil { devices.computers.count == 2 }
         XCTAssertNil(devices.lastComputer)
         let second = devices.computers[1]
-        let sent = await devices.send("一段文字", title: "", to: second)
-        XCTAssertTrue(sent.isPassedOn, sent.message)
+        let sent = await withCheckedContinuation { done in
+            devices.send("一段文字", title: "", to: second) { done.resume(returning: ($0, $1)) }
+            XCTAssertTrue(devices.isSending, "From the call on, not only once its task runs")
+        }
+        XCTAssertTrue(sent.0, sent.1); XCTAssertFalse(devices.isSending)
         XCTAssertEqual(devices.computers.first, second)
         // It is remembered beyond this process.
         let later = KeyboardDevices(inbox: store, defaults: defaults) { _ in demo.phone.link }

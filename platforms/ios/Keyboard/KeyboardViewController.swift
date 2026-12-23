@@ -2805,18 +2805,17 @@ final class KeyboardViewController: UIInputViewController {
             guard let self, self.onscreen else { return }
             self.status.text = L("正在发送到“\(computer.name)”…", "Sending to “\(computer.name)”…"); self.view.setNeedsLayout()
         }
-        Task { [weak self, devices] in
-            let outcome = await devices.send(text, title: title, to: computer)
+        devices.send(text, title: title, to: computer) { [weak self] isPassedOn, message in
             slow.cancel()
             guard let self, self.onscreen else { return }
             if self.autoSuspended { self.autoSuspended = wasSuspended; self.autoAwaitingOrdinaryEdit = true }
             // Not if the user has gone on writing.
-            let isCleared = outcome.isPassedOn && self.textForComputer == text
+            let isCleared = isPassedOn && self.textForComputer == text
             if isCleared {
                 if isAnswer { self.buffer.consumePlugin(all: true) } else { self.buffer.consumed(all: true) }
                 self.surface.feedback.send(.commit)
             }
-            self.status.text = outcome.message; self.render()
+            self.status.text = message; self.render()
             if isCleared, self.bufferIsEmpty { self.closeBufferAnimated() }
         }
     }
