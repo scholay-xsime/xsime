@@ -5,9 +5,8 @@ import SwiftUI
 
 /// Optional sign-in to the official service. Typing never depends on it.
 ///
-/// The feature is not announced yet, so this window is reachable only through the
-/// `service-account` command (see `ServiceAccountCommand`). It moves into Settings when the
-/// official service opens.
+/// On macOS this window is reachable only through the `service-account` command (see
+/// `ServiceAccountCommand`): Settings has no entry for it yet.
 struct ServiceAccountView: View {
     @ObservedObject var model: ServiceAccountModel
     /// The 犀术AI route ordinary text generation uses now, if it uses one.
@@ -76,11 +75,25 @@ struct ServiceAccountView: View {
     }
 
     @ViewBuilder private var signedIn: some View {
-        Section("账号") {
-            LabeledContent("邮箱", value: model.credentials?.email ?? "")
+        Section {
+            let passwordless = model.credentials?.hasPassword == false
+            LabeledContent(passwordless ? "账号" : "邮箱", value: model.credentials?.displayName ?? "")
             LabeledContent("服务", value: host)
+            // Shown to members only. An ordinary account sees no row and nothing to buy:
+            // a membership is granted by the service's owner, never started from the app.
+            if let membership = model.membership {
+                LabeledContent("会员", value: ServiceText.membershipValidity(membership, chinese: true))
+            }
             if let page = model.accountPage {
-                Button("在浏览器里管理账号（改密码）") { NSWorkspace.shared.open(page) }
+                Button(passwordless ? "在浏览器里管理账号（添加邮箱和密码）" : "在浏览器里管理账号（改密码）") {
+                    NSWorkspace.shared.open(page)
+                }
+            }
+        } header: {
+            Text("账号")
+        } footer: {
+            if model.ai != nil, let benefit = ServiceText.membershipAIBenefit(model.membership, chinese: true) {
+                Text(benefit).font(.footnote).foregroundStyle(.secondary)
             }
         }
         if model.ai != nil {
@@ -126,8 +139,44 @@ struct ServiceAccountDeleteSheet: View {
     let host: String
     @Binding var isPresented: Bool
     @State private var password = ""
+    @State private var stillThere = false
 
     var body: some View {
+        if model.credentials?.hasPassword == false { onSite } else { withPassword }
+    }
+
+    /// An account without a password is deleted on the service's page; this sheet sends the
+    /// user there and then checks that the account is gone.
+    private var onSite: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("注销账号").font(.headline)
+            Text(ServiceText.deleteOnSiteConsequences(account: model.credentials?.displayName ?? "", host: host, chinese: true))
+                .fixedSize(horizontal: false, vertical: true)
+            if let error = model.error {
+                Text(ServiceText.message(for: error, chinese: true)).foregroundStyle(.red)
+            } else if stillThere {
+                Text(ServiceText.stillThere(chinese: true)).foregroundStyle(.red)
+            }
+            HStack {
+                Button("打开账号页") { if let page = model.accountPage { NSWorkspace.shared.open(page) } }
+                Spacer()
+                Button("取消", role: .cancel) { isPresented = false }
+                    .keyboardShortcut(.cancelAction)
+                Button("我已注销") {
+                    Task {
+                        stillThere = false
+                        if await model.confirmDeletedOnSite() { isPresented = false } else { stillThere = model.error == nil }
+                    }
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 420)
+        .disabled(model.busy)
+        .onAppear { model.clearError() }
+    }
+
+    private var withPassword: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("注销账号").font(.headline)
             Text(ServiceText.deleteConsequences(email: model.credentials?.email ?? "", host: host, chinese: true))
@@ -178,7 +227,7 @@ final class ServiceAccountWindowController: NSWindowController {
 }
 
 /// `RimeBuffer service-account` opens the account window in its own process, without starting
-/// the input method. It is the only entry point while the feature is unannounced.
+/// the input method. It is the only entry point on macOS so far.
 enum ServiceAccountCommand {
     private final class Delegate: NSObject, NSApplicationDelegate {
         func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
@@ -187,7 +236,7 @@ enum ServiceAccountCommand {
     static func handleIfRequested(arguments: [String]) -> Int32? {
         guard arguments.dropFirst().first == "service-account" else { return nil }
         guard ServiceFeature.isEnabled() else {
-            FileHandle.standardError.write(Data("service accounts are not enabled in this build\n".utf8))
+            FileHandle.standardError.write(Data("service accounts are switched off on this Mac (\(ServiceFeature.defaultsKey))\n".utf8))
             return 2
         }
         // main.swift calls this on the main thread before any other AppKit startup.

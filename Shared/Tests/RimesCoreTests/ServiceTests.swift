@@ -34,6 +34,18 @@ private final class FakeSite: ServiceTransport, @unchecked Sendable {
     private(set) var deviceNames: [String] = []
     /// The account's password, which deleting it asks for again.
     let password = "stand-in-password"
+    /// An account made by signing in with a platform: no address, no password.
+    var passwordless = false
+    /// What the answers say of the account's membership: a JSON object, `NSNull()` for an
+    /// ordinary account, or nil for a site that knows no memberships and leaves the field out.
+    var membership: Any?
+    /// A site whose proxy does not pass `GET /api/account/me` on.
+    var withoutMe = false
+    /// What `me` answers in place of the account, as a site of another shape would.
+    var meAnswer: [String: Any]?
+    /// Makes `me` slow enough for something else to happen meanwhile.
+    var meDelay: UInt64 = 0
+    private(set) var meCalls = 0
     private(set) var deleted = false
     private var codes: [String: String] = [:] // code → challenge
     private var generation = 0
@@ -52,6 +64,9 @@ private final class FakeSite: ServiceTransport, @unchecked Sendable {
         return URL(string: "\(value("redirect_uri"))?code=\(code)&state=\(value("state"))")!
     }
 
+    /// What the site's own page does when the visitor deletes the account there.
+    func deleteOnSite() { lock.withLock { deleted = true; live = false } }
+
     /// Ends the access token without the client knowing, as a refresh elsewhere would.
     func expireAccessToken() { lock.withLock { generation += 1 } }
 
@@ -59,6 +74,7 @@ private final class FakeSite: ServiceTransport, @unchecked Sendable {
         if lock.withLock({ offline }) { throw URLError(.notConnectedToInternet) }
         let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any] ?? [:]
         if refreshDelay > 0, body["grantType"] as? String == "refresh_token" { try await Task.sleep(nanoseconds: refreshDelay) }
+        if meDelay > 0, request.url?.path == "/api/account/me" { try await Task.sleep(nanoseconds: meDelay) }
         return handle(request, body)
     }
 
@@ -71,12 +87,21 @@ private final class FakeSite: ServiceTransport, @unchecked Sendable {
         reply(request, status, ["error": ["code": code, "message": code]])
     }
 
+    /// The account as every answer describes it.
+    private func account() -> [String: Any] {
+        var json: [String: Any] = passwordless
+            ? ["email": NSNull(), "identities": [["platform": "linuxdo", "label": "neo"]]]
+            : ["email": "reader@example.test", "identities": [[String: Any]]()]
+        if let membership { json["membership"] = membership }
+        return json
+    }
+
     private func issue(_ request: URLRequest) -> (Data, HTTPURLResponse) {
         spent.insert("rssd_rt_\(generation)")
         generation += 1
         live = true
         return reply(request, 201, ["tokenType": "Bearer", "accessToken": "rssd_at_\(generation)", "expiresIn": 3600,
-                                    "refreshToken": "rssd_rt_\(generation)", "account": ["email": "reader@example.test"]])
+                                    "refreshToken": "rssd_rt_\(generation)", "account": account()])
     }
 
     private func handle(_ request: URLRequest, _ body: [String: Any]) -> (Data, HTTPURLResponse) {
@@ -113,8 +138,15 @@ private final class FakeSite: ServiceTransport, @unchecked Sendable {
                 if token == "rssd_rt_\(generation)" { live = false }
             }
             return reply(request, 200, ["signedIn": false])
+        case ("GET", "/api/account/me"):
+            meCalls += 1
+            if withoutMe { return failure(request, 404, "not_found") }
+            guard live, bearer == "rssd_at_\(generation)" else { return failure(request, 401, "account_token_invalid") }
+            return reply(request, 200, meAnswer ?? ["account": account(), "client": ["id": "xsime"]])
         case ("POST", "/api/account/delete"):
             guard live, bearer == "rssd_at_\(generation)" else { return failure(request, 401, "account_token_invalid") }
+            // An account without a password is deleted only from the site's page.
+            if passwordless { return failure(request, 403, "account_reauth_required") }
             guard body["password"] as? String == password else { return failure(request, 403, "account_wrong_password") }
             // The account and every sign-in with it go.
             deleted = true
@@ -178,6 +210,77 @@ final class ServiceClientTests: XCTestCase {
             ("xsime://sign-in?error=access_denied&state=other", .signInMismatch),
         ] {
             XCTAssertThrowsError(try code(text), text) { XCTAssertEqual($0 as? ServiceError, expected, text) }
+        }
+    }
+}
+
+/// 2027-06-30T00:00:00Z, after the test clock's start.
+private let memberUntil = Date(timeIntervalSince1970: 1_814_313_600)
+private let memberJSON: [String: Any] = ["plan": "member", "until": "2027-06-30T00:00:00.000Z", "entitlements": ["ai"]]
+private let member = ServiceMembership(plan: "member", until: memberUntil, entitlements: ["ai"])
+
+final class ServiceMembershipTests: XCTestCase {
+    private func read(_ json: [String: Any]) -> ServiceMembership? { ServiceClient.membership(json) }
+
+    func testAMembershipIsReadOnlyWhenItIsWhole() {
+        XCTAssertEqual(read(memberJSON), member)
+        // Without fractions of a second, and in another zone, it is the same moment.
+        XCTAssertEqual(read(["plan": "member", "until": "2027-06-30T00:00:00Z"])?.until, memberUntil)
+        XCTAssertEqual(read(["plan": "member", "until": "2027-06-30T08:00:00+08:00"])?.until, memberUntil)
+        // No end, said either way. What this build does not know is kept; what is not a name is dropped.
+        XCTAssertEqual(read(["plan": "member", "until": NSNull(), "entitlements": ["ai", "relay", 7] as [Any]]),
+                       ServiceMembership(plan: "member", until: nil, entitlements: ["ai", "relay"]))
+        XCTAssertEqual(read(["plan": "member"]), ServiceMembership(plan: "member"))
+
+        // An ordinary account, and answers that are not a membership.
+        XCTAssertNil(ServiceClient.membership(nil))
+        XCTAssertNil(ServiceClient.membership(NSNull()))
+        XCTAssertNil(ServiceClient.membership("member"))
+        XCTAssertNil(read(["until": NSNull()]))
+        XCTAssertNil(read(["plan": ""]))
+        XCTAssertNil(read(["plan": 1]))
+        // An end that cannot be read must not turn into "no end".
+        for end in ["2027-06-30", "soon", 1_814_313_600, true] as [Any] {
+            XCTAssertNil(read(["plan": "member", "until": end]), "\(end)")
+        }
+    }
+
+    func testAMembershipLastsUntilItsEnd() {
+        XCTAssertTrue(ServiceMembership(plan: "member").isActive(at: .distantFuture))
+        XCTAssertTrue(member.isActive(at: memberUntil - 1))
+        XCTAssertFalse(member.isActive(at: memberUntil))
+    }
+
+    func testTheAccountOfAnAnswer() {
+        XCTAssertEqual(ServiceClient.account(["email": "reader@example.test", "membership": memberJSON] as [String: Any]),
+                       ServiceAccountInfo(email: "reader@example.test", identities: [], membership: member))
+        XCTAssertEqual(ServiceClient.account(["email": NSNull(), "identities": [["platform": "linuxdo", "label": "neo"]], "membership": NSNull()] as [String: Any]),
+                       ServiceAccountInfo(email: "", identities: [ServiceIdentity(platform: "linuxdo", label: "neo")], membership: nil))
+        // Neither an address nor a platform: not an account, member or not.
+        XCTAssertNil(ServiceClient.account(["email": NSNull(), "membership": memberJSON] as [String: Any]))
+        XCTAssertNil(ServiceClient.account(nil))
+    }
+
+    func testMembershipTexts() throws {
+        let utc = try XCTUnwrap(TimeZone(identifier: "UTC")), shanghai = try XCTUnwrap(TimeZone(identifier: "Asia/Shanghai"))
+        // It ends as June 30 begins in UTC, so June 29 is the last day it covers there. In
+        // Shanghai that moment is 08:00 on June 30.
+        XCTAssertEqual(ServiceText.membershipValidity(member, chinese: true, timeZone: utc), "有效期至 2027年6月29日")
+        XCTAssertEqual(ServiceText.membershipValidity(member, chinese: true, timeZone: shanghai), "有效期至 2027年6月30日")
+        XCTAssertEqual(ServiceText.membershipValidity(member, chinese: false, timeZone: shanghai), "Until June 30, 2027")
+        XCTAssertEqual(ServiceText.membershipValidity(ServiceMembership(plan: "member"), chinese: true), "长期有效")
+        XCTAssertEqual(ServiceText.membershipValidity(ServiceMembership(plan: "member"), chinese: false), "No end date")
+
+        XCTAssertNotNil(ServiceText.membershipAIBenefit(member, chinese: true))
+        XCTAssertNotNil(ServiceText.membershipAIBenefit(member, chinese: false))
+        XCTAssertNil(ServiceText.membershipAIBenefit(ServiceMembership(plan: "member", entitlements: ["relay"]), chinese: true))
+        XCTAssertNil(ServiceText.membershipAIBenefit(nil, chinese: true))
+        // Nothing here invites anyone to buy or upgrade: a membership is only ever granted.
+        for chinese in [true, false] {
+            let shown = ServiceText.membershipValidity(member, chinese: chinese) + (ServiceText.membershipAIBenefit(member, chinese: chinese) ?? "")
+            for word in ["购买", "开通", "升级", "续费", "订阅", "buy", "purchase", "upgrade", "subscribe", "renew"] {
+                XCTAssertFalse(shown.lowercased().contains(word), word)
+            }
         }
     }
 }
@@ -421,6 +524,118 @@ final class ServiceAccountTests: XCTestCase {
         XCTAssertNil(saved)
     }
 
+    func testTheMembershipFollowsTheService() async throws {
+        let site = FakeSite(), clock = Clock(), account = make(site, clock: clock)
+        await expect("signed_out") { try await account.refreshAccount() }
+
+        site.membership = memberJSON
+        let saved = try await signIn(account, site)
+        XCTAssertEqual(saved.membership, member)
+
+        // Asking again changes nothing and trades no tokens.
+        var known = try await account.refreshAccount()
+        XCTAssertEqual(known, saved)
+        XCTAssertEqual(site.meCalls, 1)
+
+        // The owner takes the end away, then ends the membership. Each shows at the next look,
+        // and the tokens stay as they were.
+        site.membership = ["plan": "member", "until": NSNull(), "entitlements": ["ai"]] as [String: Any]
+        known = try await account.refreshAccount()
+        XCTAssertEqual(known.membership, ServiceMembership(plan: "member", until: nil, entitlements: ["ai"]))
+        site.membership = NSNull()
+        known = try await account.refreshAccount()
+        XCTAssertNil(known.membership)
+        XCTAssertEqual(known.accessToken, saved.accessToken)
+        XCTAssertEqual(known.refreshToken, saved.refreshToken)
+        XCTAssertEqual(known.accessExpiresAt, saved.accessExpiresAt)
+        var stored = await account.credentials()
+        XCTAssertEqual(stored, known)
+        XCTAssertEqual(site.refreshCalls, 0)
+
+        // A refresh's answer carries it too.
+        site.membership = memberJSON
+        clock.advance(3590)
+        known = try await account.refreshAccount()
+        XCTAssertEqual(site.refreshCalls, 1)
+        XCTAssertEqual(known.membership, member)
+        XCTAssertEqual(known.accessToken, site.access)
+        stored = await account.credentials()
+        XCTAssertEqual(stored, known)
+    }
+
+    func testAnAddressAddedOnTheSiteShowsAtTheNextLook() async throws {
+        let site = FakeSite(), account = make(site)
+        site.passwordless = true
+        let saved = try await signIn(account, site)
+        XCTAssertFalse(saved.hasPassword)
+        // On the site's page the account's owner adds an address and a password.
+        site.passwordless = false
+        let known = try await account.refreshAccount()
+        XCTAssertEqual(known.email, "reader@example.test")
+        XCTAssertTrue(known.hasPassword)
+        XCTAssertEqual(known.refreshToken, saved.refreshToken)
+    }
+
+    func testASiteWithoutTheRouteKeepsWhatTheTokensSaid() async throws {
+        let site = FakeSite(), account = make(site)
+        site.membership = memberJSON
+        let saved = try await signIn(account, site)
+
+        // The site's proxy does not pass the route on; the answer has another shape; the
+        // service is in trouble. None is an error, and what is known stays.
+        site.membership = NSNull()
+        site.withoutMe = true
+        var known = try await account.refreshAccount()
+        XCTAssertEqual(known, saved)
+        site.withoutMe = false
+        site.meAnswer = ["account": ["email": NSNull()]]
+        known = try await account.refreshAccount()
+        XCTAssertEqual(known, saved)
+        site.meAnswer = nil
+        site.failing = 503
+        known = try await account.refreshAccount()
+        XCTAssertEqual(known, saved)
+        site.failing = nil
+        XCTAssertEqual(site.meCalls, 2) // a failing service does not get as far as the route
+
+        // No network is reported, and nothing changes.
+        site.offline = true
+        do { try await account.refreshAccount(); XCTFail("answered while offline") } catch { XCTAssertTrue(error is URLError, "\(error)") }
+        site.offline = false
+        let kept = await account.credentials()
+        XCTAssertEqual(kept, saved)
+
+        // A sign-in the service has ended is an error, and the session goes.
+        site.expireAccessToken()
+        await expect("account_grant_invalid") { try await account.refreshAccount() }
+        let gone = await account.credentials()
+        XCTAssertNil(gone)
+    }
+
+    /// The keyboard trades tokens while the app is asking about the account. What the app
+    /// then stores must carry the keyboard's tokens, not the ones it started with.
+    func testAnAccountRefreshKeepsTokensTradedMeanwhile() async throws {
+        let site = FakeSite(), store = MemoryStore(), clock = Clock()
+        let lock = FileManager.default.temporaryDirectory.appendingPathComponent("refresh-\(UUID()).lock")
+        defer { try? FileManager.default.removeItem(at: lock) }
+        let app = make(site, store: store, clock: clock, lock: lock), keyboard = make(site, store: store, clock: clock, lock: lock)
+        let first = try await signIn(app, site)
+        site.meDelay = 200_000_000
+        async let asked = app.refreshAccount()
+        try await Task.sleep(nanoseconds: 50_000_000)
+        try await keyboard.checkSession()
+        // Granted after the keyboard's refresh, so only `me` can tell the app.
+        site.membership = memberJSON
+        let known = try await asked
+        XCTAssertEqual(known.membership, member)
+        XCTAssertNotEqual(known.refreshToken, first.refreshToken)
+        XCTAssertEqual(known.refreshToken, site.refresh)
+        XCTAssertEqual(known.accessToken, site.access)
+        let stored = await keyboard.credentials()
+        XCTAssertEqual(stored, known)
+        XCTAssertEqual(site.refreshCalls, 1)
+    }
+
     func testDeletingTheAccountNeedsThePasswordAndEndsTheSession() async throws {
         let site = FakeSite(), clock = Clock(), account = make(site, clock: clock)
         await expect("signed_out") { try await account.deleteAccount(password: site.password) }
@@ -480,6 +695,117 @@ final class ServiceAccountTests: XCTestCase {
         }
         XCTAssertEqual(model.phase, .signedIn)
         XCTAssertFalse(model.accountDeleted)
+    }
+
+    /// An account made with a platform has no address and no password. It signs in like any
+    /// other, is named by its platform, and is deleted on the site's page.
+    @MainActor
+    func testAnAccountWithoutAPasswordIsDeletedOnTheSite() async throws {
+        let site = FakeSite(), store = MemoryStore(), account = make(site, store: store)
+        site.passwordless = true
+        let saved = try await signIn(account, site)
+        XCTAssertEqual(saved.email, "")
+        XCTAssertFalse(saved.hasPassword)
+        XCTAssertEqual(saved.displayName, "LINUX DO · neo")
+        let reread = await make(site, store: store).credentials()
+        XCTAssertEqual(reread?.identities, [ServiceIdentity(platform: "linuxdo", label: "neo")])
+
+        let model = ServiceAccountModel(account: account, address: "https://svc.test", deviceName: nil)
+        await model.load()
+        XCTAssertEqual(model.phase, .signedIn)
+        XCTAssertNotNil(model.ai)
+
+        // The service refuses a client's deletion of such an account; the session stays.
+        var gone = await model.deleteAccount(password: "anything")
+        XCTAssertFalse(gone)
+        XCTAssertEqual(model.error?.code, "account_reauth_required")
+        XCTAssertEqual(model.phase, .signedIn)
+        model.clearError()
+
+        // Saying it is deleted while it is not changes nothing but the tokens.
+        gone = await model.confirmDeletedOnSite()
+        XCTAssertFalse(gone)
+        XCTAssertEqual(model.phase, .signedIn)
+        XCTAssertNil(model.error)
+        XCTAssertFalse(model.accountDeleted)
+        XCTAssertEqual(model.credentials?.accessToken, site.access)
+
+        // Trouble reaching the service is not a deletion.
+        site.offline = true
+        gone = await model.confirmDeletedOnSite()
+        XCTAssertFalse(gone)
+        XCTAssertEqual(model.phase, .signedIn)
+        XCTAssertEqual(model.error?.code, "network")
+        site.offline = false
+
+        site.deleteOnSite()
+        gone = await model.confirmDeletedOnSite()
+        XCTAssertTrue(gone)
+        XCTAssertEqual(model.phase, .signedOut)
+        XCTAssertTrue(model.accountDeleted)
+        XCTAssertNil(model.credentials)
+        XCTAssertNil(model.ai)
+        XCTAssertNil(model.error)
+        let left = await account.credentials()
+        XCTAssertNil(left)
+    }
+
+    /// A session stored before platforms existed has no list of them and still reads.
+    func testAStoredSessionWithoutIdentitiesStillReads() throws {
+        let old = #"{"address":"https://svc.test","email":"reader@example.test","accessToken":"a","accessExpiresAt":0,"refreshToken":"r"}"#
+        let read = try JSONDecoder().decode(ServiceCredentials.self, from: Data(old.utf8))
+        XCTAssertNil(read.identities)
+        XCTAssertNil(read.membership)
+        XCTAssertTrue(read.hasPassword)
+        XCTAssertEqual(read.displayName, "reader@example.test")
+        // A membership survives being stored.
+        var granted = read
+        granted.membership = member
+        XCTAssertEqual(try JSONDecoder().decode(ServiceCredentials.self, from: JSONEncoder().encode(granted)), granted)
+    }
+
+    @MainActor
+    func testModelShowsAMembershipWhileItLasts() async throws {
+        let site = FakeSite(), clock = Clock(), account = make(site, clock: clock)
+        try await signIn(account, site)
+        let model = ServiceAccountModel(account: account, address: "https://svc.test", deviceName: nil, now: { clock.now })
+        await model.load()
+        XCTAssertNil(model.error)
+        XCTAssertNil(model.membership)
+
+        // Granted while the screen is open: the next look shows it.
+        site.membership = memberJSON
+        await model.refresh()
+        XCTAssertNil(model.error)
+        XCTAssertEqual(model.membership, member)
+        XCTAssertNotNil(model.aiAllowance)
+
+        // The app opened again finds it in the stored session, before any answer.
+        site.offline = true
+        let again = ServiceAccountModel(account: account, address: "https://svc.test", deviceName: nil, now: { clock.now })
+        await again.load()
+        XCTAssertEqual(again.membership, member)
+        site.offline = false
+
+        // Past its end it is an ordinary account, whether or not the service was asked since.
+        clock.advance(memberUntil.timeIntervalSince(clock.now))
+        XCTAssertNil(model.membership)
+        XCTAssertEqual(model.credentials?.membership, member)
+    }
+
+    /// A site that knows nothing of memberships and does not serve `me` is as it was before.
+    @MainActor
+    func testModelAtASiteWithoutMemberships() async throws {
+        let site = FakeSite(), account = make(site)
+        site.withoutMe = true
+        try await signIn(account, site)
+        let model = ServiceAccountModel(account: account, address: "https://svc.test", deviceName: nil)
+        await model.load()
+        XCTAssertEqual(model.phase, .signedIn)
+        XCTAssertNil(model.error)
+        XCTAssertNil(model.membership)
+        XCTAssertEqual(model.aiAllowance, ServiceAIAllowance(limit: 300, remaining: 298))
+        XCTAssertEqual(site.meCalls, 1)
     }
 
     @MainActor
@@ -665,7 +991,7 @@ final class ServiceAccountTests: XCTestCase {
 
     func testMessagesCoverTheServiceCodes() {
         for code in ["invalid_address", "bad_response", "sign_in_mismatch", "account_client_unknown", "account_grant_invalid",
-                     "account_rate_limited", "account_wrong_password", "service_unavailable", "account_token_invalid", "signed_out"] {
+                     "account_rate_limited", "account_wrong_password", "account_reauth_required", "service_unavailable", "account_token_invalid", "signed_out"] {
             let error = ServiceError(status: 400, code: code, message: "")
             XCTAssertFalse(ServiceText.message(for: error, chinese: true).contains(code), code)
             XCTAssertFalse(ServiceText.message(for: error, chinese: false).contains(code), code)
@@ -677,7 +1003,19 @@ final class ServiceAccountTests: XCTestCase {
 }
 
 final class ServiceFeatureTests: XCTestCase {
-    /// TestFlight installs show the account entry; App Store installs do not.
+    /// Every build shows the account entry, an App Store build too, unless it was switched off by hand.
+    func testTheAccountEntryShowsUnlessSwitchedOff() throws {
+        let name = "service-feature-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        XCTAssertTrue(ServiceFeature.isEnabled(defaults: defaults))
+        defaults.set(false, forKey: ServiceFeature.defaultsKey)
+        XCTAssertFalse(ServiceFeature.isEnabled(defaults: defaults))
+        defaults.set(true, forKey: ServiceFeature.defaultsKey)
+        XCTAssertTrue(ServiceFeature.isEnabled(defaults: defaults))
+    }
+
+    /// The update screen tells a TestFlight install from an App Store one by its receipt.
     func testOnlyASandboxReceiptMarksATestFlightInstall() {
         let app = URL(fileURLWithPath: "/private/var/containers/Bundle/Application/X/RIMES.app/StoreKit")
         XCTAssertTrue(ServiceFeature.isTestFlight(receipt: app.appendingPathComponent("sandboxReceipt")))

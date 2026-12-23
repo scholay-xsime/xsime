@@ -66,6 +66,22 @@ public struct ServiceCredentials: Codable, Equatable, Sendable {
     public var accessToken: String
     public var accessExpiresAt: Date
     public var refreshToken: String
+    /// The platforms the account is linked to. Absent in sessions stored before these existed.
+    public var identities: [ServiceIdentity]?
+    /// What the service's owner has granted the account, as the service last said. Absent for
+    /// an ordinary account and in sessions stored before memberships existed.
+    public var membership: ServiceMembership?
+
+    /// An account without an address has no password either: its owner signs in through a
+    /// platform, and the service deletes it only from its own page.
+    public var hasPassword: Bool { !email.isEmpty }
+
+    /// What to call the account on screen: its address, or who it is on its platform.
+    public var displayName: String {
+        if !email.isEmpty { return email }
+        guard let identity = identities?.first else { return "" }
+        return identity.label.isEmpty ? identity.platformName : "\(identity.platformName) · \(identity.label)"
+    }
 }
 
 /// What the signed-in service's AI offers the account now.
@@ -125,9 +141,11 @@ public actor ServiceAccount {
     }
 
     private func credentials(_ tokens: ServiceTokens, address: String) -> ServiceCredentials {
-        ServiceCredentials(address: address, email: tokens.email, accessToken: tokens.accessToken,
+        ServiceCredentials(address: address, email: tokens.account.email, accessToken: tokens.accessToken,
                            accessExpiresAt: now().addingTimeInterval(TimeInterval(tokens.expiresIn)),
-                           refreshToken: tokens.refreshToken)
+                           refreshToken: tokens.refreshToken,
+                           identities: tokens.account.identities.isEmpty ? nil : tokens.account.identities,
+                           membership: tokens.account.membership)
     }
 
     // MARK: Sign-in
@@ -230,6 +248,49 @@ public actor ServiceAccount {
         } catch let error as ServiceError where error.status == 403 || error.status == 404 {
             return ServiceAIStatus(offer: nil, allowance: nil)
         }
+    }
+
+    /// Asks the service how it knows the account now and stores the answer: an address, a
+    /// platform or a membership can come or go at the service without this device trading
+    /// tokens. Returns the session as stored afterwards.
+    ///
+    /// A site that does not serve the route, or answers it with something this build cannot
+    /// read, changes nothing and is not an error: what the last token answer said stands. A
+    /// sign-in the service has ended throws a 401 `ServiceError`. Being unable to reach the
+    /// service throws what the transport reports.
+    @discardableResult
+    public func refreshAccount() async throws -> ServiceCredentials {
+        let info: ServiceAccountInfo
+        do {
+            info = try await authorized { client, token in try await client.account(token: token) }
+        } catch let error as ServiceError where !error.isUnauthorized {
+            guard let known = credentials() else { throw ServiceError.signedOut }
+            return known
+        }
+        func differs(_ stored: ServiceCredentials) -> Bool {
+            stored.email != info.email || (stored.identities ?? []) != info.identities || stored.membership != info.membership
+        }
+        guard let known = credentials() else { throw ServiceError.signedOut }
+        guard differs(known) else { return known }
+        // Under the refresh lock, and read again inside it: tokens another process has just
+        // traded must not be written back as they were before.
+        let lock = await Self.acquire(refreshLock)
+        defer { if let lock { flock(lock, LOCK_UN); close(lock) } }
+        guard var current = credentials() else { throw ServiceError.signedOut }
+        current.email = info.email
+        current.identities = info.identities.isEmpty ? nil : info.identities
+        current.membership = info.membership
+        try save(current)
+        return current
+    }
+
+    /// Asks the service whether this sign-in still stands, by trading the refresh token for a
+    /// new pair. Throws a 401 `ServiceError`, with the stored session cleared, when the service
+    /// has ended it (the account was deleted on the site's page, say). Any other failure
+    /// leaves the session as it was.
+    public func checkSession() async throws {
+        guard let current = credentials() else { throw ServiceError.signedOut }
+        _ = try await refreshed(from: current)
     }
 
     // MARK: Deleting the account

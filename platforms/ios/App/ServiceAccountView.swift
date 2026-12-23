@@ -92,12 +92,26 @@ struct ServiceAccountView: View {
     }
 
     @ViewBuilder private var signedIn: some View {
-        Section(L("账号", "Account")) {
-            LabeledContent(L("邮箱", "Email"), value: model.credentials?.email ?? "")
+        Section {
+            let passwordless = model.credentials?.hasPassword == false
+            LabeledContent(passwordless ? L("账号", "Account") : L("邮箱", "Email"), value: model.credentials?.displayName ?? "")
             LabeledContent(L("服务", "Service"), value: host)
+            // Shown to members only. An ordinary account sees no row and nothing to buy:
+            // a membership is granted by the service's owner, never started from the app.
+            if let membership = model.membership {
+                LabeledContent(L("会员", "Membership"), value: ServiceText.membershipValidity(membership, chinese: zh))
+                    .accessibilityIdentifier("service.membership")
+            }
             if let page = model.accountPage {
-                Button(L("在浏览器里管理账号（改密码）", "Manage the account in a browser (password)")) { openURL(page) }
+                Button(passwordless ? L("在浏览器里管理账号（添加邮箱和密码）", "Manage the account in a browser (add an email and password)")
+                                    : L("在浏览器里管理账号（改密码）", "Manage the account in a browser (password)")) { openURL(page) }
                     .accessibilityIdentifier("service.manage")
+            }
+        } header: {
+            Text(L("账号", "Account"))
+        } footer: {
+            if model.ai != nil, let benefit = ServiceText.membershipAIBenefit(model.membership, chinese: zh) {
+                Text(benefit).accessibilityIdentifier("service.membership.benefit")
             }
         }
         if model.ai != nil, let provider = settings.value.providers.first(where: { $0.id == BuiltInAI.providerID }) {
@@ -140,12 +154,43 @@ private struct ServiceAccountDeleteView: View {
     let host: String
     @Binding var isPresented: Bool
     @State private var password = ""
+    @State private var stillThere = false
+    @Environment(\.openURL) private var openURL
 
     private var zh: Bool { Locale.preferredLanguages.first?.hasPrefix("zh") == true }
+    private var passwordless: Bool { model.credentials?.hasPassword == false }
+
+    /// An account without a password is deleted on the service's page; these rows send the
+    /// user there and then check that the account is gone.
+    @ViewBuilder private var onSite: some View {
+        Section {
+            Text(ServiceText.deleteOnSiteConsequences(account: model.credentials?.displayName ?? "", host: host, chinese: zh))
+        }
+        Section {
+            if let page = model.accountPage {
+                Button(L("打开账号页", "Open the account page")) { openURL(page) }
+                    .accessibilityIdentifier("service.delete.openPage")
+            }
+            Button(L("我已注销", "I have deleted it"), role: .destructive) {
+                Task {
+                    stillThere = false
+                    if await model.confirmDeletedOnSite() { isPresented = false } else { stillThere = model.error == nil }
+                }
+            }
+            .accessibilityIdentifier("service.delete.confirmOnSite")
+        } footer: {
+            if let error = model.error {
+                Text(ServiceText.message(for: error, chinese: zh)).foregroundStyle(.red)
+            } else if stillThere {
+                Text(ServiceText.stillThere(chinese: zh)).foregroundStyle(.red)
+            }
+        }
+    }
 
     var body: some View {
         NavigationStack {
             Form {
+                if passwordless { onSite } else {
                 Section {
                     Text(ServiceText.deleteConsequences(email: model.credentials?.email ?? "", host: host, chinese: zh))
                 }
@@ -165,6 +210,7 @@ private struct ServiceAccountDeleteView: View {
                     Button(L("永久注销", "Delete for good"), role: .destructive, action: confirm)
                         .disabled(password.isEmpty || model.busy)
                         .accessibilityIdentifier("service.delete.confirm")
+                }
                 }
             }
             .navigationTitle(L("注销账号", "Delete account"))
