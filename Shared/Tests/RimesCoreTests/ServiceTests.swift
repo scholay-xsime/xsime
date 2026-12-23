@@ -1777,9 +1777,11 @@ final class ServiceAccountTests: XCTestCase {
         XCTAssertEqual(leaves, 1)
     }
 
-    /// The whole sign-in against a running stand-in of a site (rssd's
-    /// `scripts/rssd-site-services-mock.mjs --client xsime=xsime://sign-in --daily-signed-in 30`),
-    /// with the page's part played over HTTP. Skipped unless XSIME_SITE_MOCK holds its address.
+    /// The whole sign-in against a running stand-in of a site: rssd's
+    /// `scripts/rssd-site-services-mock.mjs --client xsime=xsime://sign-in --daily-signed-in 30`, or
+    /// the Center's own code, `rssd/local-site/serve.cjs --client xsime=xsime://sign-in`, behind
+    /// something that forwards `/api/ai/v1/` to `/api/ai/` as the site does. The page's part is
+    /// played over HTTP. Skipped unless XSIME_SITE_MOCK holds the address.
     func testWholeSignInAgainstASiteStandIn() async throws {
         guard let address = ProcessInfo.processInfo.environment["XSIME_SITE_MOCK"], !address.isEmpty else {
             throw XCTSkip("XSIME_SITE_MOCK is not set")
@@ -1851,12 +1853,23 @@ final class ServiceAccountTests: XCTestCase {
         XCTAssertNotEqual(rotated?.accessToken, saved.accessToken)
         XCTAssertNotNil(status.offer)
 
-        // The old access token died with the refresh; the old refresh token ends the sign-in.
+        // The old access token died with the refresh.
         let direct = try ServiceClient(address: address)
         do { _ = try await direct.aiSession(token: saved.accessToken); XCTFail("an old access token worked") }
         catch let error as ServiceError { XCTAssertEqual(error.code, "account_token_invalid") }
-        do { _ = try await direct.refresh(refreshToken: saved.refreshToken); XCTFail("a spent refresh token worked") }
-        catch let error as ServiceError { XCTAssertEqual(error.code, "account_grant_invalid") }
+        // The old refresh token ends the sign-in. At the Center it does so only two minutes later:
+        // until then it may be a request that took long to arrive, and is told to wait.
+        func replay() async throws -> String? {
+            do { _ = try await direct.refresh(refreshToken: saved.refreshToken); return nil } catch let error as ServiceError { return error.code }
+        }
+        var refused = try await replay()
+        if refused == "account_rate_limited" {
+            status = try await account.aiStatus()
+            XCTAssertNotNil(status.offer, "a late request ended the sign-in")
+            _ = try await page("/local/clock", body: ["advance": 120])
+            refused = try await replay()
+        }
+        XCTAssertEqual(refused, "account_grant_invalid", "a spent refresh token worked")
         do { _ = try await account.aiStatus(); XCTFail("the sign-in survived a replay") }
         catch let error as ServiceError { XCTAssertTrue(error.isUnauthorized) }
         let ended = await account.credentials()
