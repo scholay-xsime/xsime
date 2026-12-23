@@ -110,12 +110,21 @@ struct SiteDeviceCloud: DeviceCloud {
     }
 
     func object(className: String, object: String) async throws -> CloudObject {
-        var after = 0
+        // Only the service can read a cursor. It goes back as it came.
+        var after = "0"
         for _ in 0..<100 {
-            let json = try await call("GET", "api/storage/changes", query: [URLQueryItem(name: "collection", value: className), URLQueryItem(name: "after", value: String(after))])
+            let json: [String: Any]
+            do {
+                json = try await call("GET", "api/storage/changes", query: [URLQueryItem(name: "collection", value: className), URLQueryItem(name: "after", value: after)])
+            } catch DeviceCloudError.other("storage_cursor_expired") where after != "0" {
+                after = "0"
+                continue
+            }
             guard let epoch = json["epoch"] as? Int, let changes = json["changes"] as? [[String: Any]] else { throw DeviceCloudError.other("bad_response") }
             if let found = changes.first(where: { $0["collection"] as? String == className && $0["id"] as? String == object }) { return try Self.object(found, epoch: epoch) }
-            guard json["more"] as? Bool == true, let cursor = json["cursor"] as? Int, cursor > after else { return CloudObject(epoch: epoch, version: 0, bytes: nil) }
+            guard json["more"] as? Bool == true else { return CloudObject(epoch: epoch, version: 0, bytes: nil) }
+            // A list that cannot be read to its end does not say that the object is not there.
+            guard let cursor = json["cursor"] as? String, cursor != after else { break }
             after = cursor
         }
         throw DeviceCloudError.other("bad_response")
@@ -168,6 +177,7 @@ struct SiteDeviceCloud: DeviceCloud {
                         case "devices": continuation.yield(.devices)
                         case "end":
                             let reason = ((try? JSONSerialization.jsonObject(with: Data(data.utf8))) as? [String: Any])?["reason"] as? String
+                            if reason == "replaced" { continuation.yield(.replaced) }
                             guard reason == "signed_out" || reason == "device_removed" else { return continuation.finish() }
                             // Finds the sign-in gone, and keeps the reason for the account page.
                             try? await account.checkSession()
