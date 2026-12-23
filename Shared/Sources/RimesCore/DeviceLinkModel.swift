@@ -175,6 +175,13 @@ public enum DeviceLinkText {
 
     // MARK: Settings sync
 
+    /// Beside the switch while it is off. The rest is in `syncExplanation`.
+    public static func syncNote(chinese: Bool) -> String {
+        pick(chinese,
+             "打开后，这台设备会改成和其他设备一样的设置。加密后才上传，服务器读不到。",
+             "Turned on, this device takes over the settings of your other devices. They are encrypted before they are uploaded, and the server cannot read them.")
+    }
+
     public static func syncExplanation(chinese: Bool) -> String {
         pick(chinese,
              "打开后，这台设备会改成和其他设备一样的设置；别处没有设过的，用这台设备的。只同步列出的这些，加密后才上传，服务器读不到，只能看到大小、时间和是哪台设备改的。关闭后，服务器上的那份留给其他设备用，可以另外清空。API key、词库、剪贴板和窗口位置都不同步。",

@@ -67,12 +67,7 @@ extension MacAccount {
             await link.remove(device)
         case .showProtection: await tell("文字怎样保护", DeviceLinkText.protection(chinese: true), ask)
 
-        case .setSync(let isOn):
-            if isOn {
-                let question = AccountQuestion(title: "打开设置同步？", text: DeviceLinkText.syncExplanation(chinese: true), action: "打开")
-                guard await ask(question) != nil else { return }
-            }
-            await link.setSync(isOn)
+        case .setSync(let isOn): await link.setSync(isOn)
         case .explainSync: await tell("怎样同步和保护", DeviceLinkText.syncExplanation(chinese: true), ask)
         case .resetSync:
             let question = AccountQuestion(title: "重置同步？", text: DeviceLinkText.resetConsequences(chinese: true), action: "重置同步")

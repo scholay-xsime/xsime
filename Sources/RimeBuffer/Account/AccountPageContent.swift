@@ -266,7 +266,7 @@ extension AccountPage {
         let isOn = state.sync != .off
         var value = "", problem: String?, canReset = false
         switch state.sync {
-        case .off: value = state.canSync ? "" : DeviceLinkText.membersOnly(chinese: true)
+        case .off: value = state.canSync ? DeviceLinkText.syncNote(chinese: true) : DeviceLinkText.membersOnly(chinese: true)
         case .working: value = DeviceLinkText.sync(state.sync, hasDevices: false, chinese: true)
         case .upToDate(let date): value = "\(DeviceLinkText.sync(state.sync, hasDevices: false, chinese: true)) · \(Self.when(date))"
         case .waitingForKey, .failed(.rolledBack), .failed(.unreadable):

@@ -161,7 +161,7 @@ private func checkAccountPage() async throws -> String? {
     else { return "the allowance or the model is missing" }
     guard await AccountPreview.wait(until: { source.devices.state.isSignedIn }) else { return "the device does not know of the sign-in" }
     guard page.row(.devices, "配对手机")?.value == "这是会员功能。", page.button(.devices, .pair)?.isEnabled == false,
-          page.row(.sync, "在我的设备之间同步设置")?.control == .toggle(isOn: false, action: .setSync(true), isEnabled: false)
+          let sync = page.row(.sync, "在我的设备之间同步设置"), sync.value == "这是会员功能。", sync.control == .toggle(isOn: false, action: .setSync(true), isEnabled: false)
     else { return "a member's function is not marked as one" }
     if let word = page.forbidden { return "signed in, \(word)" }
 
@@ -804,15 +804,21 @@ private func checkAccountSync() async throws -> String? {
     await preview.demo.pair()
     guard await AccountPreview.wait(until: { source.devices.state.canSync && !source.devices.state.phones.isEmpty }) else { return "the devices are not paired" }
 
-    // Off until the user turns it on, after reading what it does.
+    // Off until the user turns it on. What that does stands beside the switch, and what syncs
+    // below it. The rest can be read, and nothing is asked.
     guard source.devices.state.sync == .off, SyncedSettings.groups.allSatisfy({ page.row(.sync, $0.title(chinese: true)) != nil }) else { return "the list of settings is missing" }
-    await source.perform(.setSync(true), ask: no.ask)
-    guard source.devices.state.sync == .off, no.asked.first?.text.contains("词库") == true else { return "sync was turned on without a yes" }
+    guard let row = page.row(.sync, "在我的设备之间同步设置"), row.value == "打开后，这台设备会改成和其他设备一样的设置。加密后才上传，服务器读不到。",
+          row.control == .toggle(isOn: false, action: .setSync(true), isEnabled: true) else { return "the switch does not say what it does" }
+    guard page.button(.sync, .explainSync) != nil else { return "the rest cannot be read" }
+    await source.perform(.explainSync, ask: yes.ask)
+    guard yes.asked.count == 1, yes.asked[0].text.contains("词库"), yes.asked[0].cancel == nil else { return "what syncs and what does not is not told" }
 
     await phone.link.setSync(true)
     guard await AccountPreview.wait(until: { if case .upToDate = phone.state.sync { return true } else { return false } }) else { return "the phone does not sync" }
-    await source.perform(.setSync(true), ask: yes.ask)
+    await source.perform(.setSync(true), ask: no.ask)
+    guard no.asked.isEmpty else { return "turning sync on asks for something" }
     guard await AccountPreview.wait(15, until: { if case .upToDate = source.devices.state.sync { return true } else { return false } }) else { return "the Mac does not sync: \(source.devices.state.sync)" }
+    guard page.row(.sync, "在我的设备之间同步设置")?.value.hasPrefix("已同步 · ") == true else { return "the page does not say how sync stands" }
     guard habits.load()["builtin:wubi86", "rimes_wubi_fifth_code"] == true else { return "the phone's setting did not reach this Mac" }
     if let word = page.forbidden { return word }
 
