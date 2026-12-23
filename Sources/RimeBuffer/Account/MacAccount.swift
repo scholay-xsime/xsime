@@ -20,12 +20,15 @@ final class MacAccount: ObservableObject {
     let consent: BuiltInAIConsent
     /// Why the Provider list could not be brought in line with the account.
     private(set) var providerProblem: String?
+    /// The keychain does not give out the sign-in now. Whether there is one is not known then.
+    @Published private(set) var isUnreadable = false
 
     private let inbox: MacDeviceInbox?
     private let selection: AITextConnectorSelectionStore
     private let catalog: AIProviderProfileCatalogStore
     private var watching = Set<AnyCancellable>()
     private var isRunning = false
+    private var shown: [AccountPage: Int] = [:]
     private let browser: ServiceAccountModel.Browser
 
     var link: DeviceLink { devices.link }
@@ -44,8 +47,17 @@ final class MacAccount: ObservableObject {
         // Published values arrive before they are stored: look at them a moment later.
         account.$ai.combineLatest(account.$aiChecked).receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.updateProviders() }.store(in: &watching)
-        account.$accountDeleted.filter { $0 }.receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in self?.leave() }.store(in: &watching)
+        // Signed out by the user, or the account is gone. What belonged to it here goes as well.
+        account.onLeave = { [consent, devices] in
+            consent.withdraw()
+            await devices.link.signedOut()
+        }
+        // The connection is often the first to be told that the service has ended the sign-in.
+        devices.$state.map(\.isSignedIn).removeDuplicates().dropFirst().filter { !$0 }.receive(on: DispatchQueue.main)
+            .sink { [weak account] _ in
+                guard let account, account.phase == .signedIn else { return }
+                Task { await account.load() }
+            }.store(in: &watching)
         // What the account may do can change at the service, as when a membership is granted or ends.
         account.$credentials.map { $0?.membership }.removeDuplicates().dropFirst().receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
@@ -97,7 +109,7 @@ final class MacAccount: ObservableObject {
             switch account.phase {
             case .signedIn: await account.refresh(ifOlderThan: 30)
             // Also after a sign-in in the `service-account` window.
-            case .signedOut: await account.load()
+            case .signedOut: await load()
             case .signingIn: return
             }
             guard account.phase == .signedIn, page == .devices else { return }
@@ -107,6 +119,33 @@ final class MacAccount: ObservableObject {
             default: break
             }
             await link.loadDevices()
+        }
+    }
+
+    func load() async {
+        await account.load()
+        isUnreadable = !account.loaded
+    }
+
+    /// Pages are counted, because Settings may replace one by another of the same kind.
+    func appeared(_ page: AccountPage) { shown[page, default: 0] += 1 }
+
+    /// A code that is not on screen any more is void, and a phone that asks gets its answer:
+    /// nobody is here to give another.
+    func disappeared(_ page: AccountPage) {
+        shown[page, default: 0] -= 1
+        guard page == .devices, needsThePage else { return }
+        Task {
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            if shown[.devices, default: 0] <= 0, needsThePage { await link.closePairing() }
+        }
+    }
+
+    /// Whether a pairing is at a point where the user has to see it.
+    private var needsThePage: Bool {
+        switch devices.state.pairing {
+        case .showing, .asking: return true
+        case .idle, .confirming, .waiting, .paired, .failed: return false
         }
     }
 
@@ -124,18 +163,7 @@ final class MacAccount: ObservableObject {
         if account.phase == .signedIn { await link.accountChanged() }
     }
 
-    func signOut() async {
-        await account.signOut()
-        consent.withdraw()
-        await link.signedOut()
-    }
-
-    /// The account is gone. So is everything that belonged to it here.
-    private func leave() {
-        consent.withdraw()
-        let link = link
-        Task { await link.signedOut() }
-    }
+    func signOut() async { await account.signOut() }
 
     // MARK: 犀术AI
 

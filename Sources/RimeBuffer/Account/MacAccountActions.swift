@@ -24,7 +24,7 @@ extension MacAccount {
         switch action {
         case .signIn: await signIn()
         case .retry:
-            await account.refresh()
+            if account.loaded { await account.refresh() } else { await load() }
             await link.refresh()
         case .manageInBrowser: if let page = account.accountPage { NSWorkspace.shared.open(page) }
         case .signOut:

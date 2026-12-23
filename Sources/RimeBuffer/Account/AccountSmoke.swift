@@ -6,7 +6,8 @@ import RimesCore
 @MainActor
 func runAccountSmokeTest() async -> Bool {
     let checks: [(String, @MainActor () async throws -> String?)] = [
-        ("place", checkAccountPlace), ("account", checkAccountPage), ("devices", checkAccountDevices),
+        ("place", checkAccountPlace), ("machine", checkMachine), ("account", checkAccountPage), ("devices", checkAccountDevices),
+        ("question", checkPairingQuestion), ("ended", checkEndedSignIn),
         ("inbox", checkDeviceInbox), ("settings", checkSyncedSettings), ("sync", checkAccountSync),
     ]
     // Side by side: each has an account and stores of its own, and most of the time is waiting.
@@ -33,14 +34,6 @@ func runAccountSmokeTest() async -> Bool {
 // MARK: Reading a page
 
 private extension AccountPageItem {
-    var buttons: [AccountButton] {
-        switch self {
-        case .row(let row): if case .button(let button) = row.control { return [button] } else { return [] }
-        case .card(_, _, _, let buttons): return buttons
-        case .heading, .code: return []
-        }
-    }
-
     var texts: [String] {
         switch self {
         case .heading(let title): return [title]
@@ -99,13 +92,57 @@ private func checkAccountPlace() async throws -> String? {
     return nil
 }
 
+/// The keychain of a Mac may be carried to another one, with the sign-in in it.
+@MainActor
+private func checkMachine() async throws -> String? {
+    let site = AccountPreviewSite(), old = Data("the old Mac".utf8), new = Data("the new Mac".utf8)
+    func account(_ host: Data?) -> ServiceAccount { ServiceAccount(store: MacServiceStore(site, host: { host }), transport: site) }
+    // A sign-in from before this was written down belongs to the Mac it is found on.
+    try site.signIn()
+    guard await account(old).credentials() != nil, site.stored.count == 2 else { return "an older sign-in is not used, or not marked" }
+    guard await account(old).credentials() != nil else { return "a sign-in is not found again on the same Mac" }
+    // Which Mac this is cannot be told: nothing is used, and nothing is lost.
+    let before = site.stored
+    for unknown in [Data(), nil] {
+        let unsure = account(unknown)
+        guard await unsure.credentials() == nil, await !unsure.isReadable() else { return "a sign-in was used without knowing whose it is" }
+        await unsure.signOut()
+    }
+    guard site.stored == before else { return "a sign-in was changed without knowing whose it is" }
+    // On another Mac. The first look comes from what would have asked the service with it.
+    let copy = account(new)
+    do {
+        _ = try await copy.accessToken()
+        return "a copied sign-in gave out a token"
+    } catch {}
+    guard await copy.credentials() == nil, await copy.isReadable(), site.stored.isEmpty else { return "a copied sign-in is still there" }
+    guard site.requestCount == 0 else { return "the service heard of a copied sign-in" }
+
+    // Signing in there works as anywhere, and signing out leaves nothing.
+    let model = ServiceAccountModel(account: copy, address: AccountPreviewSite.address, deviceName: "新的 Mac")
+    await model.signIn { page, _ in
+        let state = URLComponents(url: page, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "state" }?.value ?? ""
+        return URL(string: "xsime://sign-in?code=preview&state=\(state)")!
+    }
+    // Looked at before anything reads it, which would write down what is missing.
+    guard site.stored.values.contains(new), await account(new).credentials()?.email == "user@example.com" else { return "a new sign-in is not bound to the Mac" }
+    await model.signOut()
+    guard site.stored.isEmpty else { return "signing out left \(site.stored.keys.sorted())" }
+    return nil
+}
+
 @MainActor
 private func checkAccountPage() async throws -> String? {
     let preview = AccountPreview(isMember: false)
     defer { preview.remove() }
     let source = preview.source, page = AccountReader(source: source), no = AccountAnswers(nil), yes = AccountAnswers("")
     guard AccountPage.allCases.allSatisfy({ page.items($0).isEmpty }) else { return "a page claims something before it is known" }
-    await source.account.load()
+    // Not known is not signed out.
+    preview.site.setLocked(true)
+    await source.load()
+    guard AccountPage.allCases.allSatisfy({ page.button($0, .signIn) == nil && page.shows($0, "读不到这台 Mac 上保存的登录") }) else { return "a locked keychain looks like something else" }
+    preview.site.setLocked(false)
+    await source.perform(.retry, ask: no.ask)
     for each in AccountPage.allCases {
         guard page.items(each).count == 1, page.button(each, .signIn)?.isEnabled == true, page.shows(each, "不登录不影响输入"), page.shows(each, "xsime.com")
         else { return "\(each.rawValue) does not offer to sign in" }
@@ -216,6 +253,89 @@ private func checkAccountDevices() async throws -> String? {
     guard no.asked.first?.text.contains("需要重新登录并配对") == true, !source.devices.state.phones.isEmpty else { return "removed without a yes" }
     await source.perform(.remove(device.id, name: device.name), ask: yes.ask)
     guard await AccountPreview.wait(until: { source.devices.state.phones.isEmpty }) else { return "the phone was not removed" }
+    return nil
+}
+
+/// The question for a phone comes up by itself, maybe while the user is typing. And it goes
+/// with the page it is on.
+@MainActor
+private func checkPairingQuestion() async throws -> String? {
+    let preview = AccountPreview(isMember: true)
+    defer { preview.remove() }
+    let source = preview.source, phone = preview.demo.phone
+    try preview.site.signIn()
+    await source.account.load()
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: 700), styleMask: [.titled], backing: .buffered, defer: true)
+    window.isReleasedWhenClosed = false
+    window.contentView = AccountSettingsPage(.devices, source: source)
+    guard await AccountPreview.wait(until: { source.devices.state.canSend && phone.state.canSend }) else { return "the devices did not start" }
+
+    func button(_ title: String) -> NSButton? {
+        func all(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(all) }
+        return window.contentView.map(all)?.compactMap { $0 as? NSButton }.first { $0.title == title }
+    }
+    func ask() async -> Bool {
+        await source.link.showCode()
+        guard case .showing(let code, _) = source.devices.state.pairing else { return false }
+        await phone.link.scan(code)
+        return await AccountPreview.wait(until: { button("允许") != nil })
+    }
+    guard await ask(), let allow = button("允许"), let decline = button("不允许") else { return "the page does not ask" }
+    guard !allow.isEnabled else { return "it can be allowed the moment it appears" }
+    guard decline.isEnabled else { return "it cannot be declined at once" }
+    allow.performClick(nil)
+    guard allow.keyEquivalent.isEmpty, decline.keyEquivalent.isEmpty, window.defaultButtonCell == nil else { return "a key can allow it" }
+    guard await AccountPreview.wait(until: { button("允许")?.isEnabled == true }), source.devices.state.phones.isEmpty else { return "it can never be allowed, or was by a click that came too early" }
+    // The page is drawn anew when something else on it changes. That is no new question.
+    let before = button("允许")
+    await source.link.rename("改了名字")
+    guard await AccountPreview.wait(until: { button("允许") !== before }), let allow = button("允许"), allow.isEnabled else { return "a page drawn anew starts over" }
+    allow.performClick(nil)
+    guard await AccountPreview.wait(until: { source.devices.state.phones.first?.status == .paired }) else { return "the button does nothing" }
+    await phone.link.closePairing()
+
+    // Left with nothing on it, the page has no say in what begins after that.
+    window.contentView = NSView()
+    await source.link.showCode()
+    guard case .showing(let code, _) = source.devices.state.pairing else { return "no code" }
+    try await Task.sleep(nanoseconds: 600_000_000)
+    guard case .showing(code, _) = source.devices.state.pairing else { return "a page that had nothing on it ended the pairing" }
+    // Settings may put another page of the same kind in its place: the code stays good.
+    window.contentView = AccountSettingsPage(.devices, source: source)
+    window.contentView = AccountSettingsPage(.devices, source: source)
+    try await Task.sleep(nanoseconds: 600_000_000)
+    guard case .showing(code, _) = source.devices.state.pairing else { return "a new page ended the pairing" }
+    // Gone from the screen, it is void.
+    window.contentView = NSView()
+    guard await AccountPreview.wait(until: { source.devices.state.pairing == .idle }) else { return "a code is good that nobody sees" }
+    // And a phone that is asking hears no.
+    window.contentView = AccountSettingsPage(.devices, source: source)
+    guard await ask() else { return "the page does not ask again" }
+    window.contentView = NSView()
+    guard await AccountPreview.wait(until: { phone.state.pairing == .failed(.declined) }) else { return "a phone is left waiting" }
+
+    // Signing out ends the pairing from before as well.
+    guard source.devices.state.phones.count == 1 else { return "declining undid an earlier pairing" }
+    await source.perform(.signOut, ask: AccountAnswers("").ask)
+    guard await AccountPreview.wait(until: { source.devices.state.devices.isEmpty }) else { return "the pairing outlives signing out" }
+    return nil
+}
+
+/// The connection hears first that the service has ended the sign-in. The page follows, and the
+/// pairing stays for when the user signs in again.
+@MainActor
+private func checkEndedSignIn() async throws -> String? {
+    let preview = AccountPreview(isMember: true)
+    defer { preview.remove() }
+    let source = preview.source
+    try preview.site.signIn()
+    await source.account.load()
+    await preview.demo.pair()
+    guard await AccountPreview.wait(until: { source.devices.state.phones.first?.status == .paired }) else { return "the devices are not paired" }
+    try preview.site.delete("site-credentials")
+    await preview.demo.cloud.endSignIns()
+    guard await AccountPreview.wait(until: { source.account.phase == .signedOut }) else { return "the page goes on showing a sign-in that has ended" }
+    guard source.devices.state.phones.count == 1 else { return "the service can undo a pairing by ending the sign-in" }
     return nil
 }
 

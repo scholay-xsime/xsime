@@ -9,11 +9,15 @@ final class AccountPreviewSite: ServiceTransport, ServiceSecretStore, @unchecked
     private var secrets: [String: Data] = [:]
     private var membership: Any = NSNull()
     private var windows: [[String: Any]] = []
-    private var isDown = false
-    private var forgotten = 0
+    private var isDown = false, isLocked = false
+    private var forgotten = 0, requests = 0
 
     /// How often the kept conversations were deleted.
     var timesForgotten: Int { lock.withLock { forgotten } }
+    /// How often the service was asked for anything.
+    var requestCount: Int { lock.withLock { requests } }
+    /// What is stored, as it is.
+    var stored: [String: Data] { lock.withLock { secrets } }
 
     func setMember(_ isMember: Bool) {
         lock.withLock {
@@ -27,6 +31,8 @@ final class AccountPreviewSite: ServiceTransport, ServiceSecretStore, @unchecked
 
     func setAllowance(_ list: [[String: Any]]) { lock.withLock { windows = list } }
     func setDown(_ down: Bool) { lock.withLock { isDown = down } }
+    /// As while the login keychain is locked.
+    func setLocked(_ locked: Bool) { lock.withLock { isLocked = locked } }
 
     /// Stores a session as signing in would.
     func signIn() throws {
@@ -36,12 +42,18 @@ final class AccountPreviewSite: ServiceTransport, ServiceSecretStore, @unchecked
         ] as [String: Any]), key: "site-credentials")
     }
 
-    func read(_ key: String) throws -> Data? { lock.withLock { secrets[key] } }
+    func read(_ key: String) throws -> Data? {
+        try lock.withLock {
+            guard !isLocked else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(errSecInteractionNotAllowed)) }
+            return secrets[key]
+        }
+    }
     func write(_ data: Data, key: String) throws { lock.withLock { secrets[key] = data } }
     func delete(_ key: String) throws { lock.withLock { secrets[key] = nil } }
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let answer: [String: Any] = try lock.withLock {
+            requests += 1
             guard !isDown else { throw URLError(.notConnectedToInternet) }
             let account: [String: Any] = ["email": "user@example.com", "identities": [[String: Any]](), "membership": membership]
             switch request.url?.path {
@@ -115,12 +127,14 @@ func renderAccountPages(to directory: String) async -> Bool {
     try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     var isFine = true
 
-    func render(_ name: String, _ page: AccountPage, isMember: Bool = true, signedIn: Bool = true, prepare: (AccountPreview) async -> Void = { _ in }) async {
+    func render(_ name: String, _ page: AccountPage, isMember: Bool = true, signedIn: Bool = true, isLocked: Bool = false,
+                prepare: (AccountPreview) async -> Void = { _ in }) async {
         let preview = AccountPreview(isMember: isMember, settings: AccountPreviewSettings(), phoneSettings: AccountPreviewSettings())
         defer { preview.remove() }
         if signedIn { try? preview.site.signIn() }
+        preview.site.setLocked(isLocked)
         MacAccount.shared = preview.source
-        await preview.source.account.load()
+        await preview.source.load()
         _ = await AccountPreview.wait { preview.demo.computer.state.isLoaded && preview.demo.phone.state.isLoaded }
         await prepare(preview)
         // Let the last change arrive on screen.
@@ -129,6 +143,7 @@ func renderAccountPages(to directory: String) async -> Bool {
     }
 
     await render("account-signed-out", .account, signedIn: false)
+    await render("account-locked", .account, isLocked: true)
     await render("account", .account, isMember: false)
     await render("account-without-ai", .account, isMember: false) {
         $0.site.setAllowance([["period": "day", "limit": 0, "remaining": 0]])

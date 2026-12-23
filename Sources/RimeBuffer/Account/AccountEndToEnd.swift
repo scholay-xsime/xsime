@@ -124,8 +124,11 @@ private final class AccountEndToEnd {
                                                  platform: .ios, name: "测试 iPhone", inbox: phoneInbox, settings: phoneSettings))
     }
 
+    /// Where the sign-in lies that was carried to another Mac.
+    private var copiedItem: String { place.accountItem + ".copy" }
+
     func cleanUp() {
-        try? KeychainServiceSecretStore(service: place.accountItem).delete("site-credentials")
+        for item in [place.accountItem, copiedItem] { try? MacServiceStore(KeychainServiceSecretStore(service: item)).delete("site-credentials") }
         try? KeychainDeviceSecretStore(service: place.devicesItem).delete()
         defaults.removePersistentDomain(forName: suite)
         try? FileManager.default.removeItem(at: files)
@@ -211,6 +214,7 @@ private final class AccountEndToEnd {
         try await useAI()
         try await afterTheSignInWasEnded()
         try await afterTheMembership()
+        try await onAnotherMac()
         try await removePhone()
         try await deleteAccount()
     }
@@ -317,6 +321,7 @@ private final class AccountEndToEnd {
     private func afterTheSignInWasEnded() async throws {
         try await site.call("/local/sign-out", body: ["email": site.email])
         try await wait("both notice") { !mac.devices.state.isSignedIn && !phone.state.isSignedIn }
+        try await wait("the Mac's page shows it by itself") { mac.account.phase == .signedOut }
         await askServiceAgain()
         try check(mac.account.phase == .signedOut && phoneAccount.phase == .signedOut, "still signed in")
         try await picture("signed-out-by-the-service", .devices)
@@ -338,6 +343,22 @@ private final class AccountEndToEnd {
         try await site.call("/local/membership", body: ["email": site.email, "until": "2027-12-31T16:00:00Z"])
         await askServiceAgain()
         try await wait("both are members again") { mac.devices.state.canSend && phone.state.canSend }
+    }
+
+    /// The keychain was carried to another Mac. This one goes on being signed in.
+    private func onAnotherMac() async throws {
+        let here = KeychainServiceSecretStore(service: place.accountItem), there = KeychainServiceSecretStore(service: copiedItem)
+        for key in ["site-credentials", "site-host"] {
+            guard let data = try here.read(key) else { throw Failure(description: "there is no \(key)") }
+            try there.write(data, key: key)
+        }
+        let copy = ServiceAccount(store: MacServiceStore(there, host: { Data("another Mac".utf8) }))
+        try check(await copy.credentials() == nil, "the copy is used on another Mac")
+        try check(try there.read("site-credentials") == nil && there.read("site-host") == nil, "the copy is still there")
+        try await MacBuiltInAI.account.checkSession()
+        await mac.account.refresh()
+        try check(mac.account.phase == .signedIn && mac.account.error == nil, "the copy ended the sign-in of this Mac: \(String(describing: mac.account.error))")
+        print("ok            a sign-in carried to another Mac is dropped there and goes on here")
     }
 
     private func removePhone() async throws {
