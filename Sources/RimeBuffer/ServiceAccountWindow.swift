@@ -5,7 +5,6 @@ import SwiftUI
 /// Asks for the password once more, after saying what deleting the account does.
 struct ServiceAccountDeleteSheet: View {
     @ObservedObject var model: ServiceAccountModel
-    let host: String
     @Binding var isPresented: Bool
     @State private var password = ""
     @State private var stillThere = false
@@ -14,13 +13,19 @@ struct ServiceAccountDeleteSheet: View {
         if model.credentials?.hasPassword == false { onSite } else { withPassword }
     }
 
+    /// Which account it is, and what happens to it.
+    @ViewBuilder private var consequences: some View {
+        Text("注销账号").font(.headline)
+        Text(model.credentials?.displayName ?? "").bold().lineLimit(1).truncationMode(.middle)
+        Text(ServiceText.deleteConsequences(chinese: true)).fixedSize(horizontal: false, vertical: true)
+    }
+
     /// An account without a password is deleted on the service's page; this sheet sends the
     /// user there and then checks that the account is gone.
     private var onSite: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("注销账号").font(.headline)
-            Text(ServiceText.deleteOnSiteConsequences(account: model.credentials?.displayName ?? "", host: host, chinese: true))
-                .fixedSize(horizontal: false, vertical: true)
+            consequences
+            Text(ServiceText.deleteOnSiteSteps(chinese: true)).fixedSize(horizontal: false, vertical: true)
             if let error = model.error {
                 Text(ServiceText.message(for: error, chinese: true)).foregroundStyle(.red)
             } else if stillThere {
@@ -47,9 +52,7 @@ struct ServiceAccountDeleteSheet: View {
 
     private var withPassword: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("注销账号").font(.headline)
-            Text(ServiceText.deleteConsequences(email: model.credentials?.email ?? "", host: host, chinese: true))
-                .fixedSize(horizontal: false, vertical: true)
+            consequences
             SecureField("密码", text: $password)
                 .textContentType(.password)
                 .onSubmit(confirm)

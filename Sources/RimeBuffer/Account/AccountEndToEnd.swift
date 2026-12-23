@@ -49,6 +49,45 @@ final class SitePageVisitor: @unchecked Sendable {
     }
 }
 
+/// Passes requests to a model on as they are, and keeps what they carried.
+private final class SentAIRequests: URLProtocol, URLSessionDataDelegate {
+    private static let lock = NSLock()
+    private static var kept: [(source: String?, status: Int)] = []
+    /// Where each request said its text came from, and what it was answered with.
+    static var all: [(source: String?, status: Int)] { lock.withLock { kept } }
+
+    static func configuration() -> URLSessionConfiguration {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [SentAIRequests.self]
+        return configuration
+    }
+
+    private var session: URLSession?
+    private var source: String?
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() { session?.invalidateAndCancel() }
+    override func startLoading() {
+        var onward = request
+        onward.httpBody = request.sentBody
+        source = (onward.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any])?["request_source"] as? String
+        let session = URLSession(configuration: .ephemeral, delegate: self, delegateQueue: nil)
+        self.session = session
+        session.dataTask(with: onward).resume()
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        Self.lock.withLock { Self.kept.append((source, (response as? HTTPURLResponse)?.statusCode ?? 0)) }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        completionHandler(.allow)
+    }
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) { client?.urlProtocol(self, didLoad: data) }
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        if let error { client?.urlProtocol(self, didFailWithError: error) } else { client?.urlProtocolDidFinishLoading(self) }
+        session.finishTasksAndInvalidate()
+    }
+}
+
 /// `account-e2e <folder>`: this Mac and a phone against a running stand-in of the site, whose
 /// address is XSIME_E2E_URL: rssd-center's `rssd/local-site/serve.cjs --client
 /// xsime=xsime://sign-in`, which answers with the Center's own code. The requests, the keys,
@@ -89,7 +128,6 @@ private final class AccountEndToEnd {
     private let habits: InputHabitsStore
     private let catalog: AIProviderProfileCatalogStore
     private let selection: AITextConnectorSelectionStore
-    private let consent: BuiltInAIConsent
     private let mac: MacAccount
 
     private let phoneAccount: ServiceAccountModel
@@ -110,14 +148,13 @@ private final class AccountEndToEnd {
         habits = InputHabitsStore(root: RimesPaths.userDirectory())
         catalog = AIProviderProfileCatalogStore(rootDirectory: files, legacyConfigurationStore: OpenAICompatibleConfigurationStore(rootDirectory: files))
         selection = AITextConnectorSelectionStore(defaults: defaults)
-        consent = BuiltInAIConsent(defaults: defaults)
         let inbox = MacDeviceInbox(bus: { bus })
         let link = DeviceLink(
             account: MacBuiltInAI.account,
             storage: DeviceLinkStorage(secrets: KeychainDeviceSecretStore(service: place.devicesItem), directory: place.devices, host: DeviceHost.digest()),
             platform: .macos, name: "测试 Mac", inbox: inbox, settings: MacSyncedSettings(habits: habits, defaults: defaults, notifications: NotificationCenter(), reloadHabits: {}))
         mac = MacAccount(account: ServiceAccountModel(account: MacBuiltInAI.account, address: address, deviceName: "测试 Mac"), devices: DeviceLinkModel(link: link),
-                         inbox: inbox, consent: consent, selection: selection, catalog: catalog, browser: { page, _ in try await site.agree(to: page) })
+                         inbox: inbox, selection: selection, catalog: catalog, usesDefaultAI: { false }, browser: { page, _ in try await site.agree(to: page) })
         let account = ServiceAccount(store: AccountPreviewSite())
         phoneAccount = ServiceAccountModel(account: account, address: address, deviceName: "测试 iPhone")
         phone = DeviceLinkModel(link: DeviceLink(account: account, storage: DeviceLinkStorage(secrets: MemoryDeviceSecretStore(), directory: files.appendingPathComponent("phone")),
@@ -191,12 +228,28 @@ private final class AccountEndToEnd {
         try await wait("the Mac hears that it arrived") { mac.devices.state.transfers.first?.state == .delivered }
     }
 
+    /// As any function that asks the text AI in use.
     private func ask(_ text: String) async -> Result<[AITextProviderBlock], AITextProviderError>? {
+        await answer { AITextConnectorRegistry(selectionStore: self.selection, providers: [self.provider]).generate(AITextProviderRequest(requestID: UUID(), sourceText: text), onEvent: { _ in }, completion: $0) }
+    }
+
+    /// As 意识流输入 asks for a guess while the user writes.
+    private func guess(_ letters: String) async -> Result<[AITextProviderBlock], AITextProviderError>? {
+        let engine = AIStreamInputInferenceEngine(provider: StreamInputConfiguredAITextProvider(
+            connectorRegistry: AITextConnectorRegistry(selectionStore: selection, providers: [provider]), defaults: defaults))
+        let request = StreamInputInferenceRequest(requestID: UUID(), sourceText: letters, automaticSyllableSpaceOffsets: [],
+                                                  settings: PluginConfigurationCatalog.streamInputSettings(defaults: defaults), enforcingMinimumAfterRetry: false, excludedGuesses: [])
+        return await answer { engine.infer(request, onEvent: { _ in }, completion: $0) }
+    }
+
+    private var provider: AIProviderProfileTextProvider {
         let account = MacBuiltInAI.account
-        let provider = AIProviderProfileTextProvider(selectionStore: selection, catalogStore: catalog, builtInAccount: { account }, builtInConsent: consent)
-        guard let route = try? catalog.routeReference(profileID: BuiltInAI.providerID, routeID: MacBuiltInAI.routeID) else { return nil }
+        return AIProviderProfileTextProvider(selectionStore: selection, catalogStore: catalog, sessionConfigurationFactory: SentAIRequests.configuration, builtInAccount: { account })
+    }
+
+    private func answer(_ start: (@escaping (Result<[AITextProviderBlock], AITextProviderError>) -> Void) -> any AITextCancellable) async -> Result<[AITextProviderBlock], AITextProviderError>? {
         var result: Result<[AITextProviderBlock], AITextProviderError>?
-        _ = provider.generate(AITextProviderRequest(requestID: UUID(), sourceText: text, providerRoute: route), onEvent: { _ in }, completion: { result = $0 })
+        _ = start { result = $0 }
         _ = await AccountPreview.wait(20) { result != nil }
         return result
     }
@@ -294,10 +347,10 @@ private final class AccountEndToEnd {
     }
 
     private func useAI() async throws {
-        guard case .failure(.invalidConfiguration(BuiltInAIConsent.missing))? = await ask("你好") else { throw Failure(description: "a request went out without an agreement") }
+        // Signing in was all it took.
+        try check(mac.usesBuiltInAI, "犀术AI is not in use after signing in")
         await mac.account.refresh()
         let before = mac.account.aiAllowance?.remaining ?? 0
-        mac.useBuiltInAI()
         let answer = await ask("把这句话润色一下")
         guard case .success(let blocks)? = answer else { throw Failure(description: "犀术AI did not answer: \(String(describing: answer))") }
         await mac.account.refresh()
@@ -305,6 +358,24 @@ private final class AccountEndToEnd {
         try check(before - after == 1, "one request used up \(before - after)")
         print("ok            犀术AI answered with \(blocks.map(\.text.count).reduce(0, +)) characters; \(after) requests left")
         try await picture("uses-ai", .account)
+
+        // What is sent while the user writes says so, and nothing else does.
+        let guessed = await guess("jintiantianqihenhao")
+        let sent = SentAIRequests.all
+        try check(sent.count == 2 && sent[0].source == nil && sent[1].source == "typing" && sent.allSatisfy { $0.status == 200 }, "犀术AI was asked with \(sent), the guess: \(String(describing: guessed))")
+        print("ok            the service takes a request that says it was sent while typing")
+
+        if let isOn = mac.account.improvement {
+            try check(isOn, "the choice to improve 犀术AI does not start on")
+            for wanted in [false, true] {
+                try check(await mac.account.setImprovement(wanted), "the choice was not taken: \(String(describing: mac.account.error))")
+                await phoneAccount.refresh()
+                try check(mac.account.improvement == wanted && phoneAccount.improvement == wanted, "the phone does not hear of the choice")
+            }
+            print("ok            the choice to improve 犀术AI reaches the phone")
+        } else {
+            print("--            this service does not offer the choice to improve 犀术AI")
+        }
 
         try await site.call("/local/settings", body: ["ai": ["settings": ["perMinute": 1]]])
         guard case .failure(.invalidConfiguration(let words))? = await ask("再来一次") else { throw Failure(description: "the limit of a minute was not kept") }

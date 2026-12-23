@@ -80,13 +80,14 @@ App 内可以注销（App Store 要求）。已登录时设置页最下面有"�
 ### 同意
 
 - **同意只在登录时问一次**（所有者 2026-12-23 定）。xsime.com 的注册和登录页有一个勾，不预先勾上："我已阅读并同意《隐私说明》，
-  发给犀术 AI 的内容会交给阿里云处理"。登录成功就能用犀术AI，App、键盘和手表都不再弹同意页。
+  发给犀术 AI 的内容会交给阿里云处理"。登录成功就能用犀术AI，Mac、iPhone 的 App 和键盘、手表都不再弹同意页。
   依据是苹果审核指南 5.1.2(i)：交给第三方 AI 之前要说清楚并取得明确许可。所以这个勾和《隐私说明》要先上线，客户端才能送审。
 - 不想用的人在账号页关掉"用作键盘的 AI 服务"，或者退出登录。用户原来选了自己的服务时，登录不改他的选择。
+- Mac 上登录后，犀术AI 就是文本 AI。用户选过别的，或者默认的 Codex 已经登录时，不改他的选择，账号页留一个"用作文本 AI"的按钮，
+  按下也不再问。《隐私说明》的链接就在旁边。
 - 用户自己配的服务照旧：第一次发送之前键盘面板先问，因为那是发给别家（`ProviderConfiguration.needsConsent`）。
   同意记在 `AppConfiguration.consents`，值是接口地址。
 - 界面和网页的文字都写明了阿里云。换成别的公司，要改文字、发新版客户端，并在网页上重新请用户同意。
-- macOS 还有自己的同意页（`BuiltInAIConsent`），会照 iPhone 的做法去掉。它用到的旧文字放在 `ServiceMacLegacy.swift`，到时一起删。
 
 ### 意识流输入和次数
 
@@ -190,8 +191,7 @@ iPhone 一侧的约定：
 | `Shared/Sources/RimesCore/ServiceSignInBrowser.swift` | 系统登录窗口的封装 |
 | `Shared/Sources/RimesCore/ServiceAI.swift` | 内置 AI 在 Provider 列表里的条目、次数的周期、模型公示、错误提示、删除保存的对话 |
 | `Shared/Sources/RimesCore/WatchAIHandoff.swift` | 手表向 iPhone 要访问令牌的约定 |
-| `Sources/RimeBuffer/Account/`、`platforms/ios/App/ServiceAccountView.swift` | 两个平台的账号页。Mac 的这个目录还有同意页、我的设备、收发和设置同步 |
-| `Shared/Sources/RimesCore/ServiceMacLegacy.swift` | Mac 的同意页还在用的旧文字，和它一起删 |
+| `Sources/RimeBuffer/Account/`、`platforms/ios/App/ServiceAccountView.swift` | 两个平台的账号页。Mac 的这个目录还有我的设备、收发和设置同步 |
 | `platforms/ios/App/ServiceAccountLink.swift` | iPhone 上账号和 Provider 列表的联动、没登录时的入口 |
 | `platforms/ios/Keyboard/BuiltInAIPlugin.swift` | 键盘里用犀术AI 执行插件，以及各种拒绝的提示 |
 

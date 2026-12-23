@@ -34,6 +34,24 @@ private final class BuiltInAISmokeService: ServiceTransport, @unchecked Sendable
     }
 }
 
+extension URLRequest {
+    /// The body, which a session hands to a `URLProtocol` as a stream.
+    var sentBody: Data {
+        var body = httpBody ?? Data()
+        if body.isEmpty, let stream = httpBodyStream {
+            stream.open()
+            defer { stream.close() }
+            var buffer = [UInt8](repeating: 0, count: 65_536)
+            while stream.hasBytesAvailable {
+                let count = stream.read(&buffer, maxLength: buffer.count)
+                if count <= 0 { break }
+                body.append(buffer, count: count)
+            }
+        }
+        return body
+    }
+}
+
 /// Stands in for the gateway: records what each model request carried and streams a reply.
 private final class BuiltInAISmokeGateway: URLProtocol {
     private static let lock = NSLock()
@@ -49,18 +67,7 @@ private final class BuiltInAISmokeGateway: URLProtocol {
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func stopLoading() {}
     override func startLoading() {
-        var body = request.httpBody ?? Data()
-        if body.isEmpty, let stream = request.httpBodyStream {
-            stream.open()
-            var buffer = [UInt8](repeating: 0, count: 65_536)
-            while stream.hasBytesAvailable {
-                let count = stream.read(&buffer, maxLength: buffer.count)
-                if count <= 0 { break }
-                body.append(buffer, count: count)
-            }
-            stream.close()
-        }
-        let json = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:]
+        let json = (try? JSONSerialization.jsonObject(with: request.sentBody)) as? [String: Any] ?? [:]
         // The messages format: the instruction travels in `system`, not as a message.
         let model = json["system"] is String && (json["messages"] as? [[String: Any]])?.allSatisfy({ $0["role"] as? String != "system" }) == true
             ? json["model"] as? String ?? "" : "not-the-messages-format"
@@ -135,7 +142,6 @@ func runBuiltInAIProviderSmokeTest() -> Bool {
         let suite = "built-in-ai-smoke-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
-        let consent = BuiltInAIConsent(defaults: defaults)
         let provider = AIProviderProfileTextProvider(
             selectionStore: AITextConnectorSelectionStore(defaults: defaults),
             catalogStore: catalog,
@@ -144,7 +150,7 @@ func runBuiltInAIProviderSmokeTest() -> Bool {
                 configuration.protocolClasses = [BuiltInAISmokeGateway.self]
                 return configuration
             },
-            builtInAccount: { account }, builtInConsent: consent)
+            builtInAccount: { account })
         let route = try catalog.routeReference(profileID: BuiltInAI.providerID, routeID: MacBuiltInAI.routeID)
 
         func generate(cancelAtOnce: Bool = false) -> Result<[AITextProviderBlock], AITextProviderError>? {
@@ -164,13 +170,8 @@ func runBuiltInAIProviderSmokeTest() -> Bool {
         guard case .failure(.invalidConfiguration(let message))? = generate(), message.contains("登录"),
               BuiltInAISmokeGateway.requests.isEmpty else { return fail("a signed-out request was not refused") }
 
-        // Signed in, and the terms not agreed to for this service: nothing is sent either.
+        // Signed in: that is all it takes.
         try secrets.signIn(access: "xa_live", expiresIn: 3000)
-        consent.give(to: "https://other.test")
-        guard case .failure(.invalidConfiguration(BuiltInAIConsent.missing))? = generate(),
-              BuiltInAISmokeGateway.requests.isEmpty else { return fail("a request went out without the user's agreement") }
-
-        consent.give(to: "https://svc.test")
         guard case .success(let blocks)? = generate(), blocks.first?.text == "你好。",
               let sent = BuiltInAISmokeGateway.requests.last, BuiltInAISmokeGateway.requests.count == 1,
               sent.url == "https://svc.test/api/ai/v1/messages", sent.authorization == "Bearer xa_live",
@@ -278,11 +279,9 @@ func runBuiltInAIEndToEnd() -> Bool {
         let suite = "built-in-ai-e2e-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
-        let consent = BuiltInAIConsent(defaults: defaults)
-        consent.give(to: address)
         let provider = AIProviderProfileTextProvider(
             selectionStore: AITextConnectorSelectionStore(defaults: defaults),
-            catalogStore: catalog, builtInAccount: { account }, builtInConsent: consent)
+            catalogStore: catalog, builtInAccount: { account })
 
         var ok = true
         let requests = 1

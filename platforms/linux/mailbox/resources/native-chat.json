@@ -14,7 +14,7 @@
   "source": "公开问题：路径 /tmp/example，\"引号\"与🙂。",
   "sources": {
     "Sources/RimeBuffer/AITextGenerationOptions.swift": "da21e26a06cf44d9ec66735892daf5f1c9f243093c749f5acfcb55dc057fb5b5",
-    "Sources/RimeBuffer/AITextPlugins.swift": "96616d887575d4915a82ff32a5f9b539eb053dec5802faf45781e283b5c21508",
+    "Sources/RimeBuffer/AITextPlugins.swift": "68c068e8030f8bd636fafac6fd4073b1893d4d6517054c6935faa0e29c5973d7",
     "Sources/RimeBuffer/Mailbox/AITextMailboxGenerationCoordinator.swift": "935f6e7a3a9111e211542e830704567ddc209f52e8562d4e09f0033391e30bb4",
     "Sources/RimeBuffer/Mailbox/MailboxChatLinuxFixtures.swift": "95ca0d44d0b340459c912936ba75419bdadcaa99bfd7685340137c2476b7beac"
   },

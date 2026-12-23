@@ -35,7 +35,7 @@ enum MacBuiltInAI {
 
     /// Brings the catalog in line with what the service offers now: adds or updates the
     /// profile, or removes it when signed out or no longer offered. Returns true when the
-    /// catalog changed. Nothing is selected here; using it is the user's choice.
+    /// catalog changed. Nothing is selected here: `MacAccount` does that.
     @discardableResult
     static func sync(offer: ServiceAIOffer?,
                      catalogStore: AIProviderProfileCatalogStore = .shared) throws -> Bool {
@@ -81,22 +81,18 @@ final class BuiltInAIDeferredRequest: AITextCancellable {
     private var task: Task<Void, Never>?
 
     /// Fetches a token, then calls `start` with it on the main thread. `fail` gets the
-    /// message when the user has not agreed to the terms, no token can be had or `start` throws.
+    /// message when no token can be had or `start` throws.
     init(account: ServiceAccount = MacBuiltInAI.account,
-         consent: BuiltInAIConsent = .shared,
          start: @escaping (String) throws -> any AITextCancellable,
          fail: @escaping (String) -> Void) {
         // The task keeps this object alive until the request has started or failed: callers
         // are free to drop the cancellable they get back.
         task = Task {
-            let signedInAt = await account.credentials()?.address
             let outcome: Result<String, Error>
             do { outcome = .success(try await account.accessToken().token) } catch { outcome = .failure(error) }
             await MainActor.run {
                 guard !self.isCancelled else { return }
                 switch outcome {
-                case .success where !consent.isGiven(to: signedInAt):
-                    fail(BuiltInAIConsent.missing)
                 case .success(let token):
                     do { self.adopt(try start(token)) }
                     catch let error as AITextProviderError { fail(error.userFacingMessage) }

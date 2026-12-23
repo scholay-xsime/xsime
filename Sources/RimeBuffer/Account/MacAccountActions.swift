@@ -26,25 +26,29 @@ extension MacAccount {
         case .retry:
             if account.loaded { await account.refresh() } else { await load() }
             await link.refresh()
-        case .manageInBrowser: if let page = account.accountPage { NSWorkspace.shared.open(page) }
+        case .manageInBrowser: if let page = account.accountPage { _ = open(page) }
         case .signOut:
             guard await ask(AccountQuestion(title: "退出登录？", text: AccountPage.signOutConsequences, action: "退出登录")) != nil else { return }
             await signOut()
         case .deleteAccount: break
 
-        case .useBuiltInAI:
-            if !agreedToBuiltInAI {
-                guard await ask(AccountQuestion(title: BuiltInAIConsent.title, text: terms, action: "同意并使用", cancel: "暂不")) != nil else { return }
-            }
-            useBuiltInAI()
-        case .showTerms:
-            guard agreedToBuiltInAI else { return await tell("内容去向与保存", terms, ask) }
-            // The first button is the one that changes nothing.
-            if await ask(AccountQuestion(title: "内容去向与保存", text: terms, cancel: "撤回同意")) == nil { withdrawConsent() }
+        case .useBuiltInAI: useBuiltInAI()
+        case .showPrivacyNotice: if let page = account.privacyPage { _ = open(page) }
+        case .setImprovement(let agree):
+            guard await account.setImprovement(agree) else { return await tellFailure(agree ? "没有打开" : "没有关掉", ask) }
         case .forgetConversations:
-            let question = AccountQuestion(title: "删除保存的对话？", text: "\(host) 上保存的犀术AI 提问和回答会全部删除，不能恢复。本机上的内容不变。", action: "删除")
-            guard await ask(question) != nil, await account.forgetConversations() else { return }
-            await tell("已删除保存的对话", "", ask)
+            let question = ServiceText.deleteConversationsQuestion(chinese: true), done = ServiceText.conversationsDeleted(chinese: true)
+            guard await ask(AccountQuestion(title: question.title, text: question.text, action: "删除")) != nil else { return }
+            guard await account.forgetConversations() else { return await tellFailure("没有删除", ask) }
+            await tell(done.title, done.text, ask)
+        case .reportAnswer:
+            // An empty mail: what was asked and answered is left for the user to add.
+            var mail = URLComponents()
+            mail.scheme = "mailto"
+            mail.path = Self.contact
+            mail.queryItems = [URLQueryItem(name: "subject", value: "举报犀术AI 的回答")]
+            guard let mail = mail.url, !open(mail) else { return }
+            await tell("没有可用的邮件 App", "请把问题和回答写信发到 \(Self.contact)。", ask)
 
         case .rename:
             let name = devices.state.name
@@ -86,9 +90,18 @@ extension MacAccount {
         }
     }
 
-    private var terms: String { BuiltInAIConsent.text(host: host, model: modelNotice) }
+    /// The project's public address, as on the page about 犀术IME.
+    static let contact = "pm@scholay.com"
 
     private func tell(_ title: String, _ text: String, _ ask: Ask) async {
         _ = await ask(AccountQuestion(title: title, text: text, cancel: nil))
+    }
+
+    /// Why something was not done. Said where the user asked for it: the page shows errors at
+    /// its top, which may be out of sight. A sign-in that has ended meanwhile shows by itself.
+    private func tellFailure(_ title: String, _ ask: Ask) async {
+        guard account.phase == .signedIn, let error = account.error else { return }
+        account.clearError()
+        await tell(title, ServiceText.message(for: error, chinese: true), ask)
     }
 }

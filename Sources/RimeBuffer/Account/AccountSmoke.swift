@@ -7,7 +7,8 @@ import RimesCore
 @MainActor
 func runAccountSmokeTest() async -> Bool {
     let checks: [(String, @MainActor () async throws -> String?)] = [
-        ("place", checkAccountPlace), ("machine", checkMachine), ("account", checkAccountPage), ("devices", checkAccountDevices),
+        ("place", checkAccountPlace), ("machine", checkMachine), ("account", checkAccountPage), ("text AI", checkTextAI),
+        ("improvement", checkImprovement), ("devices", checkAccountDevices),
         ("question", checkPairingQuestion), ("ended", checkEndedSignIn),
         ("inbox", checkDeviceInbox), ("settings", checkSyncedSettings), ("sync", checkAccountSync),
     ]
@@ -58,13 +59,14 @@ private struct AccountReader {
 
     /// Words no page may use: a membership is granted, never bought, and a text is no message.
     var forbidden: String? {
-        let words = ["购买", "开通", "升级", "续费", "订阅", "兑换", "价格", "消息", "聊天"]
         for page in AccountPage.allCases {
-            for text in items(page).flatMap(\.texts) {
-                if let word = words.first(where: text.contains) { return "\(page.rawValue) says \(word)" }
-            }
+            if let word = Self.forbidden(in: items(page).flatMap(\.texts)) { return "\(page.rawValue) says \(word)" }
         }
         return nil
+    }
+
+    static func forbidden(in texts: [String]) -> String? {
+        ["购买", "开通", "升级", "续费", "订阅", "兑换", "价格", "消息", "聊天"].first { word in texts.contains { $0.contains(word) } }
     }
 }
 
@@ -145,7 +147,8 @@ private func checkAccountPage() async throws -> String? {
     preview.site.setLocked(false)
     await source.perform(.retry, ask: no.ask)
     for each in AccountPage.allCases {
-        guard page.items(each).count == 1, page.button(each, .signIn)?.isEnabled == true, page.shows(each, "不登录不影响输入"), page.shows(each, "xsime.com")
+        guard page.items(each).count == 1, page.button(each, .signIn)?.isEnabled == true,
+              page.shows(each, "不登录也能正常打字。登录和注册在 xsime.com 进行，犀术AI 的回答由阿里云生成。")
         else { return "\(each.rawValue) does not offer to sign in" }
     }
     if let word = page.forbidden { return "signed out, \(word)" }
@@ -162,27 +165,34 @@ private func checkAccountPage() async throws -> String? {
     else { return "a member's function is not marked as one" }
     if let word = page.forbidden { return "signed in, \(word)" }
 
-    // 犀术AI is used only once its terms were agreed to.
-    guard await AccountPreview.wait(until: { page.button(.account, .useBuiltInAI) != nil }) else { return "犀术AI is not offered" }
-    await source.perform(.useBuiltInAI, ask: no.ask)
-    guard no.asked.count == 1, let terms = no.asked.first, terms.title == BuiltInAIConsent.title, terms.action == "同意并使用", terms.cancel == "暂不",
-          ["xsime.com", "阿里云百炼", "ZheJiang-TongYiQianWen-20230901", "6 个月", "意识流输入"].allSatisfy(terms.text.contains)
-    else { return "the terms were not shown in full" }
-    guard !source.agreedToBuiltInAI, !source.usesBuiltInAI else { return "犀术AI was chosen without the user" }
-    await source.perform(.useBuiltInAI, ask: yes.ask)
-    guard source.agreedToBuiltInAI, source.usesBuiltInAI, page.row(.account, "文本 AI")?.value == "正在使用" else { return "犀术AI was not chosen" }
-    // Its terms can be read again, and the agreement taken back.
-    await source.perform(.showTerms, ask: yes.ask)
-    guard source.agreedToBuiltInAI, yes.asked.last?.cancel == "撤回同意" else { return "reading the terms again changed something" }
-    await source.perform(.showTerms, ask: no.ask)
-    guard !source.agreedToBuiltInAI, page.button(.account, .useBuiltInAI)?.title == "同意并使用…" else { return "the agreement was not taken back" }
-    await source.perform(.useBuiltInAI, ask: yes.ask)
+    // Where the text goes and what is kept can be read. Nothing more is asked for: the user
+    // agreed where they signed in.
+    let outside = preview.surroundings
+    guard page.button(.account, .showPrivacyNotice)?.title == "《隐私说明》" else { return "the privacy notice is not linked" }
+    await source.perform(.showPrivacyNotice, ask: no.ask)
+    guard outside.opened == [URL(string: "https://xsime.com/privacy/")!], no.asked.isEmpty else { return "the privacy notice opens \(outside.opened)" }
 
     // Kept conversations go only when the user says so.
     await source.perform(.forgetConversations, ask: no.ask)
-    guard preview.site.timesForgotten == 0 else { return "conversations were deleted without a yes" }
+    guard preview.site.timesForgotten == 0, let question = no.asked.last, question.title == "删除服务器上保存的对话？",
+          question.text == "删除后不能恢复。", question.action == "删除", question.cancel != nil else { return "conversations were deleted without a yes" }
+    preview.site.setRefused("/api/ai/v1/messages")
     await source.perform(.forgetConversations, ask: yes.ask)
-    guard preview.site.timesForgotten == 1, yes.asked.last?.title == "已删除保存的对话" else { return "conversations were not deleted" }
+    guard preview.site.timesForgotten == 0, let sorry = yes.asked.last, sorry.title == "没有删除", !sorry.text.isEmpty, sorry.cancel == nil,
+          source.account.error == nil else { return "nobody was told that the conversations are still there" }
+    preview.site.setRefused(nil)
+    await source.perform(.forgetConversations, ask: yes.ask)
+    guard preview.site.timesForgotten == 1, yes.asked.last == AccountQuestion(title: "已删除", text: "安全审核的副本最迟 30 天后清除。", cancel: nil)
+    else { return "conversations were not deleted" }
+
+    // A bad answer is reported in a mail the user writes: nothing of it is filled in.
+    await source.perform(.reportAnswer, ask: no.ask)
+    guard no.asked.count == 1, let mail = outside.opened.last.flatMap({ URLComponents(url: $0, resolvingAgainstBaseURL: false) }), mail.scheme == "mailto",
+          mail.path == MacAccount.contact, mail.queryItems == [URLQueryItem(name: "subject", value: "举报犀术AI 的回答")]
+    else { return "the mail to report an answer is \(String(describing: outside.opened.last))" }
+    outside.canOpen = false
+    await source.perform(.reportAnswer, ask: no.ask)
+    guard no.asked.last?.title == "没有可用的邮件 App", no.asked.last?.text.contains(MacAccount.contact) == true else { return "without a mail app nobody learns where to write" }
 
     // A membership the service's owner grants shows by itself, with every period.
     preview.site.setMember(true)
@@ -202,7 +212,144 @@ private func checkAccountPage() async throws -> String? {
     await source.perform(.signOut, ask: no.ask)
     guard source.account.phase == .signedIn else { return "signed out without a yes" }
     await source.perform(.signOut, ask: yes.ask)
-    guard source.account.phase == .signedOut, !source.agreedToBuiltInAI, yes.asked.last?.text == AccountPage.signOutConsequences else { return "signing out left something" }
+    guard source.account.phase == .signedOut, yes.asked.last?.text == "退出后会解除配对，还没收到的文字会丢失。词库和设置不受影响。" else { return "signing out left something" }
+    guard await AccountPreview.wait(until: { !source.usesBuiltInAI }) else { return "犀术AI is in use without an account" }
+    if let word = AccountReader.forbidden(in: (yes.asked + no.asked).flatMap { [$0.title, $0.text, $0.action] }) { return "a question says \(word)" }
+    return nil
+}
+
+/// Signing in is all it takes to use 犀术AI. Whoever uses another text AI keeps that one.
+@MainActor
+private func checkTextAI() async throws -> String? {
+    let answers = AccountAnswers(nil)
+    func signedIn(_ prepare: (AccountPreview) -> Void) async -> AccountPreview? {
+        let preview = AccountPreview(isMember: false)
+        prepare(preview)
+        await preview.source.load()
+        await preview.source.perform(.signIn, ask: answers.ask)
+        // The Provider list follows the account, and with it what is in use.
+        await AccountPreview.settle()
+        return AccountReader(source: preview.source).row(.account, "文本 AI") == nil ? nil : preview
+    }
+
+    guard let first = await signedIn({ _ in }) else { return "犀术AI is not on the page" }
+    defer { first.remove() }
+    let page = AccountReader(source: first.source)
+    guard first.source.usesBuiltInAI, page.row(.account, "文本 AI")?.value == "正在使用", page.button(.account, .useBuiltInAI) == nil
+    else { return "犀术AI is not in use after signing in" }
+    // Another one, chosen later: the next look at the account must not undo that.
+    first.selection.select(.codexCLI)
+    await first.source.account.refresh()
+    await AccountPreview.settle()
+    guard !first.source.usesBuiltInAI, page.button(.account, .useBuiltInAI)?.title == "用作文本 AI" else { return "the user's choice was undone" }
+    // 意识流输入 has a choice of its own, which goes by the AI service, not by the text AI in use.
+    guard first.selection.asksBuiltInAI(catalogStore: first.catalog) else { return "意识流输入 does not ask 犀术AI any more" }
+
+    let others: [(String, (AccountPreview) -> Void)] = [
+        ("a chosen one", { $0.selection.select(.codexCLI) }),
+        ("a chosen connector of the user's own", { $0.selection.selectProviderRoute(profileID: UUID(), routeID: UUID()) }),
+        ("the one this Mac starts with", { $0.surroundings.usesDefaultAI = true }),
+    ]
+    for (what, prepare) in others {
+        guard let preview = await signedIn(prepare) else { return "\(what): 犀术AI is not on the page" }
+        defer { preview.remove() }
+        let page = AccountReader(source: preview.source)
+        guard !preview.source.usesBuiltInAI, page.row(.account, "文本 AI")?.value == "", page.button(.account, .useBuiltInAI)?.title == "用作文本 AI"
+        else { return "\(what) was replaced by signing in" }
+        await preview.source.perform(.useBuiltInAI, ask: answers.ask)
+        guard preview.source.usesBuiltInAI, page.row(.account, "文本 AI")?.value == "正在使用" else { return "\(what): 犀术AI was not chosen" }
+    }
+
+    // Without an allowance there is nothing to use yet. It is there as soon as there is one.
+    guard let empty = await signedIn({ $0.site.setAllowance([["period": "day", "limit": 0, "remaining": 0]]) }) else { return "an account without an allowance hears nothing" }
+    defer { empty.remove() }
+    let without = AccountReader(source: empty.source)
+    guard !empty.source.usesBuiltInAI, !empty.selection.isChosen, without.button(.account, .useBuiltInAI) == nil,
+          without.row(.account, "文本 AI")?.value == ServiceText.noAllowance(member: false, chinese: true), without.button(.account, .showPrivacyNotice) != nil
+    else { return "an account without an allowance is offered 犀术AI" }
+    empty.site.setMember(true)
+    await empty.source.account.refresh()
+    await AccountPreview.settle()
+    guard empty.source.usesBuiltInAI else { return "a new allowance is not used" }
+    guard answers.asked.isEmpty else { return "something was asked: \(answers.asked[0].title)" }
+    // It goes with the account, and comes back with it.
+    await empty.source.perform(.signOut, ask: AccountAnswers("退出登录").ask)
+    guard await AccountPreview.wait(until: { !empty.source.usesBuiltInAI }) else { return "犀术AI is in use after signing out" }
+    await empty.source.perform(.signIn, ask: answers.ask)
+    guard await AccountPreview.wait(until: { empty.source.usesBuiltInAI }), answers.asked.isEmpty else { return "犀术AI is not in use after signing in again" }
+    return nil
+}
+
+/// The switch shows what the service holds to.
+@MainActor
+private func checkImprovement() async throws -> String? {
+    let preview = AccountPreview(isMember: false)
+    defer { preview.remove() }
+    let source = preview.source, page = AccountReader(source: source), answers = AccountAnswers(nil)
+    let title = "帮助改进犀术AI", note = "关掉后，对话只为安全审核保留 30 天。"
+    func isOn(during action: AccountAction? = nil) -> Bool? {
+        for case .row(let row) in AccountPage.account.items(source, during: action) where row.title == title {
+            guard case .toggle(let isOn, let next, let isEnabled) = row.control, row.value == note, next == .setImprovement(!isOn), isEnabled == (action == nil) else { return nil }
+            return isOn
+        }
+        return nil
+    }
+    // The allowance is not known: the switch does not depend on it.
+    preview.site.setRefused("/api/ai/session")
+    await source.load()
+    await source.perform(.signIn, ask: answers.ask)
+    guard page.row(.account, "文本 AI") == nil, page.items(.account).contains(.heading("犀术AI")), isOn() == true else { return "the switch is missing, or not on" }
+    preview.site.setRefused(nil)
+    await source.account.refresh()
+    guard page.row(.account, "文本 AI") != nil, isOn() == true, preview.site.choicesMade.isEmpty else { return "the switch is not on from the start" }
+
+    // It stays where the user put it while the service is asked.
+    guard isOn(during: .setImprovement(false)) == false, isOn(during: .retry) == true else { return "the switch jumps back while the service is asked" }
+    await source.perform(.setImprovement(false), ask: answers.ask)
+    guard isOn() == false, preview.site.choicesMade == [.init(agree: false, notice: BuiltInAI.improveNotice)] else { return "the switch was not turned off" }
+    // Turned on again somewhere else.
+    preview.site.setImprovement(true)
+    await source.account.refresh()
+    guard isOn() == true, answers.asked.isEmpty else { return "the switch does not follow the service" }
+
+    preview.site.setRefused("/api/account/improve")
+    await source.perform(.setImprovement(false), ask: answers.ask)
+    guard isOn() == true, answers.asked.last?.title == "没有关掉", answers.asked.last?.cancel == nil, answers.asked.last?.text.isEmpty == false,
+          source.account.error == nil else { return "nobody was told that the switch is still on" }
+    preview.site.setRefused(nil)
+    await source.perform(.setImprovement(false), ask: answers.ask)
+    preview.site.setRefused("/api/account/improve")
+    await source.perform(.setImprovement(true), ask: answers.ask)
+    guard isOn() == false, answers.asked.count == 2, answers.asked.last?.title == "没有打开" else { return "nobody was told that the switch is still off" }
+    preview.site.setRefused(nil)
+
+    // On the page itself, pressed as the user does it.
+    let view = AccountSettingsPage(.account, source: source)
+    func shown() -> AccountRow.Control? {
+        for case .row(let row) in view.items where row.title == title { return row.control }
+        return nil
+    }
+    func press() {
+        func find(_ view: NSView) -> RimeFixedAccentSwitch? { view as? RimeFixedAccentSwitch ?? view.subviews.lazy.compactMap(find).first }
+        if let control = find(view) { control.sendAction(control.action, to: control.target) }
+    }
+    preview.site.setHeld("/api/account/improve")
+    press()
+    guard await AccountPreview.wait(until: { shown() == .toggle(isOn: true, action: .setImprovement(false), isEnabled: false) }), isOn() == false
+    else { return "the page does not show what was just asked for" }
+    preview.site.setRefused("/api/account/improve")
+    preview.site.setHeld(nil)
+    guard await AccountPreview.wait(until: { shown() == .toggle(isOn: false, action: .setImprovement(true), isEnabled: true) }) else { return "the page keeps what did not happen" }
+    preview.site.setRefused(nil)
+    press()
+    guard await AccountPreview.wait(until: { shown() == .toggle(isOn: true, action: .setImprovement(false), isEnabled: true) }), isOn() == true
+    else { return "the page's switch does nothing" }
+
+    // A service that does not offer the choice.
+    preview.site.setImprovement(nil)
+    await source.account.refresh()
+    await AccountPreview.settle()
+    guard page.row(.account, title) == nil, page.row(.account, "删除我的对话") != nil, shown() == nil else { return "a switch without a service behind it" }
     return nil
 }
 

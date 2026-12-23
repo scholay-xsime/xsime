@@ -14,7 +14,6 @@ final class AIProviderProfileTextProvider: AITextProvider {
     private let catalogStore: AIProviderProfileCatalogStore
     private let sessionConfigurationFactory: () -> URLSessionConfiguration
     private let builtInAccount: () -> ServiceAccount
-    private let builtInConsent: BuiltInAIConsent
 
     init(
         selectionStore: AITextConnectorSelectionStore = .shared,
@@ -30,11 +29,9 @@ final class AIProviderProfileTextProvider: AITextProvider {
             configuration.waitsForConnectivity = false
             return configuration
         },
-        builtInAccount: @escaping () -> ServiceAccount = { MacBuiltInAI.account },
-        builtInConsent: BuiltInAIConsent = .shared
+        builtInAccount: @escaping () -> ServiceAccount = { MacBuiltInAI.account }
     ) {
         self.builtInAccount = builtInAccount
-        self.builtInConsent = builtInConsent
         self.selectionStore = selectionStore
         self.catalogStore = catalogStore
         self.sessionConfigurationFactory = sessionConfigurationFactory
@@ -118,7 +115,7 @@ final class AIProviderProfileTextProvider: AITextProvider {
             // 犀术AI has no stored key: it takes the account's access token, which
             // may need refreshing first, so the request starts a moment later.
             if resolved.profile.id == BuiltInAI.providerID {
-                return BuiltInAIDeferredRequest(account: account(), consent: builtInConsent, start: start) { message in
+                return BuiltInAIDeferredRequest(account: account(), start: start) { message in
                     completion(.failure(.invalidConfiguration(message)))
                 }
             }
