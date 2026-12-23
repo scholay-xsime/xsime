@@ -568,6 +568,7 @@ final class DeviceSyncTests: XCTestCase {
         await mac.link.remove(try lost.id())
         await phone.link.refresh()
         phone.clock.offset = DeviceLink.replacementTime - 2
+        phone.clock.start()
         await phone.link.start()
         XCTAssertEqual(try phone.vault().sync?.key?.generation, 1)
         try await eventually { try phone.vault().sync?.key?.generation == 2 }

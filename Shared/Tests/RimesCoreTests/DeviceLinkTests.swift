@@ -407,9 +407,26 @@ final class DeviceLinkTests: XCTestCase {
         XCTAssertTrue(log.hasDropped(expiry: 1_100_000))
         XCTAssertFalse(log.hasDropped(expiry: 1_100_001))
 
-        for number in 10..<(10 + DeviceReplayLog.maximumEntries) { log.record(id: id(number), expiry: 4_000_000 + UInt64(number), now: 1_200_000) }
+        // As full as it gets, and one more: the one that expires first makes room.
+        var full = ByteWriter(Data("XSR".utf8))
+        full.integer(UInt8(1))
+        full.integer(UInt64(0))
+        full.integer(UInt64(0))
+        full.integer(UInt32(DeviceReplayLog.maximumEntries))
+        for number in 0..<DeviceReplayLog.maximumEntries {
+            full.raw(id(number))
+            full.integer(4_000_000 + UInt64(number))
+            full.integer(UInt16(0))
+            full.integer(UInt64(0))
+        }
+        full.integer(UInt16(0))
+        log = try DeviceReplayLog(decoding: full.data)
         XCTAssertEqual(log.entries.count, DeviceReplayLog.maximumEntries)
-        XCTAssertTrue(log.hasDropped(expiry: 3_000_000))
+        log.record(id: id(DeviceReplayLog.maximumEntries), expiry: 5_000_000, now: 1_200_000)
+        XCTAssertEqual(log.entries.count, DeviceReplayLog.maximumEntries)
+        XCTAssertNil(log.entries[id(0)])
+        XCTAssertTrue(log.hasDropped(expiry: 4_000_000))
+        XCTAssertFalse(log.hasDropped(expiry: 4_000_001))
     }
 
     /// Slow or fast: what does not fit this device's clock stays at the service, and comes in once
@@ -1047,11 +1064,22 @@ final class DeviceLinkTests: XCTestCase {
 final class TestClock: @unchecked Sendable {
     private let lock = NSLock()
     private var seconds: TimeInterval = 0
+    private var stopped: Date?
+    private var lag: TimeInterval = 0
     var offset: TimeInterval {
         get { lock.lock(); defer { lock.unlock() }; return seconds }
         set { lock.lock(); defer { lock.unlock() }; seconds = newValue }
     }
-    var now: Date { Date().addingTimeInterval(offset) }
+    var now: Date { lock.lock(); defer { lock.unlock() }; return (stopped ?? Date().addingTimeInterval(-lag)).addingTimeInterval(seconds) }
+    /// From here on time passes only when the test says so, and not while a slow machine works.
+    func stop() { lock.lock(); defer { lock.unlock() }; stopped = stopped ?? Date().addingTimeInterval(-lag) }
+    /// Goes on from where it stopped.
+    func start() {
+        lock.lock()
+        defer { lock.unlock() }
+        if let stopped { lag = Date().timeIntervalSince(stopped) }
+        stopped = nil
+    }
 }
 
 /// Keeps a text under its number, as an app has to: one that is handed in again is there already.
@@ -1311,14 +1339,20 @@ extension XCTestCase {
                 await guest.link.refresh()
                 return try guest.vault().peer(id)?.needsHello == false
             }
+            // Where a minute is short, hello may have been said twice before the answer came.
+            await host.link.refresh()
         }
         try await rest(host, guest)
     }
 
+    /// Their clocks stand still from then on. A test that waits for what a device does after some
+    /// time, by itself, starts them again.
     func pairedDevices(macSettings: [String: SyncedSettingValue] = [:], phoneSettings: [String: SyncedSettingValue] = [:]) async throws -> (MemoryDeviceCloud, TestDevice, TestDevice) {
         let cloud = MemoryDeviceCloud()
         let mac = TestDevice(cloud, .macos, "测试 Mac", settings: macSettings), phone = TestDevice(cloud, .ios, "测试 iPhone", settings: phoneSettings)
         try await pair(mac, phone)
+        mac.clock.stop()
+        phone.clock.stop()
         return (cloud, mac, phone)
     }
 }
