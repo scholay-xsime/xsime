@@ -26,6 +26,8 @@ public enum DeviceCloudError: Error, Equatable, Sendable {
     case unknownRecipient
     case recipientFull
     case tooLarge
+    /// By the service's clock, what was to be sent had expired already.
+    case expired
     /// The account's storage was emptied since it was read.
     case epochChanged
     /// Something this version does not know, by the service's own code.
@@ -93,8 +95,9 @@ protocol DeviceCloud: Sendable {
     func register(record: Data) async throws
     func devices() async throws -> CloudDeviceList
     func remove(_ device: DeviceID) async throws
-    /// The same id for the same recipient stores nothing twice.
-    func send(_ bytes: Data, id: Data, to device: DeviceID, expiresAt: Date) async throws
+    /// The same id for the same recipient stores nothing twice. Without a time the service keeps
+    /// it for as long as it keeps anything, by its own clock.
+    func send(_ bytes: Data, id: Data, to device: DeviceID, expiresAt: Date?) async throws
     /// Oldest first, at most a page of them. Items stay until they are acknowledged. `receipt`,
     /// that of an item seen before, asks for what lies behind it.
     func inbox(after receipt: String?) async throws -> CloudInbox
@@ -150,23 +153,21 @@ public actor MemoryDeviceCloud {
     private(set) var written: [Data] = []
     private var sessions: [UUID: Session] = [:]
     private var receipts = 0
-    private let now: @Sendable () -> Date
+    private var ahead: TimeInterval = 0
+    private func now() -> Date { Date().addingTimeInterval(ahead) }
 
-    public init(isMember: Bool = true) {
-        self.isMember = isMember
-        now = { Date() }
-    }
+    public init(isMember: Bool = true) { self.isMember = isMember }
 
-    init(isMember: Bool = true, now: @escaping @Sendable () -> Date) {
-        self.isMember = isMember
-        self.now = now
-    }
-
+    /// How far the service's clock is ahead of the real time. For a device it is as if its own
+    /// were that far behind.
+    public func setClock(ahead seconds: TimeInterval) { ahead = seconds }
     public func setMember(_ member: Bool) { isMember = member }
     public func setOffline(_ offline: Bool) {
         isOffline = offline
         if offline { sessions.keys.forEach { close($0, error: .offline) } }
     }
+    /// A service that does not have these routes yet.
+    public func setUnavailable(_ unavailable: Bool) { isUnavailable = unavailable }
     /// Ends every sign-in, as when the user signs out everywhere.
     public func endSignIns() { for id in Array(sessions.keys) { endSession(id) } }
     func set(account: String) { self.account = account }
@@ -261,17 +262,18 @@ public actor MemoryDeviceCloud {
         endSession(stored.session)
     }
 
-    fileprivate func send(_ session: UUID, bytes: Data, id: Data, to: DeviceID, expiresAt: Date) throws {
+    fileprivate func send(_ session: UUID, bytes: Data, id: Data, to: DeviceID, expiresAt: Date?) throws {
         try enter(session)
         let from = try device(of: session)
         guard isMember else { throw DeviceCloudError.membership }
-        guard expiresAt > now() else { throw DeviceCloudError.other("relay_invalid_request") }
+        let longest = now() + 7 * 86_400, expiresAt = min(expiresAt ?? longest, longest)
+        guard expiresAt > now() else { throw DeviceCloudError.expired }
         guard bytes.count <= 98_304 else { throw DeviceCloudError.tooLarge }
         guard devices[to] != nil else { throw DeviceCloudError.unknownRecipient }
         if waiting[to]?.contains(where: { $0.id == id && $0.from == from }) == true { return }
         guard waiting[to, default: []].count < inboxLimit else { throw DeviceCloudError.recipientFull }
         receipts += 1
-        waiting[to, default: []].append(Waiting(receipt: receipts, id: id, from: from, bytes: bytes, expiresAt: min(expiresAt, now() + 7 * 86_400)))
+        waiting[to, default: []].append(Waiting(receipt: receipts, id: id, from: from, bytes: bytes, expiresAt: expiresAt))
         sent.append(bytes)
         notify(.relay, device: to)
     }
@@ -345,7 +347,7 @@ struct MemoryDeviceConnection: DeviceCloud {
     func register(record: Data) async throws { try await cloud.register(session, record: record) }
     func devices() async throws -> CloudDeviceList { try await cloud.list(session) }
     func remove(_ device: DeviceID) async throws { try await cloud.remove(session, device: device) }
-    func send(_ bytes: Data, id: Data, to device: DeviceID, expiresAt: Date) async throws {
+    func send(_ bytes: Data, id: Data, to device: DeviceID, expiresAt: Date?) async throws {
         try await cloud.send(session, bytes: bytes, id: id, to: device, expiresAt: expiresAt)
     }
     func inbox(after receipt: String?) async throws -> CloudInbox { try await cloud.inbox(session, after: receipt) }

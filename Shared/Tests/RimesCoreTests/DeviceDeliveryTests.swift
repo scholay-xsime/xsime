@@ -336,6 +336,53 @@ final class DeviceDeliveryTests: XCTestCase {
         await mac.link.stop()
     }
 
+    /// No event of the service tells that it has time again, or that it has to be told anew which
+    /// device this is.
+    func testWhatTheServiceRefusesForNowIsSentAgain() async throws {
+        for refusal in [DeviceCloudError.busy, .notRegistered] {
+            let (cloud, mac, phone) = try await pairedDevices()
+            await phone.link.start()
+            try await eventually { await cloud.listenerCount == 1 }
+            phone.connection.onNextSend { throw refusal }
+            let text = try await phone.link.send("过一会儿再发", to: mac.id()), problem = await phone.link.currentState.problem
+            XCTAssertEqual(text.state, .waiting)
+            XCTAssertEqual(problem, .service(refusal))
+            try await eventually("\(refusal)") {
+                let state = await phone.link.currentState
+                return state.transfers.map(\.state) == [.sent] && state.problem == nil
+            }
+            await phone.link.stop()
+        }
+    }
+
+    /// Nor does any tell that the keychain can be read again.
+    func testAKeychainThatIsLockedForAWhile() async throws {
+        let secrets = WatchedStore(), cloud = MemoryDeviceCloud(), phone = TestDevice(cloud, .ios, "手机")
+        let storage = DeviceLinkStorage(secrets: secrets, directory: FileManager.default.temporaryDirectory.appendingPathComponent("rimes-device-tests-" + UUID().uuidString))
+        let mac = TestDevice(TestConnection(cloud.signIn()), .macos, "Mac", storage: storage)
+        try await pair(mac, phone)
+        let id = try mac.id(), other = try phone.id()
+        await mac.link.start()
+        try await eventually { await cloud.listenerCount == 1 }
+        secrets.isLocked = true
+        try await phone.link.send("锁着的时候", to: id)
+        try await eventually("it says so") { await mac.link.currentState.problem == .storage }
+        do {
+            try await mac.link.send("发不出去", to: other)
+            XCTFail("sent without keys")
+        } catch {
+            XCTAssertEqual(error as? DeviceSendError, .storage)
+        }
+        let texts = await mac.inbox.texts.map(\.text)
+        XCTAssertEqual(texts, [])
+        secrets.isLocked = false
+        try await eventually("it goes on by itself") {
+            let problem = await mac.link.currentState.problem
+            return await mac.inbox.texts.map(\.text) == ["锁着的时候"] && problem == nil
+        }
+        await mac.link.stop()
+    }
+
     /// No event of the service tells that this device's clock was put right.
     func testAClockThatWasPutRightIsNoticed() async throws {
         let (_, mac, phone) = try await pairedDevices()
@@ -409,32 +456,49 @@ final class DeviceDeliveryTests: XCTestCase {
     }
 
     /// What has been seen is noted until it has expired. A clock that runs ahead for a while
-    /// clears it away too early.
-    func testWhatWasClearedAwayTooEarlyIsNotTakenAgain() async throws {
-        let (cloud, mac, phone) = try await pairedDevices(), days: TimeInterval = 9 * 86_400
+    /// clears it away too early. Then nobody can tell a text that has been here from one that was
+    /// only on its way: neither is taken in, and the sender hears of it.
+    func testWhatWasClearedAwayTooEarly() async throws {
+        let (cloud, mac, phone) = try await pairedDevices(), other = TestDevice(cloud, .macos, "时间也不对的电脑"), days: TimeInterval = 9 * 86_400
+        try await pair(other, phone)
+        mac.clock.offset = 60
         try await mac.link.send("只有一次", to: phone.id())
         let seen = try await XCTUnwrapAsync(await cloud.sent.last), record = try mac.ownRecord()
         let id = try DeviceEnvelope.authenticate(seen, recipient: phone.id(), sender: { _ in record }, now: phone.clock.now).id
         func isNoted() throws -> Bool { try phone.storage.replayLog(now: UInt64(phone.clock.now.timeIntervalSince1970)).entries[id] != nil }
         await phone.link.refresh()
+        await mac.link.refresh()
         XCTAssertTrue(try isNoted())
-        pass(days, mac, phone)
-        try await mac.link.send("两边都快了九天", to: phone.id())
+        mac.clock.offset = 0
+        try await mac.link.send("还在路上", to: phone.id())
+        let gone = DeviceIdentity().id
+        await mac.link.remove(gone)
+        pass(days, other, phone)
+        try await other.link.send("两边都快了九天", to: phone.id())
         await phone.link.refresh()
         XCTAssertFalse(try isNoted())
-        pass(-days, mac, phone)
+        pass(-days, other, phone)
 
-        let answers = try await waiting(cloud, mac)
+        // As after pairing anew: the phone waits for a word from the computer.
+        var vault = try phone.vault()
+        try vault.add(record, confirmed: true, now: Date())
+        try phone.storage.save(vault)
         await cloud.inject(seen, to: try phone.id(), from: try mac.id())
         await phone.link.refresh()
-        let after = try await waiting(cloud, mac)
-        XCTAssertEqual(after, answers, "taken as if it were new")
-        // What is really new still arrives.
-        pass(60, mac, phone)
+        XCTAssertEqual(try phone.vault().peer(mac.id())?.needsHello, true, "what may be old is no such word")
+        XCTAssertEqual(try phone.vault().removed, [gone], "a notice counts: done twice it is the same")
+        await mac.link.refresh()
+        var texts = await phone.inbox.texts.map(\.text)
+        let states = await mac.link.currentState.transfers.map(\.state)
+        XCTAssertEqual(texts, ["只有一次", "两边都快了九天"])
+        XCTAssertEqual(states, [.uncertain, .delivered], "what the sender knows stands")
+
+        // What is written from then on arrives.
+        pass(120, mac, phone)
         try await mac.link.send("时间改对以后", to: phone.id())
         await phone.link.refresh()
-        let last = await phone.inbox.texts.last?.text
-        XCTAssertEqual(last, "时间改对以后")
+        texts = await phone.inbox.texts.map(\.text)
+        XCTAssertEqual(texts.last, "时间改对以后")
     }
 
     func testAppAndKeyboardWithTheSameTextInHand() async throws {
@@ -565,19 +629,168 @@ final class DeviceDeliveryTests: XCTestCase {
         XCTAssertEqual(left, 0)
     }
 
+    // MARK: A clock that is days behind
+
+    /// What it seals has expired before it is sent. The user hears that it is the clock, not that
+    /// the text goes out later.
+    func testATextFromAClockThatIsDaysBehind() async throws {
+        let (_, mac, phone) = try await pairedDevices()
+        phone.clock.offset = -8 * 86_400
+        let refused = try await phone.link.send("时间慢了八天", to: mac.id())
+        XCTAssertEqual(refused.state, .failed(.clockBehind))
+        let problem = await phone.link.currentState.problem
+        XCTAssertNil(problem, "the text says it already")
+        let tries = phone.connection.sendCount
+        pass(anHour, phone)
+        await phone.link.refresh()
+        XCTAssertEqual(phone.connection.sendCount, tries, "it would be as late again")
+
+        phone.clock.offset = 0
+        let sent = try await phone.link.send("时间对了", to: mac.id())
+        XCTAssertEqual(sent.state, .sent)
+        await mac.link.refresh()
+        let texts = await mac.inbox.texts.map(\.text)
+        XCTAssertEqual(texts, ["时间对了"])
+    }
+
+    /// A text that waited for a connection until its very end has expired, and that is all.
+    func testWhatRunsOutOnTheWayIsNotTheClocksFault() async throws {
+        let (cloud, mac, phone) = try await pairedDevices()
+        await cloud.setOffline(true)
+        try await phone.link.send("七天没有网络", to: mac.id())
+        await cloud.setOffline(false)
+        // Over by the service's clock, and almost by the phone's.
+        await cloud.setClock(ahead: 7 * 86_400 + 60)
+        for (left, expected) in [(540, DeviceTransfer.State.waiting), (-60, .expired)] {
+            phone.clock.offset = TimeInterval(7 * 86_400 - left)
+            await phone.link.refresh()
+            let state = await phone.link.currentState
+            XCTAssertEqual(state.transfers.map(\.state), [expected])
+            XCTAssertNil(state.problem)
+        }
+    }
+
+    /// Nobody waits for these to go out, so it is the page that says what is wrong, for as long as
+    /// it is. Once the clock is right they are sealed anew.
+    func testANoticeFromAClockThatIsDaysBehind() async throws {
+        let (_, mac, phone) = try await pairedDevices(), gone = DeviceIdentity().id
+        mac.clock.offset = -8 * 86_400
+        await mac.link.remove(gone)
+        // Whatever the service answers to other things, and also where nothing is tried again yet.
+        for look in [{ await mac.link.refresh() }, { await mac.link.loadDevices() }, { await mac.link.fetch() }] {
+            await look()
+            let problem = await mac.link.currentState.problem
+            XCTAssertEqual(problem, .clockBehind)
+        }
+        let restarted = mac.restarted()
+        await restarted.link.look()
+        var problem = await restarted.link.currentState.problem
+        XCTAssertEqual(problem, .clockBehind)
+        await phone.link.refresh()
+        XCTAssertEqual(try phone.vault().removed, [])
+
+        // Still two days behind: that is as wrong.
+        mac.clock.offset = -2 * 86_400
+        await mac.link.look()
+        problem = await mac.link.currentState.problem
+        XCTAssertEqual(problem, .clockBehind)
+
+        mac.clock.offset = 0
+        await mac.link.refresh()
+        problem = await mac.link.currentState.problem
+        XCTAssertNil(problem)
+        await phone.link.refresh()
+        XCTAssertEqual(try phone.vault().removed, [gone])
+    }
+
+    /// The service has had this one, lost it, and says when it comes again that it is over. That is
+    /// the clock too, until the text is over by this clock as well.
+    func testATextThatRanOutWhileTheClockWasBehind() async throws {
+        let (cloud, mac, phone) = try await pairedDevices()
+        try await phone.link.send("早就发过", to: mac.id())
+        await cloud.loseWaiting()
+        await cloud.setClock(ahead: 8 * 86_400)
+        pass(anHour, phone)
+        await phone.link.refresh()
+        var state = await phone.link.currentState
+        XCTAssertEqual(state.transfers.map(\.state), [.sent])
+        XCTAssertEqual(state.problem, .clockBehind)
+        phone.clock.offset = 7 * 86_400 + 60
+        await phone.link.refresh()
+        state = await phone.link.currentState
+        XCTAssertEqual(state.transfers.map(\.state), [.expired])
+        XCTAssertNil(state.problem)
+    }
+
+    /// No event of the service tells of that either, and the next try may be half a day away.
+    func testAClockThatWasPutRightIsNoticedWhereNothingComesIn() async throws {
+        let (cloud, mac, phone) = try await pairedDevices(), gone = DeviceIdentity().id
+        mac.clock.offset = -8 * 86_400
+        await mac.link.remove(gone)
+        for _ in 0..<4 {
+            pass(anHour, mac)
+            await mac.link.refresh()
+        }
+        await mac.link.start()
+        try await eventually { await cloud.listenerCount == 1 }
+        // What a new connection prompts is over.
+        try await Task.sleep(nanoseconds: 500_000_000)
+        mac.clock.offset = 0
+        try await eventually(timeout: 20) {
+            await phone.link.refresh()
+            return try phone.vault().removed == [gone]
+        }
+        await mac.link.stop()
+    }
+
+    /// Also where there is nothing left to say to anybody by then, or no device any more.
+    func testAClockThatIsRightAgainIsNoProblem() async throws {
+        for signsOut in [false, true] {
+            let (_, mac, phone) = try await pairedDevices()
+            mac.clock.offset = -8 * 86_400
+            await mac.link.remove(DeviceIdentity().id)
+            var problem = await mac.link.currentState.problem
+            XCTAssertEqual(problem, .clockBehind)
+            if signsOut {
+                await mac.link.signedOut()
+            } else {
+                mac.clock.offset = 0
+                await mac.link.remove(try phone.id())
+            }
+            problem = await mac.link.currentState.problem
+            XCTAssertNil(problem)
+        }
+    }
+
     // MARK: One of many
+
+    /// A computer that is switched off for days leaves the phone with much to send again.
+    func testWhatIsNewGoesFirst() async throws {
+        let (cloud, mac, phone) = try await pairedDevices()
+        for text in ["没有回音", "也没有回音"] { try await phone.link.send(text, to: mac.id()) }
+        await cloud.loseWaiting()
+        await cloud.setOffline(true)
+        try await phone.link.send("刚写的", to: mac.id())
+        await cloud.setOffline(false)
+        pass(anHour, phone)
+        await phone.link.refresh()
+        let sent = await cloud.sent.suffix(3), kept = try phone.storage.outbox().entries.compactMap(\.envelope)
+        XCTAssertEqual(kept.count, 3)
+        XCTAssertEqual(Array(sent), [kept[2], kept[0], kept[1]])
+    }
 
     func testWhatCannotBeSentDoesNotHoldBackTheRest() async throws {
         let (cloud, mac, phone) = try await pairedDevices(), second = TestDevice(cloud, .ios, "第二台")
         try await pair(mac, second)
         await cloud.setOffline(true)
-        try await mac.link.send("给不在的", to: phone.id())
-        try await mac.link.send("给第二台", to: second.id())
+        let first = try await mac.link.send("给不在的", to: phone.id()), last = try await mac.link.send("给第二台", to: second.id())
+        XCTAssertEqual([first, last].map(\.deviceName), ["测试 iPhone", "第二台"])
         await cloud.setOffline(false)
         await cloud.endSession(phone.connection.session)
         await mac.link.refresh()
-        let states = await mac.link.currentState.transfers.map(\.state)
-        XCTAssertEqual(states, [.sent, .failed(.recipientAway)])
+        let transfers = await mac.link.currentState.transfers
+        XCTAssertEqual(transfers.map(\.state), [.sent, .failed(.recipientAway)])
+        XCTAssertEqual(transfers.map(\.deviceName), ["第二台", "测试 iPhone"])
         await second.link.refresh()
         let texts = await second.inbox.texts.map(\.text)
         XCTAssertEqual(texts, ["给第二台"])
@@ -770,13 +983,22 @@ final class TestTime: @unchecked Sendable {
     }
 }
 
-/// Tells when the keys are changed.
+/// Tells when the keys are changed, and can be locked.
 final class WatchedStore: DeviceSecretStore, @unchecked Sendable {
-    private let base = MemoryDeviceSecretStore(), changes: @Sendable () -> Void
-    init(_ changes: @escaping @Sendable () -> Void) { self.changes = changes }
-    func read() throws -> Data? { try base.read() }
-    func write(_ data: Data) throws { changes(); try base.write(data) }
-    func delete() throws { changes(); try base.delete() }
+    private let base = MemoryDeviceSecretStore(), changes: @Sendable () -> Void, lock = NSLock()
+    private var locked = false
+    init(_ changes: @escaping @Sendable () -> Void = {}) { self.changes = changes }
+    var isLocked: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return locked }
+        set { lock.lock(); defer { lock.unlock() }; locked = newValue }
+    }
+    private func opened() throws -> MemoryDeviceSecretStore {
+        if isLocked { throw CocoaError(.fileReadNoPermission) }
+        return base
+    }
+    func read() throws -> Data? { try opened().read() }
+    func write(_ data: Data) throws { changes(); try opened().write(data) }
+    func delete() throws { changes(); try opened().delete() }
 }
 
 extension TestDevice {

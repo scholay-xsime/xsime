@@ -151,6 +151,8 @@ public enum DeviceLinkText {
         case .failed(.recipientFull): return pick(chinese, "没有发出：“\(name)”还有太多内容没有接收", "Not sent: too much is waiting for “\(name)” already")
         case .failed(.tooLarge): return pick(chinese, "没有发出：文字太长", "Not sent: too long")
         case .failed(.membership): return pick(chinese, "没有发出：这是会员功能", "Not sent: this is for members")
+        case .failed(.clockBehind):
+            return pick(chinese, "没有发出：这台设备的时间不对，请设为自动后再发一次", "Not sent: the time on this device is wrong. Set it to automatic, then send again")
         }
     }
 
@@ -227,6 +229,7 @@ public enum DeviceLinkText {
     public static func problem(_ problem: DeviceLinkProblem, chinese: Bool) -> String {
         switch problem {
         case .clock: return pick(chinese, "有内容因为时间不对还没收下。把两台设备的时间都设为自动后会再收。", "Something has not been taken in because the clocks do not match. Set both devices to automatic time, and it will be.")
+        case .clockBehind: return pick(chinese, "这台设备的时间不对，请设为自动。", "The time on this device is wrong. Set it to automatic.")
         case .storage: return pick(chinese, "暂时读不到这台设备的配对信息。", "The pairing data of this device cannot be read right now.")
         case .newerData: return pick(chinese, "配对信息由更新的版本写入，请更新犀术IME。", "The pairing data was written by a newer version. Update XSIME.")
         case .service(let error): return service(error, chinese: chinese)
@@ -249,6 +252,7 @@ public enum DeviceLinkText {
         case .unknownRecipient: return pick(chinese, "对方设备目前没有登录这个账号。", "The other device is not signed in to this account.")
         case .recipientFull: return pick(chinese, "对方设备还有太多内容没有接收。", "Too much is waiting for the other device already.")
         case .tooLarge: return pick(chinese, "内容太大。", "Too large.")
+        case .expired: return problem(.clockBehind, chinese: chinese)
         case .notRegistered, .deviceRemoved, .staleRecord, .epochChanged: return pick(chinese, "设备登记没有完成，请重试。", "This device could not be registered. Try again.")
         case .other(let code): return pick(chinese, "操作失败（\(code)）。", "Something went wrong (\(code)).")
         }

@@ -216,6 +216,14 @@ iPhone 一侧的约定：
   node rssd/local-site/serve.cjs --port 8794 --client xsime=xsime://sign-in
   ```
 
+- `DeviceCenterTests` 用几台模拟设备对着它跑：登记、配对、收发、回执丢了再发、时间不对、设置同步和冲突、移除设备后换密钥、
+  会员到期、换账号，并逐条核对客户端依赖的服务约定。没给地址时，只核对内存里的替身是否守同样的约定。
+  不要并行跑，它们共用服务的次数限制：
+
+  ```bash
+  XSIME_E2E_URL=http://127.0.0.1:8794 swift test --package-path Shared --filter DeviceCenterTests
+  ```
+
 - `account-e2e` 用一台 Mac 和一部手机对着它走完登录、配对、收发、同步、犀术AI、会员到期和退出，截图放进给它的文件夹。
   三个目录要用空的临时目录：这样它用单独的钥匙串项目，碰不到本机真正的登录。
 

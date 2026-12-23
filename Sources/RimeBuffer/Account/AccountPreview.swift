@@ -143,6 +143,28 @@ final class AccountPreview {
             })
     }
 
+    /// Another phone of the account, which the Mac trusts.
+    func pairAnotherPhone() async -> LinkedDevice? {
+        let phone = DeviceLink.inMemory(demo.cloud, platform: .ios, name: "旧手机"), mac = demo.computer
+        await mac.link.showCode()
+        guard case .showing(let code, _) = await mac.link.currentState.pairing else { return nil }
+        await phone.scan(code)
+        guard await Self.wait(until: { if case .asking = mac.state.pairing { return true } else { return false } }) else { return nil }
+        await mac.link.allowPairing()
+        guard await Self.wait(until: { if case .paired = mac.state.pairing { return true } else { return false } }) else { return nil }
+        await mac.link.closePairing()
+        return mac.state.phones.first { $0.name == "旧手机" }
+    }
+
+    /// Lets the Mac find out that its clock is behind: what the phone has to hear of another one's
+    /// removal does not go out.
+    func fallBehind() async -> Bool {
+        guard let old = await pairAnotherPhone() else { return false }
+        await demo.cloud.setClock(ahead: 8 * 86_400)
+        await demo.computer.link.remove(old.id)
+        return await Self.wait(until: { [demo] in demo.computer.state.problem == .clockBehind })
+    }
+
     func remove() {
         defaults.removePersistentDomain(forName: suite)
         try? FileManager.default.removeItem(at: folder)
@@ -217,6 +239,21 @@ func renderAccountPages(to directory: String) async -> Bool {
             for text in ["一段文字", "又一段文字"] { _ = try? await preview.demo.computer.link.send(text, to: phone.id) }
         }
         await preview.demo.computer.link.loadDevices()
+    }
+    for page in [AccountPage.devices, .sync] {
+        await render(page == .sync ? "sync-clock" : "devices-clock", page) { preview in
+            await preview.demo.pair()
+            isFine = await preview.fallBehind() && isFine
+            if let phone = preview.demo.computer.state.phones.first { _ = try? await preview.demo.computer.link.send("一段文字", to: phone.id) }
+        }
+    }
+    await render("devices-unavailable", .devices, isMember: false) { preview in
+        await preview.demo.cloud.setUnavailable(true)
+        await preview.demo.computer.link.loadDevices()
+    }
+    await render("sync-unavailable", .sync) { preview in
+        await preview.demo.cloud.setUnavailable(true)
+        await preview.demo.computer.link.setSync(true)
     }
     await render("devices-failed", .devices) { preview in
         await preview.demo.cloud.setOffline(true)

@@ -93,6 +93,8 @@ public enum DeviceTransferFailure: String, Codable, Equatable, Sendable {
     case recipientFull
     case tooLarge
     case membership
+    /// This device's clock is days behind, so that a text has expired before it is sent.
+    case clockBehind
 }
 
 /// One text sent from here, by how far it got. The text itself is not kept.
@@ -150,6 +152,9 @@ public enum DeviceLinkProblem: Equatable, Sendable {
     /// Something waits at the service that by this device's clock has expired or is not yet
     /// written. It is taken in once the clocks of the two devices agree.
     case clock
+    /// This device's clock is days behind the service's. What the other devices have to hear from
+    /// it goes out once the clock is right.
+    case clockBehind
     case storage
     /// A newer version of the app wrote what is stored here.
     case newerData
@@ -180,8 +185,14 @@ public struct DeviceLinkState: Equatable, Sendable {
 
     public init() {}
 
-    /// The devices a text can be sent to now.
-    public var recipients: [LinkedDevice] { devices.filter { $0.status == .paired || $0.status == .away } }
+    /// The devices a text can be sent to now. One that signed out and came back is a new device.
+    /// The old one, which nothing reaches any more, is not offered beside it under the same name.
+    public var recipients: [LinkedDevice] {
+        let here = devices.filter { $0.status == .paired }
+        return devices.filter { device in
+            device.status == .paired || device.status == .away && !here.contains { $0.name == device.name && $0.platform == device.platform }
+        }
+    }
     public var phones: [LinkedDevice] { recipients.filter { !$0.platform.isComputer } }
     public var computers: [LinkedDevice] { recipients.filter(\.platform.isComputer) }
 }
@@ -280,6 +291,8 @@ public actor DeviceLink {
     /// Another process of this app has the connection. Two that took it back from each other
     /// would do so for ever: this one asks now and then, until there is a new reason to connect.
     private var isReplaced = false
+    /// Whether something cannot be sent because of this device's clock.
+    private var isClockBehind = false
     private var isFetching = false, fetchAgain = false
     private var flushing: Task<Void, Never>?, flushAgain = false
     /// Whatever has not been answered is sent again when the app starts, and when a connection stands anew.
@@ -343,6 +356,8 @@ public actor DeviceLink {
         }
         next.unpaired = (listed ?? [:]).values.filter { vault?.peer($0.id) == nil }.sorted { ($1.lastSeen ?? .distantPast) < ($0.lastSeen ?? .distantPast) }
         if vault?.sync?.enabled != true { next.sync = .off } else if next.sync == .off { next.sync = .working }
+        // It stands until the clock is right, whatever the service answers to other things.
+        if next.problem == nil || next.problem == .clockBehind { next.problem = isClockBehind ? .clockBehind : nil }
         if next != state {
             next.revision += 1
             state = next
@@ -352,11 +367,20 @@ public actor DeviceLink {
     }
 
     private func showTransfers(_ outbox: DeviceOutbox) {
-        let transfers = outbox.entries.filter { $0.kind == .text }.reversed().map { transfer($0) }
+        // Reading a device's name checks the signature on its record: once for all texts to it.
+        var names: [DeviceID: String] = [:]
+        let transfers = outbox.entries.filter { $0.kind == .text }.reversed().map { entry in
+            let name = names[entry.recipient] ?? shownName(of: entry.recipient)
+            names[entry.recipient] = name
+            return transfer(entry, to: name)
+        }
+        isClockBehind = outbox.isClockBehind(now: now())
         publish { $0.transfers = transfers }
     }
 
-    private func transfer(_ entry: DeviceOutbox.Entry) -> DeviceTransfer {
+    private func shownName(of device: DeviceID) -> String { vault?.record(of: device)?.shownName ?? "" }
+
+    private func transfer(_ entry: DeviceOutbox.Entry, to name: String) -> DeviceTransfer {
         let state: DeviceTransfer.State
         switch entry.state {
         case .waiting, .sent:
@@ -369,8 +393,7 @@ public actor DeviceLink {
         case .rejected: state = .refused
         case .failed(let failure): state = .failed(failure)
         }
-        return DeviceTransfer(id: DeviceBase64.encode(entry.id), device: entry.recipient, deviceName: vault?.record(of: entry.recipient)?.shownName ?? "",
-                              createdAt: entry.createdAt, state: state)
+        return DeviceTransfer(id: DeviceBase64.encode(entry.id), device: entry.recipient, deviceName: name, createdAt: entry.createdAt, state: state)
     }
 
     /// Notes what went wrong outside a pairing or a sync, for the devices screen.
@@ -463,6 +486,7 @@ public actor DeviceLink {
             link.usedGuests = []
         }
         endPairing(.idle)
+        isClockBehind = false
         publish { $0.transfers = []; $0.problem = nil }
     }
 
@@ -921,12 +945,13 @@ public actor DeviceLink {
     }
 
     /// Pairing messages are their own number: the same bytes are the same message. Each side
-    /// keeps the code's time by itself. The service keeps the message for a day, so that a clock
-    /// that is hours behind still gets it there, and the user hears that it is the clock.
+    /// keeps the code's time by itself. The service is not told when the message is over: by a
+    /// clock that is days behind it would be before it is sent, and nobody would hear that it is
+    /// the clock.
     private func deliver(_ message: Data, to device: DeviceID) async throws {
-        let expiresAt = now().addingTimeInterval(86_400), cloud = cloud
+        let cloud = cloud
         // In a task of its own, for the reason `flush` gives.
-        try await Task { try await cloud.send(message, id: Data(SHA256.hash(data: message).prefix(16)), to: device, expiresAt: expiresAt) }.value
+        try await Task { try await cloud.send(message, id: Data(SHA256.hash(data: message).prefix(16)), to: device, expiresAt: nil) }.value
     }
 
     /// Asks for what waits while a pairing is open, whether or not the connection works, and
@@ -1106,7 +1131,7 @@ public actor DeviceLink {
         }
         await flush()
         guard let entry = (try? storage.outbox())?.entries.first(where: { $0.id == id }) else { throw DeviceSendError.storage }
-        return transfer(entry)
+        return transfer(entry, to: shownName(of: device))
     }
 
     /// Seals a message for a trusted device and puts it into the outbox. Returns its number, or
@@ -1210,6 +1235,8 @@ public actor DeviceLink {
         var times: [Date] = []
         if isMember, let next = try storage.outbox().nextDue(after: now(), minute: minute) { times.append(next) }
         if let sync = vault?.sync, sync.enabled { times += sync.exposed.values.filter { $0 > now() } }
+        // No event tells of a clock that was put right.
+        if isClockBehind { times.append(now().addingTimeInterval(minute * 10)) }
         if let next = times.min() { wake(in: max(minute, next.timeIntervalSince(now()))) }
     }
 
@@ -1236,6 +1263,10 @@ public actor DeviceLink {
             failure = .tooLarge
         } catch DeviceCloudError.membership where entry.isNewText {
             failure = .membership
+        } catch DeviceCloudError.expired {
+            // It will be as late the next time. When it is about to be over by this clock too,
+            // nothing is wrong with the clock.
+            if entry.expiresAt.timeIntervalSince(now()) > TimeInterval(DeviceEnvelope.clockTolerance) { failure = .clockBehind }
         } catch let error as DeviceCloudError {
             guard case .other = error else { throw error }
             note(error)
@@ -1295,7 +1326,7 @@ public actor DeviceLink {
                 publish { [isTimeWrong] state in
                     switch state.problem {
                     // The service answers again. A keyboard asks for nothing else that would say so.
-                    case nil, .service, .clock: state.problem = isTimeWrong ? .clock : nil
+                    case nil, .service, .clock, .clockBehind: state.problem = isTimeWrong ? .clock : nil
                     case .storage, .newerData: break
                     }
                 }
@@ -1375,12 +1406,12 @@ public actor DeviceLink {
         // From here on the sender is known.
         let sender = envelope.sender.id, id = envelope.id
         var log = try storage.replayLog(now: clock)
-        let known = log.entries[id]
-        guard known == nil ? !log.hasDropped(expiry: envelope.expiry) : !log.isAnswered(id, now: clock) else { return .done(wantsSync: false) }
+        guard !log.isAnswered(id, now: clock) else { return .done(wantsSync: false) }
+        let known = log.entries[id], isNew = known == nil && !log.hasDropped(expiry: envelope.expiry)
 
         var next = stored, receipt: DeviceReceipt?, isReceipt = false, isAnswered = false, wantsSync = false
-        // What has been here before says nothing about the other device now.
-        if known == nil { next.hear(from: sender) }
+        // What may have been here before says nothing about the other device now.
+        if isNew { next.hear(from: sender) }
         do {
             let content = try envelope.decrypted(as: identity)
             isReceipt = DeviceMessage.isReceipt(content)
@@ -1388,7 +1419,7 @@ public actor DeviceLink {
             case .text(let title, let text):
                 if let known {
                     receipt = known.receipt
-                } else if !log.covers(envelope.createdAt) {
+                } else if !isNew || !log.covers(envelope.createdAt) {
                     receipt = .rejected(.uncertain)
                 } else {
                     try keep(next)

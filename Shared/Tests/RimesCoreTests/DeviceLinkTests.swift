@@ -218,8 +218,8 @@ final class DeviceLinkTests: XCTestCase {
         state = await phone.link.currentState.pairing
         XCTAssertEqual(state, .failed(.otherAccount))
 
-        // Clocks that are too far apart, whichever of them is wrong, and by how the service sees it.
-        for (ofPhone, ofMac) in [(3_600, 0), (-3_600, 0), (0, 3_600), (0, -3_600)] {
+        // Clocks that are too far apart, whichever of them is wrong, by an hour or a month.
+        for (ofPhone, ofMac) in [3_600, -3_600, 30 * 86_400, -30 * 86_400].flatMap({ [($0, 0), (0, $0)] }) {
             phone.clock.offset = TimeInterval(ofPhone)
             mac.clock.offset = TimeInterval(ofMac)
             await phone.link.scan(try await mac.showCode())
@@ -883,6 +883,37 @@ final class DeviceLinkTests: XCTestCase {
         XCTAssertEqual(texts, ["我回来了"])
     }
 
+    /// The user signs out on the phone, signs in again and pairs anew. The page lists the old one
+    /// until it is removed. A menu with the same name twice would leave the user to guess.
+    func testAPhoneThatCameBackAsANewDeviceIsOfferedOnce() async throws {
+        let (cloud, mac, phone) = try await pairedDevices(), was = try phone.id()
+        await phone.link.signedOut()
+        await phone.connection.signOut()
+        await mac.link.loadDevices()
+        var state = await mac.link.currentState
+        XCTAssertEqual(state.devices.map(\.status), [.away])
+        XCTAssertEqual(state.phones.map(\.id), [was], "the only one there is")
+
+        let back = phone.signedInAgain(cloud)
+        await back.link.loadDevices()
+        try await pair(mac, back)
+        await mac.link.loadDevices()
+        state = await mac.link.currentState
+        XCTAssertEqual(state.devices.map(\.status), [.paired, .away])
+        XCTAssertEqual(state.phones.map(\.id), [try back.id()])
+
+        // For all anybody can tell, another name is another phone. So is another kind of device.
+        await back.link.rename("新手机")
+        await mac.link.loadDevices()
+        state = await mac.link.currentState
+        XCTAssertEqual(state.phones.map(\.name), ["新手机", "测试 iPhone"])
+        let tablet = TestDevice(cloud, .android, phone.name)
+        try await pair(mac, tablet)
+        await mac.link.loadDevices()
+        state = await mac.link.currentState
+        XCTAssertEqual(state.phones.map(\.platform), [.android, .ios, .ios])
+    }
+
     func testAnotherAccountStartsAnew() async throws {
         let (_, _, phone) = try await pairedDevices()
         let before = try phone.id(), elsewhere = MemoryDeviceCloud()
@@ -1102,7 +1133,7 @@ final class TestConnection: DeviceCloud, @unchecked Sendable {
     }
     func devices() async throws -> CloudDeviceList { try await base.devices() }
     func remove(_ device: DeviceID) async throws { try await base.remove(device) }
-    func send(_ bytes: Data, id: Data, to device: DeviceID, expiresAt: Date) async throws {
+    func send(_ bytes: Data, id: Data, to device: DeviceID, expiresAt: Date?) async throws {
         let hook = with { () -> (@Sendable () async throws -> Void)? in attempts += 1; defer { beforeSend = nil }; return beforeSend }
         try await hook?()
         if with({ brokenSends > 0 ? { brokenSends -= 1; return true }() : false }) { throw DeviceCloudError.offline }
@@ -1140,24 +1171,26 @@ final class TestDevice: @unchecked Sendable {
     let link: DeviceLink
     let platform: DevicePlatform
     let name: String
+    private let pace: TimeInterval
 
     convenience init(_ cloud: MemoryDeviceCloud, _ platform: DevicePlatform, _ name: String, settings: [String: SyncedSettingValue] = [:]) {
         self.init(TestConnection(cloud.signIn()), platform, name, settings: settings)
     }
 
     init(_ connection: TestConnection, _ platform: DevicePlatform, _ name: String, settings: [String: SyncedSettingValue] = [:], storage: DeviceLinkStorage? = nil,
-         backgroundTime: BackgroundTime = .unlimited) {
+         backgroundTime: BackgroundTime = .unlimited, clock: TestClock = TestClock(), pace: TimeInterval = 0.03) {
         self.connection = connection
         self.storage = storage ?? DeviceLinkStorage(secrets: MemoryDeviceSecretStore(),
                                                     directory: FileManager.default.temporaryDirectory.appendingPathComponent("rimes-device-tests-" + UUID().uuidString))
         secrets = self.storage.secrets
         inbox = TestInbox()
         self.settings = TestSettings(settings)
-        clock = TestClock()
+        self.clock = clock
         self.platform = platform
         self.name = name
+        self.pace = pace
         link = DeviceLink(cloud: connection, storage: self.storage, platform: platform, name: name, inbox: inbox, settings: self.settings, backgroundTime: backgroundTime,
-                          pace: 0.03, now: { [clock] in clock.now })
+                          pace: pace, now: { clock.now })
     }
 
     private init(_ other: TestDevice, connection: TestConnection, inbox: TestInbox) {
@@ -1169,7 +1202,8 @@ final class TestDevice: @unchecked Sendable {
         clock = other.clock
         platform = other.platform
         name = other.name
-        link = DeviceLink(cloud: connection, storage: storage, platform: platform, name: name, inbox: inbox, settings: settings, pace: 0.03, now: { [clock] in clock.now })
+        pace = other.pace
+        link = DeviceLink(cloud: connection, storage: storage, platform: platform, name: name, inbox: inbox, settings: settings, pace: pace, now: { [clock] in clock.now })
     }
 
     /// The app after a restart: same sign-in, same storage, nothing in memory.
