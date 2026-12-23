@@ -86,9 +86,11 @@ public struct ServiceCredentials: Codable, Equatable, Sendable {
 
 /// What the signed-in service's AI offers the account now.
 public struct ServiceAIStatus: Equatable, Sendable {
-    /// Nil when the service has no AI for this account.
+    /// Nil when the service has no AI for this account: it is switched off, or it allows the
+    /// account no requests at all.
     public var offer: ServiceAIOffer?
     public var allowance: ServiceAIAllowance?
+    public var model: ServiceAIModelNotice?
 }
 
 /// Owns this device's session with one service: sign-in, token refresh and sign-out.
@@ -100,7 +102,7 @@ public actor ServiceAccount {
 
     private let store: ServiceSecretStore
     private let transport: ServiceTransport
-    private let now: @Sendable () -> Date
+    let now: @Sendable () -> Date
     private var cached: ServiceCredentials?
     private var refreshing: Task<ServiceCredentials, Error>?
     private let refreshLock: URL?
@@ -129,6 +131,12 @@ public actor ServiceAccount {
         }
         cached = try? JSONDecoder().decode(ServiceCredentials.self, from: data)
         return cached
+    }
+
+    /// False when the store itself cannot be read now, as while the device is locked. Nothing
+    /// is known of the session then, and it must not be taken for a signed-out one.
+    public func isReadable() -> Bool {
+        do { _ = try store.read(Self.credentialsKey); return true } catch { return false }
     }
 
     private func save(_ credentials: ServiceCredentials?) throws {
@@ -235,18 +243,19 @@ public actor ServiceAccount {
         }
     }
 
-    /// The built-in AI the signed-in service offers this account, and today's allowance.
+    /// The built-in AI the signed-in service offers this account, and the requests it has left.
     /// A service whose AI is switched off answers 403: that is "no AI", not a failure.
     public func aiStatus() async throws -> ServiceAIStatus {
         do {
             return try await authorized { client, token in
                 let session = try await client.aiSession(token: token)
-                guard session.signedIn else { return ServiceAIStatus(offer: nil, allowance: nil) }
-                return ServiceAIStatus(offer: ServiceAIOffer(baseURL: client.aiBaseURL),
-                                       allowance: ServiceAIAllowance(limit: session.limit, remaining: session.remaining))
+                guard session.signedIn else { return ServiceAIStatus() }
+                // An allowance of nothing is kept, so the account page can say why there is no AI.
+                return ServiceAIStatus(offer: session.allowance.limit > 0 ? ServiceAIOffer(baseURL: client.aiBaseURL) : nil,
+                                       allowance: session.allowance, model: session.model)
             }
         } catch let error as ServiceError where error.status == 403 || error.status == 404 {
-            return ServiceAIStatus(offer: nil, allowance: nil)
+            return ServiceAIStatus()
         }
     }
 

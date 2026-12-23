@@ -1,8 +1,8 @@
 # 官方服务：接入 xsime.com（账号与犀术AI）
 
-状态：客户端已实现（macOS、iOS）。入口在所有构建里都显示，App Store 构建也一样；把 `ServiceAccountsEnabled` 设为 false
-可以在本机隐藏。macOS 目前只有 `RimeBuffer service-account` 命令这一个入口，设置里还没有。2026-12-15 写成，2026-12-23 加入会员。
-服务端这一侧（给 xsime.com 开通账号和 AI、登记本客户端）尚未上线，上线前登录会被拒绝。
+状态：客户端已实现（macOS、iOS、手表）。入口在所有构建里都显示，App Store 构建也一样；把 `ServiceAccountsEnabled` 设为 false
+可以在本机隐藏。macOS 目前只有 `RimeBuffer service-account` 命令这一个入口，设置里还没有。2026-12-15 写成，2026-12-23 加入会员、
+多个周期的次数、模型公示和对话保存的说明。站点一侧 2026-12-16 已经就绪（见下），客户端还没有发布过带账号入口的版本。
 
 背景见[官方服务提案](official-service-accounts-sync-ai.md)文首的更新：官方账号和内置 AI 不再由 `xsime-server` 提供，
 改由 xsime.com 站点提供。站点把 `/api/account/*` 和 `/api/ai/*` 转给它背后的 RSSD Center；客户端只和 xsime.com 说话，
@@ -34,7 +34,8 @@
 App 内可以注销（App Store 要求）。已登录时设置页最下面有"注销账号…"：
 
 1. 先说明后果：立即永久删除，不能恢复；账号属于站点的账号池，所有共用它的网站和应用都不能再用它登录，
-   所有设备上的登录立即结束，犀术AI 随之移除；同一个邮箱以后可以重新注册，但是新账号；本机的输入法数据不受影响。
+   所有设备上的登录立即结束；会员和保存的犀术AI 对话一起删除，只留下不含邮箱的操作记录和用量计数；
+   同一个邮箱以后可以重新注册，但那是一个新账号，会员不会跟过去；本机的输入法数据不受影响。
 2. 用户在 App 里再输一次这个账号的密码确认。密码只放在这次请求的请求体里，不保存、不进日志。
 3. 客户端带访问令牌调 `POST /api/account/delete` `{password}`，应答 `{deleted: true}` 后清掉本机会话，
    界面回到未登录并显示"账号已注销"。
@@ -45,24 +46,63 @@ App 内可以注销（App Store 要求）。已登录时设置页最下面有"�
 
 ## 犀术AI
 
-- 登录后，客户端带令牌读 `GET /api/ai/session`，得到今天的次数（`limit`、`remaining`）。应答正常就有犀术AI，
-  站点没开 AI 时返回 403。应答里即使带着模型名也不读。
-- **客户端不显示、不保存、不让用户选具体模型。** 界面上只有"犀术AI"。请求里的模型名固定为 `xsime-ai`，
-  不在站点模型列表里，站点就用自己设置的默认模型回答。换模型只改站点设置，客户端不用发版。
-  站点没开 AI（403）就没有这个 Provider。
+- 登录后，客户端带令牌读 `GET /api/ai/session`，得到剩余次数和模型公示。应答正常就有犀术AI；
+  站点没开 AI 时返回 403，就没有这个 Provider；`limit` 是 0 时也没有，账号页说明原因。
+- **用户不选具体模型，客户端也不按模型名做任何判断。** 请求里的模型名固定为 `xsime-ai`，不在站点模型列表里，
+  站点就用自己设置的默认模型回答。换型号只改站点设置，客户端不用发版。
 - Provider 的基地址是 `https://xsime.com/api/ai/v1`，鉴权用访问令牌，没有 API key。
 - **犀术AI 用 messages 格式交互**：请求发到 `…/messages`，`system` 单独一项，流式应答是 `message_start` …
   `message_stop` 事件。Center 负责和上游格式互转（scholay-rssd/rssd-center#108），也接受 OpenAI 兼容格式；
   用户自己配的 Provider 仍走 `…/chat/completions`。思考档位用这个格式的 `thinking` 开关和 `budget_tokens`。
-  发送许可仍按服务地址记，换格式不用重新确认。
+  发送许可按服务地址加说明的版本记（见下），换格式不用重新确认。
   - 共享层：`AIWireFormat`、`AIMessagesFormat`（把 chat 请求体转成 messages 格式）、`MessagesTextDecoder`。
     iOS 键盘经 `AIRequest.make` / `AIClient` 自动走这条路。
   - macOS：`BuiltInAIMessagesOperation`，提示词仍由原来的请求构建器生成再转换，结果解析与其他 Provider 相同。
     逐字猜测用到的 `response_format: json_object` 在这个格式里没有对应项，只靠提示词要求 JSON。
   - 上线顺序：先部署 Center 并在 xsime.com 的 nginx 放行 `location = /api/ai/v1/messages`，再发客户端；
     反过来的话，新客户端在线上会拿到 404。
-- 额度是"每天多少次"，不是原提案的"每月多少 token"。用完时返回 429，客户端提示改天再试或改用自己的 Provider。
-- 隐私边界不变：内置 AI 不是端到端加密的，用户主动提交的文本会经站点和 RSSD Center 转给模型提供方；不记录正文。
+- 内置 AI 不是端到端加密的：用户主动提交的文本经站点和 RSSD Center 转给阿里云百炼。
+
+### 次数
+
+- 站点可以同时按几个周期计数，应答的 `windows` 逐个列出：`period`（`day`、`fiveHours`、`week`、`month`）、`limit`、
+  `remaining`、`resetsAt`。除了 `day` 按站点的日期算，其他周期从其中第一次使用开始计时，还没开始时 `resetsAt` 是 `null`。
+  账号页每个周期一行，不认识的周期忽略；旧版站点不给 `windows`，就按"每天"显示外层的 `limit` 和 `remaining`。
+- 用完时返回 429，`ai_daily_limit`、`ai_five_hour_limit`、`ai_weekly_limit`、`ai_monthly_limit` 各有一句准确的提示，
+  并从 `windows` 里取恢复时间；应答本身不带时间。`ai_rate_limited`（问得太快）和 `ai_site_budget`（全站当天用完）另有各自的提示。
+
+### 首次使用前的同意
+
+- 发送之前必须先同意。说明里写清文字发到哪里（xsime.com，再交给阿里云百炼的通义千问大模型）、保存多久、不发送什么、
+  怎样收回。依据是苹果审核指南 5.1.2(i)：交给第三方 AI 之前要说清楚并取得明确许可。
+- 登录后犀术AI 就是选中的服务时立即弹出同意页；用户原来选了自己的服务时不改他的选择，切换到犀术AI 时再问。
+  没同意就在键盘里点执行，键盘面板先问一次，这次同意只在这次键盘会话里有效。
+- 同意记在 `AppConfiguration.consents`，值是接口地址加 `BuiltInAI.consentTerms`（说明的版本，现在是 `2026-12-23`）。
+  **接收的公司、保存期限或用途变了，就要改说明并换一个 `consentTerms`**，以前同意过的人会重新被问。
+  更换阿里云百炼属于这种情况，要先发新版客户端。
+
+### 模型公示
+
+- 网信办要求写明所用模型的名称和备案号。`GET /api/ai/session` 的 `disclosure: {model, filing}` 是所有者在 Center 填的原话，
+  客户端照着显示；没填时用内置的 `BuiltInAI.bundledModelNotice`（通义千问大模型，ZheJiang-TongYiQianWen-20230901；
+  来源是网信办 2024-04-02 公告的已备案名单和阿里云的公示页）。它只用来显示，请求里不用。
+- 显示的位置：账号页、设置里的 AI 服务、键盘的插件面板、手表。站点填了别的模型名时，说明里不再写阿里云百炼，改写"第三方 AI 服务"。
+
+### 对话的保存、标识和举报
+
+- xsime.com 从 2026-12-23 起保存登录用户最后一句话和回答，最长 6 个月，只有运营者能看。同意页、键盘面板、账号页和隐私页都写明。
+- 账号页可以删除已保存的对话：请求体里 `conversation_consent` 为 `"withdrawn"`，站点删掉这个账号的全部对话，
+  不问模型、不扣次数，应答 `{"conversations":"deleted"}`。平时的请求不带这个字段。
+- AI 写的内容旁边一直显示"AI 生成"（GB 45438-2025）：键盘在结果行末尾，手表在回答下面。用户自己的 AI 服务同样标识；
+  Apple 本地翻译不标。
+- 账号页有"举报犀术AI 的回答"，打开一封空白邮件，不自动附上内容。
+
+### iPhone 和手表
+
+- iPhone 的六个官方插件都随 App 自带并默认启用，登录后不用再到插件页下载；用户停用过的保持停用。
+- 没登录时，AI 助手、AI 作诗和 AI 服务三页有登录入口。键盘里只说明去哪里登录，不放按钮：审核指南 4.4.1 不允许键盘打开别的 App。
+- 手表没有自己的登录，向 iPhone 要服务地址和当前的访问令牌（`WatchAIHandoff`），令牌到期就结束；刷新令牌不离开 iPhone。
+  次数用完、没登录、没同意各有一句提示。
 
 ## 会员
 
@@ -71,11 +111,11 @@ App 内可以注销（App Store 要求）。已登录时设置页最下面有"�
 
 - 站点在应答的 `account` 里带 `membership`：普通账号是 `null`，或者没有这个字段；会员是 `{plan, until, entitlements}`。
   `until` 是 ISO 8601 的时间（带不带毫秒都读），`null` 表示没有截止时间。`entitlements` 目前只认 `ai`：
-  每天可用的犀术AI 次数更多。具体多少由站点决定，客户端只显示 `GET /api/ai/session` 返回的次数。
+  可用的犀术AI 次数更多。具体多少由站点决定，客户端只显示 `GET /api/ai/session` 返回的次数。
 - `membership` 读不全（没有 `plan`，或 `until` 不是读得懂的时间）时按普通账号处理。读不懂的截止时间不会显示成"长期有效"。
 - 会员状态和令牌一起存在钥匙串里的会话中，换令牌和刷新令牌的应答都会更新它。
-- 打开账号页时，客户端同时问 `GET /api/account/me` 和 `GET /api/ai/session`，两个都答了再显示。所有者刚发放或收回的会员，
-  下一次打开账号页就能看到，不用等令牌刷新。账号在网页上补了邮箱和密码，也是这时看到。
+- 打开账号页时，客户端同时问 `GET /api/account/me` 和 `GET /api/ai/session`，两个都答了再显示；App 回到前台、
+  距上次超过 10 分钟时也问一次。所有者刚发放或收回的会员，这时就能看到，不用等令牌刷新。账号在网页上补了邮箱和密码，也是这时看到。
 - 站点不提供 `me`（404 等）、应答读不懂、或者服务端故障时不报错，沿用上一次换令牌得到的内容；连不上网照常报错。
   把 `me` 的结果写回会话时拿着刷新用的那把锁，并在锁内重新读一遍，不会把键盘扩展刚换好的令牌盖回旧的。
 - 过了 `until`，界面不等服务端回答就按普通账号显示。显示的日期是会员覆盖的最后一天。
@@ -88,8 +128,11 @@ App 内可以注销（App Store 要求）。已登录时设置页最下面有"�
 | `Shared/Sources/RimesCore/ServiceAccount.swift` | 本机会话：钥匙串存取、跨进程串行刷新、带令牌的调用、按 `me` 更新账号信息和会员 |
 | `Shared/Sources/RimesCore/ServiceAccountModel.swift` | 设置页的状态，三个平台共用 |
 | `Shared/Sources/RimesCore/ServiceSignInBrowser.swift` | 系统登录窗口的封装 |
-| `Shared/Sources/RimesCore/ServiceAI.swift` | 内置 AI 在 Provider 列表里的条目 |
-| `Sources/RimeBuffer/ServiceAccountWindow.swift`、`platforms/ios/App/ServiceAccountView.swift` | 两个平台的设置页 |
+| `Shared/Sources/RimesCore/ServiceAI.swift` | 内置 AI 在 Provider 列表里的条目、次数的周期、模型公示、错误提示、删除保存的对话 |
+| `Shared/Sources/RimesCore/WatchAIHandoff.swift` | 手表向 iPhone 要访问令牌的约定 |
+| `Sources/RimeBuffer/ServiceAccountWindow.swift`、`platforms/ios/App/ServiceAccountView.swift` | 两个平台的账号页 |
+| `platforms/ios/App/BuiltInAIConsentView.swift`、`ServiceAccountLink.swift` | iPhone 的同意页；账号和 Provider 列表的联动、没登录时的入口 |
+| `platforms/ios/Keyboard/BuiltInAIPlugin.swift` | 键盘里用犀术AI 执行插件，以及各种拒绝的提示 |
 
 ## 测试
 
@@ -115,13 +158,10 @@ App 内可以注销（App Store 要求）。已登录时设置页最下面有"�
 ## 上线前还差
 
 - 用真实账号在两个平台上走一遍：登录、犀术AI、注销。目前只对着假服务验证过。
-- 隐私政策和商店隐私标签按新的数据流更新：邮箱、设备名称、主动提交给 AI 的文本发往 xsime.com。
-  隐私政策（`docs/ios/privacy/`、`platforms/ios/AppStore/web/ios/privacy/`、`docs/platforms/ios/privacy.md`）现在还写着
-  "App Store 版本暂不显示账号入口"，带账号入口的版本提交审核前要改掉，并写上会员。
-- 审核说明 `platforms/ios/AppStore/review-notes.txt` 还写着没有账号。要改成：账号可选；会员只由运营者发放，
-  App 内外都不出售；并附一个审核用的账号。
-- Center 这一侧的会员（发放界面、`membership` 字段、会员的每日次数）要先上线；没到位时，客户端按普通账号显示，不报错。
-  xsime.com 已经在转发 `GET /api/account/me`（2026-12-23 查过：不带令牌时返回的是 Center 的 401）。
-- Center 的 `token` 和 `me` 应答在 2026-12-23 的 main 上只带 `email`，没有 `identities`。只用第三方平台注册、
-  没有邮箱的账号，要等这两个应答带上 `identities`，客户端才认得出它。已向 Center 提出。
+- 隐私政策、商店隐私标签和审核说明按新的数据流更新，由上架材料一线起草，所有者点头后发布。审核要附一个测试账号。
+  App 内隐私页和 `PrivacyInfo.xcprivacy` 已经按同一套事实改好，文字同样等所有者点头。
+- Center 的多周期次数和 `disclosure` 要设置好数值和文字；没设时客户端按"每天"显示，并用内置的模型公示。
+- 向阿里云确认线上型号在公示的备案范围内。
+- macOS 还缺：模型公示、AI 生成标识、按新说明重新征求同意。
+- 手表 App 要在真机上走一遍；只编译过，没有运行过。
 - Android、Windows、Linux 三端未接。

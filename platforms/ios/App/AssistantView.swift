@@ -24,6 +24,16 @@ struct AssistantView: View {
                 Text(L("每个助手是一条自己的指令，例如“哄睡”“高情商回复”。加入快捷入口栏后，在键盘候选行一键打开；写好内容再点 ▶ 才会发送。",
                        "Each assistant is your own instruction, such as a lullaby or a tactful reply. Add it to the quick entrance bar to open it from the keyboard's candidate row; nothing is sent until you tap ▶."))
                     .font(.callout).foregroundStyle(.secondary)
+                AIServiceEntry { title, detail, symbol in
+                    HStack(spacing: 12) {
+                        Image(systemName: symbol).font(.title2)
+                        VStack(alignment: .leading, spacing: 2) { Text(title).fontWeight(.semibold); Text(detail).font(.footnote).opacity(0.85) }
+                        Spacer()
+                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).opacity(0.7)
+                    }
+                    .foregroundStyle(.white)
+                    .padding(14).background(Color.teal, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }.buttonStyle(.plain)
                 NavigationLink { EntranceBarView() } label: {
                     HStack {
                         Label(L("快捷入口栏", "Quick entrance bar"), systemImage: "rectangle.3.group")

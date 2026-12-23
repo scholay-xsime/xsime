@@ -32,7 +32,19 @@ struct AppConfiguration: Codable {
     var statusSkinsRevision: UUID?
     /// App-confirmed reset request; contains no learned words. Applied once by the keyboard.
     var associationResetRevision: UUID?
+    /// What the app last heard from the signed-in service; optional so older snapshots decode.
+    var service: ServiceNote?
+    var serviceNote: ServiceNote { get { service ?? .init() } set { service = newValue } }
     var provider: ProviderConfiguration? { providers.first { $0.id == selectedProvider } }
+}
+/// What the keyboard and the watch show of the account without asking the service themselves.
+/// It holds no token and no address, and decides nothing: the service checks every request.
+struct ServiceNote: Codable, Equatable {
+    var signedIn = false
+    /// What the service says of the model behind 犀术AI.
+    var model: ServiceAIModelNotice?
+    /// The model notice to show, the bundled one included.
+    var shownModel: ServiceAIModelNotice { BuiltInAI.modelNotice(from: model) }
 }
 /// Only the containing app writes this snapshot. The keyboard never requires group write access.
 final class ConfigurationStore: ConfigurationStorage {
@@ -44,6 +56,10 @@ final class ConfigurationStore: ConfigurationStorage {
     private var file: URL { root.appendingPathComponent("configuration-v1.json") }
     var pluginRoot: URL { root.appendingPathComponent("official-plugins-v1", isDirectory: true) }
     var hasPersistedConfiguration: Bool { FileManager.default.fileExists(atPath: file.path) }
+    /// False while there is a file that cannot be opened: it is protected and stays closed
+    /// until the phone is unlocked. `load()` gives the defaults then, and saving those would
+    /// replace everything the user has set.
+    var isReadable: Bool { !hasPersistedConfiguration || (try? FileHandle(forReadingFrom: file)) != nil }
     func load() -> AppConfiguration {
         guard let data = try? Data(contentsOf: file), data.count < 8 * 1024 * 1024,
               var value = try? JSONDecoder().decode(AppConfiguration.self, from: data),
