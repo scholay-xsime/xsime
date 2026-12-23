@@ -326,6 +326,7 @@ final class DeviceDeliveryTests: XCTestCase {
 
     func testWhatWasLostArrivesWithoutAnybodyAskingForIt() async throws {
         let (cloud, mac, phone) = try await pairedDevices()
+        phone.clock.start()
         await phone.link.start()
         try await eventually { await cloud.listenerCount == 1 }
         try await phone.link.send("自己会到", to: mac.id())

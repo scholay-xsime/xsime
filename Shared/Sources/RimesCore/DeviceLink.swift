@@ -588,6 +588,9 @@ public actor DeviceLink {
             do {
                 try await register()
                 for try await event in try await cloud.events() {
+                    // Closed here while it was busy with the last event. If it hears now that it was
+                    // replaced, that is by the connection this device itself has opened since.
+                    guard !Task.isCancelled else { break }
                     switch event {
                     case .ready:
                         isFreshStart = true
