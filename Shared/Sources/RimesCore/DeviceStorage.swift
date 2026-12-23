@@ -401,9 +401,12 @@ struct DeviceOutbox: Equatable, Sendable, Codable {
 
     func contains(_ kind: Kind, for device: DeviceID) -> Bool { entries.contains { $0.kind == kind && $0.recipient == device } }
 
-    /// What to offer to the service now. A time still to come is from a clock that has been put right since.
+    /// What to offer to the service now. A time still to come is from a clock that has been put
+    /// right since. New texts go first: all that is sent again may be more than the service takes
+    /// in a minute.
     func due(at now: Date, minute: TimeInterval, isFreshStart: Bool) -> [Entry] {
-        entries.filter { $0.isOpen && now <= $0.expiresAt && ($0.due(minute: minute, isFreshStart: isFreshStart) <= now || $0.triedAt.map { $0 > now } == true) }
+        let due = entries.filter { $0.isOpen && now <= $0.expiresAt && ($0.due(minute: minute, isFreshStart: isFreshStart) <= now || $0.triedAt.map { $0 > now } == true) }
+        return due.filter(\.isNewText) + due.filter { !$0.isNewText }
     }
 
     /// When there is something to offer again.

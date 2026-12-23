@@ -352,11 +352,19 @@ public actor DeviceLink {
     }
 
     private func showTransfers(_ outbox: DeviceOutbox) {
-        let transfers = outbox.entries.filter { $0.kind == .text }.reversed().map { transfer($0) }
+        // Reading a device's name checks the signature on its record: once for all texts to it.
+        var names: [DeviceID: String] = [:]
+        let transfers = outbox.entries.filter { $0.kind == .text }.reversed().map { entry in
+            let name = names[entry.recipient] ?? shownName(of: entry.recipient)
+            names[entry.recipient] = name
+            return transfer(entry, to: name)
+        }
         publish { $0.transfers = transfers }
     }
 
-    private func transfer(_ entry: DeviceOutbox.Entry) -> DeviceTransfer {
+    private func shownName(of device: DeviceID) -> String { vault?.record(of: device)?.shownName ?? "" }
+
+    private func transfer(_ entry: DeviceOutbox.Entry, to name: String) -> DeviceTransfer {
         let state: DeviceTransfer.State
         switch entry.state {
         case .waiting, .sent:
@@ -369,8 +377,7 @@ public actor DeviceLink {
         case .rejected: state = .refused
         case .failed(let failure): state = .failed(failure)
         }
-        return DeviceTransfer(id: DeviceBase64.encode(entry.id), device: entry.recipient, deviceName: vault?.record(of: entry.recipient)?.shownName ?? "",
-                              createdAt: entry.createdAt, state: state)
+        return DeviceTransfer(id: DeviceBase64.encode(entry.id), device: entry.recipient, deviceName: name, createdAt: entry.createdAt, state: state)
     }
 
     /// Notes what went wrong outside a pairing or a sync, for the devices screen.
@@ -1106,7 +1113,7 @@ public actor DeviceLink {
         }
         await flush()
         guard let entry = (try? storage.outbox())?.entries.first(where: { $0.id == id }) else { throw DeviceSendError.storage }
-        return transfer(entry)
+        return transfer(entry, to: shownName(of: device))
     }
 
     /// Seals a message for a trusted device and puts it into the outbox. Returns its number, or

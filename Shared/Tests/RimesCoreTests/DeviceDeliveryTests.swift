@@ -584,17 +584,33 @@ final class DeviceDeliveryTests: XCTestCase {
 
     // MARK: One of many
 
+    /// A computer that is switched off for days leaves the phone with much to send again.
+    func testWhatIsNewGoesFirst() async throws {
+        let (cloud, mac, phone) = try await pairedDevices()
+        for text in ["没有回音", "也没有回音"] { try await phone.link.send(text, to: mac.id()) }
+        await cloud.loseWaiting()
+        await cloud.setOffline(true)
+        try await phone.link.send("刚写的", to: mac.id())
+        await cloud.setOffline(false)
+        pass(anHour, phone)
+        await phone.link.refresh()
+        let sent = await cloud.sent.suffix(3), kept = try phone.storage.outbox().entries.compactMap(\.envelope)
+        XCTAssertEqual(kept.count, 3)
+        XCTAssertEqual(Array(sent), [kept[2], kept[0], kept[1]])
+    }
+
     func testWhatCannotBeSentDoesNotHoldBackTheRest() async throws {
         let (cloud, mac, phone) = try await pairedDevices(), second = TestDevice(cloud, .ios, "第二台")
         try await pair(mac, second)
         await cloud.setOffline(true)
-        try await mac.link.send("给不在的", to: phone.id())
-        try await mac.link.send("给第二台", to: second.id())
+        let first = try await mac.link.send("给不在的", to: phone.id()), last = try await mac.link.send("给第二台", to: second.id())
+        XCTAssertEqual([first, last].map(\.deviceName), ["测试 iPhone", "第二台"])
         await cloud.setOffline(false)
         await cloud.endSession(phone.connection.session)
         await mac.link.refresh()
-        let states = await mac.link.currentState.transfers.map(\.state)
-        XCTAssertEqual(states, [.sent, .failed(.recipientAway)])
+        let transfers = await mac.link.currentState.transfers
+        XCTAssertEqual(transfers.map(\.state), [.sent, .failed(.recipientAway)])
+        XCTAssertEqual(transfers.map(\.deviceName), ["第二台", "测试 iPhone"])
         await second.link.refresh()
         let texts = await second.inbox.texts.map(\.text)
         XCTAssertEqual(texts, ["给第二台"])
