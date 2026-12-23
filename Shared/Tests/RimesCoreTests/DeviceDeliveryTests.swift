@@ -692,6 +692,30 @@ final class DeviceDeliveryTests: XCTestCase {
         await phone.link.closePairing()
     }
 
+    /// As when the app comes to the front right after the user has signed in: the connection and
+    /// the app both register. The first to hear that the device was removed makes new keys, and
+    /// the other must not throw those away again.
+    func testARemovedPhoneThatSignsInAgainIsOneNewDevice() async throws {
+        let (cloud, mac, phone) = try await pairedDevices(), gone = try phone.id()
+        await mac.link.remove(gone)
+        let back = phone.signedInAgain(cloud)
+        XCTAssertFalse(try back.vault().peers.isEmpty, "it does not know yet, and opens a connection")
+        // Slow enough for both to be under way.
+        back.connection.onNextRegistration { try await Task.sleep(nanoseconds: 500_000_000) }
+        await back.link.start()
+        try await eventually { back.connection.registrationCount == 1 }
+        await back.link.accountChanged()
+
+        let problem = await back.link.currentState.problem, own = try back.id()
+        let phones = await cloud.devices.values.map(\.record).filter { $0.platform == .ios }.map(\.id)
+        XCTAssertNil(problem)
+        XCTAssertEqual(phones, [own])
+        XCTAssertNotEqual(own, gone)
+        XCTAssertEqual(back.connection.registrationCount, 2, "once with the keys that were removed, once with the new ones")
+        await back.link.stop()
+        try await pair(mac, back)
+    }
+
     func testANumberFarAheadIsNotFollowed() async throws {
         let cloud = MemoryDeviceCloud(), phone = TestDevice(cloud, .ios, "手机")
         for claimed in [UInt64.max, UInt64(Int64.max), 1_000_010] {
