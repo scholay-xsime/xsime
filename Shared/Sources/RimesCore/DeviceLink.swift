@@ -293,8 +293,8 @@ public actor DeviceLink {
     private var isReplaced = false
     /// Whether something cannot be sent because of this device's clock.
     private var isClockBehind = false
-    private var isFetching = false, fetchAgain = false
-    private var flushing: Task<Void, Never>?, flushAgain = false
+    private(set) var isFetching = false, flushing: Task<Void, Never>?
+    private var fetchAgain = false, flushAgain = false
     /// Whatever has not been answered is sent again when the app starts, and when a connection stands anew.
     private var isFreshStart = true
     var isSyncing = false, syncAgain = false, wantsReset = false
