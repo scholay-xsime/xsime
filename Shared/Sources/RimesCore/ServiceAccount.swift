@@ -71,6 +71,9 @@ public struct ServiceCredentials: Codable, Equatable, Sendable {
     /// What the service's owner has granted the account, as the service last said. Absent for
     /// an ordinary account and in sessions stored before memberships existed.
     public var membership: ServiceMembership?
+    /// Whether the service may use the account's conversations to improve the answers. Absent
+    /// where the service does not offer the choice.
+    public var improvement: Bool?
 
     /// An account without an address has no password either: its owner signs in through a
     /// platform, and the service deletes it only from its own page.
@@ -107,6 +110,8 @@ public actor ServiceAccount {
     let now: @Sendable () -> Date
     private var cached: ServiceCredentials?
     private var refreshing: Task<ServiceCredentials, Error>?
+    /// How often the account's choice was changed from here, to tell an older answer by.
+    private var choices = 0
     private let refreshLock: URL?
     private let patience: TimeInterval
     private let backgroundTime: BackgroundTime
@@ -163,7 +168,7 @@ public actor ServiceAccount {
                            accessExpiresAt: now().addingTimeInterval(TimeInterval(tokens.expiresIn)),
                            refreshToken: tokens.refreshToken,
                            identities: tokens.account.identities.isEmpty ? nil : tokens.account.identities,
-                           membership: tokens.account.membership)
+                           membership: tokens.account.membership, improvement: tokens.account.improvement)
     }
 
     // MARK: Sign-in
@@ -237,7 +242,9 @@ public actor ServiceAccount {
         // Signing out, or in again, waits for no turn. What it left meanwhile stands.
         guard let current = credentials() else { throw ServiceError.signedOut }
         guard current.refreshToken == stale.refreshToken else { return current }
-        let next = credentials(tokens, address: stale.address)
+        var next = credentials(tokens, address: stale.address)
+        // An answer that leaves the choice out does not take it back: `me` says whether it is still offered.
+        if next.improvement == nil { next.improvement = current.improvement }
         try save(next)
         return next
     }
@@ -346,20 +353,36 @@ public actor ServiceAccount {
     /// service throws what the transport reports.
     @discardableResult
     public func refreshAccount() async throws -> ServiceCredentials {
-        let info: ServiceAccountInfo
+        let asked = choices
+        var answer: ServiceAccountInfo
         do {
-            info = try await authorized { client, token in try await client.account(token: token) }
+            answer = try await authorized { client, token in try await client.account(token: token) }
         } catch let error as ServiceError where !error.isUnauthorized {
             guard let known = credentials() else { throw ServiceError.signedOut }
             return known
         }
+        guard let known = credentials() else { throw ServiceError.signedOut }
+        // Chosen here while this answer was on its way: it may be from before.
+        if asked != choices { answer.improvement = known.improvement }
+        let info = answer
         func differs(_ stored: ServiceCredentials) -> Bool {
             stored.email != info.email || (stored.identities ?? []) != info.identities || stored.membership != info.membership
+                || stored.improvement != info.improvement
         }
-        guard let known = credentials() else { throw ServiceError.signedOut }
         guard differs(known) else { return known }
+        return try await amend { current in
+            current.email = info.email
+            current.identities = info.identities.isEmpty ? nil : info.identities
+            current.membership = info.membership
+            current.improvement = info.improvement
+        }
+    }
+
+    /// Writes something the service said of the account into the stored session, and returns the
+    /// session as it is stored then.
+    private func amend(_ change: @escaping @Sendable (inout ServiceCredentials) -> Void) async throws -> ServiceCredentials {
         do {
-            return try await inTurn("Store the account") { isGuarded in try await self.adopt(info, isGuarded: isGuarded) }
+            return try await inTurn("Store the account") { isGuarded in try await self.adopt(change, isGuarded: isGuarded) }
         } catch let error as ServiceError where error == .refreshBusy {
             // Not written this time. The service is asked again before long.
             guard let current = credentials() else { throw ServiceError.signedOut }
@@ -369,14 +392,25 @@ public actor ServiceAccount {
 
     /// Read again in turn, and written only then: tokens another process has just traded must not
     /// be put back as they were before.
-    private func adopt(_ info: ServiceAccountInfo, isGuarded: Bool) throws -> ServiceCredentials {
+    private func adopt(_ change: @Sendable (inout ServiceCredentials) -> Void, isGuarded: Bool) throws -> ServiceCredentials {
         guard var current = credentials() else { throw ServiceError.signedOut }
         guard isGuarded else { return current }
-        current.email = info.email
-        current.identities = info.identities.isEmpty ? nil : info.identities
-        current.membership = info.membership
+        change(&current)
         try save(current)
         return current
+    }
+
+    /// Says for the account whether the service may use its conversations to improve the answers,
+    /// and stores the choice. Saying no also has the service delete what it kept for this. A
+    /// failure to reach the service leaves the choice as it was here; whether it was made there
+    /// all the same, `refreshAccount` tells.
+    public func setImprovement(_ agree: Bool) async throws {
+        try await authorized { client, token in
+            try await client.setImprovement(agree, notice: BuiltInAI.improveNotice, token: token)
+        }
+        choices += 1
+        // The service has it. Where it cannot be written here now, the next look at the account brings it.
+        _ = try? await amend { $0.improvement = agree }
     }
 
     /// Asks the service whether this sign-in still stands, by trading the refresh token for a

@@ -41,6 +41,7 @@ import UIKit
         self.inbox = inbox
         self.defaults = defaults
         self.makeLink = makeLink
+        DeviceInboxSignal.listen
         inboxChanges = NotificationCenter.default.publisher(for: .deviceInboxChanged).receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.reload() }
     }
@@ -99,12 +100,12 @@ import UIKit
     /// The user is looking at the list. Returns the ones that were new. Without Full Access the
     /// keyboard cannot mark the files, so it keeps to itself how far it has shown them.
     func markSeen(isAllowed: Bool) -> Set<String> {
-        let new = items.filter(isNew)
-        guard let last = new.map(\.receivedAt).max() else { return [] }
-        if isAllowed {
-            inbox.markSeen(new)
+        let new = items.filter(isNew), unmarked = items.filter(\.isNew)
+        if isAllowed, !unmarked.isEmpty {
+            // With those shown here before there was Full Access: the app still counts them as new.
+            inbox.markSeen(unmarked)
             reload()
-        } else {
+        } else if let last = new.map(\.receivedAt).max() {
             defaults.set(last.timeIntervalSince1970, forKey: Self.seenKey)
             count()
             onChange?()
@@ -133,17 +134,25 @@ import UIKit
         computers = all.filter { $0.id == lastComputer } + all.filter { $0.id != lastComputer }
     }
 
-    /// Hands a text over for one of the user's computers. `isPassedOn`: it is there, on its way,
-    /// or kept to be sent later. Otherwise it went nowhere, and the user still needs it.
-    func send(_ text: String, title: String, to computer: Computer) async -> (isPassedOn: Bool, message: String) {
-        let chinese = L("zh", "en") == "zh"
-        guard let link = model?.link else { return (false, DeviceLinkText.sending(.signedOut, chinese: chinese)) }
+    /// Hands a text over for one of the user's computers, then calls `completion`. `isPassedOn`: it
+    /// is there, on its way, or kept to be sent later. Otherwise it went nowhere, and the user still
+    /// needs it. `isSending` is true from this call to that one: with it set only once the task ran,
+    /// two taps in a row sent the text twice.
+    func send(_ text: String, title: String, to computer: Computer,
+              completion: @escaping @MainActor (_ isPassedOn: Bool, _ message: String) -> Void) {
         isSending = true
         onChange?()
-        defer {
+        Task {
+            let outcome = await passOn(text, title: title, to: computer)
             isSending = false
             onChange?()
+            completion(outcome.isPassedOn, outcome.message)
         }
+    }
+
+    private func passOn(_ text: String, title: String, to computer: Computer) async -> (isPassedOn: Bool, message: String) {
+        let chinese = L("zh", "en") == "zh"
+        guard let link = model?.link else { return (false, DeviceLinkText.sending(.signedOut, chinese: chinese)) }
         do {
             let transfer = try await Self.keepingAwake { try await link.send(text, title: title, to: computer.id) }
             let message = DeviceLinkText.transfer(transfer, chinese: chinese)

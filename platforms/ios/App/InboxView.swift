@@ -12,7 +12,8 @@ struct InboxHostPage: View {
     /// user leaves.
     @State private var fresh: Set<String> = []
     @State private var isShown = false
-    @State private var isClearing = false
+    /// The texts the user is asked about deleting. One that arrives while the question is open stays.
+    @State private var clearing: [DeviceInboxStore.Item]?
     private var state: DeviceLinkState { devices.state }
 
     var body: some View {
@@ -38,14 +39,16 @@ struct InboxHostPage: View {
         .toolbar {
             if !inbox.items.isEmpty {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button(L("清空", "Clear"), systemImage: "trash") { isClearing = true }.labelStyle(.iconOnly).accessibilityIdentifier("inbox.clear")
-                        .alert(L("清空信箱？", "Clear the inbox?"), isPresented: $isClearing) {
-                            Button(L("清空", "Clear"), role: .destructive) { delete(inbox.items) }
-                            Button(L("取消", "Cancel"), role: .cancel) {}
-                        } message: { Text(L("这部 iPhone 上收到的 \(inbox.items.count) 条文字会删除，不能恢复。", "The \(inbox.items.count) texts received on this iPhone are deleted. This cannot be undone.")) }
+                    Button(L("清空", "Clear"), systemImage: "trash") { clearing = inbox.items }.labelStyle(.iconOnly).accessibilityIdentifier("inbox.clear")
                 }
             }
         }
+        // The page itself reads `clearing`. With a flag that only the button in the toolbar set and only the
+        // question read, the page was not drawn again and the question never appeared (iOS 27.3).
+        .alert(L("清空信箱？", "Clear the inbox?"), isPresented: Binding(get: { clearing != nil }, set: { if !$0 { clearing = nil } }), presenting: clearing) { asked in
+            Button(L("清空", "Clear"), role: .destructive) { delete(asked) }
+            Button(L("取消", "Cancel"), role: .cancel) {}
+        } message: { asked in Text(L("这部 iPhone 上收到的 \(asked.count) 条文字会删除，不能恢复。", "The \(asked.count) texts received on this iPhone are deleted. This cannot be undone.")) }
         .refreshable { await devices.link.refresh(); inbox.reload() }
         .onAppear { isShown = true; see() }
         .onDisappear { isShown = false; fresh = [] }
@@ -67,6 +70,7 @@ struct InboxHostPage: View {
 private struct InboxRow: View {
     @EnvironmentObject private var devices: DeviceLinkModel
     @EnvironmentObject private var inbox: DeviceInboxModel
+    @Environment(\.dynamicTypeSize) private var size
     let item: DeviceInboxStore.Item, isFresh: Bool
 
     var body: some View {
@@ -79,7 +83,7 @@ private struct InboxRow: View {
                     if let preview {
                         if !preview.title.isEmpty { Text(preview.title).font(.subheadline.weight(.semibold)).lineLimit(1) }
                         Text(preview.excerpt.isEmpty ? L("（空白文字）", "(blank text)") : preview.excerpt).lineLimit(3)
-                        Text(verbatim: preview.deviceName + " · " + Self.date(item.receivedAt)).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                        Text(verbatim: preview.deviceName + " · " + Self.date(item.receivedAt)).font(.footnote).foregroundStyle(.secondary).lineLimit(size.isAccessibilitySize ? 2 : 1)
                     } else {
                         Text(L("这条读不出来。", "This one cannot be read.")).foregroundStyle(.secondary)
                     }

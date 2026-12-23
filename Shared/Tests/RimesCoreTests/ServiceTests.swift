@@ -56,6 +56,16 @@ private final class FakeSite: ServiceTransport, @unchecked Sendable {
     private var endReason: String?
     /// How often the kept conversations were deleted.
     private(set) var forgotten = 0
+    /// What the answers say of the account's choice under `improve`: true until its owner says
+    /// no, or nil for a site that leaves the field out.
+    var improve: Bool?
+    /// A site whose token answers say nothing of the choice, though `me` does.
+    var tokensLeaveImproveOut = false
+    /// What the choice was set to, and by which terms.
+    struct Improve: Equatable { var agree: Bool; var notice: String }
+    private(set) var improveAsked: [Improve] = []
+    /// The site takes the choice, but its answer does not arrive.
+    var losesImproveAnswer = false
     private(set) var revoked: [String] = []
     private(set) var deviceNames: [String] = []
     /// The account's password, which deleting it asks for again.
@@ -73,6 +83,8 @@ private final class FakeSite: ServiceTransport, @unchecked Sendable {
     var meDelay: UInt64 = 0
     /// Runs before `me` is answered, to do something while the answer is on its way.
     var beforeMe: (@Sendable () async -> Void)?
+    /// Runs once `me` has been answered, before the answer arrives.
+    var whileMeTravels: (@Sendable () async -> Void)?
     private(set) var meCalls = 0
     private(set) var deleted = false
     private var codes: [String: String] = [:] // code → challenge
@@ -110,6 +122,8 @@ private final class FakeSite: ServiceTransport, @unchecked Sendable {
         if meDelay > 0, request.url?.path == "/api/account/me" { try await Task.sleep(nanoseconds: meDelay) }
         if let beforeMe, request.url?.path == "/api/account/me" { await beforeMe() }
         let answer = handle(request, body)
+        if let whileMeTravels, request.url?.path == "/api/account/me" { await whileMeTravels() }
+        if losesImproveAnswer, request.url?.path == "/api/account/improve" { throw URLError(.networkConnectionLost) }
         if let whileAnswering, body["grantType"] as? String == "refresh_token" { try await whileAnswering(lock.withLock { refreshCalls }) }
         return answer
     }
@@ -138,6 +152,7 @@ private final class FakeSite: ServiceTransport, @unchecked Sendable {
             ? ["email": NSNull(), "identities": [["platform": "linuxdo", "label": "neo"]]]
             : ["email": "reader@example.test", "identities": [[String: Any]]()]
         if let membership { json["membership"] = membership }
+        if let improve { json["improve"] = improve }
         return json
     }
 
@@ -145,8 +160,10 @@ private final class FakeSite: ServiceTransport, @unchecked Sendable {
         spent.insert("rssd_rt_\(generation)")
         generation += 1
         live = true
+        var account = account()
+        if tokensLeaveImproveOut { account["improve"] = nil }
         return reply(request, 201, ["tokenType": "Bearer", "accessToken": "rssd_at_\(generation)", "expiresIn": 3600,
-                                    "refreshToken": "rssd_rt_\(generation)", "account": account()])
+                                    "refreshToken": "rssd_rt_\(generation)", "account": account])
     }
 
     private func handle(_ request: URLRequest, _ body: [String: Any]) -> (Data, HTTPURLResponse) {
@@ -194,6 +211,16 @@ private final class FakeSite: ServiceTransport, @unchecked Sendable {
             if withoutMe { return failure(request, 404, "not_found") }
             guard isSignedIn(bearer) else { return failure(request, 401, "account_token_invalid") }
             return reply(request, 200, meAnswer ?? ["account": account(), "client": ["id": "xsime"]])
+        case ("POST", "/api/account/improve"):
+            guard improve != nil else { return failure(request, 404, "not_found") }
+            guard isSignedIn(bearer) else { return failure(request, 401, "account_token_invalid") }
+            guard body.count == 2, let agree = body["agree"] as? Bool, let notice = body["notice"] as? String, !notice.isEmpty else {
+                return failure(request, 400, "account_invalid_request")
+            }
+            improveAsked.append(Improve(agree: agree, notice: notice))
+            improve = agree
+            if !agree { forgotten += 1 } // what was kept for it goes with it
+            return reply(request, 201, ["improve": agree])
         case ("POST", "/api/account/delete"):
             guard isSignedIn(bearer) else { return failure(request, 401, "account_token_invalid") }
             // An account without a password is deleted only from the site's page.
@@ -243,6 +270,8 @@ private final class FakeAI: URLProtocol {
     static func refusal(_ status: Int, _ code: String) -> Answer {
         Answer(status: status, body: #"{"type":"error","error":{"type":"rate_limit_error","code":"\#(code)","message":"no"}}"#)
     }
+    /// An answer with these events, in either format of the AI routes.
+    static func stream(_ events: [String]) -> Answer { Answer(status: 200, body: events.map { "data: \($0)\n\n" }.joined()) }
     static let good = Answer(status: 200, body: """
     data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"好的"}}
 
@@ -373,6 +402,19 @@ final class ServiceMembershipTests: XCTestCase {
     ]
     private let asked = Date(timeIntervalSince1970: 1_798_005_730) // 2026-12-23T06:02:10Z
 
+    /// Whether conversations may be used to improve the answers: yes, no, or not offered.
+    func testTheChoiceToImproveIsReadAsTheServiceSaysIt() {
+        func read(_ improve: Any?) -> Bool? {
+            var account: [String: Any] = ["email": "reader@example.test"]
+            if let improve { account["improve"] = improve }
+            return ServiceClient.account(account)?.improvement
+        }
+        XCTAssertEqual(read(true), true)
+        XCTAssertEqual(read(false), false)
+        XCTAssertNil(read(nil), "an older site leaves the field out")
+        XCTAssertNil(read(NSNull())); XCTAssertNil(read("yes"), "what cannot be read is no choice")
+    }
+
     func testAllowancePeriodsAreReadAsTheServiceListsThem() throws {
         let windows = try XCTUnwrap(ServiceClient.windows(counted))
         XCTAssertEqual(windows.map(\.period), [.fiveHours, .week, .month])
@@ -468,25 +510,6 @@ final class ServiceMembershipTests: XCTestCase {
         XCTAssertFalse(BuiltInAI.bundledModelNotice.filing.contains("网信算备"))
         XCTAssertFalse(BuiltInAI.bundledModelNotice.name.isEmpty || BuiltInAI.bundledModelNotice.filing.isEmpty)
 
-        // Before anything is sent the user is told who gets it: the service, and the company
-        // whose model answers. That company is not named for a model it may have nothing to do with.
-        for chinese in [true, false] {
-            let company = chinese ? "阿里云百炼" : "Alibaba Cloud", other = chinese ? "第三方 AI" : "third-party AI"
-            let bundled = ServiceText.aiRecipients(host: "xsime.com", model: BuiltInAI.bundledModelNotice, chinese: chinese)
-            XCTAssertTrue(bundled.contains("xsime.com") && bundled.contains(company), bundled)
-            XCTAssertTrue(bundled.contains(BuiltInAI.bundledModelNotice.name) && bundled.contains(BuiltInAI.bundledModelNotice.filing), bundled)
-            let filed = ServiceText.aiRecipients(host: "xsime.com", model: ServiceAIModelNotice(name: "某某大模型", filing: "某地-某某-2026"), chinese: chinese)
-            XCTAssertTrue(filed.contains("xsime.com") && filed.contains(other) && filed.contains("某某大模型") && filed.contains("某地-某某-2026"), filed)
-            XCTAssertFalse(filed.contains(company), filed)
-            let bare = ServiceText.aiRecipients(host: "xsime.com", model: ServiceAIModelNotice(name: "某某大模型"), chinese: chinese)
-            XCTAssertFalse(bare.contains("（") || bare.contains("("), bare)
-            XCTAssertTrue(ServiceText.aiKept(chinese: chinese).contains(chinese ? "6 个月" : "six months"))
-        }
-        // The full notice is the service's own page, whatever path its AI answers at. An entry
-        // of the user's own has no such page here.
-        let entry = BuiltInAI.provider(for: ServiceAIOffer(baseURL: "https://xsime.example/api/ai/v1"), name: "犀术AI")
-        XCTAssertEqual(BuiltInAI.privacyPage(entry)?.absoluteString, "https://xsime.example/privacy/")
-        XCTAssertNil(BuiltInAI.privacyPage(ProviderConfiguration(name: "Own", baseURL: "https://ai.example/v1", model: "m")))
         // Both words the labelling rules ask for.
         XCTAssertTrue(ServiceText.aiGenerated(chinese: true).contains("AI") && ServiceText.aiGenerated(chinese: true).contains("生成"))
     }
@@ -512,6 +535,69 @@ final class ServiceMembershipTests: XCTestCase {
         catch let error as ServiceError { XCTAssertEqual(error.status, 429); XCTAssertEqual(error.code, "ai_five_hour_limit") }
         do { _ = try await FakeAI.client.generate(request, explained: true) { _, _ in }; XCTFail("answered") }
         catch let error as ServiceError { XCTAssertEqual(error, ServiceError(status: 502, code: "http_502", message: "")) }
+    }
+
+    /// The safety review can stop an answer that has begun. Whoever asked for reasons learns that
+    /// it was the review, so the part on the screen can go; any other request still only fails.
+    func testAnAnswerTheReviewStopsSaysSo() async throws {
+        let started = #"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"从前"}}"#
+        let thought = #"{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"想"}}"#
+        let stopped = #"{"type":"error","error":{"type":"permission_error","code":"ai_content_refused","message":"no"}}"#
+        let failed = #"{"type":"error","error":{"type":"api_error","message":"回答中断了"}}"#
+        let messages = try question("t")
+        var chat = messages
+        chat.url = URL(string: "https://svc.test/api/ai/v1/chat/completions")
+        let chatStarted = #"{"choices":[{"delta":{"content":"从前"}}]}"#, chatStopped = #"{"error":{"code":"ai_content_refused","message":"no"}}"#
+
+        func refusal(_ request: URLRequest, _ events: [String]) async throws -> ServiceError? {
+            FakeAI.plan([FakeAI.stream(events)])
+            do { _ = try await FakeAI.client.generate(request, explained: true) { _, _ in }; return nil } catch let error as ServiceError { return error }
+        }
+        for (request, events) in [(messages, [thought, started, stopped]), (messages, [thought, stopped]), (messages, [stopped]),
+                                  (chat, [chatStarted, chatStopped]), (chat, [chatStopped])] {
+            let error = try await refusal(request, events)
+            XCTAssertEqual(error?.isContentRefused, true)
+        }
+
+        // Without a code nothing is known but that the answer is not whole, and an own provider's
+        // errors are read as before.
+        for (request, events, explained) in [(messages, [started, failed], true), (messages, [started, stopped], false), (chat, [chatStarted, chatStopped], false)] {
+            FakeAI.plan([FakeAI.stream(events)])
+            do { _ = try await FakeAI.client.generate(request, explained: explained) { _, _ in }; XCTFail("answered") }
+            catch CoreError.incomplete {}
+        }
+    }
+
+    func testRefusedTextIsWordedAndNotSentAgain() {
+        // One sentence, whether the answer had begun or not, and whatever the status.
+        for status in [200, 400, 403, 422, 451] {
+            let refusal = ServiceError(status: status, code: "ai_content_refused", message: "service words")
+            XCTAssertEqual(BuiltInAI.message(for: refusal, chinese: true), "这段内容没有通过审核，请换个说法再试。")
+            XCTAssertEqual(BuiltInAI.message(for: refusal, chinese: false), "This text did not pass review. Please rephrase it and try again.")
+            XCTAssertFalse(refusal.mayBeSpelling)
+        }
+        // A request the service cannot read may be written another way. Refused text is sent once.
+        XCTAssertTrue(ServiceError(status: 400, code: "ai_request_rejected", message: "").mayBeSpelling)
+        XCTAssertTrue(ServiceError(status: 422, code: "http_422", message: "").mayBeSpelling)
+        XCTAssertFalse(ServiceError(status: 429, code: "ai_rate_limited", message: "").mayBeSpelling)
+    }
+
+    /// The user agrees once, where they sign in, so one sentence has to do here. These are the
+    /// facts it may not lose: who answers, how long the copy for the review stays, and where the
+    /// notice with the rest of it stands.
+    func testTheAccountTextsKeepToTheFacts() throws {
+        for chinese in [true, false] {
+            let days = chinese ? "30 天" : "30 days"
+            XCTAssertTrue(ServiceText.signedOutNote(chinese: chinese).contains("xsime.com"))
+            XCTAssertTrue(ServiceText.signedOutNote(chinese: chinese).contains(chinese ? "阿里云" : "Alibaba Cloud"))
+            XCTAssertTrue(ServiceText.improveNote(chinese: chinese).contains(days))
+            XCTAssertTrue(ServiceText.conversationsDeleted(chinese: chinese).text.contains(days))
+            // Not everything goes with the account, and not only the account goes.
+            for part in chinese ? ["会员", "对话", "同步", "法律要求留存的记录除外"] : ["membership", "conversations", "synced", "except records the law requires"] {
+                XCTAssertTrue(ServiceText.deleteConsequences(chinese: chinese).contains(part), part)
+            }
+        }
+        XCTAssertEqual(try ServiceClient(address: "https://xsime.example").privacyPage.absoluteString, "https://xsime.example/privacy/")
     }
 
     func testMembershipTexts() throws {
@@ -1025,6 +1111,111 @@ final class ServiceAccountTests: XCTestCase {
         XCTAssertEqual(site.forgotten, 2)
     }
 
+    /// The choice is the account's: made on one device, it holds on all of them.
+    func testTheChoiceToImproveFollowsTheAccount() async throws {
+        let site = FakeSite(), clock = Clock(), account = make(site, clock: clock)
+        site.improve = true
+        let saved = try await signIn(account, site)
+        XCTAssertEqual(saved.improvement, true, "on until its owner says no")
+
+        // The service is told which words the user was shown, and deletes what it kept for this.
+        try await account.setImprovement(false)
+        XCTAssertEqual(site.improveAsked, [.init(agree: false, notice: BuiltInAI.improveNotice)])
+        XCTAssertEqual(site.forgotten, 1)
+        var stored = await account.credentials()
+        XCTAssertEqual(stored?.improvement, false)
+        XCTAssertEqual(stored?.refreshToken, saved.refreshToken)
+
+        // Turned on again on another device: the next look shows it.
+        site.improve = true
+        var known = try await account.refreshAccount()
+        XCTAssertEqual(known.improvement, true)
+        XCTAssertEqual(site.refreshCalls, 0)
+
+        // A token answer that says nothing of it changes nothing. A site that no longer offers the
+        // choice says so by leaving it out where it describes the account.
+        site.tokensLeaveImproveOut = true
+        clock.advance(3590)
+        _ = try await account.accessToken()
+        XCTAssertEqual(site.refreshCalls, 1)
+        stored = await account.credentials()
+        XCTAssertEqual(stored?.improvement, true)
+        site.improve = nil
+        known = try await account.refreshAccount()
+        XCTAssertNil(known.improvement)
+        await expect("not_found") { try await account.setImprovement(false) }
+
+        // Another account starts with its own choice.
+        site.improve = false; site.tokensLeaveImproveOut = false
+        let other = try await signIn(account, site)
+        XCTAssertEqual(other.improvement, false)
+    }
+
+    /// The page asks how the account is while the user turns the switch: what the service said a
+    /// moment before does not turn it back.
+    func testAnOlderAnswerDoesNotUndoTheChoice() async throws {
+        let site = FakeSite(), account = make(site)
+        site.improve = true
+        try await signIn(account, site)
+        site.membership = memberJSON
+        site.whileMeTravels = { _ = try? await account.setImprovement(false) }
+        let known = try await account.refreshAccount()
+        XCTAssertEqual(site.improveAsked.count, 1)
+        XCTAssertEqual(known.improvement, false)
+        XCTAssertEqual(known.membership, member, "the rest of the answer counts")
+        let stored = await account.credentials()
+        XCTAssertEqual(stored, known)
+    }
+
+    @MainActor
+    func testModelHasTheSwitchToImprove() async throws {
+        let site = FakeSite(), account = make(site)
+        try await signIn(account, site)
+        let model = ServiceAccountModel(account: account, address: "https://svc.test", deviceName: nil)
+        await model.load()
+        XCTAssertEqual(model.privacyPage?.absoluteString, "https://svc.test/privacy/")
+        // An older service: there is no switch.
+        XCTAssertNil(model.improvement)
+        site.improve = true
+        await model.refresh()
+        XCTAssertEqual(model.improvement, true)
+
+        // Deleting what was kept is not the same as saying no.
+        var done = await model.forgetConversations()
+        XCTAssertTrue(done); XCTAssertEqual(site.forgotten, 1)
+        XCTAssertEqual(model.improvement, true); XCTAssertEqual(site.improveAsked, [])
+
+        // The choice is about what was kept as well, so it can be made while there is no AI to ask.
+        site.aiOff = true
+        await model.refresh()
+        XCTAssertNil(model.ai); XCTAssertEqual(model.improvement, true)
+        done = await model.setImprovement(false)
+        XCTAssertTrue(done); XCTAssertNil(model.error); XCTAssertEqual(model.improvement, false)
+        XCTAssertEqual(site.forgotten, 2)
+
+        // Not reached: nothing changes, the reason is there, and the sign-in stands.
+        site.offline = true
+        done = await model.setImprovement(true)
+        XCTAssertFalse(done); XCTAssertEqual(model.error?.code, "network")
+        XCTAssertEqual(model.improvement, false); XCTAssertEqual(model.phase, .signedIn)
+        XCTAssertEqual(site.improveAsked.count, 1)
+    }
+
+    /// The service took the choice and its answer was lost: what is shown is what it holds to.
+    @MainActor
+    func testALostAnswerDoesNotHideWhatTheServiceTook() async throws {
+        let site = FakeSite(), account = make(site)
+        site.improve = true
+        try await signIn(account, site)
+        let model = ServiceAccountModel(account: account, address: "https://svc.test", deviceName: nil)
+        await model.load()
+        site.losesImproveAnswer = true
+        let done = await model.setImprovement(false)
+        XCTAssertFalse(done); XCTAssertNotNil(model.error)
+        for _ in 0..<300 where model.improvement != false { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(model.improvement, false)
+    }
+
     func testAskingTheAIReplacesATokenOnce() async throws {
         let site = FakeSite(), account = make(site)
         try await signIn(account, site)
@@ -1061,48 +1252,38 @@ final class ServiceAccountTests: XCTestCase {
 
     func testBuiltInProviderFollowsTheService() throws {
         let own = ProviderConfiguration(name: "Mine", baseURL: "https://api.example.com/v1", model: "m")
-        var providers = [ProviderConfiguration](), selected: UUID?, consents = [String]()
+        var providers = [ProviderConfiguration](), selected: UUID?
         let offer = ServiceAIOffer(baseURL: "https://svc.test/api/ai/v1")
 
         // First appearance: added, and selected only because nothing else was. Its model is
         // the fixed name the service maps to its own choice.
-        XCTAssertTrue(BuiltInAI.sync(offer: offer, name: "Built-in", providers: &providers, selected: &selected, consents: &consents))
+        XCTAssertTrue(BuiltInAI.sync(offer: offer, name: "Built-in", providers: &providers, selected: &selected))
         XCTAssertEqual(providers.map(\.id), [BuiltInAI.providerID])
         XCTAssertEqual(providers[0].model, BuiltInAI.model)
         XCTAssertEqual(selected, BuiltInAI.providerID)
-        XCTAssertEqual(providers[0].consentIdentity, "https://svc.test/api/ai/v1/chat/completions#\(BuiltInAI.consentTerms)")
-        XCTAssertFalse(BuiltInAI.sync(offer: offer, name: "Built-in", providers: &providers, selected: &selected, consents: &consents))
+        XCTAssertFalse(BuiltInAI.sync(offer: offer, name: "Built-in", providers: &providers, selected: &selected))
+        // Signing in was the agreement to it. Before text goes to a provider of the user's own, they are asked.
+        XCTAssertFalse(providers[0].needsConsent)
+        XCTAssertTrue(own.needsConsent)
 
-        // An entry saved by an older build with a real model name is rewritten, keeping consent.
+        // An entry saved by an older build with a real model name is rewritten.
         providers[0].model = "some-real-model"
-        consents = [providers[0].consentIdentity, own.consentIdentity]
-        XCTAssertTrue(BuiltInAI.sync(offer: offer, name: "Built-in", providers: &providers, selected: &selected, consents: &consents))
+        XCTAssertTrue(BuiltInAI.sync(offer: offer, name: "Built-in", providers: &providers, selected: &selected))
         XCTAssertEqual(providers[0].model, BuiltInAI.model)
-        XCTAssertEqual(consents.count, 2, "same address and terms keep their consent")
 
-        // Agreed to before the terms said who gets the text and what is kept: asked again.
-        for earlier in ["https://svc.test/api/ai/v1/chat/completions", "https://svc.test/api/ai/v1/chat/completions#2026-01-01"] {
-            consents = [earlier, own.consentIdentity]
-            XCTAssertTrue(BuiltInAI.sync(offer: offer, name: "Built-in", providers: &providers, selected: &selected, consents: &consents))
-            XCTAssertEqual(consents, [own.consentIdentity])
-            XCTAssertFalse(BuiltInAI.sync(offer: offer, name: "Built-in", providers: &providers, selected: &selected, consents: &consents))
-        }
-        consents.append(providers[0].consentIdentity)
-
-        // A different address needs consent again; the user's own provider is untouched.
+        // A different address replaces the old one; the user's own provider is untouched.
         providers.insert(own, at: 0)
-        XCTAssertTrue(BuiltInAI.sync(offer: .init(baseURL: "https://other.test/api/ai/v1"), name: "Built-in",
-                                     providers: &providers, selected: &selected, consents: &consents))
-        XCTAssertEqual(consents, [own.consentIdentity])
+        XCTAssertTrue(BuiltInAI.sync(offer: .init(baseURL: "https://other.test/api/ai/v1"), name: "Built-in", providers: &providers, selected: &selected))
+        XCTAssertEqual(providers.map(\.baseURL), [own.baseURL, "https://other.test/api/ai/v1"])
 
         // Signed out or no longer offered: removed, selection falls back to the user's own.
-        XCTAssertTrue(BuiltInAI.sync(offer: nil, name: "Built-in", providers: &providers, selected: &selected, consents: &consents))
+        XCTAssertTrue(BuiltInAI.sync(offer: nil, name: "Built-in", providers: &providers, selected: &selected))
         XCTAssertEqual(providers, [own])
         XCTAssertEqual(selected, own.id)
-        XCTAssertFalse(BuiltInAI.sync(offer: nil, name: "Built-in", providers: &providers, selected: &selected, consents: &consents))
+        XCTAssertFalse(BuiltInAI.sync(offer: nil, name: "Built-in", providers: &providers, selected: &selected))
 
         // Present but not selected when the user already uses their own provider.
-        XCTAssertTrue(BuiltInAI.sync(offer: offer, name: "Built-in", providers: &providers, selected: &selected, consents: &consents))
+        XCTAssertTrue(BuiltInAI.sync(offer: offer, name: "Built-in", providers: &providers, selected: &selected))
         XCTAssertEqual(selected, own.id)
     }
 
@@ -1362,11 +1543,13 @@ final class ServiceAccountTests: XCTestCase {
         let read = try JSONDecoder().decode(ServiceCredentials.self, from: Data(old.utf8))
         XCTAssertNil(read.identities)
         XCTAssertNil(read.membership)
+        XCTAssertNil(read.improvement)
         XCTAssertTrue(read.hasPassword)
         XCTAssertEqual(read.displayName, "reader@example.test")
-        // A membership survives being stored.
+        // A membership and the choice survive being stored.
         var granted = read
         granted.membership = member
+        granted.improvement = true
         XCTAssertEqual(try JSONDecoder().decode(ServiceCredentials.self, from: JSONEncoder().encode(granted)), granted)
     }
 
@@ -1729,11 +1912,10 @@ final class WatchAIHandoffTests: XCTestCase {
     private let offer = BuiltInAI.provider(for: ServiceAIOffer(baseURL: "https://xsime.com/api/ai/v1"), name: "犀术AI")
     private let other = ProviderConfiguration(id: UUID(), name: "Own", baseURL: "https://own.example/v1", model: "m")
 
-    func testThePhoneGrantsOnlyAnAgreedBuiltInAI() {
-        XCTAssertEqual(WatchAIHandoff.decide(providers: [other], consents: [other.consentIdentity], serviceEnabled: true), .failure(.noAI))
-        XCTAssertEqual(WatchAIHandoff.decide(providers: [offer], consents: [offer.consentIdentity], serviceEnabled: false), .failure(.noAI))
-        XCTAssertEqual(WatchAIHandoff.decide(providers: [other, offer], consents: [other.consentIdentity], serviceEnabled: true), .failure(.noConsent))
-        XCTAssertEqual(WatchAIHandoff.decide(providers: [other, offer], consents: [offer.consentIdentity], serviceEnabled: true), .success(offer))
+    func testThePhoneGrantsOnlyTheBuiltInAI() {
+        XCTAssertEqual(WatchAIHandoff.decide(providers: [other], serviceEnabled: true), .failure(.noAI))
+        XCTAssertEqual(WatchAIHandoff.decide(providers: [offer], serviceEnabled: false), .failure(.noAI))
+        XCTAssertEqual(WatchAIHandoff.decide(providers: [other, offer], serviceEnabled: true), .success(offer))
     }
 
     func testAGrantTravelsAndComesBackAsTheSameProvider() throws {

@@ -2718,11 +2718,16 @@ final class KeyboardViewController: UIInputViewController {
             PanelSection(title: "", custom: inboxView, customHeight: height, customKey: "\(browser.id)|\(height)")
         ])
     }
+    /// The keyboard asks the service when it comes up and when 信箱 opens, and never by itself after that.
+    private func deviceNote(_ problem: DeviceLinkProblem) -> String {
+        if case .service(let error) = problem { return DeviceLinkText.service(error, retries: false, chinese: showsChinese) }
+        return DeviceLinkText.problem(problem, chinese: showsChinese)
+    }
     private var inboxNote: String {
         if !clipboardMessage.isEmpty { return clipboardMessage }
         if devices.inbox.isFull(devices.items) { return L("信箱满了。删掉一些才能继续收。", "The inbox is full. Delete some to receive more.") }
         if !canUseDevices { return L("没开“完全访问”，这里只有 App 已经收下的文字。", "Without Full Access, this shows only what the app has already received.") }
-        if let problem = devices.state.problem { return DeviceLinkText.problem(problem, chinese: showsChinese) }
+        if let problem = devices.state.problem { return deviceNote(problem) }
         return L("点一条加入 Buffer，不会自动上屏。", "Tap a text to add it to the Buffer. Nothing is inserted by itself.")
     }
     private var emptyInboxNote: String {
@@ -2730,7 +2735,7 @@ final class KeyboardViewController: UIInputViewController {
             return L("键盘要有“完全访问”才能收取文字。可以在系统设置里为 \(ProductBrand.name) 开启，也可以打开 App，在“插件 → 信箱”里收取。",
                      "The keyboard needs Full Access to fetch text. Turn it on for \(ProductBrand.name) in Settings, or open the app and look under Plugins → Inbox.")
         }
-        if let problem = devices.state.problem { return DeviceLinkText.problem(problem, chinese: showsChinese) }
+        if let problem = devices.state.problem { return deviceNote(problem) }
         if devices.state.isLoaded, devices.computers.isEmpty { return pairFirstNote }
         return L("还没有收到文字。在电脑的缓冲区里点“发送到手机”，文字就会出现在这里。", "Nothing yet. Choose Send to phone in your computer's Buffer, and the text appears here.")
     }
@@ -2767,7 +2772,7 @@ final class KeyboardViewController: UIInputViewController {
             // Several: the one used last is a tap away, the others are behind another.
             let others = computers.filter { $0 != direct }
             if !others.isEmpty {
-                items.append(UIMenu(title: direct == nil ? title : L("发送到其他电脑", "Send to another computer"), image: image, children: others.map { computer in
+                items.append(UIMenu(title: direct == nil ? L("发送到电脑", "Send to…") : L("发送到其他电脑", "Send to another computer"), image: image, children: others.map { computer in
                     UIAction(title: computer.name) { [weak self] _ in self?.sendToComputer(computer) }
                 }))
             }
@@ -2800,18 +2805,17 @@ final class KeyboardViewController: UIInputViewController {
             guard let self, self.onscreen else { return }
             self.status.text = L("正在发送到“\(computer.name)”…", "Sending to “\(computer.name)”…"); self.view.setNeedsLayout()
         }
-        Task { [weak self, devices] in
-            let outcome = await devices.send(text, title: title, to: computer)
+        devices.send(text, title: title, to: computer) { [weak self] isPassedOn, message in
             slow.cancel()
             guard let self, self.onscreen else { return }
             if self.autoSuspended { self.autoSuspended = wasSuspended; self.autoAwaitingOrdinaryEdit = true }
             // Not if the user has gone on writing.
-            let isCleared = outcome.isPassedOn && self.textForComputer == text
+            let isCleared = isPassedOn && self.textForComputer == text
             if isCleared {
                 if isAnswer { self.buffer.consumePlugin(all: true) } else { self.buffer.consumed(all: true) }
                 self.surface.feedback.send(.commit)
             }
-            self.status.text = outcome.message; self.render()
+            self.status.text = message; self.render()
             if isCleared, self.bufferIsEmpty { self.closeBufferAnimated() }
         }
     }
@@ -2848,9 +2852,9 @@ final class KeyboardViewController: UIInputViewController {
             return
         }
         if let pending = pendingAIConsent {
-            let name = pending.provider.name, builtIn = pending.provider.id == BuiltInAI.providerID
-            panel.show(title: builtIn ? L("发送到\(name)", "Send to \(name)") : L("发送到 AI 服务", "Send to AI service"), sections: [
-                PanelSection(title: builtIn ? "" : name, note: consentNote(pending.provider),
+            panel.show(title: L("发送到 AI 服务", "Send to AI service"), sections: [
+                PanelSection(title: pending.provider.name,
+                    note: pending.provider.consentIdentity + "\n\n" + L("仅发送当前 Buffer 原文，不读取宿主全文。接收方的数据政策适用。", "Only the current Buffer text will be sent. Host documents are not read. The recipient's data policy applies."),
                     items: [PanelItem(id: "cancel", title: L("取消", "Cancel"), symbol: "xmark"),
                             PanelItem(id: "agree", title: L("同意并发送", "Agree and send"), symbol: "paperplane")],
                     customKey: pending.id.uuidString, pinned: true) { [weak self] id in
@@ -2860,20 +2864,6 @@ final class KeyboardViewController: UIInputViewController {
             return
         }
         panel.show(title: L("Buffer 设置", "Buffer settings"), sections: panelSections())
-    }
-    /// Who gets the text and what is sent, said before the first send. 犀术AI passes the text on
-    /// to another company's model, which has to be named here; an own provider is shown by its address.
-    /// The model's filing number is left to the panel's “AI 服务” and the app, to keep this readable.
-    private func consentNote(_ provider: ProviderConfiguration) -> String {
-        guard provider.id == BuiltInAI.providerID else {
-            return provider.consentIdentity + "\n\n" + L("仅发送当前 Buffer 原文，不读取宿主全文。接收方的数据政策适用。", "Only the current Buffer text will be sent. Host documents are not read. The recipient's data policy applies.")
-        }
-        let host = URL(string: provider.baseURL)?.host ?? provider.baseURL
-        let model = ServiceAIModelNotice(name: config.serviceNote.shownModel.name)
-        return ServiceText.aiRecipients(host: host, model: model, chinese: showsChinese)
-            + "\n" + ServiceText.aiKept(chinese: showsChinese)
-            + "\n" + ServiceText.aiNeverSent(chinese: showsChinese)
-            + "\n" + L("可随时在 App 的“我的 → 服务与账号”里允许或收回。", "Allow it for good or take it back under Me → Service & account in the app.")
     }
     private func panelSections() -> [PanelSection] {
         var sections: [PanelSection] = []
@@ -3090,7 +3080,7 @@ final class KeyboardViewController: UIInputViewController {
         } catch let error as PoemError { status.text = error.message; return }
         catch { status.text = error.localizedDescription; return }
         let identity = provider.consentIdentity
-        guard config.consents.contains(identity) || consentThisSession.contains(identity) else {
+        guard !provider.needsConsent || config.consents.contains(identity) || consentThisSession.contains(identity) else {
             // Keyboard extensions cannot present UIAlertController on newer iOS.
             // Keep consent inside the existing key-area panel without resizing the host.
             dismissAIConsent()

@@ -44,8 +44,7 @@ struct ServiceAccountLink: ViewModifier {
         note.signedIn = account.phase == .signedIn
         // Unknown while the service cannot be reached: what was known before stays.
         if account.aiChecked {
-            changed = BuiltInAI.sync(offer: account.ai, name: L("犀术AI", "XSIME AI"), providers: &next.providers,
-                                     selected: &next.selectedProvider, consents: &next.consents)
+            changed = BuiltInAI.sync(offer: account.ai, name: L("犀术AI", "XSIME AI"), providers: &next.providers, selected: &next.selectedProvider)
             note.model = account.aiModel
         }
         if note != next.serviceNote { next.serviceNote = note; changed = true }
@@ -53,22 +52,6 @@ struct ServiceAccountLink: ViewModifier {
         settings.value = next
         settings.save()
     }
-}
-
-extension AppConfiguration {
-    /// The signed-in service's AI in the provider list, or nil while there is none.
-    var builtInAI: ProviderConfiguration? { providers.first { $0.id == BuiltInAI.providerID } }
-    /// The user has agreed to send submitted text to 犀术AI.
-    var allowsBuiltInAI: Bool {
-        get { builtInAI.map { consents.contains($0.consentIdentity) } ?? false }
-        set {
-            guard let identity = builtInAI?.consentIdentity else { return }
-            consents.removeAll { $0 == identity }
-            if newValue { consents.append(identity) }
-        }
-    }
-    /// 犀术AI answers the keyboard, but the user has not been asked about sending text to it yet.
-    var needsBuiltInAIConsent: Bool { builtInAI != nil && selectedProvider == BuiltInAI.providerID && !allowsBuiltInAI }
 }
 
 /// The way to an AI service for someone who has none: signing in is the short one, and an own

@@ -59,6 +59,13 @@ final class DeviceInboxStoreTests: XCTestCase {
         XCTAssertEqual(app.items().map(\.isNew), [false])
     }
 
+    func testAChangeMadeByTheOtherProcessIsHeard() {
+        DeviceInboxSignal.listen
+        let heard = expectation(forNotification: .deviceInboxChanged, object: nil)
+        DeviceInboxSignal.send()
+        wait(for: [heard], timeout: 5)
+    }
+
     func testAFullInboxTurnsTextsAwayUntilThereIsRoom() throws {
         let few = DeviceInboxStore(root: root, maximumItems: 2)
         XCTAssertEqual(few.receive(try received("one"), now: start), .accepted)

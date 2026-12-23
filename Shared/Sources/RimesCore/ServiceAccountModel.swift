@@ -85,9 +85,19 @@ public final class ServiceAccountModel: ObservableObject {
         credentials?.membership.flatMap { $0.isActive(at: now()) ? $0 : nil }
     }
 
+    /// Whether the service may use the account's conversations to improve the answers, for the
+    /// switch on the account screen. Nil where the service does not offer the choice: then there
+    /// is no switch.
+    public var improvement: Bool? { credentials?.improvement }
+
     /// Where the account itself (its password) is managed, in a browser.
     public var accountPage: URL? {
         try? ServiceClient(address: credentials?.address ?? address).accountPage
+    }
+
+    /// The service's own privacy notice, which says what it keeps and for how long.
+    public var privacyPage: URL? {
+        try? ServiceClient(address: credentials?.address ?? address).privacyPage
     }
 
     /// Runs one user action, recording its error and clearing the session when it has ended.
@@ -250,8 +260,25 @@ public final class ServiceAccountModel: ObservableObject {
         return true
     }
 
-    /// Has the service delete the questions and answers it kept of this account. Returns true
-    /// when they are gone; otherwise `error` says why.
+    /// Says for the account whether the service may use its conversations to improve the answers.
+    /// Returns true when the service has it so; otherwise `error` says why. Saying no also has
+    /// the service delete what it kept for this.
+    @discardableResult
+    public func setImprovement(_ agree: Bool) async -> Bool {
+        var done = false
+        await run {
+            try await account.setImprovement(agree)
+            credentials?.improvement = agree
+            done = true
+        }
+        // An answer that was lost says nothing of the choice: the service may have it all the same.
+        // What is shown is to be what the service holds to, so it is asked.
+        if !done, phase == .signedIn { Task { await refresh() } }
+        return done
+    }
+
+    /// Has the service delete the questions and answers it kept of this account to improve the
+    /// answers. Returns true when they are gone; otherwise `error` says why.
     @discardableResult
     public func forgetConversations() async -> Bool {
         var gone = false
@@ -269,20 +296,26 @@ public final class ServiceAccountModel: ObservableObject {
     }
 }
 
+/// What the account screens say. Kept short on purpose: the user agrees once, on the sign-in page
+/// of xsime.com, and the details stand in its privacy notice, which the screens link to.
 public enum ServiceText {
-    /// What deleting the account does, shown before the user confirms with the password.
-    public static func deleteConsequences(email: String, host: String, chinese: Bool) -> String {
-        chinese
-            ? "将永久注销账号 \(email)，无法恢复。\n\n这个账号属于 \(host) 的账号体系：注销后，所有使用这个账号的网站和应用都不能再用它登录，所有设备上的登录立即失效。会员、保存的犀术AI 对话、设备列表、还没取走的文字和同步的设置会一起删除，只留下不含邮箱的操作记录和用量计数。同一个邮箱以后可以重新注册，但那是一个新账号，会员不会跟过去。\n\n本机的输入法数据（词库、设置、短语等）不受影响。\n\n请输入这个账号的密码确认。密码只用于这一次确认，不会保存。"
-            : "The account \(email) will be deleted for good. This cannot be undone.\n\nThe account belongs to the account system of \(host): once deleted, no site or app that uses it can sign in with it, and every sign-in on every device ends at once. The membership, the kept XSIME AI conversations, your device list, text still waiting to be fetched and the synced settings are deleted with it. Only a log of account actions and usage counts, without your email address, remain. The same email can register again later, as a new account without the membership.\n\nInput method data on this device (dictionaries, settings, phrases) is not affected.\n\nEnter the account's password to confirm. It is used for this confirmation only and is not stored."
+    /// Under the button to sign in.
+    public static func signedOutNote(chinese: Bool) -> String {
+        chinese ? "不登录也能正常打字。登录和注册在 xsime.com 进行，犀术AI 的回答由阿里云生成。"
+            : "Typing works without an account. You sign in or register on xsime.com. XSIME AI answers come from Alibaba Cloud."
     }
 
-    /// The same, for an account that has no password: there is nothing to type here, so the
-    /// service deletes it on its own page, shortly after a fresh sign-in with the platform.
-    public static func deleteOnSiteConsequences(account: String, host: String, chinese: Bool) -> String {
-        chinese
-            ? "将永久注销账号 \(account)，无法恢复。\n\n这个账号属于 \(host) 的账号体系：注销后，所有使用这个账号的网站和应用都不能再用它登录，所有设备上的登录立即失效。会员、保存的犀术AI 对话、设备列表、还没取走的文字和同步的设置会一起删除，只留下不含邮箱的操作记录和用量计数。\n\n本机的输入法数据（词库、设置、短语等）不受影响。\n\n这个账号没有密码，注销要在 \(host) 的账号页上完成：打开账号页，用原来的方式重新登录一次，十分钟内在页面上注销。完成后回到这里点“我已注销”。"
-            : "The account \(account) will be deleted for good. This cannot be undone.\n\nThe account belongs to the account system of \(host): once deleted, no site or app that uses it can sign in with it, and every sign-in on every device ends at once. The membership, the kept XSIME AI conversations, your device list, text still waiting to be fetched and the synced settings are deleted with it. Only a log of account actions and usage counts, without your email address, remain.\n\nInput method data on this device (dictionaries, settings, phrases) is not affected.\n\nThis account has no password, so it is deleted on the account page of \(host): open the page, sign in again the way you did before, and delete the account there within ten minutes. Then come back and choose \u{201C}I have deleted it\u{201D}."
+    /// What deleting the account does, shown before the user confirms.
+    public static func deleteConsequences(chinese: Bool) -> String {
+        chinese ? "账号、会员、对话和同步的数据会永久删除，不能恢复，法律要求留存的记录除外。本机的词库和设置不受影响。"
+            : "Your account, membership, conversations and synced data are deleted for good, except records the law requires us to keep. Dictionaries and settings on this device stay."
+    }
+
+    /// How an account without a password is deleted: there is nothing to type here, so the
+    /// service does it on its own page, shortly after a fresh sign-in with the platform.
+    public static func deleteOnSiteSteps(chinese: Bool) -> String {
+        chinese ? "这个账号没有密码，要在账号页上注销：打开账号页，用原来的方式重新登录，十分钟内在页面上注销，再回到这里点“我已注销”。"
+            : "This account has no password, so it is deleted on the account page: open it, sign in again the way you did before, and delete the account there within ten minutes. Then come back and choose \u{201C}I have deleted it\u{201D}."
     }
 
     /// How long a membership lasts, for the account screen. The day named is the last one it
@@ -368,7 +401,26 @@ public enum ServiceText {
         return chinese ? "\(date) \(clock)" : "on \(date) at \(clock)"
     }
 
-    // MARK: Where the text goes
+    // MARK: Conversations at the service's AI
+
+    /// The switch that lets the service use conversations to improve the answers. It is on until
+    /// the account's owner turns it off.
+    public static func improveName(chinese: Bool) -> String { chinese ? "帮助改进犀术AI" : "Help improve XSIME AI" }
+    /// Under the switch. New words take a new `BuiltInAI.improveNotice`.
+    public static func improveNote(chinese: Bool) -> String {
+        chinese ? "关掉后，对话只为安全审核保留 30 天。" : "When off, conversations are kept for 30 days for safety review only."
+    }
+
+    /// The button for `forgetConversations()`, what it asks first, and what it says afterwards.
+    public static func deleteConversations(chinese: Bool) -> String { chinese ? "删除我的对话" : "Delete my conversations" }
+    public static func deleteConversationsQuestion(chinese: Bool) -> (title: String, text: String) {
+        chinese ? ("删除服务器上保存的对话？", "删除后不能恢复。") : ("Delete the conversations kept on the server?", "This cannot be undone.")
+    }
+    public static func conversationsDeleted(chinese: Bool) -> (title: String, text: String) {
+        chinese ? ("已删除", "安全审核的副本最迟 30 天后清除。") : ("Deleted", "Safety-review copies are cleared within 30 days.")
+    }
+
+    // MARK: The model behind it
 
     /// The model behind the service's AI, on one line.
     public static func modelNotice(_ notice: ServiceAIModelNotice, chinese: Bool) -> String {
@@ -376,38 +428,8 @@ public enum ServiceText {
         return chinese ? "\(notice.name)，备案号 \(notice.filing)" : "\(notice.name), filing no. \(notice.filing)"
     }
 
-    /// Who receives the text a user submits to the built-in AI. Shown before anything is sent
-    /// and wherever the permission can be given or taken back: the service passes the text on
-    /// to another company's AI, and that company has to be named and agreed to first. It is
-    /// known for the bundled model only; another one takes a new version of this text and of
-    /// `BuiltInAI.consentTerms`.
-    public static func aiRecipients(host: String, model: ServiceAIModelNotice, chinese: Bool) -> String {
-        let known = model.name == BuiltInAI.bundledModelNotice.name
-        if chinese {
-            return "你提交给犀术AI 的文字会发到 \(host)，再由它交给\(known ? "阿里云百炼" : "第三方 AI 服务")，由\(model.name)"
-                + (model.filing.isEmpty ? "" : "（备案号 \(model.filing)）") + "生成回答。"
-        }
-        let filing = model.filing.isEmpty ? "" : "filing no. \(model.filing)"
-        return "Text you submit to XSIME AI goes to \(host), which passes it to "
-            + (known ? "Alibaba Cloud Model Studio. Its Qwen model (\(model.name)\(filing.isEmpty ? "" : ", " + filing)) writes the answer."
-                     : "a third-party AI service. The model \(model.name)\(filing.isEmpty ? "" : " (\(filing))") writes the answer.")
-    }
-
-    /// What the service keeps of a question and its answer. Shown with `aiRecipients`.
-    public static func aiKept(chinese: Bool) -> String {
-        chinese ? "这段文字和回答会保存最长 6 个月，用来查找故障和改进回答，只有运营者能看。"
-            : "The text and the answer are kept for up to six months, to find faults and improve the answers. Only the operator can read them."
-    }
-
     /// The label that has to stay beside whatever an AI wrote.
     public static func aiGenerated(chinese: Bool) -> String { chinese ? "内容由 AI 生成" : "AI-generated" }
-
-    /// What is never sent, whatever has been agreed to. True of the iPhone keyboard and the watch;
-    /// on the Mac 意识流输入 sends what is typed into it, so the Mac words its own.
-    public static func aiNeverSent(chinese: Bool) -> String {
-        chinese ? "只发送你主动提交的内容，不发送打字记录、其他 App 里的文字或剪贴板。"
-            : "Only what you submit is sent: never your typing history, text in other apps or the clipboard."
-    }
 
     /// Shown when the service still knows the account after the user said it was deleted.
     public static func stillThere(chinese: Bool) -> String {

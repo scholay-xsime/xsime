@@ -398,7 +398,7 @@ final class MessagesFormatTests: XCTestCase {
                                          extra: AIThinking.medium.attempts(model: builtIn.model)[0])
         XCTAssertEqual(request.url?.absoluteString, "https://svc.test/api/ai/v1/messages")
         // The consent given for the service still holds: it names the service, not the format.
-        XCTAssertEqual(builtIn.consentIdentity, "https://svc.test/api/ai/v1/chat/completions#\(BuiltInAI.consentTerms)")
+        XCTAssertEqual(builtIn.consentIdentity, "https://svc.test/api/ai/v1/chat/completions")
         let sent = try body(request)
         XCTAssertEqual(sent["system"] as? String, "润色")
         XCTAssertEqual(sent["model"] as? String, BuiltInAI.model)

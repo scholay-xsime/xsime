@@ -20,6 +20,7 @@ extension DeviceLinkModel {
 
     init(store: DeviceInboxStore = .init()) {
         self.store = store
+        DeviceInboxSignal.listen
         changes = NotificationCenter.default.publisher(for: .deviceInboxChanged).receive(on: DispatchQueue.main).sink { [weak self] _ in self?.reload() }
     }
 
@@ -108,9 +109,16 @@ struct DeviceLinkLife: ViewModifier {
     private func follow(_ old: Known, _ now: Known) {
         guard ServiceFeature.isEnabled(), old.loaded, now.loaded else { return }
         Task {
-            if now.signedIn, !old.signedIn { await devices.link.accountChanged() }
-            else if now.signedIn { await devices.link.refresh() }
-            else { await devices.link.look() }
+            if now.signedIn, !old.signedIn {
+                await devices.link.accountChanged()
+                // Makes this iPhone one of the account's devices, so that the computer lists it
+                // before 我的设备 has ever been opened here.
+                await devices.link.loadDevices()
+            } else if now.signedIn {
+                await devices.link.refresh()
+            } else {
+                await devices.link.look()
+            }
         }
     }
 }

@@ -40,9 +40,9 @@
 
 App 内可以注销（App Store 要求）。已登录时设置页最下面有"注销账号…"：
 
-1. 先说明后果：立即永久删除，不能恢复；账号属于站点的账号池，所有共用它的网站和应用都不能再用它登录，
-   所有设备上的登录立即结束；会员和保存的犀术AI 对话一起删除，只留下不含邮箱的操作记录和用量计数；
-   同一个邮箱以后可以重新注册，但那是一个新账号，会员不会跟过去；本机的输入法数据不受影响。
+1. 先用两句话说明后果：账号、会员、对话和同步的数据永久删除，不能恢复，法律要求留存的记录除外；本机的词库和设置不受影响。
+   账号属于站点的账号池：注销后，所有共用它的网站和应用都不能再用它登录，所有设备上的登录立即结束。
+   同一个邮箱以后可以重新注册，但那是一个新账号，会员不会跟过去。
 2. 用户在 App 里再输一次这个账号的密码确认。密码只放在这次请求的请求体里，不保存、不进日志。
 3. 客户端带访问令牌调 `POST /api/account/delete` `{password}`，应答 `{deleted: true}` 后清掉本机会话，
    界面回到未登录并显示"账号已注销"。
@@ -61,7 +61,6 @@ App 内可以注销（App Store 要求）。已登录时设置页最下面有"�
 - **犀术AI 用 messages 格式交互**：请求发到 `…/messages`，`system` 单独一项，流式应答是 `message_start` …
   `message_stop` 事件。Center 负责和上游格式互转（scholay-rssd/rssd-center#108），也接受 OpenAI 兼容格式；
   用户自己配的 Provider 仍走 `…/chat/completions`。思考档位用这个格式的 `thinking` 开关和 `budget_tokens`。
-  发送许可按服务地址加说明的版本记（见下），换格式不用重新确认。
   - 共享层：`AIWireFormat`、`AIMessagesFormat`（把 chat 请求体转成 messages 格式）、`MessagesTextDecoder`。
     iOS 键盘经 `AIRequest.make` / `AIClient` 自动走这条路。
   - macOS：`BuiltInAIMessagesOperation`，提示词仍由原来的请求构建器生成再转换，结果解析与其他 Provider 相同。
@@ -78,19 +77,16 @@ App 内可以注销（App Store 要求）。已登录时设置页最下面有"�
 - 用完时返回 429，`ai_daily_limit`、`ai_five_hour_limit`、`ai_weekly_limit`、`ai_monthly_limit` 各有一句准确的提示，
   并从 `windows` 里取恢复时间；应答本身不带时间。`ai_rate_limited`（问得太快）和 `ai_site_budget`（全站当天用完）另有各自的提示。
 
-### 首次使用前的同意
+### 同意
 
-- 发送之前必须先同意。说明里写清文字发到哪里（xsime.com，再交给阿里云百炼的通义千问大模型）、保存多久、不发送什么、
-  怎样收回。依据是苹果审核指南 5.1.2(i)：交给第三方 AI 之前要说清楚并取得明确许可。
-- 登录后犀术AI 就是选中的服务时立即弹出同意页；用户原来选了自己的服务时不改他的选择，切换到犀术AI 时再问。
-  没同意就在键盘里点执行，键盘面板先问一次，这次同意只在这次键盘会话里有效。
-- 同意记在 `AppConfiguration.consents`，值是接口地址加 `BuiltInAI.consentTerms`（说明的版本，现在是 `2026-12-23`）。
-  **接收的公司、保存期限或用途变了，就要改说明并换一个 `consentTerms`**，以前同意过的人会重新被问。
-  更换阿里云百炼属于这种情况，要先发新版客户端。
-
-- macOS 在"账号"页点"使用犀术AI"时先给同意页，同意记在 `builtInAI.consent.v1`（`BuiltInAIConsent`），版本是
-  `consentTerms` 加 Mac 自己的编号，因为 Mac 上发送的内容更多：续聊会带前面的对话，网页插件会带页面内容，意识流输入会自动发送。
-  没有同意时，请求在发出之前就停下（`BuiltInAIDeferredRequest`），提示到"账号"页看说明。
+- **同意只在登录时问一次**（所有者 2026-12-23 定）。xsime.com 的注册和登录页有一个勾，不预先勾上："我已阅读并同意《隐私说明》，
+  发给犀术 AI 的内容会交给阿里云处理"。登录成功就能用犀术AI，App、键盘和手表都不再弹同意页。
+  依据是苹果审核指南 5.1.2(i)：交给第三方 AI 之前要说清楚并取得明确许可。所以这个勾和《隐私说明》要先上线，客户端才能送审。
+- 不想用的人在账号页关掉"用作键盘的 AI 服务"，或者退出登录。用户原来选了自己的服务时，登录不改他的选择。
+- 用户自己配的服务照旧：第一次发送之前键盘面板先问，因为那是发给别家（`ProviderConfiguration.needsConsent`）。
+  同意记在 `AppConfiguration.consents`，值是接口地址。
+- 界面和网页的文字都写明了阿里云。换成别的公司，要改文字、发新版客户端，并在网页上重新请用户同意。
+- macOS 还有自己的同意页（`BuiltInAIConsent`），会照 iPhone 的做法去掉。它用到的旧文字放在 `ServiceMacLegacy.swift`，到时一起删。
 
 ### 意识流输入和次数
 
@@ -119,13 +115,21 @@ App 内可以注销（App Store 要求）。已登录时设置页最下面有"�
 - 网信办要求写明所用模型的名称和备案号。`GET /api/ai/session` 的 `disclosure: {model, filing}` 是所有者在 Center 填的原话，
   客户端照着显示；没填时用内置的 `BuiltInAI.bundledModelNotice`（通义千问大模型，ZheJiang-TongYiQianWen-20230901；
   来源是网信办 2024-04-02 公告的已备案名单和阿里云的公示页）。它只用来显示，请求里不用。
-- 显示的位置：账号页（两个平台）、iPhone 设置里的 AI 服务、键盘的插件面板、手表。站点填了别的模型名时，说明里不再写阿里云百炼，改写"第三方 AI 服务"。
+- 显示的位置：账号页（两个平台）、iPhone 设置里的 AI 服务、键盘的插件面板、手表。
 
 ### 对话的保存、标识和举报
 
-- xsime.com 从 2026-12-23 起保存登录用户最后一句话和回答，最长 6 个月，只有运营者能看。同意页、键盘面板、账号页和隐私页都写明。
-- 账号页可以删除已保存的对话：请求体里 `conversation_consent` 为 `"withdrawn"`，站点删掉这个账号的全部对话，
-  不问模型、不扣次数，应答 `{"conversations":"deleted"}`。平时的请求不带这个字段。
+- 站点保存登录用户的对话。存什么、存多久只写在《隐私说明》（https://xsime.com/privacy/ ）里，界面上只有一两句话和它的链接。
+  给安全审核的副本，每个人的都保留 30 天。
+- **"帮助改进犀术AI"默认开着，在账号页可以关掉。** 开着时对话最长保存 6 个月，用来改进回答；关掉时站点马上删掉为此保存的对话，
+  以后只留安全审核的副本。站点在应答的 `account` 里带 `improve`：`true` 或 `false`；没有这个字段说明站点是旧版，就不显示开关。
+  选择跟着账号走，在一台设备上改了，其他设备下次问 `me` 时看到，平时的 AI 请求不带任何标记。
+  改的时候调 `POST /api/account/improve` `{agree, notice}`（`notice` 是 `BuiltInAI.improveNotice`，也就是开关下面那句话的版本），
+  应答 `{improve}`。应答丢了时客户端再问一次 `me`，显示站点实际记下的选择。
+- 账号页可以删除对话：请求体里 `conversation_consent` 为 `"withdrawn"`，站点删掉为改进回答保存的对话，
+  不问模型、不扣次数，应答 `{"conversations":"deleted"}`。安全审核的副本到期才删，"帮助改进"的选择不变。平时的请求不带这个字段。
+- 内容没有通过站点的安全审核时返回 `ai_content_refused`，流式回答的中途也会来（事件里的 `error.code`）。
+  哪种情形都只说一句话，已经显示的部分先移除。键盘不会为了换一种参数写法把同样的内容再发一次，手表也不给"再问一次"。
 - AI 写的内容旁边一直显示"AI 生成"（GB 45438-2025）：键盘在结果行末尾，手表在回答下面。用户自己的 AI 服务同样标识；
   Apple 本地翻译不标。
 - Mac 上显示"内容由 AI 生成"（`AIGeneratedLabel`）：缓冲区在工具栏右侧，有 AI 写的内容时一直在，生成途中的思考摘要也算；
@@ -138,7 +142,7 @@ App 内可以注销（App Store 要求）。已登录时设置页最下面有"�
 - iPhone 的六个官方插件都随 App 自带并默认启用，登录后不用再到插件页下载；用户停用过的保持停用。
 - 没登录时，AI 助手、AI 作诗和 AI 服务三页有登录入口。键盘里只说明去哪里登录，不放按钮：审核指南 4.4.1 不允许键盘打开别的 App。
 - 手表没有自己的登录，向 iPhone 要服务地址和当前的访问令牌（`WatchAIHandoff`），令牌到期就结束；刷新令牌不离开 iPhone。
-  次数用完、没登录、没同意各有一句提示。
+  次数用完和没登录各有一句提示。
 
 ## 会员
 
@@ -163,10 +167,13 @@ iPhone 一侧的约定：
 
 - 入口在"我的 → 我的设备"（扫电脑上的二维码配对、改名、移除）、"插件 → 信箱"（收到的文字）和"设置 → 设置同步"（默认关）。
   键盘里有新收件时工具栏上出现信箱键；信箱和"发送到电脑"也在齿轮菜单和缓冲区面板里。
-- App 只在前台保持连接（`DeviceLinkLife`）。键盘弹出、打开信箱和发送时各问一次（`KeyboardDevices`），打字从不等它。
+- 登录成功后马上登记为账号里的设备，电脑的列表里就有这部手机，不用先打开"我的设备"。
+- App 只在前台保持连接（`DeviceLinkLife`）。键盘弹出、打开信箱和发送时各问一次（`KeyboardDevices`），打字从不等它；
+  没连上时键盘不会自己再试，提示写"请稍后再试"。
 - 没开"完全访问"时，键盘只能看 App 已经收下的文字，不联网，也不能删除和发送，界面会说明原因。
 - 收到的文字存在 App 和键盘共用的目录里（`DeviceInboxStore`），一条一个文件，手机锁定时读不了，不进系统备份，
   最多 1000 条或 32 MB，满了以后留在服务器上等。它不自动上屏，不自动进缓冲区或剪贴板；退出登录后仍在，由用户删除。
+  App 和键盘谁改了信箱，就用系统通知让另一边重看一遍，通知里不带内容（`DeviceInboxSignal`）。
 - 同步哪些项由 `SyncedSettings` 定，iPhone 怎样读写它们在 `MobileSyncedSettings`。
 - 没有会员时只显示"这是会员功能。"。收文字和看设备列表不需要会员。
 - 调试构建用另一套设备密钥和目录，不会用掉正式版的。
@@ -175,14 +182,15 @@ iPhone 一侧的约定：
 
 | 文件 | 内容 |
 | --- | --- |
-| `Shared/Sources/RimesCore/ServiceClient.swift` | 站点接口的无状态客户端：登录地址和 PKCE、回跳地址的核对、换令牌、刷新、吊销、注销账号、账号现状（`me`）、AI 会话 |
+| `Shared/Sources/RimesCore/ServiceClient.swift` | 站点接口的无状态客户端：登录地址和 PKCE、回跳地址的核对、换令牌、刷新、吊销、注销账号、账号现状（`me`）、是否帮助改进、AI 会话 |
 | `Shared/Sources/RimesCore/ServiceAccount.swift` | 本机会话：钥匙串存取、跨进程串行刷新、带令牌的调用、按 `me` 更新账号信息和会员 |
 | `Shared/Sources/RimesCore/ServiceAccountModel.swift` | 设置页的状态，三个平台共用 |
 | `Shared/Sources/RimesCore/ServiceSignInBrowser.swift` | 系统登录窗口的封装 |
 | `Shared/Sources/RimesCore/ServiceAI.swift` | 内置 AI 在 Provider 列表里的条目、次数的周期、模型公示、错误提示、删除保存的对话 |
 | `Shared/Sources/RimesCore/WatchAIHandoff.swift` | 手表向 iPhone 要访问令牌的约定 |
 | `Sources/RimeBuffer/Account/`、`platforms/ios/App/ServiceAccountView.swift` | 两个平台的账号页。Mac 的这个目录还有同意页、我的设备、收发和设置同步 |
-| `platforms/ios/App/BuiltInAIConsentView.swift`、`ServiceAccountLink.swift` | iPhone 的同意页；账号和 Provider 列表的联动、没登录时的入口 |
+| `Shared/Sources/RimesCore/ServiceMacLegacy.swift` | Mac 的同意页还在用的旧文字，和它一起删 |
+| `platforms/ios/App/ServiceAccountLink.swift` | iPhone 上账号和 Provider 列表的联动、没登录时的入口 |
 | `platforms/ios/Keyboard/BuiltInAIPlugin.swift` | 键盘里用犀术AI 执行插件，以及各种拒绝的提示 |
 
 ## 测试
@@ -209,6 +217,8 @@ iPhone 一侧的约定：
 ## 上线前还差
 
 - 用真实账号在两个平台上走一遍：登录、犀术AI、注销。目前只对着假服务验证过。
+- xsime.com 登录页的勾、《隐私说明》第 2 版，以及 Center 的 `improve` 和 `ai_content_refused` 要先上线。
+  Center 也要设好保存期限、到期真的删除，界面上写的 30 天才属实。客户端目前只对着本机替身验证过。
 - 隐私政策、商店隐私标签和审核说明按新的数据流更新，由上架材料一线起草，所有者点头后发布。审核要附一个测试账号。
   App 内隐私页和 `PrivacyInfo.xcprivacy` 已经按同一套事实改好，文字同样等所有者点头。
 - Center 的多周期次数和 `disclosure` 要设置好数值和文字；没设时客户端按"每天"显示，并用内置的模型公示。

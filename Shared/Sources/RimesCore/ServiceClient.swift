@@ -25,6 +25,13 @@ public struct ServiceError: Error, Equatable {
                   reason: error?["reason"] as? String)
     }
 
+    /// Reads the refusal an answer was stopped with after it had begun, in both formats of the AI
+    /// routes. The status was good by then, so only a code can say why; nil without one.
+    init?(stopping event: [String: Any], status: Int = 200) {
+        guard let error = event["error"] as? [String: Any], let code = error["code"] as? String, !code.isEmpty else { return nil }
+        self.init(status: status, code: code, message: error["message"] as? String ?? "")
+    }
+
     public static let invalidAddress = ServiceError(status: 0, code: "invalid_address", message: "The service address must be an HTTPS address.")
     public static let badResponse = ServiceError(status: 0, code: "bad_response", message: "The service sent an unexpected response.")
     /// The user closed the sign-in page or chose not to agree.
@@ -41,6 +48,13 @@ public struct ServiceError: Error, Equatable {
     /// This device was removed from the account, from here or from another device, and its
     /// sign-in ended with that.
     public var isDeviceRemoved: Bool { reason == "device_removed" }
+    /// The site's safety review did not let the question, or the answer, through. It can come when
+    /// a part of the answer is on the screen: that part is removed. Sending the same text again
+    /// changes nothing.
+    public var isContentRefused: Bool { code == "ai_content_refused" }
+    /// The service did not take the request as it was written, so it may take it with a parameter
+    /// spelled another way. Text the safety review refused is not sent a second time for that.
+    public var mayBeSpelling: Bool { (status == 400 || status == 422) && !isContentRefused }
     /// The service no longer accepts this sign-in: the user has to sign in again.
     public var endsSession: Bool { status == 401 || code == "account_grant_invalid" || code == "account_client_unknown" }
 }
@@ -106,6 +120,9 @@ public struct ServiceAccountInfo: Equatable, Sendable {
     public var email: String
     public var identities: [ServiceIdentity] = []
     public var membership: ServiceMembership?
+    /// Whether the service may use the account's conversations to improve the answers. It may
+    /// until the account's owner says no. Nil from an older service, which has no such choice.
+    public var improvement: Bool?
 }
 
 public struct ServiceTokens: Equatable, Sendable {
@@ -178,6 +195,8 @@ public struct ServiceClient: Sendable {
     public var aiBaseURL: String { origin + "/api/ai/v1" }
     /// Where the user manages the account itself (password) in a browser.
     public var accountPage: URL { baseURL.appendingPathComponent("account/") }
+    /// Where the service says what it keeps, for how long, and how to have it deleted.
+    public var privacyPage: URL { baseURL.appendingPathComponent("privacy/") }
 
     static func normalize(_ address: String) throws -> URL {
         var text = address.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -287,7 +306,8 @@ public struct ServiceClient: Sendable {
         let email = account["email"] as? String ?? ""
         // An account is known by its address or by a platform; one with neither is not an answer.
         guard !email.isEmpty || !identities.isEmpty else { return nil }
-        return ServiceAccountInfo(email: email, identities: identities, membership: membership(account["membership"]))
+        return ServiceAccountInfo(email: email, identities: identities, membership: membership(account["membership"]),
+                                  improvement: account["improve"] as? Bool)
     }
 
     private static func tokens(_ json: [String: Any]) -> ServiceTokens? {
@@ -325,6 +345,15 @@ public struct ServiceClient: Sendable {
     public func account(token: String) async throws -> ServiceAccountInfo {
         guard let account = Self.account(try await request("GET", "api/account/me", token: token)["account"]) else { throw ServiceError.badResponse }
         return account
+    }
+
+    /// Says whether the site may use the account's conversations to improve the answers. `notice` is
+    /// the version of the words the user was shown. Saying no also deletes what was kept for this;
+    /// what every request leaves for the safety review is not touched.
+    public func setImprovement(_ agree: Bool, notice: String, token: String) async throws {
+        let json = try await request("POST", "api/account/improve", token: token, body: ["agree": agree, "notice": notice])
+        // Any other answer would have the switch say something the service does not hold to.
+        guard json["improve"] as? Bool == agree else { throw ServiceError.badResponse }
     }
 
     /// Ends this device's sign-in at the service.
@@ -375,8 +404,9 @@ public struct ServiceClient: Sendable {
                                 model: Self.modelNotice(json["disclosure"]))
     }
 
-    /// Takes back the agreement to keep conversations: the site deletes what it kept of this
-    /// account. It is the AI route with this one word in place of a question.
+    /// Has the site delete the conversations it kept of this account to improve the answers. It
+    /// is the AI route with this one word in place of a question. The account's choice stays as it
+    /// is, and so does what the site keeps for the safety review.
     public func forgetConversations(token: String) async throws {
         let json = try await request("POST", "api/ai/v1/messages", token: token, body: ["conversation_consent": "withdrawn"])
         guard json["conversations"] as? String == "deleted" else { throw ServiceError.badResponse }

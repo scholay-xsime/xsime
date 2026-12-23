@@ -34,14 +34,13 @@ struct AskView: View {
                     }
                     if let problem = model.problem {
                         Text(problem).font(.footnote).foregroundStyle(.orange)
-                        Button(L("再问一次", "Ask again")) { model.again() }
+                        if model.canAskAgain { Button(L("再问一次", "Ask again")) { model.again() } }
                     }
                     if model.busy {
                         Button(L("停止", "Stop"), role: .cancel) { model.cancel() }
                     }
                     if let notice = model.model {
                         Text(ServiceText.modelNotice(notice, chinese: L("zh", "en") == "zh")).font(.caption2).foregroundStyle(.secondary)
-                        Text(ServiceText.aiKept(chinese: L("zh", "en") == "zh")).font(.caption2).foregroundStyle(.secondary)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

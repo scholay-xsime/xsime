@@ -89,10 +89,9 @@ public enum BuiltInAI {
     /// The model name every request carries. The service answers it with the model it has
     /// chosen for its site, so no request and no stored setting names the real one.
     public static let model = "xsime-ai"
-    /// The terms the user agrees to before text is sent: who receives it and what is kept, as
-    /// `ServiceText.aiRecipients` and `aiKept` say it. A change of either needs a new date
-    /// here, and then everyone is asked again.
-    public static let consentTerms = "2026-12-23"
+    /// The version of the words beside the switch to help improve it, `ServiceText.improveNote`.
+    /// The service records it with the choice, so a change of the words takes a new one.
+    public static let improveNotice = "2026-12-23"
 
     /// The model notice to show while the service has not given one. Name and number are the
     /// public register's, checked on 2026-12-23 against the Cyberspace Administration's list
@@ -106,42 +105,26 @@ public enum BuiltInAI {
         service ?? bundledModelNotice
     }
 
-    /// Where the service behind an entry says itself what it keeps, for how long, and how to have
-    /// it deleted. To be linked wherever the user agrees to sending.
-    public static func privacyPage(_ provider: ProviderConfiguration) -> URL? {
-        guard provider.id == providerID, let base = URL(string: provider.baseURL), base.host != nil else { return nil }
-        return URL(string: "/privacy/", relativeTo: base)?.absoluteURL
-    }
-
     /// The provider entry for an offer.
     public static func provider(for offer: ServiceAIOffer, name: String) -> ProviderConfiguration {
         ProviderConfiguration(id: providerID, name: name, baseURL: offer.baseURL, model: model)
     }
 
     /// Brings a provider list in line with what the service offers now. Returns true when
-    /// anything changed. A consent given to an old address, or to earlier terms, does not
-    /// carry over.
+    /// anything changed.
     @discardableResult
-    public static func sync(offer: ServiceAIOffer?, name: String, providers: inout [ProviderConfiguration],
-                            selected: inout UUID?, consents: inout [String]) -> Bool {
+    public static func sync(offer: ServiceAIOffer?, name: String, providers: inout [ProviderConfiguration], selected: inout UUID?) -> Bool {
         let index = providers.firstIndex { $0.id == providerID }
-        let old = index.map { providers[$0] }
         guard let offer else {
-            guard let index, let old else { return false }
+            guard let index else { return false }
             providers.remove(at: index)
-            consents.removeAll { $0 == old.consentIdentity }
             if selected == providerID { selected = providers.first?.id }
             return true
         }
         let next = provider(for: offer, name: name)
-        let given = consents.count
-        if let address = next.consentIdentity.split(separator: "#").first.map(String.init) {
-            consents.removeAll { $0 != next.consentIdentity && ($0 == address || $0.hasPrefix(address + "#")) }
-        }
-        if next == old { return consents.count != given }
-        if let index, let old {
+        if let index {
+            guard providers[index] != next else { return false }
             providers[index] = next
-            if old.consentIdentity != next.consentIdentity { consents.removeAll { $0 == old.consentIdentity } }
         } else {
             providers.append(next)
             if selected == nil { selected = providerID }
@@ -184,6 +167,9 @@ public enum BuiltInAI {
             }
             return used + (period == .day ? pick("，请明天再试", ". Try again tomorrow") : pick("，请稍后再试", ". Try again later"))
         }
+        if refusal.isContentRefused {
+            return pick("这段内容没有通过审核，请换个说法再试。", "This text did not pass review. Please rephrase it and try again.")
+        }
         switch refusal.code {
         case "ai_rate_limited": return pick("请求太频繁，请等一分钟再试", "Too many requests. Wait a minute and try again")
         case "ai_request_too_large": return pick("内容太长，请减少后再试", "The text is too long. Shorten it and try again")
@@ -213,8 +199,9 @@ extension ServiceAccount {
         }
     }
 
-    /// Has the service delete the questions and answers it kept of this account. It asks the
-    /// model nothing and uses up no request.
+    /// Has the service delete the questions and answers it kept of this account to improve the
+    /// answers. It asks the model nothing and uses up no request, and it leaves the account's
+    /// choice as it is: `setImprovement(false)` ends the keeping, and deletes them too.
     public func forgetConversations() async throws {
         try await authorized { client, token in try await client.forgetConversations(token: token) }
     }
