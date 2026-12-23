@@ -59,8 +59,7 @@ struct SettingsSyncView: View {
             if state.sync == .off, !state.canSync {
                 Text(DeviceLinkText.membersOnly(chinese: isChinese)).accessibilityIdentifier("sync.membersOnly")
             } else {
-                Text(L("打开后，这台设备会改成和其他设备一样的设置。加密后才上传，服务器读不到。",
-                       "Turned on, this device takes over the settings of your other devices. They are encrypted before they are uploaded, and the server cannot read them."))
+                Text(DeviceLinkText.syncNote(chinese: isChinese))
             }
         }
         .alert(L("重置同步？", "Reset sync?"), isPresented: $isAskingReset) {

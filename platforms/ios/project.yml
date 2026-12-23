@@ -180,6 +180,8 @@ targets:
       - Tests
       - path: Keyboard
         excludes: [ZinniaBridge.mm]
+      # The watch app has no test target of its own.
+      - path: Watch/AskModel.swift
     dependencies:
       - target: RIMES
       - package: RimesCore

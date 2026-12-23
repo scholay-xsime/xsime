@@ -295,7 +295,10 @@ public final class ServiceAccountModel: ObservableObject {
         return gone
     }
 
+    /// Does nothing while something else the user asked for is under way: it must not look done
+    /// when the sign-in is still on this device.
     public func signOut() async {
+        guard !busy else { return }
         await run { await account.signOut() }
         showSignedOut()
         await onLeave?()
