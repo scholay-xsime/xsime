@@ -112,12 +112,12 @@ struct ServiceAccountView: View {
         }
         Section {
             VStack(alignment: .leading, spacing: 16) {
-                Label {
+                BesideIcon(symbol: "sparkles") {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(L("犀术AI", "XSIME AI")).font(.headline)
                         Text(L("登录后，键盘和手表里直接能用，不用填 API Key。", "Once signed in, it works in the keyboard and on the watch. No API key needed.")).font(.subheadline).foregroundStyle(.secondary)
                     }
-                } icon: { Image(systemName: "sparkles").foregroundStyle(.tint) }
+                }
                 Button {
                     Task { await model.signIn { page, scheme in try await browser.open(page, scheme: scheme) } }
                 } label: {

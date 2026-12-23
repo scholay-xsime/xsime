@@ -5,6 +5,7 @@ var isChinese: Bool { L("zh", "en") == "zh" }
 
 /// 我的设备: this iPhone, the devices it is paired with, and the account's others.
 struct DevicesView: View {
+    @EnvironmentObject private var account: ServiceAccountModel
     @EnvironmentObject private var devices: DeviceLinkModel
     @State private var isPairing = false
     @State private var isRenaming = false
@@ -31,8 +32,16 @@ struct DevicesView: View {
         }
         .navigationTitle(L("我的设备", "My devices"))
         .navigationBarTitleDisplayMode(.inline)
-        .task(id: state.isSignedIn) { if state.isSignedIn { await devices.link.loadDevices() } }
-        .refreshable { await devices.link.loadDevices(); await devices.link.refresh() }
+        .task(id: state.isSignedIn) {
+            guard state.isSignedIn else { return }
+            await devices.link.loadDevices()
+            await account.lookForMembership(state.canSend)
+        }
+        .refreshable {
+            await account.refresh()
+            await devices.link.loadDevices()
+            await devices.link.refresh()
+        }
         .fullScreenCover(isPresented: $isPairing) { DevicePairingView().environmentObject(devices) }
         .alert(L("这部 iPhone 的名称", "This iPhone's name"), isPresented: $isRenaming) {
             TextField(L("名称", "Name"), text: $name).accessibilityIdentifier("devices.name.field")
@@ -46,10 +55,8 @@ struct DevicesView: View {
     private var thisPhone: some View {
         Section(L("这部 iPhone", "This iPhone")) {
             Button { name = state.name; isRenaming = true } label: {
-                HStack {
+                LabeledContent { Text(L("改名", "Rename")).foregroundStyle(.tint) } label: {
                     Label { Text(state.name).foregroundStyle(Color.primary).lineLimit(2) } icon: { Image(systemName: "iphone") }
-                    Spacer(minLength: 12)
-                    Text(L("改名", "Rename"))
                 }
             }.accessibilityIdentifier("devices.rename")
         }
@@ -82,11 +89,19 @@ struct DevicesView: View {
                 ForEach(state.transfers.prefix(10)) { transfer in
                     VStack(alignment: .leading, spacing: 2) {
                         Text(DeviceLinkText.transfer(transfer, chinese: isChinese))
-                        Text(transfer.createdAt, format: .relative(presentation: .named)).font(.footnote).foregroundStyle(.secondary)
+                        Ago(date: transfer.createdAt).font(.footnote).foregroundStyle(.secondary)
                     }.accessibilityElement(children: .combine)
                 }
             }
         }
+    }
+}
+
+extension ServiceAccountModel {
+    /// For a page that is about to say that something is for members: the owner may have made the
+    /// user one since the service was last asked.
+    func lookForMembership(_ isKnown: Bool) async {
+        if !isKnown { await refresh(ifOlderThan: 30) }
     }
 }
 
@@ -106,13 +121,24 @@ private struct DeviceRow: View {
 
     var body: some View {
         NavigationLink { DeviceDetailView(device: device) } label: {
-            Label {
+            BesideIcon(symbol: device.platform.symbol) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(device.name).lineLimit(2)
                     Text(DeviceLinkText.platform(device.platform) + " · " + DeviceLinkText.status(device, chinese: isChinese)).font(.footnote).foregroundStyle(.secondary)
                 }
-            } icon: { Image(systemName: device.platform.symbol) }
+            }
         }.accessibilityIdentifier("devices.row")
+    }
+}
+
+/// Some lines beside an icon. Very large text has the whole width to itself.
+struct BesideIcon<Lines: View>: View {
+    @Environment(\.dynamicTypeSize) private var size
+    let symbol: String
+    @ViewBuilder let lines: Lines
+
+    var body: some View {
+        if size.isAccessibilitySize { lines } else { Label { lines } icon: { Image(systemName: symbol).foregroundStyle(.tint) } }
     }
 }
 
@@ -132,7 +158,7 @@ private struct DeviceDetailView: View {
                 LabeledContent(L("类型", "Kind"), value: DeviceLinkText.platform(shown.platform))
                 LabeledContent(L("状态", "Status"), value: DeviceLinkText.status(shown, chinese: isChinese))
                 if let date = shown.pairedAt { LabeledContent(L("配对时间", "Paired on")) { Text(date, format: .dateTime.year().month().day().hour().minute()) } }
-                if let date = shown.lastSeen { LabeledContent(L("最近在线", "Last online")) { Text(date, format: .relative(presentation: .named)) } }
+                if let date = shown.lastSeen { LabeledContent(L("最近在线", "Last online")) { Ago(date: date) } }
             }
             Section {
                 Button(L("移除这台设备…", "Remove this device…"), role: .destructive) { isRemoving = true }.accessibilityIdentifier("devices.remove")
@@ -144,6 +170,19 @@ private struct DeviceDetailView: View {
             Button(L("移除", "Remove"), role: .destructive) { Task { await devices.link.remove(device.id); dismiss() } }
             Button(L("取消", "Cancel"), role: .cancel) {}
         } message: { Text(DeviceLinkText.removal(of: shown.name, chinese: isChinese)) }
+    }
+}
+
+/// How long ago something was. It stays right for as long as the page is open.
+struct Ago: View {
+    var before = ""
+    let date: Date
+
+    var body: some View {
+        TimelineView(.periodic(from: date, by: 30)) { _ in
+            // The clock that set the date may be a little ahead of this one.
+            Text(verbatim: before + min(date, Date()).formatted(.relative(presentation: .named)))
+        }
     }
 }
 

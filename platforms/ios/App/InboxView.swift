@@ -83,7 +83,7 @@ private struct InboxRow: View {
                     if let preview {
                         if !preview.title.isEmpty { Text(preview.title).font(.subheadline.weight(.semibold)).lineLimit(1) }
                         Text(preview.excerpt.isEmpty ? L("（空白文字）", "(blank text)") : preview.excerpt).lineLimit(3)
-                        Text(verbatim: preview.deviceName + " · " + Self.date(item.receivedAt)).font(.footnote).foregroundStyle(.secondary).lineLimit(size.isAccessibilitySize ? 2 : 1)
+                        Ago(before: preview.deviceName + " · ", date: item.receivedAt).font(.footnote).foregroundStyle(.secondary).lineLimit(size.isAccessibilitySize ? 4 : 1)
                     } else {
                         Text(L("这条读不出来。", "This one cannot be read.")).foregroundStyle(.secondary)
                     }
@@ -96,8 +96,6 @@ private struct InboxRow: View {
         }
         .accessibilityIdentifier("inbox.item")
     }
-
-    static func date(_ date: Date) -> String { date.formatted(.relative(presentation: .named)) }
 }
 
 /// One received text in full.

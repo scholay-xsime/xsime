@@ -199,6 +199,8 @@ public final class ServiceAccountModel: ObservableObject {
             let failure = await explained(Self.failure(error))
             let ended = await hasEnded(failure)
             guard asked == session else { return }
+            // Whoever asked did not wait for the answer: a page was closed. Nothing has failed.
+            guard ended || !Task.isCancelled else { return }
             self.error = failure
             refreshFailure = failure
             if ended { showSignedOut() }

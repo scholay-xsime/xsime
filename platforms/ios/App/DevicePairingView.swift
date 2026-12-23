@@ -39,7 +39,12 @@ struct DevicePairingView: View {
             }
         case .failed(let failure):
             PairingNote(symbol: "exclamationmark.triangle.fill", color: .orange, title: L("没有配对", "Not paired"), text: DeviceLinkText.pairing(failure, chinese: isChinese)) {
-                Button(L("再扫一次", "Scan again")) { Task { await devices.link.closePairing() } }.buttonStyle(.borderedProminent).accessibilityIdentifier("pairing.again")
+                if failure == .removedBefore {
+                    // The sign-in has gone with the old keys. The page behind this one leads to a new one.
+                    Button(L("好", "OK")) { dismiss() }.buttonStyle(.borderedProminent).accessibilityIdentifier("pairing.leave")
+                } else {
+                    Button(L("再扫一次", "Scan again")) { Task { await devices.link.closePairing() } }.buttonStyle(.borderedProminent).accessibilityIdentifier("pairing.again")
+                }
             }
         case .waiting: waiting
         default:

@@ -1654,6 +1654,32 @@ final class ServiceAccountTests: XCTestCase {
         XCTAssertNil(model.error, "signing out is not a failure to report")
     }
 
+    /// The page that asked was closed before the answer came. That says nothing about the service.
+    @MainActor
+    func testARefreshThatIsCalledOffIsNoFailure() async throws {
+        let site = FakeSite(), account = make(site)
+        try await signIn(account, site)
+        let model = ServiceAccountModel(account: account, address: "https://svc.test", deviceName: nil)
+        await model.load()
+        site.meDelay = 60_000_000_000
+        let page = Task { await model.refresh() }
+        try await Task.sleep(nanoseconds: 50_000_000)
+        page.cancel()
+        await page.value
+        XCTAssertNil(model.error)
+        XCTAssertEqual(model.phase, .signedIn)
+        XCTAssertNotNil(model.ai)
+
+        // It can be asked again at once, and one that does fail says so.
+        site.meDelay = 0
+        site.membership = memberJSON
+        await model.refresh()
+        XCTAssertNotNil(model.membership)
+        site.offline = true
+        await model.refresh()
+        XCTAssertEqual(model.error?.code, "network")
+    }
+
     /// An old question that is still waiting for its answer does not keep a new sign-in from
     /// being asked about, and its answer changes nothing when it comes.
     @MainActor
