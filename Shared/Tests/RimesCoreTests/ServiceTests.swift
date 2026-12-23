@@ -454,6 +454,11 @@ final class ServiceMembershipTests: XCTestCase {
             XCTAssertFalse(bare.contains("（") || bare.contains("("), bare)
             XCTAssertTrue(ServiceText.aiKept(chinese: chinese).contains(chinese ? "6 个月" : "six months"))
         }
+        // The full notice is the service's own page, whatever path its AI answers at. An entry
+        // of the user's own has no such page here.
+        let entry = BuiltInAI.provider(for: ServiceAIOffer(baseURL: "https://xsime.example/api/ai/v1"), name: "犀术AI")
+        XCTAssertEqual(BuiltInAI.privacyPage(entry)?.absoluteString, "https://xsime.example/privacy/")
+        XCTAssertNil(BuiltInAI.privacyPage(ProviderConfiguration(name: "Own", baseURL: "https://ai.example/v1", model: "m")))
         // Both words the labelling rules ask for.
         XCTAssertTrue(ServiceText.aiGenerated(chinese: true).contains("AI") && ServiceText.aiGenerated(chinese: true).contains("生成"))
     }

@@ -22,12 +22,30 @@ struct ServiceAccountView: View {
     /// The user has just signed in here: what 犀术AI does with text is asked as soon as it is there.
     @State private var justSignedIn = false
     @State private var askingConsent = false
+    /// The permission to send was just taken back. What is kept does not go with it.
+    @State private var askingToForget = false
+    @State private var forgotten: Forgotten?
     @State private var browser = ServiceSignInBrowser {
         UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first ?? ASPresentationAnchor()
     }
 
     private var zh: Bool { Locale.preferredLanguages.first?.hasPrefix("zh") == true }
     private var host: String { URL(string: model.credentials?.address ?? model.address)?.host ?? model.address }
+
+    /// How deleting the kept conversations went.
+    private enum Forgotten: Equatable { case done, failed(String) }
+
+    private func forget() {
+        Task {
+            if await model.forgetConversations() {
+                forgotten = .done
+            } else if model.phase == .signedIn, let error = model.error {
+                // Said on its own; the page shows errors at its top, which may be out of sight.
+                forgotten = .failed(ServiceText.message(for: error, chinese: zh))
+                model.clearError()
+            }
+        }
+    }
 
     private func updateSettings(_ change: (inout AppConfiguration) -> Void) {
         var next = settings.value
@@ -61,12 +79,25 @@ struct ServiceAccountView: View {
             if needed, justSignedIn { justSignedIn = false; askingConsent = true }
         }
         .sheet(isPresented: $askingConsent) { BuiltInAIConsentView().environmentObject(settings) }
+        // On the page and not on a row: a row that is out of sight presents nothing.
+        .alert(L("已停止发送", "Sending is off"), isPresented: $askingToForget) {
+            Button(L("删除对话", "Delete conversations"), role: .destructive) { forget() }
+            Button(L("保留", "Keep"), role: .cancel) { }
+        } message: {
+            Text(L("这部 iPhone 不再向犀术AI 发送。已经保存的对话还在，最长保存 6 个月。要一起删除吗？删除后不能恢复。",
+                   "This iPhone no longer sends anything to XSIME AI. Conversations already kept stay for up to six months. Delete them as well? This cannot be undone."))
+        }
+        .alert(forgotten == .done ? L("已删除保存的对话", "Kept conversations deleted") : L("没有删除", "Not deleted"),
+               isPresented: Binding(get: { forgotten != nil }, set: { if !$0 { forgotten = nil } })) {
+            Button(L("好", "OK"), role: .cancel) { }
+        } message: { if case .failed(let reason) = forgotten { Text(reason) } }
         .sheet(isPresented: $deleting) { ServiceAccountDeleteView(model: model, host: host, isPresented: $deleting) }
         .alert(L("退出登录？", "Sign out?"), isPresented: $confirmingSignOut) {
             Button(L("退出登录", "Sign out"), role: .destructive) { Task { await model.signOut() } }
             Button(L("取消", "Cancel"), role: .cancel) { }
         } message: {
-            Text(L("本机数据不受影响。", "Data on this device is not affected."))
+            Text(L("退出后，这部 iPhone 不再是账号里的设备：配对会解除，设置同步会关闭，还没发出和还没收到的文字会丢失。词库、设置和已经收到的文字留在本机。",
+                   "This iPhone will no longer be one of your devices: its pairing ends, settings sync is turned off, and text not yet sent or received is lost. Dictionaries, settings and text already received stay on this iPhone."))
         }
     }
 
@@ -100,8 +131,8 @@ struct ServiceAccountView: View {
                 .accessibilityIdentifier("service.signIn")
             }.padding(.vertical, 8)
         } footer: {
-            Text(L("账号是可选的，不登录不影响输入。登录和注册在 \(host) 的页面上进行，本应用看不到你的密码。登录时，这台设备的名称会发给该服务；不会上传输入内容、词库或设置。",
-                   "An account is optional; typing works without one. You sign in or register on a page of \(host); this app never sees your password. Signing in sends this device's name to that service. Typed text, dictionaries and settings are not uploaded."))
+            Text(L("账号是可选的，不登录不影响输入。登录和注册在 \(host) 的页面上进行，本应用看不到你的密码。登录会把这台设备的名称和类型发给该服务，不会上传输入内容、词库或设置。",
+                   "An account is optional; typing works without one. You sign in or register on a page of \(host); this app never sees your password. Signing in sends this device's name and type to that service. Typed text, dictionaries and settings are not uploaded."))
         }
     }
 
@@ -157,20 +188,28 @@ struct ServiceAccountView: View {
                 Toggle(L("允许把主动提交的文字发给犀术AI", "Allow text you submit to be sent to XSIME AI"), isOn: Binding(
                     get: { settings.value.allowsBuiltInAI },
                     // Given on the sheet that says what it means, and taken back at once.
-                    set: { on in if on { askingConsent = true } else { updateSettings { $0.allowsBuiltInAI = false } } }))
+                    set: { on in
+                        guard !on else { askingConsent = true; return }
+                        updateSettings { $0.allowsBuiltInAI = false }
+                        askingToForget = true
+                    }))
                     .accessibilityIdentifier("service.ai.consent")
+                if let page = settings.value.builtInAI.flatMap(BuiltInAI.privacyPage) {
+                    Button(L("查看 \(host) 的隐私说明", "Read the privacy notice of \(host)")) { openURL(page) }
+                        .accessibilityIdentifier("service.ai.notice")
+                }
             } footer: {
                 Text([ServiceText.aiRecipients(host: host, model: settings.value.serviceNote.shownModel, chinese: zh),
                       ServiceText.aiKept(chinese: zh), ServiceText.aiNeverSent(chinese: zh)].joined(separator: zh ? "" : " "))
             }
-            AIAnswersSection(model: model, zh: zh)
+            AIAnswersSection(forget: forget)
         } else if model.aiAllowance?.limit == 0 {
             Section(L("犀术AI", "XSIME AI")) {
                 Text(ServiceText.noAllowance(member: model.membership != nil, chinese: zh)).foregroundStyle(.secondary)
                     .accessibilityIdentifier("service.ai.none")
             }
             // What was kept while there were requests is still there to delete.
-            AIAnswersSection(model: model, zh: zh)
+            AIAnswersSection(forget: forget)
         }
         Section {
             Button(L("退出登录", "Sign out"), role: .destructive) { confirmingSignOut = true }
@@ -225,11 +264,10 @@ private struct AllowanceRows: View {
 
 /// What can be done about 犀术AI's answers: delete the kept ones, and report one.
 private struct AIAnswersSection: View {
-    @ObservedObject var model: ServiceAccountModel
-    let zh: Bool
+    let forget: () -> Void
     @Environment(\.openURL) private var openURL
     @State private var confirming = false
-    @State private var note: (text: String, failed: Bool)?
+    @State private var note: String?
     private static let address = "pm@scholay.com"
 
     var body: some View {
@@ -246,23 +284,7 @@ private struct AIAnswersSection: View {
             Button(L("举报犀术AI 的回答", "Report an XSIME AI answer")) { report() }
                 .accessibilityIdentifier("service.ai.report")
         } footer: {
-            if let note {
-                Text(note.text).foregroundStyle(note.failed ? Color.red : Color.secondary).textSelection(.enabled)
-                    .accessibilityIdentifier("service.ai.answers.note")
-            }
-        }
-    }
-
-    private func forget() {
-        note = nil
-        Task {
-            if await model.forgetConversations() {
-                note = (L("已删除。", "Deleted."), false)
-            } else if model.phase == .signedIn, let error = model.error {
-                // Said here, next to the button; the page shows errors at its top.
-                note = (ServiceText.message(for: error, chinese: zh), true)
-                model.clearError()
-            }
+            if let note { Text(note).foregroundStyle(Color.secondary).textSelection(.enabled).accessibilityIdentifier("service.ai.answers.note") }
         }
     }
 
@@ -273,7 +295,7 @@ private struct AIAnswersSection: View {
         mail.queryItems = [URLQueryItem(name: "subject", value: L("举报犀术AI 的回答", "Report an XSIME AI answer"))]
         guard let url = mail.url else { return }
         openURL(url) { opened in
-            if !opened { note = (L("没有可用的邮件 App。请把问题和回答写信发到 \(Self.address)。", "There is no mail app to open. Please write to \(Self.address) with the question and the answer."), false) }
+            if !opened { note = L("没有可用的邮件 App。请把问题和回答写信发到 \(Self.address)。", "There is no mail app to open. Please write to \(Self.address) with the question and the answer.") }
         }
     }
 }

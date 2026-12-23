@@ -106,6 +106,13 @@ public enum BuiltInAI {
         service ?? bundledModelNotice
     }
 
+    /// Where the service behind an entry says itself what it keeps, for how long, and how to have
+    /// it deleted. To be linked wherever the user agrees to sending.
+    public static func privacyPage(_ provider: ProviderConfiguration) -> URL? {
+        guard provider.id == providerID, let base = URL(string: provider.baseURL), base.host != nil else { return nil }
+        return URL(string: "/privacy/", relativeTo: base)?.absoluteURL
+    }
+
     /// The provider entry for an offer.
     public static func provider(for offer: ServiceAIOffer, name: String) -> ProviderConfiguration {
         ProviderConfiguration(id: providerID, name: name, baseURL: offer.baseURL, model: model)

@@ -22,8 +22,13 @@ struct BuiltInAIConsentView: View {
                 point("clock", L("保存多久", "How long it is kept"), ServiceText.aiKept(chinese: zh))
                 point("hand.raised", L("发送什么", "What is sent"), ServiceText.aiNeverSent(chinese: zh))
                 point("arrow.uturn.backward", L("随时可以收回", "You can take it back"),
-                      L("在“我的 → 服务与账号”里关闭发送许可，关闭后不再发送。已经保存的对话可以在同一页删除。",
-                        "Turn the permission off under Me → Service & account. Nothing more is sent after that, and conversations already kept can be deleted on the same page."))
+                      L("在“我的 → 服务与账号”里关闭发送许可。关闭后，这部 iPhone 不再发送，手表最迟一小时内停止。已经保存的对话不会随之删除，可以在同一页删除。",
+                        "Turn the permission off under Me → Service & account. This iPhone then sends nothing more, and the watch stops within an hour. Conversations already kept are not deleted with it; you can delete them on the same page."))
+                if let page = settings.value.builtInAI.flatMap(BuiltInAI.privacyPage) {
+                    Link(L("查看 \(host) 的隐私说明", "Read the privacy notice of \(host)"), destination: page)
+                        .padding(.leading, 42).frame(minHeight: 44)
+                        .accessibilityIdentifier("ai.consent.notice")
+                }
             }.padding(.horizontal, 24).padding(.top, 40).padding(.bottom, 24).frame(maxWidth: .infinity, alignment: .leading)
         }
         .safeAreaInset(edge: .bottom) {
