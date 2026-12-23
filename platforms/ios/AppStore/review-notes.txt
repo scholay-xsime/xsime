@@ -4,21 +4,21 @@ TYPING NEEDS NO ACCOUNT
 Settings > General > Keyboard > Keyboards > Add New Keyboard > XSIME. In the app open Home > Try typing, focus the field and choose XSIME with the globe key. Typing and Buffer (layers icon; the paper plane inserts) work signed out, offline and with Full Access off.
 
 ACCOUNT (OPTIONAL)
-Needed only for XSIME AI, sending text to your own devices and settings sync. Home > Sign in or register opens xsime.com in the system sign-in sheet. Enter email and password, tick the box, sign in (登录), then agree to return to the app (同意并回到应用). There is no third-party login. The demo account in App Review Information is a member and can try everything.
+Needed only for XSIME AI, sending text to your own devices and settings sync. Home > Sign in or register opens xsime.com in the system sign-in sheet. Enter email and password, tick the box and sign in (登录); it then returns to the app. If still signed in there, tap Continue (用这个账号继续). There is no third-party login. The demo account in App Review Information is a member and can try everything.
 To delete an account in the app: Me > Service & account > Delete account, type the password, Delete for good.
 
 MEMBERSHIP IS NOT SOLD
-We give membership to some accounts free of charge. It has no price and cannot be bought anywhere, so the app has no purchase, upgrade or code entry and no link to one. Members have a higher XSIME AI limit, can send text between their devices and can sync settings.
+We give some accounts membership for free. It has no price and cannot be bought anywhere, so the app has no purchase, upgrade or code entry and no link to one. Members have a higher XSIME AI limit, can send text between their devices and can sync settings.
 
 XSIME AI
-Consent is given once, on that sign-in page. To register or sign in, the user has to tick a box that says: "I have read and agree to the Privacy Notice, and what I send to XSIME AI will be passed to Alibaba Cloud for processing." In the app, XSIME AI does not work without signing in.
-To try it: turn on Full Access, open Buffer in the keyboard, choose Quick Q&A or Polisher with the sliders icon, type, and tap the play icon. Only text the user submits is sent. It goes through xsime.com to Alibaba Cloud Model Studio, which runs the model and refuses unsafe text. Answers stay marked "AI-generated" and are inserted only by a tap. Under Me > Service & account the user can turn off Help improve XSIME AI, delete the conversations and report an answer. Users can also set up their own HTTPS AI provider and key; that asks for consent of its own.
+Consent is given once, on that sign-in page. To register or sign in, the user has to tick a box that says: "I have read and agree to the Privacy Notice, and what I send to XSIME AI will be passed to Alibaba Cloud for processing." XSIME AI does not work without signing in.
+To try it: turn on Full Access, open Buffer in the keyboard, choose Quick Q&A or Polisher with the sliders icon, type, and tap the play icon. Only text the user submits is sent. It goes through xsime.com to Alibaba Cloud Model Studio, which runs the model and refuses unsafe text. Answers stay marked "AI-generated" and are inserted only by a tap. Under Me > Service & account the user can turn off Help improve XSIME AI, delete the conversations and report an answer. Users can also set up their own HTTPS AI provider and key, with its own consent.
 
 APPLE WATCH
 Ask XSIME AI a question and read the answer. Sign in on the iPhone first; keep it unlocked and nearby.
 
 YOUR OWN DEVICES
-Text goes only between an iPhone and a Mac signed in to the same account. There are no contacts and no way to reach other people. The Mac app shows a QR code, the iPhone scans it under Me > My devices, the Mac confirms. The code only pairs the two devices; it unlocks nothing. To send, write in Buffer and choose Send to computer in the gear menu. Received text is under Plugins > Inbox and in the keyboard; it waits there until used or deleted. Text is end-to-end encrypted. Settings sync (Settings > Settings sync) is off by default and stores a few settings, encrypted on the device.
+Text goes only between an iPhone and a Mac signed in to the same account. There are no contacts and no way to reach other people. The Mac app shows a QR code, the iPhone scans it under Me > My devices, the Mac confirms. The code only pairs the devices; it unlocks nothing. To send, write in Buffer and choose Send to computer in the gear menu. Received text is under Plugins > Inbox and in the keyboard; it stays until used or deleted. Text is end-to-end encrypted. Settings sync (Settings > Settings sync) is off by default and stores a few settings, encrypted on the device.
 
 PERMISSIONS
 Camera: only to scan that QR code; no picture is saved or sent. Photos: add only, on an explicit save. Microphone and speech recognition: experimental voice input. Full Access: AI, sending text from the keyboard, voice input, collecting clipboard text by an explicit Paste tap, saving a stats image. There is no keystroke logging or telemetry.
