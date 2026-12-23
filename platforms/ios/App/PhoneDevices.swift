@@ -6,7 +6,7 @@ import UIKit
 extension DeviceLinkModel {
     /// This iPhone as one of the user's devices, for the app's pages.
     static func makeForApp() -> DeviceLinkModel {
-        DeviceLinkModel(link: .onThisPhone(inbox: DeviceInboxStore(), settings: MobileSyncedSettings()))
+        DeviceLinkModel(link: .onThisPhone(inbox: DeviceInboxStore(), settings: MobileSyncedSettings(), backgroundTime: .app))
     }
 }
 
@@ -76,6 +76,10 @@ struct DeviceLinkLife: ViewModifier {
                 }
             }
             .onChange(of: known) { old, now in follow(old, now) }
+            // The connection is often the first to be told that the service has ended the sign-in.
+            .onChange(of: devices.state.isSignedIn) { _, isSignedIn in
+                if !isSignedIn, account.phase == .signedIn { Task { await account.load() } }
+            }
     }
 
     private func come() {
@@ -91,17 +95,11 @@ struct DeviceLinkLife: ViewModifier {
     private func rest() {
         guard isRunning else { return }
         isRunning = false
-        var task = UIBackgroundTaskIdentifier.invalid
-        let end = {
-            guard task != .invalid else { return }
-            UIApplication.shared.endBackgroundTask(task)
-            task = .invalid
-        }
-        task = UIApplication.shared.beginBackgroundTask(withName: "DeviceLink", expirationHandler: end)
-        Task {
-            await devices.link.stop()
-            try? await Task.sleep(for: .seconds(3))
-            end()
+        Task { [link = devices.link] in
+            try? await BackgroundTime.app.run("DeviceLink") {
+                await link.stop()
+                try await Task.sleep(for: .seconds(3))
+            }
         }
     }
 

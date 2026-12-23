@@ -25,7 +25,7 @@ final class KeyboardViewController: UIInputViewController {
     private let engine = MobileEngine()
     private lazy var delivery = ProxyTextDelivery(controller: self) { [weak self] in self?.onscreen ?? false }
     private let store = ConfigurationStore(), secrets = KeychainStore()
-    private lazy var serviceAccount = ServiceAccount.sharedOnDevice()
+    private lazy var serviceAccount = ServiceAccount.sharedOnDevice(backgroundTime: .keyboard)
     private var resultPluginAuthorization: String?
     private var officialPlugins = try? MobileOfficialPlugins.makeStore()
     // Presentation only. Refresh with the menu/lifecycle, never on each key.

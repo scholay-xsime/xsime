@@ -6,7 +6,7 @@ import UIKit
 extension ServiceAccountModel {
     /// The app and the keyboard share the session through the shared keychain group.
     static func makeForApp() -> ServiceAccountModel {
-        let account = ServiceAccount.sharedOnDevice()
+        let account = ServiceAccount.sharedOnDevice(backgroundTime: .app)
         return ServiceAccountModel(account: account, deviceName: UIDevice.current.name)
     }
 }

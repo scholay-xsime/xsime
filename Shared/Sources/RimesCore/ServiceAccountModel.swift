@@ -98,7 +98,7 @@ public final class ServiceAccountModel: ObservableObject {
         do {
             try await action()
         } catch {
-            let failure = Self.failure(error)
+            let failure = await explained(Self.failure(error))
             // Closing the sign-in page is a choice, not something to report.
             if failure != .signInCancelled { self.error = failure }
             if await hasEnded(failure) { showSignedOut() }
@@ -108,6 +108,13 @@ public final class ServiceAccountModel: ObservableObject {
 
     private static func failure(_ error: Error) -> ServiceError {
         error as? ServiceError ?? ServiceError(status: 0, code: "network", message: error.localizedDescription)
+    }
+
+    /// A session that is gone may have been ended by the service while the keyboard was asking,
+    /// or another part of the app. That is what to say then, not only that nobody is signed in.
+    private func explained(_ failure: ServiceError) async -> ServiceError {
+        guard failure.code == ServiceError.signedOut.code else { return failure }
+        return await account.ending() ?? failure
     }
 
     /// The service has ended the sign-in. A session that only cannot be read now has not ended.
@@ -132,7 +139,13 @@ public final class ServiceAccountModel: ObservableObject {
     /// cannot be read (the device is locked) nothing changes.
     public func load() async {
         guard let stored = await account.credentials() else {
-            if await account.isReadable() { showSignedOut() }
+            guard await account.isReadable() else { return }
+            let ending = await account.ending()
+            loaded = true
+            // A sign-in that has begun meanwhile says by itself how it goes.
+            guard !busy else { return }
+            showSignedOut()
+            if let ending { error = ending }
             return
         }
         credentials = stored
@@ -173,7 +186,7 @@ public final class ServiceAccountModel: ObservableObject {
             if let old = refreshFailure, error == old { error = nil }
             refreshFailure = nil
         } catch {
-            let failure = Self.failure(error)
+            let failure = await explained(Self.failure(error))
             let ended = await hasEnded(failure)
             guard asked == session else { return }
             self.error = failure
@@ -230,6 +243,7 @@ public final class ServiceAccountModel: ObservableObject {
             credentials = await account.credentials()
         }
         guard phase == .signedOut else { return false }
+        await account.forget()
         error = nil
         accountDeleted = true
         await onLeave?()
@@ -403,6 +417,7 @@ public enum ServiceText {
     /// A message for the user. The service's own messages are not shown: they are in one language only.
     public static func message(for error: ServiceError, chinese: Bool) -> String {
         func pick(_ zh: String, _ en: String) -> String { chinese ? zh : en }
+        if error.isDeviceRemoved { return pick("这台设备已从账号里移除，请重新登录。", "This device was removed from the account. Sign in again.") }
         switch error.code {
         case "invalid_address": return pick("服务地址需要是 HTTPS 地址。", "The service address must be an HTTPS address.")
         case "bad_response": return pick("服务返回了无法识别的内容。", "The service sent an unexpected response.")
@@ -414,6 +429,7 @@ public enum ServiceText {
         case "account_rate_limited", "ai_rate_limited": return pick("请求太频繁，请稍后再试。", "Too many requests. Try again later.")
         case "service_unavailable": return pick("这个服务暂未开放账号功能。", "This service does not offer accounts right now.")
         case "account_token_invalid", "account_grant_invalid", "signed_out": return pick("登录已失效，请重新登录。", "You have been signed out. Sign in again.")
+        case "refresh_busy": return pick("登录正在更新，请稍后再试。", "The sign-in is being renewed. Try again in a moment.")
         case "network": return pick("无法连接服务：", "Could not reach the service: ") + error.message
         default: return pick("操作失败（\(error.code)）。", "Something went wrong (\(error.code)).")
         }

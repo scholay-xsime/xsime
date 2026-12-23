@@ -37,7 +37,7 @@ import UIKit
     private static let lastComputerKey = "devices.lastComputer", seenKey = "devices.inboxSeenUntil"
 
     init(inbox: DeviceInboxStore = .init(), defaults: UserDefaults = .standard,
-         makeLink: @escaping @MainActor (DeviceInboxStore) -> DeviceLink = { .onThisPhone(inbox: $0) }) {
+         makeLink: @escaping @MainActor (DeviceInboxStore) -> DeviceLink = { .onThisPhone(inbox: $0, backgroundTime: .keyboard) }) {
         self.inbox = inbox
         self.defaults = defaults
         self.makeLink = makeLink
@@ -84,7 +84,7 @@ import UIKit
     func refresh() {
         guard let link = model?.link else { return }
         Task {
-            await Self.keepingAwake { await link.refresh() }
+            try? await Self.keepingAwake { await link.refresh() }
             reload()
         }
     }
@@ -118,7 +118,7 @@ import UIKit
         let wasFull = inbox.isFull(items)
         inbox.remove([item])
         reload()
-        if wasFull, !inbox.isFull(items), let link = model?.link { Task { await Self.keepingAwake { await link.inboxHasRoom() } } }
+        if wasFull, !inbox.isFull(items), let link = model?.link { Task { try? await Self.keepingAwake { await link.inboxHasRoom() } } }
         return !items.contains { $0.id == id }
     }
 
@@ -164,14 +164,7 @@ import UIKit
     /// iOS suspends a keyboard as soon as it is put away, and ends one that holds a file lock at
     /// that moment. The link holds one while it writes down what it did, so this asks for the
     /// time to finish.
-    private nonisolated static func keepingAwake<T: Sendable>(_ work: @Sendable () async throws -> T) async rethrows -> T {
-        let done = DispatchSemaphore(value: 0)
-        // It keeps this process awake for as long as the closure runs. When time is up it is called
-        // once more, elsewhere, and the first call has to end.
-        ProcessInfo.processInfo.performExpiringActivity(withReason: "Text between the user's devices") { isExpired in
-            if isExpired { done.signal() } else { done.wait() }
-        }
-        defer { done.signal() }
-        return try await work()
+    private nonisolated static func keepingAwake<T: Sendable>(_ work: @escaping @Sendable () async throws -> T) async throws -> T {
+        try await BackgroundTime.keyboard.run("Text between the user's devices", work)
     }
 }

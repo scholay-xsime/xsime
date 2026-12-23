@@ -20,11 +20,9 @@ final class WatchBridge: NSObject, WCSessionDelegate {
                  replyHandler: @escaping ([String: Any]) -> Void) {
         guard WatchAIHandoff.isRequest(message) else { replyHandler(WatchAIHandoff.reply(.failed)); return }
         Task { @MainActor in
+            let protectedData = UIApplication.shared.isProtectedDataAvailable
             // A background launch has a few seconds; ask for a little more while the token is fetched.
-            let background = UIApplication.shared.beginBackgroundTask(withName: "WatchAIHandoff")
-            let answer = await Self.answer(protectedData: UIApplication.shared.isProtectedDataAvailable)
-            replyHandler(answer)
-            if background != .invalid { UIApplication.shared.endBackgroundTask(background) }
+            try? await BackgroundTime.app.run("WatchAIHandoff") { replyHandler(await Self.answer(protectedData: protectedData)) }
         }
     }
 
@@ -38,7 +36,7 @@ final class WatchBridge: NSObject, WCSessionDelegate {
             return WatchAIHandoff.reply(refusal)
         case .success(let provider):
             do {
-                let token = try await ServiceAccount.sharedOnDevice().accessToken()
+                let token = try await ServiceAccount.sharedOnDevice(backgroundTime: .app).accessToken()
                 return WatchAIHandoff.reply(.init(baseURL: provider.baseURL, token: token.token, expiresAt: token.expiresAt,
                                                   model: configuration.serviceNote.shownModel))
             } catch let error as ServiceError where error.endsSession {

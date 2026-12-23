@@ -169,6 +169,7 @@ public enum BuiltInAI {
     public static func message(for refusal: ServiceError, allowance: ServiceAIAllowance? = nil, now: Date = Date(),
                                chinese: Bool, timeZone: TimeZone = .current) -> String {
         func pick(_ zh: String, _ en: String) -> String { chinese ? zh : en }
+        if refusal.isDeviceRemoved { return pick("这台设备已从账号里移除，请在 App 里重新登录", "This device was removed from the account. Sign in again in the app") }
         if let period = ServiceAIPeriod(refusal: refusal) {
             let used: String
             switch period {
