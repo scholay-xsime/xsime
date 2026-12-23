@@ -306,10 +306,24 @@ private func renderSheets(to folder: URL) async -> Bool {
     guard let defaults = UserDefaults(suiteName: suite) else { return false }
     defer { defaults.removePersistentDomain(forName: suite) }
     for asksBuiltInAI in [true, false] {
-        guard let form = try? PluginConfigurationCatalog.makeStreamInputModel(defaults: defaults, asksBuiltInAI: { asksBuiltInAI }) else { return false }
+        guard let form = try? withChosenAI(builtIn: asksBuiltInAI, { try PluginConfigurationCatalog.makeStreamInputModel(defaults: defaults, asksBuiltInAI: { asksBuiltInAI }) })
+        else { return false }
         isFine = await draw(PluginConfigurationViewController(model: form), asksBuiltInAI ? "typing-with-built-in-ai" : "typing-with-another-ai") && isFine
     }
     return isFine
+}
+
+/// Does something as if 犀术AI, or nothing, were the AI service chosen in this process. Nothing is written.
+func withChosenAI<T>(builtIn: Bool, _ body: () throws -> T) rethrows -> T {
+    let defaults = UserDefaults.standard, domain = UserDefaults.argumentDomain
+    let before = defaults.volatileDomain(forName: domain)
+    func use(_ values: [String: Any]) {
+        defaults.removeVolatileDomain(forName: domain)
+        defaults.setVolatileDomain(values, forName: domain)
+    }
+    use(before.merging(["plugins.ai-text.connector.provider-route.v1": builtIn ? MacBuiltInAI.routeID.uuidString : ""]) { $1 })
+    defer { use(before) }
+    return try body()
 }
 
 @MainActor

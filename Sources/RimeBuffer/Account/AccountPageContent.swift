@@ -72,9 +72,10 @@ enum AccountPageItem: Equatable {
 
 @MainActor
 extension AccountPage {
-    /// `action` is under way: nothing else can be asked for until it is done.
+    /// `action` is under way: nothing else can be asked for until it is done. The same goes for
+    /// what was asked for on a page that has been left meanwhile.
     func items(_ source: MacAccount, during action: AccountAction? = nil, now: Date = Date()) -> [AccountPageItem] {
-        let working = action != nil
+        let working = action != nil || source.account.busy
         guard source.account.loaded else {
             guard source.isUnreadable else { return [] }
             return [.card(title: "", text: "读不到这台 Mac 上保存的登录。请确认登录钥匙串已经解锁，然后重试。", isProblem: true,
@@ -87,7 +88,7 @@ extension AccountPage {
                                buttons: [AccountButton(title: "重试", action: .retry, isEnabled: !working)]))
         }
         switch self {
-        case .account: items += account(source, action, now)
+        case .account: items += account(source, action, working, now)
         case .devices: items += devices(source, working)
         case .sync: items += sync(source, working)
         }
@@ -113,8 +114,8 @@ extension AccountPage {
 
     // MARK: 账号
 
-    private func account(_ source: MacAccount, _ action: AccountAction?, _ now: Date) -> [AccountPageItem] {
-        let account = source.account, working = action != nil
+    private func account(_ source: MacAccount, _ action: AccountAction?, _ working: Bool, _ now: Date) -> [AccountPageItem] {
+        let account = source.account
         let passwordless = account.credentials?.hasPassword == false
         func button(_ title: String, _ action: AccountAction) -> AccountRow.Control {
             .button(AccountButton(title: title, action: action, isEnabled: !working))
@@ -130,7 +131,7 @@ extension AccountPage {
             items.append(.row(AccountRow(symbol: "checkmark.seal", title: "会员", value: ServiceText.membershipValidity(membership, chinese: true),
                                          detail: ServiceText.membershipAIBenefit(membership, chinese: true) ?? "")))
         }
-        items += builtInAI(source, action, now)
+        items += builtInAI(source, action, working, now)
         items += [
             .heading("退出与注销"),
             .row(AccountRow(symbol: "rectangle.portrait.and.arrow.right", title: "退出登录", detail: Self.signOutConsequences, control: button("退出登录…", .signOut))),
@@ -142,8 +143,8 @@ extension AccountPage {
 
     static let signOutConsequences = "退出后会解除配对，还没收到的文字会丢失。词库和设置不受影响。"
 
-    private func builtInAI(_ source: MacAccount, _ action: AccountAction?, _ now: Date) -> [AccountPageItem] {
-        let account = source.account, working = action != nil
+    private func builtInAI(_ source: MacAccount, _ action: AccountAction?, _ working: Bool, _ now: Date) -> [AccountPageItem] {
+        let account = source.account
         // Nil from a service that does not offer the choice.
         let improvement: [AccountPageItem] = account.improvement.map { stored in
             // A switch stays where the user put it until the service has answered.

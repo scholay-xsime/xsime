@@ -243,7 +243,7 @@ private func checkTextAI() async throws -> String? {
     await AccountPreview.settle()
     guard !first.source.usesBuiltInAI, page.button(.account, .useBuiltInAI)?.title == "用作文本 AI" else { return "the user's choice was undone" }
     // 意识流输入 has a choice of its own, which goes by the AI service, not by the text AI in use.
-    guard first.selection.asksBuiltInAI(catalogStore: first.catalog) else { return "意识流输入 does not ask 犀术AI any more" }
+    guard first.selection.asksBuiltInAI(catalogStore: first.catalog), first.selection.isBuiltInAIChosen else { return "意识流输入 does not ask 犀术AI any more" }
 
     let others: [(String, (AccountPreview) -> Void)] = [
         ("a chosen one", { $0.selection.select(.codexCLI) }),
@@ -260,10 +260,11 @@ private func checkTextAI() async throws -> String? {
         guard let preview = await signedIn(prepare) else { return "\(what): 犀术AI is not on the page" }
         defer { preview.remove() }
         let page = AccountReader(source: preview.source)
-        guard !preview.source.usesBuiltInAI, page.row(.account, "文本 AI")?.value == "", page.button(.account, .useBuiltInAI)?.title == "用作文本 AI"
-        else { return "\(what) was replaced by signing in" }
+        guard !preview.source.usesBuiltInAI, !preview.selection.isBuiltInAIChosen, page.row(.account, "文本 AI")?.value == "",
+              page.button(.account, .useBuiltInAI)?.title == "用作文本 AI" else { return "\(what) was replaced by signing in" }
         await preview.source.perform(.useBuiltInAI, ask: answers.ask)
-        guard preview.source.usesBuiltInAI, page.row(.account, "文本 AI")?.value == "正在使用" else { return "\(what): 犀术AI was not chosen" }
+        guard preview.source.usesBuiltInAI, preview.selection.isBuiltInAIChosen, page.row(.account, "文本 AI")?.value == "正在使用"
+        else { return "\(what): 犀术AI was not chosen" }
     }
 
     // Without an allowance there is nothing to use yet. It is there as soon as there is one.
@@ -295,7 +296,8 @@ private func checkImprovement() async throws -> String? {
     let title = "帮助改进犀术AI", note = "关掉后，对话只为安全审核保留 30 天。"
     func isOn(during action: AccountAction? = nil) -> Bool? {
         for case .row(let row) in AccountPage.account.items(source, during: action) where row.title == title {
-            guard case .toggle(let isOn, let next, let isEnabled) = row.control, row.value == note, next == .setImprovement(!isOn), isEnabled == (action == nil) else { return nil }
+            guard case .toggle(let isOn, let next, let isEnabled) = row.control, row.value == note, next == .setImprovement(!isOn),
+                  isEnabled == (action == nil && !source.account.busy) else { return nil }
             return isOn
         }
         return nil
@@ -343,6 +345,9 @@ private func checkImprovement() async throws -> String? {
     press()
     guard await AccountPreview.wait(until: { shown() == .toggle(isOn: true, action: .setImprovement(false), isEnabled: false) }), isOn() == false
     else { return "the page does not show what was just asked for" }
+    // Going to another page and back makes a new one, which knows nothing of what the old one asked for.
+    guard await AccountPreview.wait(until: { source.account.busy }), page.button(.account, .signOut)?.isEnabled == false,
+          page.button(.account, .forgetConversations)?.isEnabled == false else { return "a page opened meanwhile offers what would not be done" }
     preview.site.setRefused("/api/account/improve")
     preview.site.setHeld(nil)
     guard await AccountPreview.wait(until: { shown() == .toggle(isOn: false, action: .setImprovement(true), isEnabled: true) }) else { return "the page keeps what did not happen" }
@@ -350,6 +355,7 @@ private func checkImprovement() async throws -> String? {
     press()
     guard await AccountPreview.wait(until: { shown() == .toggle(isOn: true, action: .setImprovement(false), isEnabled: true) }), isOn() == true
     else { return "the page's switch does nothing" }
+    guard page.button(.account, .signOut)?.isEnabled == true else { return "signing out stays impossible" }
 
     // A service that does not offer the choice.
     preview.site.setImprovement(nil)

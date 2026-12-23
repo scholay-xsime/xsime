@@ -420,8 +420,10 @@ private func streamInputNoteProblem() throws -> String? {
     guard let defaults = UserDefaults(suiteName: suite) else { return "no defaults for the note" }
     defer { defaults.removePersistentDomain(forName: suite) }
     var asksBuiltInAI = true
-    let controller = PluginConfigurationViewController(model: try PluginConfigurationCatalog.makeStreamInputModel(
-        defaults: defaults, notificationCenter: NotificationCenter(), asksBuiltInAI: { asksBuiltInAI }))
+    let model = try withChosenAI(builtIn: true) {
+        try PluginConfigurationCatalog.makeStreamInputModel(defaults: defaults, notificationCenter: NotificationCenter(), asksBuiltInAI: { asksBuiltInAI })
+    }
+    let controller = PluginConfigurationViewController(model: model)
     let sheet = PluginConfigurationSheetFactory.make(contentViewController: controller, title: "Note smoke")
     defer { sheet.close() }
 
@@ -431,6 +433,11 @@ private func streamInputNoteProblem() throws -> String? {
     guard let popup = views.compactMap({ $0 as? RimeFixedAccentPopUpButton }).first(where: { popup in
         popup.itemArray.contains { $0.representedObject as? String == AITextProviderKind.openAICompatible.rawValue }
     }) else { return "there is no choice of who guesses" }
+    // The choice has the name the user knows, as has everything that says who answers.
+    guard popup.titleOfSelectedItem == "犀术AI" else { return "who guesses is called \(popup.titleOfSelectedItem ?? "nothing")" }
+    let own = try withChosenAI(builtIn: false) { try PluginConfigurationCatalog.makeStreamInputModel(defaults: defaults, notificationCenter: NotificationCenter()) }
+    guard case .choice(let names)? = own.schema.fields.first(where: { $0.id == StreamInputPluginConfigurationFieldID.connector })?.kind,
+          names.map(\.title) == ["ChatGPT", "Claude", "通用 Open API（OpenAI 兼容）"] else { return "another service has the name of 犀术AI" }
     func choose(_ kind: AITextProviderKind) {
         popup.select(popup.itemArray.first { $0.representedObject as? String == kind.rawValue })
         popup.sendAction(popup.action, to: popup.target)
@@ -454,9 +461,15 @@ private func streamInputNoteProblem() throws -> String? {
 
     choose(.codexCLI)
     guard note() == nil else { return "the line stays with another connector" }
-    // Then the rows are as far from each other as they would be without it.
-    let rows = views.filter { $0 is RimeFixedAccentPopUpButton || $0 is NSStepper }.map(place).sorted { $0.minY > $1.minY }
-    guard rows.count == 3, abs((rows[0].midY - rows[1].midY) - (rows[1].midY - rows[2].midY)) <= 2 else { return "the rows are at \(rows)" }
+    // Then the rows are as far from each other as they would be without it. The rows, not the
+    // controls: where a stepper stands in its frame is not the same on every system.
+    func row(of control: NSView) -> NSRect {
+        var row = control
+        while let above = row.superview, (above as? NSStackView)?.orientation != .vertical { row = above }
+        return place(row)
+    }
+    let rows = views.filter { $0 is RimeFixedAccentPopUpButton || $0 is NSStepper }.map(row).sorted { $0.minY > $1.minY }
+    guard rows.count == 3, abs((rows[0].minY - rows[1].maxY) - (rows[1].minY - rows[2].maxY)) <= 0.5 else { return "the rows are at \(rows)" }
     guard let save = views.compactMap({ $0 as? RimePointingHandButton }).first(where: { $0.title == "保存" }), place(save).minY > actions[0].minY + 10
     else { return "a line that is not there leaves a gap" }
     choose(.openAICompatible)

@@ -63,7 +63,10 @@ enum AITextProviderKind: String, CaseIterable, Codable, Hashable {
         switch self {
         case .codexCLI: return "ChatGPT"
         case .claudeCodeCLI: return "Claude"
-        case .openAICompatible: return "通用 Open API（OpenAI 兼容）"
+        // Who only signed in knows 犀术AI, not the generic connector that asks it.
+        case .openAICompatible:
+            return AITextConnectorSelectionStore.shared.isBuiltInAIChosen
+                ? MacBuiltInAI.displayName : "通用 Open API（OpenAI 兼容）"
         }
     }
 
@@ -271,6 +274,12 @@ final class AITextConnectorSelectionStore {
             return .codexCLI
         }
         return kind
+    }
+
+    /// Whether 犀术AI is the generic Provider chosen here, signed in or not.
+    /// Unlike a route reference this reads no file: names on the screen go by it.
+    var isBuiltInAIChosen: Bool {
+        defaults.string(forKey: Key.selectedProviderRouteID) == MacBuiltInAI.routeID.uuidString
     }
 
     /// Whether anything was ever chosen. Until then `selectedKind` is only where things start.

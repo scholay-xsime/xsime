@@ -5096,6 +5096,7 @@ final class SettingsWindowController: NSObject, NSTextFieldDelegate, NSWindowDel
         let selected = codexPreview != nil ? AITextProviderKind.codexCLI : claudePreview != nil ? .claudeCodeCLI : AITextConnectorSelectionStore.shared.selectedKind
         for kind in AITextProviderKind.allCases {
             aiConnectorRadios[kind]?.state = kind == selected ? .on : .off
+            aiConnectorRadios[kind]?.title = kind.displayName
         }
     }
 
