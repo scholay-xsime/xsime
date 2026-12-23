@@ -9,8 +9,9 @@ import XCTest
               model: ServiceAIModelNotice(name: "模型", filing: "Filing-1"))
     }
 
+    /// Waits up to twenty seconds: the first request in a simulator that has just started is slow.
     private func until(_ what: String, _ met: () -> Bool) async throws {
-        for _ in 0..<500 where !met() { try await Task.sleep(for: .milliseconds(10)) }
+        for _ in 0..<2_000 where !met() { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertTrue(met(), what)
     }
 
