@@ -336,6 +336,53 @@ final class DeviceDeliveryTests: XCTestCase {
         await mac.link.stop()
     }
 
+    /// No event of the service tells that it has time again, or that it has to be told anew which
+    /// device this is.
+    func testWhatTheServiceRefusesForNowIsSentAgain() async throws {
+        for refusal in [DeviceCloudError.busy, .notRegistered] {
+            let (cloud, mac, phone) = try await pairedDevices()
+            await phone.link.start()
+            try await eventually { await cloud.listenerCount == 1 }
+            phone.connection.onNextSend { throw refusal }
+            let text = try await phone.link.send("过一会儿再发", to: mac.id()), problem = await phone.link.currentState.problem
+            XCTAssertEqual(text.state, .waiting)
+            XCTAssertEqual(problem, .service(refusal))
+            try await eventually("\(refusal)") {
+                let state = await phone.link.currentState
+                return state.transfers.map(\.state) == [.sent] && state.problem == nil
+            }
+            await phone.link.stop()
+        }
+    }
+
+    /// Nor does any tell that the keychain can be read again.
+    func testAKeychainThatIsLockedForAWhile() async throws {
+        let secrets = WatchedStore(), cloud = MemoryDeviceCloud(), phone = TestDevice(cloud, .ios, "手机")
+        let storage = DeviceLinkStorage(secrets: secrets, directory: FileManager.default.temporaryDirectory.appendingPathComponent("rimes-device-tests-" + UUID().uuidString))
+        let mac = TestDevice(TestConnection(cloud.signIn()), .macos, "Mac", storage: storage)
+        try await pair(mac, phone)
+        let id = try mac.id(), other = try phone.id()
+        await mac.link.start()
+        try await eventually { await cloud.listenerCount == 1 }
+        secrets.isLocked = true
+        try await phone.link.send("锁着的时候", to: id)
+        try await eventually("it says so") { await mac.link.currentState.problem == .storage }
+        do {
+            try await mac.link.send("发不出去", to: other)
+            XCTFail("sent without keys")
+        } catch {
+            XCTAssertEqual(error as? DeviceSendError, .storage)
+        }
+        let texts = await mac.inbox.texts.map(\.text)
+        XCTAssertEqual(texts, [])
+        secrets.isLocked = false
+        try await eventually("it goes on by itself") {
+            let problem = await mac.link.currentState.problem
+            return await mac.inbox.texts.map(\.text) == ["锁着的时候"] && problem == nil
+        }
+        await mac.link.stop()
+    }
+
     /// No event of the service tells that this device's clock was put right.
     func testAClockThatWasPutRightIsNoticed() async throws {
         let (_, mac, phone) = try await pairedDevices()
@@ -936,13 +983,22 @@ final class TestTime: @unchecked Sendable {
     }
 }
 
-/// Tells when the keys are changed.
+/// Tells when the keys are changed, and can be locked.
 final class WatchedStore: DeviceSecretStore, @unchecked Sendable {
-    private let base = MemoryDeviceSecretStore(), changes: @Sendable () -> Void
-    init(_ changes: @escaping @Sendable () -> Void) { self.changes = changes }
-    func read() throws -> Data? { try base.read() }
-    func write(_ data: Data) throws { changes(); try base.write(data) }
-    func delete() throws { changes(); try base.delete() }
+    private let base = MemoryDeviceSecretStore(), changes: @Sendable () -> Void, lock = NSLock()
+    private var locked = false
+    init(_ changes: @escaping @Sendable () -> Void = {}) { self.changes = changes }
+    var isLocked: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return locked }
+        set { lock.lock(); defer { lock.unlock() }; locked = newValue }
+    }
+    private func opened() throws -> MemoryDeviceSecretStore {
+        if isLocked { throw CocoaError(.fileReadNoPermission) }
+        return base
+    }
+    func read() throws -> Data? { try opened().read() }
+    func write(_ data: Data) throws { changes(); try opened().write(data) }
+    func delete() throws { changes(); try opened().delete() }
 }
 
 extension TestDevice {

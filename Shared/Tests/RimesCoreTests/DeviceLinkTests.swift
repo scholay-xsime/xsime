@@ -1140,24 +1140,26 @@ final class TestDevice: @unchecked Sendable {
     let link: DeviceLink
     let platform: DevicePlatform
     let name: String
+    private let pace: TimeInterval
 
     convenience init(_ cloud: MemoryDeviceCloud, _ platform: DevicePlatform, _ name: String, settings: [String: SyncedSettingValue] = [:]) {
         self.init(TestConnection(cloud.signIn()), platform, name, settings: settings)
     }
 
     init(_ connection: TestConnection, _ platform: DevicePlatform, _ name: String, settings: [String: SyncedSettingValue] = [:], storage: DeviceLinkStorage? = nil,
-         backgroundTime: BackgroundTime = .unlimited) {
+         backgroundTime: BackgroundTime = .unlimited, clock: TestClock = TestClock(), pace: TimeInterval = 0.03) {
         self.connection = connection
         self.storage = storage ?? DeviceLinkStorage(secrets: MemoryDeviceSecretStore(),
                                                     directory: FileManager.default.temporaryDirectory.appendingPathComponent("rimes-device-tests-" + UUID().uuidString))
         secrets = self.storage.secrets
         inbox = TestInbox()
         self.settings = TestSettings(settings)
-        clock = TestClock()
+        self.clock = clock
         self.platform = platform
         self.name = name
+        self.pace = pace
         link = DeviceLink(cloud: connection, storage: self.storage, platform: platform, name: name, inbox: inbox, settings: self.settings, backgroundTime: backgroundTime,
-                          pace: 0.03, now: { [clock] in clock.now })
+                          pace: pace, now: { clock.now })
     }
 
     private init(_ other: TestDevice, connection: TestConnection, inbox: TestInbox) {
@@ -1169,7 +1171,8 @@ final class TestDevice: @unchecked Sendable {
         clock = other.clock
         platform = other.platform
         name = other.name
-        link = DeviceLink(cloud: connection, storage: storage, platform: platform, name: name, inbox: inbox, settings: settings, pace: 0.03, now: { [clock] in clock.now })
+        pace = other.pace
+        link = DeviceLink(cloud: connection, storage: storage, platform: platform, name: name, inbox: inbox, settings: settings, pace: pace, now: { [clock] in clock.now })
     }
 
     /// The app after a restart: same sign-in, same storage, nothing in memory.

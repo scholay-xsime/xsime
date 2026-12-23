@@ -4,7 +4,7 @@ import FoundationNetworking
 #endif
 @testable import RimesCore
 
-private final class SessionStore: ServiceSecretStore, @unchecked Sendable {
+final class SessionStore: ServiceSecretStore, @unchecked Sendable {
     private let lock = NSLock()
     private var items: [String: Data] = [:]
     func read(_ key: String) throws -> Data? { lock.lock(); defer { lock.unlock() }; return items[key] }
