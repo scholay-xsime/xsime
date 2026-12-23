@@ -4,14 +4,14 @@ TYPING NEEDS NO ACCOUNT
 Settings > General > Keyboard > Keyboards > Add New Keyboard > XSIME. In the app open Home > Try typing, focus the field and choose XSIME with the globe key. Typing and Buffer (layers icon; the paper plane inserts) work signed out, offline and with Full Access off.
 
 ACCOUNT (OPTIONAL)
-Needed only for XSIME AI, sending text to your own devices and settings sync. Home > Sign in or register opens xsime.com in the system sign-in sheet. That page is in Chinese: enter email and password, tick the box, press 登录 (sign in), then 同意并回到应用 (agree and return to the app). There is no third-party login. The demo account in App Review Information is a member and can try everything.
+Needed only for XSIME AI, sending text to your own devices and settings sync. Home > Sign in or register opens xsime.com in the system sign-in sheet. Enter email and password, tick the box, sign in (登录), then agree to return to the app (同意并回到应用). There is no third-party login. The demo account in App Review Information is a member and can try everything.
 To delete an account in the app: Me > Service & account > Delete account, type the password, Delete for good.
 
 MEMBERSHIP IS NOT SOLD
 We give membership to some accounts free of charge. It has no price and cannot be bought anywhere, so the app has no purchase, upgrade or code entry and no link to one. Members have a higher XSIME AI limit, can send text between their devices and can sync settings.
 
 XSIME AI
-Consent is given once, on that sign-in page. To register or sign in, the user has to tick a box that says: "I have read and agree to the privacy notice; what I send to XSIME AI is processed by Alibaba Cloud." In the app, XSIME AI does not work without signing in.
+Consent is given once, on that sign-in page. To register or sign in, the user has to tick a box that says: "I have read and agree to the Privacy Notice, and what I send to XSIME AI will be passed to Alibaba Cloud for processing." In the app, XSIME AI does not work without signing in.
 To try it: turn on Full Access, open Buffer in the keyboard, choose Quick Q&A or Polisher with the sliders icon, type, and tap the play icon. Only text the user submits is sent. It goes through xsime.com to Alibaba Cloud Model Studio, which runs the model and refuses unsafe text. Answers stay marked "AI-generated" and are inserted only by a tap. Under Me > Service & account the user can turn off Help improve XSIME AI, delete the conversations and report an answer. Users can also set up their own HTTPS AI provider and key; that asks for consent of its own.
 
 APPLE WATCH
