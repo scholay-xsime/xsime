@@ -119,10 +119,17 @@ extension DeviceLink {
             return
         }
         isSyncing = true
+        await Task {
+            // Keys for other devices, or a request for one.
+            if await syncAll() { await flush() }
+        }.value
+    }
+
+    private func syncAll() async -> Bool {
         defer { isSyncing = false }
         repeat {
             syncAgain = false
-            guard vault?.sync?.enabled == true, let settings else { return }
+            guard vault?.sync?.enabled == true, let settings else { return false }
             let resetting = wantsReset
             wantsReset = false
             let result: SettingsSyncState
@@ -130,15 +137,14 @@ extension DeviceLink {
                 try await register()
                 result = try await syncOnce(settings, resetting: resetting)
             } catch is CancellationError {
-                return
+                return false
             } catch {
                 retryLater(after: error)
                 result = .failed(Self.problem(error))
             }
             publish { $0.sync = result }
         } while syncAgain || wantsReset
-        // Keys for other devices, or a request for one.
-        await flush()
+        return true
     }
 
     private static func problem(_ error: Error) -> SettingsSyncProblem {

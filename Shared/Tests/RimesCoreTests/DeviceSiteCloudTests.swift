@@ -153,8 +153,10 @@ private final class ContractSite: ServiceTransport, DeviceStreamTransport, @unch
             try await connection.send(bytes(json["ciphertext"], "ciphertext"), id: Data(id.utf8), to: to, expiresAt: expires)
             return ["id": id, "stored": true, "expiresAt": Self.time(expires)]
         case "GET /api/relay/inbox":
-            guard let limit = query(request)["limit"].flatMap(Int.init), (1...50).contains(limit) else { throw DeviceCloudError.other("relay_invalid_request") }
-            let inbox = try await connection.inbox()
+            let asked = query(request)
+            guard let limit = asked["limit"].flatMap(Int.init), (1...50).contains(limit), asked["after"].map({ Int($0) != nil }) ?? true, Set(asked.keys).isSubset(of: ["limit", "after"])
+            else { throw DeviceCloudError.other("relay_invalid_request") }
+            let inbox = try await connection.inbox(after: asked["after"])
             return ["envelopes": inbox.items.map { ["receipt": $0.receipt, "id": "x", "from": "x", "sentAt": Self.time(Date()), "expiresAt": Self.time(Date()), "ciphertext": DeviceBase64.encode($0.bytes)] },
                     "more": inbox.more]
         case "POST /api/relay/ack":
@@ -314,7 +316,7 @@ final class DeviceSiteCloudTests: XCTestCase {
         }
         await site.cloud.setOffline(true)
         do {
-            _ = try await cloud.inbox()
+            _ = try await cloud.inbox(after: nil)
             XCTFail("offline")
         } catch {
             XCTAssertEqual(error as? DeviceCloudError, .offline)
@@ -354,6 +356,9 @@ final class DeviceSiteCloudTests: XCTestCase {
         site.say(["event: ready", "data: {}", "event: end", #"data: {"reason":"signed_out"}"#])
         (seen, error) = try await events()
         XCTAssertEqual(seen, [.ready])
+        XCTAssertEqual(error, .signedOut)
+        site.say(["event: end", #"data: {"reason":"device_removed"}"#])
+        (seen, error) = try await events()
         XCTAssertEqual(error, .signedOut)
         site.refuse(503, "account_events_busy")
         (seen, error) = try await events()
