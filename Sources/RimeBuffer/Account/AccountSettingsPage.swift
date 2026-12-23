@@ -14,6 +14,8 @@ final class AccountSettingsPage: NSView {
     private let source: MacAccount
     private let column = NSStackView()
     private(set) var items: [AccountPageItem] = []
+    /// How a question is put. A test answers it without anything on the screen.
+    var present: (NSAlert, NSWindow) async -> NSApplication.ModalResponse = { await $0.beginSheetModal(for: $1) }
     /// What is being done.
     private var action: AccountAction?
     private var watching = Set<AnyCancellable>()
@@ -111,7 +113,7 @@ final class AccountSettingsPage: NSView {
             alert.window.initialFirstResponder = input
             field = input
         }
-        guard await alert.beginSheetModal(for: window) == .alertFirstButtonReturn else { return nil }
+        guard await present(alert, window) == .alertFirstButtonReturn else { return nil }
         return field?.stringValue ?? ""
     }
 

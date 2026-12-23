@@ -8,7 +8,7 @@ import RimesCore
 func runAccountSmokeTest() async -> Bool {
     let checks: [(String, @MainActor () async throws -> String?)] = [
         ("place", checkAccountPlace), ("machine", checkMachine), ("account", checkAccountPage), ("text AI", checkTextAI),
-        ("improvement", checkImprovement), ("devices", checkAccountDevices),
+        ("improvement", checkImprovement), ("questions", checkQuestions), ("devices", checkAccountDevices),
         ("question", checkPairingQuestion), ("ended", checkEndedSignIn),
         ("inbox", checkDeviceInbox), ("settings", checkSyncedSettings), ("sync", checkAccountSync),
     ]
@@ -247,7 +247,13 @@ private func checkTextAI() async throws -> String? {
 
     let others: [(String, (AccountPreview) -> Void)] = [
         ("a chosen one", { $0.selection.select(.codexCLI) }),
-        ("a chosen connector of the user's own", { $0.selection.selectProviderRoute(profileID: UUID(), routeID: UUID()) }),
+        ("a chosen service of the user's own", {
+            let route = AIModelRoute(displayName: "Mine", modelID: "mine", adapter: .openAIChatCompletions, capabilities: [.textGeneration])
+            let own = AIProviderProfile(displayName: "Mine", baseURL: "https://api.example.com/v1", routes: [route], requiresAPIKey: true)
+            guard (try? $0.catalog.upsert(own, secretUpdate: .set("synthetic-own-key"))) != nil else { return }
+            $0.selection.selectProviderRoute(profileID: own.id, routeID: route.id)
+        }),
+        ("a chosen service that is gone", { $0.selection.selectProviderRoute(profileID: UUID(), routeID: UUID()) }),
         ("the one this Mac starts with", { $0.surroundings.usesDefaultAI = true }),
     ]
     for (what, prepare) in others {
@@ -350,6 +356,54 @@ private func checkImprovement() async throws -> String? {
     await source.account.refresh()
     await AccountPreview.settle()
     guard page.row(.account, title) == nil, page.row(.account, "删除我的对话") != nil, shown() == nil else { return "a switch without a service behind it" }
+    return nil
+}
+
+/// What the page itself draws and does: the link, the questions, and one thing at a time.
+@MainActor
+private func checkQuestions() async throws -> String? {
+    let preview = AccountPreview(isMember: true)
+    defer { preview.remove() }
+    let source = preview.source, site = preview.site
+    try site.signIn()
+    await source.account.load()
+    await AccountPreview.settle()
+    let page = AccountSettingsPage(.account, source: source)
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: 900), styleMask: [.titled], backing: .buffered, defer: true)
+    window.isReleasedWhenClosed = false
+    window.contentView = page
+
+    var open: (alert: NSAlert, reply: CheckedContinuation<NSApplication.ModalResponse, Never>)?
+    page.present = { alert, _ in await withCheckedContinuation { open = (alert, $0) } }
+    func isAsked(_ title: String) async -> Bool { await AccountPreview.wait { open?.alert.messageText == title } }
+    func answer(_ title: String) -> Bool {
+        guard let (alert, reply) = open, let number = alert.buttons.firstIndex(where: { $0.title == title }) else { return false }
+        open = nil
+        reply.resume(returning: NSApplication.ModalResponse(rawValue: NSApplication.ModalResponse.alertFirstButtonReturn.rawValue + number))
+        return true
+    }
+    func all(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(all) }
+    func press(_ title: String) -> Bool {
+        guard let button = all(page).compactMap({ $0 as? NSButton }).first(where: { $0.title == title }), button.isEnabled else { return false }
+        button.performClick(nil)
+        return true
+    }
+    func isFree() -> Bool { page.items.flatMap(\.buttons).allSatisfy(\.isEnabled) }
+
+    guard press("《隐私说明》"), await AccountPreview.wait(until: { !preview.surroundings.opened.isEmpty }), preview.surroundings.opened == [source.account.privacyPage]
+    else { return "the link opens \(preview.surroundings.opened)" }
+    guard await AccountPreview.wait(until: isFree), press("删除…"), await isAsked("删除服务器上保存的对话？"), !isFree(), !press("写邮件…"), answer("取消")
+    else { return "nobody is asked before conversations go" }
+    guard await AccountPreview.wait(until: isFree), open == nil, site.timesForgotten == 0 else { return "conversations were deleted after a no" }
+    guard press("删除…"), await isAsked("删除服务器上保存的对话？"), answer("删除"), await isAsked("已删除"), site.timesForgotten == 1 else { return "conversations were not deleted" }
+    // The page behind the last word shows how things stand now.
+    guard isFree(), open?.alert.buttons.map(\.title) == ["好"], answer("好") else { return "the page is still at work behind the last word" }
+
+    // Once pressed, a switch is taken at its word: a second press has nothing to add.
+    guard let control = all(page).compactMap({ $0 as? RimeFixedAccentSwitch }).first else { return "there is no switch" }
+    control.sendAction(control.action, to: control.target)
+    control.sendAction(control.action, to: control.target)
+    guard await AccountPreview.wait(until: { isFree() && source.account.improvement == false }), site.choicesMade.map(\.agree) == [false] else { return "two presses gave \(site.choicesMade.map(\.agree))" }
     return nil
 }
 
@@ -484,6 +538,15 @@ private func checkEndedSignIn() async throws -> String? {
     await preview.demo.cloud.endSignIns()
     guard await AccountPreview.wait(until: { source.account.phase == .signedOut }) else { return "the page goes on showing a sign-in that has ended" }
     guard source.devices.state.phones.count == 1 else { return "the service can undo a pairing by ending the sign-in" }
+
+    // Found out while something else is asked for: the page says it, and nothing beside it.
+    let other = AccountPreview(isMember: false), yes = AccountAnswers("")
+    defer { other.remove() }
+    try other.site.signIn()
+    await other.source.account.load()
+    try other.site.delete("site-credentials")
+    await other.source.perform(.forgetConversations, ask: yes.ask)
+    guard other.source.account.phase == .signedOut, other.source.account.error != nil, yes.asked.count == 1 else { return "a sign-in that has ended is told as a failure to delete" }
     return nil
 }
 

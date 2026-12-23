@@ -77,9 +77,15 @@ func aiGeneratedLabelProblem(pictures: URL) -> String? {
     stopped.railSnapshot = TranslationRailSnapshot(sourceText: "睡眠不足会影响记忆", outputBlocks: [takenBack], phase: .failed, message: refused)
     guard shown(stopped).isEmpty else { return "an answer that was taken back keeps the label" }
     guard !window.railForSmoke.texts.contains(AITextProviderBlock.takenBack), window.railForSmoke.marks == [refused] else { return "of an answer that was taken back the workbench shows \(window.railForSmoke)" }
+    let rail = BufferInlineView(frame: NSRect(x: 0, y: 0, width: 760, height: 78))
+    rail.refresh()
+    guard rail.renderedTargetStatusDescriptions == [refused], !rail.renderedTextFragments.contains(AITextProviderBlock.takenBack) else { return "the rail alone shows \(rail.renderedTextFragments)" }
     // Typing on redraws the rail by itself.
     window.showCompositionForSmoke("ni")
     guard !window.railForSmoke.texts.contains(AITextProviderBlock.takenBack), window.railForSmoke.marks == [refused] else { return "typing on brings back an answer that was taken back" }
+    // The same characters can be an answer.
+    stopped.railSnapshot = TranslationRailSnapshot(sourceText: "……", outputBlocks: [takenBack], phase: .ready)
+    guard shown(stopped) == [label], window.railForSmoke.texts.contains(AITextProviderBlock.takenBack) else { return "an answer of dots is not in the workbench" }
     // It can be read in full beside each plug-in's menus, and does not make the narrowest window wider.
     for (number, workspace) in all.enumerated() where workspace.writesWithAI {
         for width: CGFloat in [760, BufferWindowGeometry.standardMinimumWidth] {

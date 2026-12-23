@@ -454,6 +454,9 @@ private func streamInputNoteProblem() throws -> String? {
 
     choose(.codexCLI)
     guard note() == nil else { return "the line stays with another connector" }
+    // Then the rows are as far from each other as they would be without it.
+    let rows = views.filter { $0 is RimeFixedAccentPopUpButton || $0 is NSStepper }.map(place).sorted { $0.minY > $1.minY }
+    guard rows.count == 3, abs((rows[0].midY - rows[1].midY) - (rows[1].midY - rows[2].midY)) <= 2 else { return "the rows are at \(rows)" }
     guard let save = views.compactMap({ $0 as? RimePointingHandButton }).first(where: { $0.title == "保存" }), place(save).minY > actions[0].minY + 10
     else { return "a line that is not there leaves a gap" }
     choose(.openAICompatible)

@@ -64,8 +64,8 @@ private final class BuiltInAISmokeGateway: URLProtocol {
     /// How the next answers end.
     enum Ending {
         case whole
-        /// The review stops the answer after this much of it, or the connection is lost there.
-        case refused(after: [String]), lost(after: [String])
+        /// The review stops the answer after this much of it, or something else goes wrong there.
+        case refused(after: [String]), broken(after: [String]), lost(after: [String])
         /// The review does not let the question through.
         case refusedAtOnce
     }
@@ -73,6 +73,7 @@ private final class BuiltInAISmokeGateway: URLProtocol {
     static var ending: Ending { get { lock.withLock { end } } set { lock.withLock { end = newValue } } }
     static func reset() { lock.withLock { seen = []; answer = 200; end = .whole } }
     private static let refusal = #"{"type":"error","error":{"type":"invalid_request_error","code":"ai_content_refused","message":"x"}}"#
+    private static let fault = #"{"type":"error","error":{"type":"api_error","code":"ai_upstream_failed","message":"x"}}"#
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -103,15 +104,17 @@ private final class BuiltInAISmokeGateway: URLProtocol {
             + event(["type": "content_block_start", "index": 0, "content_block": ["type": "text", "text": ""]]))
         switch ending {
         case .whole, .refusedAtOnce: break
-        case .refused(let pieces), .lost(let pieces):
+        case .refused(let pieces), .broken(let pieces), .lost(let pieces):
             for piece in pieces { client?.urlProtocol(self, didLoad: event(["type": "content_block_delta", "index": 0, "delta": ["type": "text_delta", "text": piece]])) }
-            guard case .refused = ending else {
+            if case .lost = ending {
                 // A failure overtakes what was sent just before it.
                 Thread.sleep(forTimeInterval: 0.2)
                 client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
                 return
             }
-            client?.urlProtocol(self, didLoad: Data("event: error\ndata: \(Self.refusal)\n\n".utf8))
+            var reason = Self.refusal
+            if case .broken = ending { reason = Self.fault }
+            client?.urlProtocol(self, didLoad: Data("event: error\ndata: \(reason)\n\n".utf8))
             client?.urlProtocolDidFinishLoading(self)
             return
         }
@@ -282,8 +285,10 @@ func runBuiltInAIProviderSmokeTest() -> Bool {
             let turnedDown = watched(contract, .refusedAtOnce)
             guard case .failure(.invalidConfiguration(refused))? = turnedDown.result, turnedDown.shown.isEmpty, BuiltInAISmokeGateway.requests.count == 1
             else { return fail("a refused question (\(contract)) gave \(turnedDown)") }
-            let lost = watched(contract, .lost(after: halves))
-            guard case .failure(.failed)? = lost.result, lost.left == ["前半句，后半句", "第二个"] else { return fail("an answer that was cut off (\(contract)) gave \(lost)") }
+            for ending in [BuiltInAISmokeGateway.Ending.broken(after: halves), .lost(after: halves)] {
+                let cut = watched(contract, ending)
+                guard case .failure? = cut.result, cut.left == ["前半句，后半句", "第二个"] else { return fail("\(ending): the answer (\(contract)) gave \(cut)") }
+            }
         }
 
         // Consciousness-stream input leaves a failed guess standing and goes on from it. Of a
