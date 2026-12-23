@@ -128,7 +128,7 @@ public enum DeviceLinkText {
         case .needsUpdate: return pick(chinese, "电脑上的版本较新，请先更新这台设备上的犀术IME。", "The computer runs a newer version. Update XSIME on this device first.")
         case .otherAccount: return pick(chinese, "电脑没有登录同一个账号。两台设备要登录同一个账号才能配对。", "The computer is not signed in to the same account. Both devices need the same one.")
         case .storage: return pick(chinese, "配对信息没能保存，请重试。", "The pairing could not be saved. Try again.")
-        case .service(let error): return service(error, chinese: chinese)
+        case .service(let error): return service(error, retries: false, chinese: chinese)
         }
     }
 
@@ -187,12 +187,12 @@ public enum DeviceLinkText {
         case .waitingForKey:
             return hasDevices
                 ? pick(chinese, "正在等另一台设备交来密钥。请让打开了设置同步的设备连上网络，手机上要打开犀术IME。", "Waiting for the key from another device. One where settings sync is on has to be online; on a phone, open XSIME.")
-                : pick(chinese, "云端已有同步的设置，要先和一台打开了设置同步的设备配对才能读取。那些设备都不在了的话，可以重置同步。", "There are synced settings already. Pair with a device where settings sync is on to read them. If none of those devices is left, you can reset sync.")
+                : pick(chinese, "服务器上已有同步的设置，要先和一台打开了设置同步的设备配对才能读取。那些设备都不在了的话，可以重置同步。", "There are synced settings on the server already. Pair with a device where settings sync is on to read them. If none of those devices is left, you can reset sync.")
         case .failed(let problem):
             switch problem {
-            case .rolledBack: return pick(chinese, "云端的设置比这台设备见过的旧，或者已经不在了，所以停止了同步。这台设备上的设置没有改动。可以重置同步。", "What the service holds is older than what this device has seen, or gone, so sync has stopped. Nothing was changed here. You can reset sync.")
+            case .rolledBack: return pick(chinese, "服务器上的设置比这台设备见过的旧，或者已经不在了，所以停止了同步。这台设备上的设置没有改动。可以重置同步。", "The settings on the server are older than what this device has seen, or gone, so sync has stopped. Nothing was changed here. You can reset sync.")
             case .needsUpdate: return pick(chinese, "同步的设置来自更新的版本，请先更新犀术IME。", "The synced settings are from a newer version. Update XSIME first.")
-            case .unreadable: return pick(chinese, "云端的设置读不出来，这台设备上的设置没有改动。可以重置同步。", "The synced settings cannot be read. Nothing was changed here. You can reset sync.")
+            case .unreadable: return pick(chinese, "服务器上的设置读不出来，这台设备上的设置没有改动。可以重置同步。", "The synced settings cannot be read. Nothing was changed here. You can reset sync.")
             case .couldNotApply: return pick(chinese, "设置没能应用，已恢复原样。", "The settings could not be applied. They are as they were.")
             case .membership: return pick(chinese, "写入同步是会员功能。已同步的设置还可以读取，会员结束 90 天后删除。", "Writing synced settings is for members. What is there can still be read, and is deleted 90 days after the membership ends.")
             case .storage: return pick(chinese, "同步状态没能保存，请稍后再试。", "The state of sync could not be saved. Try again later.")
@@ -203,7 +203,7 @@ public enum DeviceLinkText {
 
     /// Asked before sync is reset.
     public static func resetConsequences(chinese: Bool) -> String {
-        pick(chinese, "云端现有的同步设置会被这台设备的设置取代，不能撤销。", "What the service holds is replaced by this device's settings. This cannot be undone.")
+        pick(chinese, "服务器上现有的同步设置会被这台设备的设置取代，不能撤销。", "The synced settings on the server are replaced by this device's settings. This cannot be undone.")
     }
 
     /// Asked before what the service holds is deleted.
@@ -224,11 +224,16 @@ public enum DeviceLinkText {
         }
     }
 
-    public static func service(_ error: DeviceCloudError, chinese: Bool) -> String {
+    /// `retries` is false where nothing happens unless the user tries again.
+    public static func service(_ error: DeviceCloudError, retries: Bool = true, chinese: Bool) -> String {
         switch error {
         case .signedOut: return pick(chinese, "登录已失效，请重新登录。", "You have been signed out. Sign in again.")
-        case .offline: return pick(chinese, "现在连不上服务，稍后会自动重试。", "The service cannot be reached. It is tried again by itself.")
-        case .busy: return pick(chinese, "服务正忙，稍后会自动重试。", "The service is busy. It is tried again by itself.")
+        case .offline:
+            return retries ? pick(chinese, "现在连不上服务，稍后会自动重试。", "The service cannot be reached. It is tried again by itself.")
+                : pick(chinese, "现在连不上服务，请稍后再试。", "The service cannot be reached. Try again later.")
+        case .busy:
+            return retries ? pick(chinese, "服务正忙，稍后会自动重试。", "The service is busy. It is tried again by itself.")
+                : pick(chinese, "服务正忙，请稍后再试。", "The service is busy. Try again later.")
         case .unavailable: return pick(chinese, "这个服务暂未开放。", "This service is not offered right now.")
         case .membership: return membersOnly(chinese: chinese)
         case .deviceBound: return pick(chinese, "这次登录属于另一台设备，请退出后重新登录。", "This sign-in belongs to another device. Sign out and in again.")
