@@ -37,8 +37,9 @@ private final class BuiltInAISmokeService: ServiceTransport, @unchecked Sendable
 /// Stands in for the gateway: records what each model request carried and streams a reply.
 private final class BuiltInAISmokeGateway: URLProtocol {
     private static let lock = NSLock()
-    private static var seen: [(url: String, authorization: String, model: String)] = []
-    static var requests: [(url: String, authorization: String, model: String)] { lock.withLock { seen } }
+    typealias Request = (url: String, authorization: String, model: String, body: [String: Any])
+    private static var seen: [Request] = []
+    static var requests: [Request] { lock.withLock { seen } }
     private static var answer = 200
     /// The status the next requests are answered with.
     static var status: Int { get { lock.withLock { answer } } set { lock.withLock { answer = newValue } } }
@@ -64,7 +65,7 @@ private final class BuiltInAISmokeGateway: URLProtocol {
         let model = json["system"] is String && (json["messages"] as? [[String: Any]])?.allSatisfy({ $0["role"] as? String != "system" }) == true
             ? json["model"] as? String ?? "" : "not-the-messages-format"
         let status = Self.lock.withLock { () -> Int in
-            Self.seen.append((request.url?.absoluteString ?? "", request.value(forHTTPHeaderField: "Authorization") ?? "", model))
+            Self.seen.append((request.url?.absoluteString ?? "", request.value(forHTTPHeaderField: "Authorization") ?? "", model, json))
             return Self.answer
         }
         let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1",
@@ -189,6 +190,42 @@ func runBuiltInAIProviderSmokeTest() -> Bool {
         BuiltInAISmokeGateway.reset()
         guard generate(cancelAtOnce: true) == nil, BuiltInAISmokeGateway.requests.isEmpty
         else { return fail("a cancelled request still went out") }
+
+        // Consciousness-stream input sends by itself while the user writes. Each of its requests
+        // says so, and the service keeps none of them. No other request says it, and the user's
+        // own connector is told nothing.
+        let mine = try catalog.upsert(
+            AIProviderProfile(displayName: "Mine too", baseURL: "https://own.example.com/v1",
+                              routes: [AIModelRoute(displayName: "m", modelID: "m", adapter: .openAIChatCompletions,
+                                                    capabilities: [.textGeneration, .streamingText])]),
+            secretUpdate: .clear)
+        let selection = AITextConnectorSelectionStore(defaults: defaults)
+        let stream = AIStreamInputInferenceEngine(provider: StreamInputConfiguredAITextProvider(
+            connectorRegistry: AITextConnectorRegistry(selectionStore: selection, providers: [provider]), defaults: defaults))
+        func typed(with profile: UUID, _ route: UUID) -> BuiltInAISmokeGateway.Request? {
+            BuiltInAISmokeGateway.reset()
+            selection.selectProviderRoute(profileID: profile, routeID: route)
+            var done = false
+            _ = stream.infer(
+                StreamInputInferenceRequest(requestID: UUID(), sourceText: "jintiantianqihenhao", automaticSyllableSpaceOffsets: [],
+                                            settings: PluginConfigurationCatalog.streamInputSettings(defaults: defaults),
+                                            enforcingMinimumAfterRetry: false, excludedGuesses: []),
+                onEvent: { _ in }, completion: { _ in done = true })
+            let deadline = Date().addingTimeInterval(5)
+            while !done, Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
+            return BuiltInAISmokeGateway.requests.count == 1 ? BuiltInAISmokeGateway.requests.last : nil
+        }
+        guard let guess = typed(with: BuiltInAI.providerID, MacBuiltInAI.routeID), guess.url == "https://svc.test/api/ai/v1/messages",
+              guess.body["request_source"] as? String == "typing",
+              Set(guess.body.keys) == ["model", "stream", "messages", "system", "temperature", "thinking", "max_tokens", "request_source"]
+        else { return fail("what is sent while the user writes does not say so") }
+        guard let plain = typed(with: mine.id, mine.routes[0].id), plain.url == "https://own.example.com/v1/chat/completions",
+              plain.body["model"] as? String == "m", plain.body["request_source"] == nil
+        else { return fail("the user's own connector was told where the text came from") }
+        BuiltInAISmokeGateway.reset()
+        guard case .success? = generate(), let asked = BuiltInAISmokeGateway.requests.last,
+              Set(asked.body.keys) == ["model", "stream", "messages", "system"]
+        else { return fail("an ordinary request carried something else") }
 
         // The user's own provider still uses its stored key.
         guard try catalog.secretStore.secret(for: own.id)?.apiKey == "synthetic-own-key",

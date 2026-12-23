@@ -865,8 +865,11 @@ final class StreamInputConfiguredAITextProvider: AITextProvider {
             )))
             return AITextNoopCancellation()
         }
+        // Everything that comes this way was sent without the user asking for it.
+        var typed = request
+        typed.isSentWhileTyping = true
         return provider.generate(
-            request,
+            typed,
             onEvent: onEvent,
             completion: completion
         )

@@ -94,7 +94,7 @@ final class AIProviderProfileTextProvider: AITextProvider {
                 // 犀术AI's service is asked in the messages format.
                 if resolved.profile.id == BuiltInAI.providerID {
                     return BuiltInAIMessagesOperation(
-                        request: try BuiltInAIMessagesOperation.request(from: urlRequest),
+                        request: try BuiltInAIMessagesOperation.request(from: urlRequest, whileTyping: request.isSentWhileTyping),
                         outputContract: request.outputContract,
                         maximumAlternativeGuessCount: request.maximumAlternativeGuessCount,
                         sessionConfiguration: makeConfiguration(),

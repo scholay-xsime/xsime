@@ -89,7 +89,7 @@
   "sources": {
     "Sources/RimeBuffer/AITextClaudeLinuxFixtures.swift": "084141e95d7dd605ccb4bf9d91abd16a9c86b9c53da6961754e5bde8369438c9",
     "Sources/RimeBuffer/AITextClaudeLogin.swift": "6015ee01601d6c31fc2be8a8cf2794b859e252b8e586dd206426e9de945cb56a",
-    "Sources/RimeBuffer/AITextPlugins.swift": "798996c9faa15d2a19325a14fab8cb4fd7605d6eb87704a935104e574401d62d"
+    "Sources/RimeBuffer/AITextPlugins.swift": "96616d887575d4915a82ff32a5f9b539eb053dec5802faf45781e283b5c21508"
   },
   "statusArguments": [
     "auth",

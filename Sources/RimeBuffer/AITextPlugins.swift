@@ -154,6 +154,10 @@ struct AITextProviderRequest: Equatable {
     /// Frozen by the workspace at the request boundary. Ordinary semantic
     /// block requests ignore this value and retain their existing behavior.
     let maximumAlternativeGuessCount: Int
+    /// Sent by itself while the user writes, which only consciousness-stream
+    /// input does. 犀术AI's service is told, and keeps none of it. The user's
+    /// own connectors are sent nothing about it.
+    var isSentWhileTyping = false
 
     init(requestID: UUID,
          sourceText: String,
