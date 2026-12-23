@@ -49,7 +49,7 @@ import RimesCore
                 let blocks = shape(reply)
                 return .init(text: blocks.joined(), revision: request.revision, blocks: blocks)
             } catch let refusal as ServiceError {
-                if (refusal.status == 400 || refusal.status == 422) && index < count - 1 { continue }
+                if refusal.mayBeSpelling && index < count - 1 { continue }
                 throw BufferPluginError.unavailable(await account.explain(refusal, chinese: L("zh", "en") == "zh"))
             } catch is URLError {
                 try Task.checkCancellation()

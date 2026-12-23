@@ -34,7 +34,7 @@ struct AskView: View {
                     }
                     if let problem = model.problem {
                         Text(problem).font(.footnote).foregroundStyle(.orange)
-                        Button(L("再问一次", "Ask again")) { model.again() }
+                        if model.canAskAgain { Button(L("再问一次", "Ask again")) { model.again() } }
                     }
                     if model.busy {
                         Button(L("停止", "Stop"), role: .cancel) { model.cancel() }

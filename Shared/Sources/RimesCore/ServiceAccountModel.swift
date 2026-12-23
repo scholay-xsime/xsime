@@ -85,6 +85,14 @@ public final class ServiceAccountModel: ObservableObject {
         credentials?.membership.flatMap { $0.isActive(at: now()) ? $0 : nil }
     }
 
+    /// Whether the account lets the service keep conversations to improve the answers. Nil where
+    /// the service does not offer the choice: then nothing is said of it.
+    public var improvement: ServiceImprovement? { credentials?.improvement }
+
+    /// Whether to show the choice: where there is an AI to improve, and wherever the account has
+    /// agreed, so it can be taken back even when the AI is off or allows it no requests.
+    public var offersImprovement: Bool { improvement == .agreed || (improvement != nil && ai != nil) }
+
     /// Where the account itself (its password) is managed, in a browser.
     public var accountPage: URL? {
         try? ServiceClient(address: credentials?.address ?? address).accountPage
@@ -250,8 +258,25 @@ public final class ServiceAccountModel: ObservableObject {
         return true
     }
 
-    /// Has the service delete the questions and answers it kept of this account. Returns true
-    /// when they are gone; otherwise `error` says why.
+    /// Says for the account whether the service may keep conversations to improve the answers.
+    /// Returns true when the service has it so; otherwise `error` says why. Taking it back also
+    /// has the service delete what it kept for this.
+    @discardableResult
+    public func setImprovement(_ agree: Bool) async -> Bool {
+        var done = false
+        await run {
+            let choice = try await account.setImprovement(agree)
+            credentials?.improvement = choice
+            done = true
+        }
+        // An answer that was lost says nothing of the choice: the service may have it all the same.
+        // What is shown is to be what the service holds to, so it is asked.
+        if !done, phase == .signedIn { Task { await refresh() } }
+        return done
+    }
+
+    /// Has the service delete the questions and answers it kept of this account to improve the
+    /// answers. Returns true when they are gone; otherwise `error` says why.
     @discardableResult
     public func forgetConversations() async -> Bool {
         var gone = false

@@ -165,7 +165,8 @@ public enum BuiltInAI {
 
     /// What to tell the user when the service turned a built-in AI request down. The refusal
     /// names the period that is used up but not when it starts again; `allowance`, asked for
-    /// after the refusal, adds that.
+    /// after the refusal, adds that. Where the safety review stopped an answer half way, the words
+    /// say that the part shown was removed: whoever shows them removes it.
     public static func message(for refusal: ServiceError, allowance: ServiceAIAllowance? = nil, now: Date = Date(),
                                chinese: Bool, timeZone: TimeZone = .current) -> String {
         func pick(_ zh: String, _ en: String) -> String { chinese ? zh : en }
@@ -183,6 +184,13 @@ public enum BuiltInAI {
                 return used + pick("，\(moment) 恢复", ". They are back \(moment)")
             }
             return used + (period == .day ? pick("，请明天再试", ". Try again tomorrow") : pick("，请稍后再试", ". Try again later"))
+        }
+        if refusal.isContentRefused {
+            return refusal.isMidAnswer
+                ? pick("回答没有通过安全审核，已经停止，前面的部分也已移除。",
+                       "The answer did not pass the safety review. It was stopped, and the part already written was removed.")
+                : pick("这次的内容没有通过安全审核，没有生成回答。请修改后再试。",
+                       "This text did not pass the safety review, so there is no answer. Change it and try again.")
         }
         switch refusal.code {
         case "ai_rate_limited": return pick("请求太频繁，请等一分钟再试", "Too many requests. Wait a minute and try again")
@@ -213,8 +221,9 @@ extension ServiceAccount {
         }
     }
 
-    /// Has the service delete the questions and answers it kept of this account. It asks the
-    /// model nothing and uses up no request.
+    /// Has the service delete the questions and answers it kept of this account to improve the
+    /// answers. It asks the model nothing and uses up no request. The account's choice stands:
+    /// `setImprovement(false)` takes that back, and deletes them too.
     public func forgetConversations() async throws {
         try await authorized { client, token in try await client.forgetConversations(token: token) }
     }

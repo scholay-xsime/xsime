@@ -7,6 +7,8 @@ import RimesCore
     @Published private(set) var question = ""
     @Published private(set) var answer = ""
     @Published private(set) var problem: String?
+    /// Asking the same question again may help. It does not where the safety review refused it.
+    @Published private(set) var canAskAgain = true
     @Published private(set) var busy = false
     /// The filed model behind 犀术AI, once the iPhone has handed it over.
     @Published private(set) var model: ServiceAIModelNotice?
@@ -18,7 +20,7 @@ import RimesCore
 
     func ask(_ text: String) {
         task?.cancel()
-        question = text; answer = ""; problem = nil; busy = true
+        question = text; answer = ""; problem = nil; canAskAgain = true; busy = true
         task = Task { [weak self] in
             await self?.run(text, retry: true)
             self?.busy = false
@@ -49,6 +51,8 @@ import RimesCore
             // A used-up period: the service is asked when it starts again.
             let allowance = ServiceAIPeriod(refusal: refusal) == nil ? nil : await grant?.allowance()
             if Task.isCancelled { return }
+            // What was written before the review stopped it is not to be read on either.
+            if refusal.isContentRefused { answer = ""; canAskAgain = false }
             problem = BuiltInAI.message(for: refusal, allowance: allowance, chinese: chinese)
         } catch {
             if Task.isCancelled { return }

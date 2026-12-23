@@ -123,6 +123,13 @@ App 内可以注销（App Store 要求）。已登录时设置页最下面有"�
 - xsime.com 从 2026-12-23 起保存登录用户最后一句话和回答，最长 6 个月，只有运营者能看。同意页、键盘面板、账号页和隐私页都写明。
 - 账号页可以删除已保存的对话：请求体里 `conversation_consent` 为 `"withdrawn"`，站点删掉这个账号的全部对话，
   不问模型、不扣次数，应答 `{"conversations":"deleted"}`。平时的请求不带这个字段。
+- **为改进回答而保存，由账号的主人另外选。** 站点在应答的 `account` 里带 `improve`：`true`、`false`，没问过是 `null`；
+  没有这个字段说明站点是旧版，客户端就不提这个选择。选择跟着账号走，在一台设备上改了，其他设备下次问 `me` 时看到，
+  平时的 AI 请求不带任何标记。改的时候调 `POST /api/account/improve` `{agree, notice}`（`notice` 是 `consentTerms`），
+  应答 `{improve}`；选"不"会同时删掉为此保存的对话。应答丢了时客户端再问一次 `me`，显示站点实际记下的选择。
+- 内容没有通过站点的安全审核时返回 `ai_content_refused`，流式回答的中途也会来（事件里的 `error.code`）。还没有回答时提示修改后再试；
+  已经显示了一部分的，先移除再提示（`ServiceError.isMidAnswer`）。键盘不会为了换一种参数写法把同样的内容再发一次，
+  手表也不给"再问一次"。
 - AI 写的内容旁边一直显示"AI 生成"（GB 45438-2025）：键盘在结果行末尾，手表在回答下面。用户自己的 AI 服务同样标识；
   Apple 本地翻译不标。
 - 账号页有"举报犀术AI 的回答"，打开一封空白邮件，不自动附上内容。
@@ -172,7 +179,7 @@ iPhone 一侧的约定：
 
 | 文件 | 内容 |
 | --- | --- |
-| `Shared/Sources/RimesCore/ServiceClient.swift` | 站点接口的无状态客户端：登录地址和 PKCE、回跳地址的核对、换令牌、刷新、吊销、注销账号、账号现状（`me`）、AI 会话 |
+| `Shared/Sources/RimesCore/ServiceClient.swift` | 站点接口的无状态客户端：登录地址和 PKCE、回跳地址的核对、换令牌、刷新、吊销、注销账号、账号现状（`me`）、是否帮助改进、AI 会话 |
 | `Shared/Sources/RimesCore/ServiceAccount.swift` | 本机会话：钥匙串存取、跨进程串行刷新、带令牌的调用、按 `me` 更新账号信息和会员 |
 | `Shared/Sources/RimesCore/ServiceAccountModel.swift` | 设置页的状态，三个平台共用 |
 | `Shared/Sources/RimesCore/ServiceSignInBrowser.swift` | 系统登录窗口的封装 |

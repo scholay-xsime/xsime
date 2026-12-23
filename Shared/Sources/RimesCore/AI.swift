@@ -153,7 +153,8 @@ public protocol AIStreamDecoder {
 extension SSETextDecoder: AIStreamDecoder {}
 /// Reads a messages-format event stream: text and thinking deltas, then `message_delta` with
 /// the stop reason and `message_stop`. An `error` event, a stop for any reason but the end of
-/// the answer, or a stream that ends before `message_stop` is an incomplete answer.
+/// the answer, or a stream that ends before `message_stop` is an incomplete answer. An `error`
+/// event with a code is thrown as the `ServiceError` it names.
 public struct MessagesTextDecoder: AIStreamDecoder {
     private var pending = Data()
     private var eventData = [String]()
@@ -203,7 +204,7 @@ public struct MessagesTextDecoder: AIStreamDecoder {
         case "message_stop":
             guard successfulFinish else { throw CoreError.incomplete }
             finished = true
-        case "error": throw CoreError.incomplete
+        case "error": throw ServiceError(stopping: root) ?? CoreError.incomplete
         default: break // message_start, content_block_start/stop, ping
         }
         guard content.utf8.count <= 256 * 1024 else { throw CoreError.tooLarge }
@@ -257,8 +258,9 @@ public struct SSETextDecoder {
         let payload = eventData.joined(separator: "\n"); eventData.removeAll(); eventBytes = 0
         if payload == "[DONE]" { guard successfulFinish else { throw CoreError.incomplete }; finished = true; return }
         guard !finished, let data = payload.data(using: .utf8),
-              let root = try JSONSerialization.jsonObject(with: data) as? [String: Any], root["error"] == nil,
-              let choices = root["choices"] as? [[String: Any]] else { throw CoreError.incomplete }
+              let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw CoreError.incomplete }
+        if let refusal = ServiceError(stopping: root) { throw refusal }
+        guard root["error"] == nil, let choices = root["choices"] as? [[String: Any]] else { throw CoreError.incomplete }
         guard let first = choices.first else { return } // optional usage-only event
         if let reason = first["finish_reason"] as? String {
             guard reason == "stop" else { throw CoreError.incomplete }; successfulFinish = true
@@ -300,7 +302,8 @@ public final class AIClient: @unchecked Sendable {
     ///
     /// A request that is turned down throws `CoreError.response` with the status. With
     /// `explained` it throws what the service answered instead, a `ServiceError` whose code
-    /// says why: 犀术AI's service has several reasons for one status.
+    /// says why: 犀术AI's service has several reasons for one status. That holds for an answer
+    /// the service stops half way too; without `explained` such an answer is `CoreError.incomplete`.
     public func generate(_ request: URLRequest, explained: Bool = false,
                          progress: @escaping @Sendable (_ text: String, _ reasoning: String) async -> Void) async throws -> String {
         // A request to the messages resource is answered in that format.
@@ -330,18 +333,24 @@ public final class AIClient: @unchecked Sendable {
             throw CoreError.response(status)
         }
         var decoder = start, packet = Data(), previous = "", previousReasoning = ""
-        for try await byte in bytes {
-            try Task.checkCancellation(); packet.append(byte)
-            if byte == 10 || packet.count >= 4096 {
-                try decoder.append(packet); packet.removeAll(keepingCapacity: true)
-                if decoder.text != previous || decoder.reasoning != previousReasoning {
-                    previous = decoder.text; previousReasoning = decoder.reasoning; await progress(previous, previousReasoning)
+        do {
+            for try await byte in bytes {
+                try Task.checkCancellation(); packet.append(byte)
+                if byte == 10 || packet.count >= 4096 {
+                    try decoder.append(packet); packet.removeAll(keepingCapacity: true)
+                    if decoder.text != previous || decoder.reasoning != previousReasoning {
+                        previous = decoder.text; previousReasoning = decoder.reasoning; await progress(previous, previousReasoning)
+                    }
+                    if decoder.finished { break }
                 }
-                if decoder.finished { break }
             }
+            if !packet.isEmpty { try decoder.append(packet) }
+            return try decoder.complete()
+        } catch var refusal as ServiceError {
+            guard explained else { throw CoreError.incomplete }
+            refusal.isMidAnswer = !previous.isEmpty
+            throw refusal
         }
-        if !packet.isEmpty { try decoder.append(packet) }
-        return try decoder.complete()
     }
     public func models(provider: ProviderConfiguration, key: String) async throws -> [String] {
         let config = makeConfiguration(); config.urlCache = nil; config.httpCookieStorage = nil; config.httpShouldSetCookies = false
