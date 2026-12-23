@@ -27,7 +27,7 @@ enum MobileOfficialPlugins {
     }
 
     /// Puts back a plugin that was removed, from the package in the app. It is off until the user
-    /// turns it on. An unreadable or obsolete receipt is revoked first.
+    /// turns it on. An unreadable receipt is revoked first.
     static func install(_ id: String, in store: OfficialPluginStore) throws {
         guard let entry = store.entries.first(where: { $0.id == id }) else { throw OfficialPluginStateError.unavailable }
         if store.state(id) == nil { try store.uninstall(id) }
