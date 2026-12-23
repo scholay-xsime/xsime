@@ -107,7 +107,7 @@
     "OfficialPlugins/plugins/mailbox.terminal/plugin.json": "21bd7f24002fde11d19972abe74c88fc2f7946a05ac5f22ed7e9f4db3a909088",
     "Sources/RimeBuffer/Mailbox/MailboxAdaptiveSplitView.swift": "8e3eeb75fe185faaac1ce19f410c1a3e4cdc0b428c79e1c4c92e632fee571f45",
     "Sources/RimeBuffer/Mailbox/MailboxLinuxFixtures.swift": "ac63e64c7099f4076fc5af113b8a92b35b219f0db8d7d3abeb3f2b8ab966f81a",
-    "Sources/RimeBuffer/Mailbox/MailboxMessagesWorkspace.swift": "41ddc378bfc5e38ecea751fcb8705b7e9b5573b81979a479980e46ec956745ac",
+    "Sources/RimeBuffer/Mailbox/MailboxMessagesWorkspace.swift": "c933c78324a7b758040a2ea94e9ac976b37cd495325ad74365a6e9e96e0b2bd4",
     "Sources/RimeBuffer/Mailbox/MailboxModels.swift": "5269e2f8965235c57b01ecde28115a62882e2151a22a039c360ec63c1bd04c60",
     "Sources/RimeBuffer/Mailbox/MailboxModules.swift": "cd8f450bd3534a86e16ce3367170f529444e5e85f9e9bb9c287250b95eeb8310",
     "Sources/RimeBuffer/Mailbox/MailboxStore.swift": "54c27fc1f78a2180b9bd361bf03dcdc22efef6deb002110223f3f31556632bdd",

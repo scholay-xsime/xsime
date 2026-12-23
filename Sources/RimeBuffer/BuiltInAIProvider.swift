@@ -132,8 +132,9 @@ final class BuiltInAIMessagesOperation: AITextCancellable {
     /// Words a refusal of the service, which can take one more question to it.
     typealias Explain = @Sendable (ServiceError) async -> String
 
-    /// `chatRequest` is what the chat-format builder made for this request.
-    static func request(from chatRequest: URLRequest) throws -> URLRequest {
+    /// `chatRequest` is what the chat-format builder made for this request. With `whileTyping` the
+    /// service is told that the text was sent by itself: then it does not keep it.
+    static func request(from chatRequest: URLRequest, whileTyping: Bool) throws -> URLRequest {
         guard let data = chatRequest.httpBody,
               let chat = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let url = chatRequest.url, url.path.hasSuffix("/chat/completions") else {
@@ -142,7 +143,9 @@ final class BuiltInAIMessagesOperation: AITextCancellable {
         var request = chatRequest
         request.url = url.deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent(AIWireFormat.messages.resource)
-        request.httpBody = try JSONSerialization.data(withJSONObject: AIMessagesFormat.body(fromChat: chat))
+        var body = AIMessagesFormat.body(fromChat: chat)
+        if whileTyping { body["request_source"] = "typing" }
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
         return request
     }
 

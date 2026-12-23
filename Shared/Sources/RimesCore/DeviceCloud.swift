@@ -81,6 +81,8 @@ enum DeviceCloudEvent: Equatable, Sendable {
     case relay
     case storage
     case devices
+    /// The last one: the same sign-in has another connection now.
+    case replaced
 }
 
 protocol DeviceCloud: Sendable {
@@ -316,6 +318,7 @@ public actor MemoryDeviceCloud {
 
     fileprivate func events(_ id: UUID) throws -> AsyncThrowingStream<DeviceCloudEvent, Error> {
         try enter(id)
+        sessions[id]?.listeners.values.forEach { $0.yield(.replaced) }
         close(id, error: nil)
         let key = UUID()
         return AsyncThrowingStream { continuation in

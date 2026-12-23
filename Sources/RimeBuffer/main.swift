@@ -4708,6 +4708,7 @@ private func runPreparedActionConnectorSmokeTest() -> Bool {
     var epochs = FocusEpochState()
     focusBox.token = epochs.activate()
     let model = BufferModel()
+    let bus = InboundBus()
     let plugin = InstalledActionPlugin(
         manifest: manifest,
         directory: URL(fileURLWithPath: "/tmp/prepared.etplugin", isDirectory: true)
@@ -4717,7 +4718,7 @@ private func runPreparedActionConnectorSmokeTest() -> Bool {
         client: transport,
         focus: focusBox.access,
         bufferModel: model,
-        inboundBus: InboundBus(),
+        inboundBus: bus,
         pluginLoader: { _ in [plugin] },
         connectorProvider: { connector },
         runtimeBindingIsCurrent: { _, candidate in candidate == binding }
@@ -4849,6 +4850,17 @@ private func runPreparedActionConnectorSmokeTest() -> Bool {
           ],
           host.deliveryPendingBlocks[0].pluginMetadata?.pluginId == "prepared",
           host.deliveryPendingBlocks[0].pluginMetadata?.contextId == "prepared-context",
+          // The connector wrote these three. Not the user's text, nor what another action made.
+          model.blocks.filter(host.isWrittenByAI).map(\.text) == [
+            "stale primary result",
+            "连接器生成结果一",
+            "连接器生成结果二",
+            "连接器生成结果三",
+          ],
+          host.isWrittenByAI(BufferModel.Block(text: "重启前的结果", origin: .plugin(id: "prepared"))),
+          !host.isWrittenByAI(BufferModel.Block(text: "别的插件", origin: .plugin(id: "other"))),
+          AIGeneratedLabel.isNeeded(workspace: nil, snapshot: nil, blocks: model.blocks, host: host),
+          !AIGeneratedLabel.isNeeded(workspace: nil, snapshot: nil, blocks: Array(model.blocks.prefix(2)), host: host),
           !host.hasIncompleteDeliveryBlocks,
           host.primaryAction == .deliver,
           !host.generate() else {
@@ -5088,6 +5100,32 @@ private func runPreparedActionConnectorSmokeTest() -> Bool {
             == terminalResult.terminalDrain,
           host.deliveryPendingBlocks.isEmpty else {
         print("FAILED: prepared terminal result did not emit one deferred close context")
+        return false
+    }
+
+    // A result that comes after the page has changed waits in the Mailbox and says who wrote it.
+    connector.blocks = [AITextProviderBlock(index: 0, text: "迟到的结果", title: "候选")]
+    connector.holdsCompletion = true
+    let requestsBefore = connector.requests.count
+    guard host.generate(),
+          runMainLoopUntil({ connector.requests.count == requestsBefore + 1 }) else {
+        print("FAILED: prepared late result fixture did not start")
+        return false
+    }
+    transport.statusResult = .success(ActionPluginStatus(
+        available: true,
+        contextId: "another-page",
+        mode: "direct",
+        actionId: action.id,
+        label: "生成话术",
+        targetSummary: "直评目标",
+        updatedAt: Date().timeIntervalSince1970
+    ))
+    connector.complete()
+    guard runMainLoopUntil({ bus.pendingCount == 1 }),
+          bus.pending.first?.text == "迟到的结果",
+          bus.pending.first?.title == "AI 生成 · 候选" else {
+        print("FAILED: a late AI result does not say in the inbox what it is", bus.pending.map(\.title))
         return false
     }
     return true
@@ -12226,6 +12264,11 @@ func runBufferWindowSmokeTest() -> Bool {
             .appendingPathComponent("09-image-mailbox-button.png").path
     ) else {
         print("FAILED: image result Mailbox button")
+        return false
+    }
+
+    if let problem = MainActor.assumeIsolated({ aiGeneratedLabelProblem(pictures: transitionRoot) }) {
+        print("FAILED: the label for what an AI wrote:", problem)
         return false
     }
 

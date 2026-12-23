@@ -25,6 +25,9 @@ private final class ContractSite: ServiceTransport, DeviceStreamTransport, @unch
     private var answers: [String: [String: Any]] = [:]
     private var ending: String?
     private var lines: [String]?
+    /// What `changes` hands out in place of the last page, once.
+    private var brokenPage: [String: Any]?
+    private var expiresCursor = false
     private(set) var problems: [String] = []
     private(set) var paths: [String] = []
 
@@ -41,6 +44,10 @@ private final class ContractSite: ServiceTransport, DeviceStreamTransport, @unch
     func answer(_ path: String, _ json: [String: Any]) { with { answers[path] = json } }
     /// Why every sign-in here is over, as a refresh says it.
     func endSignIns(because reason: String) { with { ending = reason } }
+    /// Ends the next list of objects with this in place of its last page.
+    func breakNextList(with page: [String: Any]) { with { brokenPage = page } }
+    /// Refuses to go on with the next list of objects, once.
+    func expireNextCursor() { with { expiresCursor = true } }
     /// What the next stream says, and then ends.
     func say(_ text: [String]) { with { lines = text } }
 
@@ -96,6 +103,9 @@ private final class ContractSite: ServiceTransport, DeviceStreamTransport, @unch
             return reply(request, 401, ["error": body])
         }
         var failure = with { refusals.isEmpty ? nil : refusals.removeFirst() }
+        if path == "/api/storage/changes", query(request)["after"] != "0", with({ defer { expiresCursor = false }; return expiresCursor }) {
+            failure = .init(status: 410, code: "storage_cursor_expired", extra: ["epoch": 1])
+        }
         if failure == nil, request.url!.scheme != "https" { complain("not HTTPS") }
         if failure == nil {
             guard let connection = connection(request) else { return reply(request, 401, ["error": ["code": "account_token_invalid", "message": "x"]]) }
@@ -184,13 +194,18 @@ private final class ContractSite: ServiceTransport, DeviceStreamTransport, @unch
             return ["deleted": receipts.count]
         case "GET /api/storage/changes":
             guard let collection = query(request)["collection"] else { throw DeviceCloudError.other("storage_invalid_request") }
-            // The object comes on the second page.
-            let found = try await connection.object(className: collection, object: "shared")
-            if query(request)["after"] == "0" { return ["epoch": found.epoch, "cursor": 7, "more": true, "changes": [["collection": collection, "id": "other", "version": 1, "deleted": true, "ciphertext": NSNull()]]] }
+            // The object comes on the second page. What a cursor looks like is up to the service.
+            let found = try await connection.object(className: collection, object: "shared"), next = "100-151"
+            if query(request)["after"] == "0" { return ["epoch": found.epoch, "cursor": next, "more": true, "changes": [["collection": collection, "id": "other", "version": 1, "deleted": true, "ciphertext": NSNull()]]] }
+            guard query(request)["after"] == next else {
+                complain("cursor")
+                throw DeviceCloudError.other("storage_invalid_request")
+            }
+            if let page = with({ () -> [String: Any]? in defer { brokenPage = nil }; return brokenPage }) { return page }
             var change = object(found)
             change["collection"] = collection
             change["id"] = "shared"
-            return ["epoch": found.epoch, "cursor": 8, "more": false, "changes": found.version == 0 ? [] : [change]]
+            return ["epoch": found.epoch, "cursor": "152", "more": false, "changes": found.version == 0 ? [] : [change]]
         case "POST /api/storage/write":
             let json = try body(request, ["epoch", "writes"])
             guard let epoch = json["epoch"] as? Int, let writes = json["writes"] as? [[String: Any]], writes.count == 1, let entry = writes.first,
@@ -206,11 +221,11 @@ private final class ContractSite: ServiceTransport, DeviceStreamTransport, @unch
                 result["error"] = "storage_conflict"
                 result["current"] = object(current)
             }
-            return ["epoch": epoch, "cursor": 9, "results": [result]]
+            return ["epoch": epoch, "results": [result]]
         case "POST /api/storage/reset":
             guard let epoch = try body(request, ["epoch"])["epoch"] as? Int else { throw DeviceCloudError.other("storage_invalid_request") }
             try await connection.clear(epoch: epoch)
-            return ["epoch": epoch + 1, "cursor": 0]
+            return ["epoch": epoch + 1, "cursor": "0"]
         default:
             complain(path)
             throw DeviceCloudError.other("invalid_request")
@@ -235,10 +250,11 @@ private final class ContractSite: ServiceTransport, DeviceStreamTransport, @unch
                 do {
                     for try await event in events {
                         switch event {
-                        case .ready: continuation.yield("event: ready"); continuation.yield(#"data: {"relay":{"waiting":false},"storage":{"epoch":1,"cursor":0},"heartbeat":25}"#)
+                        case .ready: continuation.yield("event: ready"); continuation.yield(#"data: {"relay":{"waiting":false},"storage":{"epoch":1,"cursor":"0"},"heartbeat":25}"#)
                         case .relay: continuation.yield("event: relay"); continuation.yield(#"data: {"waiting":true}"#)
-                        case .storage: continuation.yield("event: storage"); continuation.yield(#"data: {"epoch":1,"cursor":43}"#)
+                        case .storage: continuation.yield("event: storage"); continuation.yield(#"data: {"epoch":1,"cursor":"43"}"#)
                         case .devices: continuation.yield("event: devices"); continuation.yield("data: {}")
+                        case .replaced: continuation.yield("event: end"); continuation.yield(#"data: {"reason":"replaced"}"#)
                         }
                     }
                 } catch DeviceCloudError.signedOut {
@@ -342,6 +358,35 @@ final class DeviceSiteCloudTests: XCTestCase {
         }
     }
 
+    /// An object that could not be looked for to the end is not one that is not there: what is
+    /// written over nothing has to be meant so.
+    func testAListIsReadToItsEnd() async throws {
+        let site = ContractSite(MemoryDeviceCloud()), (cloud, _, _) = site.signIn(), bytes = Data([1, 2, 3])
+        let nothing = try await cloud.object(className: "settings.v1", object: "shared")
+        XCTAssertEqual(nothing, CloudObject(epoch: 1, version: 0, bytes: nil))
+        let written = try await cloud.write(bytes, className: "settings.v1", object: "shared", over: nothing)
+        XCTAssertEqual(written, .written(version: 1))
+        let there = CloudObject(epoch: 1, version: 1, bytes: bytes)
+        let found = try await cloud.object(className: "settings.v1", object: "shared")
+        XCTAssertEqual(found, there)
+
+        for page in [["epoch": 1, "more": true, "changes": [[String: Any]]()], ["epoch": 1, "more": true, "changes": [[String: Any]](), "cursor": "100-151"],
+                     ["epoch": 1, "more": true, "changes": [[String: Any]](), "cursor": 200]] as [[String: Any]] {
+            site.breakNextList(with: page)
+            do {
+                let object = try await cloud.object(className: "settings.v1", object: "shared")
+                XCTFail("\(object)")
+            } catch {
+                XCTAssertEqual(error as? DeviceCloudError, .other("bad_response"))
+            }
+        }
+        // Something was deleted for good meanwhile. The list begins again.
+        site.expireNextCursor()
+        let again = try await cloud.object(className: "settings.v1", object: "shared")
+        XCTAssertEqual(again, there)
+        XCTAssertEqual(site.problems, [])
+    }
+
     func testASignInThatIsOverLeavesNothingBehind() async throws {
         let site = ContractSite(MemoryDeviceCloud()), (cloud, _, store) = site.signIn()
         site.refuse(401, "account_token_invalid")
@@ -435,7 +480,7 @@ final class DeviceSiteCloudTests: XCTestCase {
         site.say([": a comment", "event: ready", #"data: {"relay":null,"storage":null,"heartbeat":25}"#, "", "event: ping", "data: {}", "event:relay", "data:{}", "event: later", "data: {}",
                   "data: {}", "event: storage", "data: {}", "event: devices", "data: {}", "event: end", #"data: {"reason":"replaced"}"#, "event: relay", "data: {}"])
         var (seen, error) = try await events()
-        XCTAssertEqual(seen, [.ready, .relay, .storage, .devices])
+        XCTAssertEqual(seen, [.ready, .relay, .storage, .devices, .replaced])
         XCTAssertNil(error)
         site.say(["event: ready", "data: {}", "event: end", #"data: {"reason":"signed_out"}"#])
         (seen, error) = try await events()

@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import RimesCore
 
 /// The account's pages and this Mac as a device, driven the way the user drives them: with
@@ -435,10 +436,12 @@ private func checkPhoneSending() async throws -> String? {
     func pick(_ item: NSMenuItem?) { if let item, item.isEnabled, let action = item.action { NSApp.sendAction(action, to: item.target, from: item) } }
     let mailbox = try MailboxStore(storageRoot: folder), bus = InboundBus(mailboxStore: mailbox)
     func mailboxButton(_ device: String?) -> MailboxActionButton? {
-        guard let thread = mailbox.snapshot.threads.first(where: { $0.source.deviceID == device }) else { return nil }
-        let view = MailboxMessagesWorkspace(module: .inbox, store: mailbox)
+        mailbox.snapshot.threads.first { $0.source.deviceID == device && $0.contentWorkspace == .inbox }.flatMap { mailboxButton($0.id) }
+    }
+    func mailboxButton(_ thread: UUID) -> MailboxActionButton? {
+        let view = MailboxMessagesWorkspace(module: mailbox.thread(id: thread)?.contentWorkspace == .chat ? .chat : .inbox, store: mailbox)
         _ = view.view
-        view.selectThread(thread.id)
+        view.selectThread(thread)
         func all(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(all) }
         return all(view.view).compactMap { $0 as? MailboxActionButton }.first { $0.title.hasPrefix("发送到手机") }
     }
@@ -452,7 +455,11 @@ private func checkPhoneSending() async throws -> String? {
     await preview.demo.pair()
     guard await AccountPreview.wait(until: { PhoneSending.current != nil }), let phone = PhoneSending.current?.phones.first else { return "it is not offered with a phone" }
     func arrives(_ text: String, title: String = "") async -> Bool {
-        await AccountPreview.wait(until: { inbox.received.last?.text == text && inbox.received.last?.title == title })
+        if await AccountPreview.wait(until: { inbox.received.last?.text == text && inbox.received.last?.title == title }) { return true }
+        // Secure input belongs to the whole Mac: somebody at a password field turns sending off.
+        print("waited for “\(title)” \(text); the last to arrive was “\(inbox.received.last?.title ?? "-")” \(inbox.received.last?.text ?? "nothing").",
+              "Button on: \(button.isEnabled), secure input: \(IsSecureEventInputEnabled()), told: \(told.map(\.text)), transfers: \(preview.source.devices.state.transfers.map(\.state))")
+        return false
     }
     window.refresh()
     guard !button.isHidden, button.isEnabled, button.toolTip == "发送到“我的 iPhone”" else { return "the Buffer does not offer it" }
@@ -464,6 +471,24 @@ private func checkPhoneSending() async throws -> String? {
     buffer.discardForPrivacy()
     window.refresh()
     guard !button.isHidden, !button.isEnabled else { return "an empty Buffer can be sent" }
+    // What an AI wrote says so on the phone too, and nothing else does.
+    buffer.append("对话里的回答", origin: .plugin(id: MailboxModuleID.chat.pluginKey.rawID))
+    window.refresh()
+    button.performClick(nil)
+    guard await arrives("对话里的回答", title: "AI 生成") else { return "an AI's text arrives without saying so" }
+    buffer.discardForPrivacy()
+    buffer.append("自己写的原文", origin: .rime)
+    defer { DerivedBufferWorkspaceRouter.standIn = nil }
+    for (writesWithAI, result, sent, title) in [(true, "AI 的结果", "AI 的结果", "AI 生成"), (false, "本机的译文", "本机的译文", ""), (true, nil, "自己写的原文", "")] {
+        DerivedBufferWorkspaceRouter.standIn = LabelSmokeWorkspace(AITextProviderKind.codexCLI.pluginKey, writesWithAI: writesWithAI, TranslationRailSnapshot(
+            sourceText: "自己写的原文", outputBlocks: result.map { [TranslationOutputBlock(id: UUID(), text: $0)] } ?? [],
+            phase: result == nil ? .translating : .ready, transientThought: result == nil ? "先想一想" : nil))
+        window.refresh()
+        button.performClick(nil)
+        guard await arrives(sent, title: title) else { return "\(sent) arrives as \(inbox.received.last.map { "\($0.title)|\($0.text)" } ?? "nothing")" }
+    }
+    DerivedBufferWorkspaceRouter.standIn = nil
+    buffer.discardForPrivacy()
 
     pick(item(.saved(.note)))
     guard await arrives("杭州市\n一号楼", title: "地址") else { return "a note did not arrive" }
@@ -472,6 +497,10 @@ private func checkPhoneSending() async throws -> String? {
     guard item(.saved(.password)) == nil else { return "a password can be sent" }
     mailboxButton(nil)?.performClick(nil)
     guard await arrives("收件里的文字", title: "收件") else { return "a text from the Mailbox did not arrive" }
+    let asked = try mailbox.beginAIConversation(source: .codexCLI(), title: "问题", prompt: "问一句")
+    _ = try mailbox.completeGeneration(asked, response: "回答一句")
+    mailboxButton(asked.threadID)?.performClick(nil)
+    guard await arrives("回答一句", title: "AI 生成 · 问题") else { return "an answer from the Mailbox arrives without saying what it is" }
     // Not back to where it came from.
     let own = ReceivedDeviceText(id: "own", text: "手机发来的", title: "", device: phone.id, deviceName: phone.name, platform: .ios, sentAt: Date())
     guard await MacDeviceInbox(bus: { bus }).receive(own) == .accepted, mailbox.snapshot.threads.contains(where: { $0.source.deviceID == phone.id.text }),

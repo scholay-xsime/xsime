@@ -618,6 +618,39 @@ final class DeviceLinkTests: XCTestCase {
         try await eventually { await cloud.listenerCount == 0 }
     }
 
+    /// As when an app has been updated and its old copy still runs. The service gives a sign-in one
+    /// connection, and two that took it back from each other would do so for ever.
+    func testAConnectionThatAnotherProcessTookIsLeftToIt() async throws {
+        let (cloud, mac, phone) = try await pairedDevices(), other = mac.sameDevice()
+        await mac.link.start()
+        try await eventually { await cloud.listenerCount == 1 }
+        let before = mac.connection.streamCount
+        await other.link.start()
+        try await eventually { mac.connection.streamCount == before + 1 }
+        // Forty times what it waits after a connection that broke.
+        try await Task.sleep(nanoseconds: 600_000_000)
+        XCTAssertEqual(mac.connection.streamCount, before + 1, "it was taken back")
+        // The other one may be gone: this one asks now and then.
+        await other.link.stop()
+        for count in 1...2 {
+            try await phone.link.send("过一会儿到", to: mac.id())
+            try await eventually { await mac.inbox.texts.count == count }
+        }
+        XCTAssertEqual(mac.connection.streamCount, before + 1, "asking does not take it either")
+        // The user is back at this one.
+        await mac.link.refresh()
+        try await eventually { await cloud.listenerCount == 1 }
+        // So is an app that comes to the front.
+        await other.link.start()
+        try await eventually { mac.connection.streamCount == before + 3 }
+        await mac.link.stop()
+        await mac.link.start()
+        try await eventually { mac.connection.streamCount == before + 4 }
+        await mac.link.stop()
+        await other.link.stop()
+        try await eventually { await cloud.listenerCount == 0 }
+    }
+
     func testAFailedFetchIsTriedAgainWhileTheConnectionStands() async throws {
         let (cloud, mac, phone) = try await pairedDevices()
         await mac.link.start()
@@ -1027,6 +1060,7 @@ final class TestConnection: DeviceCloud, @unchecked Sendable {
     private var staleRecord: UInt64?
     private var registrations = 0
     private var attempts = 0
+    private var streams = 0
 
     init(_ base: MemoryDeviceConnection) {
         self.base = base
@@ -1055,6 +1089,8 @@ final class TestConnection: DeviceCloud, @unchecked Sendable {
     var registrationCount: Int { with { registrations } }
     /// How often this device has asked the service to pass something on, taken or not.
     var sendCount: Int { with { attempts } }
+    /// How often a connection for events was opened.
+    var streamCount: Int { with { streams } }
 
     func entitlements() async -> Set<String>? { await base.entitlements() }
     func signOut() async { await base.signOut() }
@@ -1087,7 +1123,10 @@ final class TestConnection: DeviceCloud, @unchecked Sendable {
         return try await base.write(bytes, className: className, object: object, over: current)
     }
     func clear(epoch: Int) async throws { try await base.clear(epoch: epoch) }
-    func events() async throws -> AsyncThrowingStream<DeviceCloudEvent, Error> { try await base.events() }
+    func events() async throws -> AsyncThrowingStream<DeviceCloudEvent, Error> {
+        with { streams += 1 }
+        return try await base.events()
+    }
 }
 
 /// One device: a sign-in, keys, files, and what the app would show.

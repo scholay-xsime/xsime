@@ -277,6 +277,9 @@ public actor DeviceLink {
 
     private var isRunning = false
     private var connection: Task<Void, Never>?
+    /// Another process of this app has the connection. Two that took it back from each other
+    /// would do so for ever: this one asks now and then, until there is a new reason to connect.
+    private var isReplaced = false
     private var isFetching = false, fetchAgain = false
     private var flushing: Task<Void, Never>?, flushAgain = false
     /// Whatever has not been answered is sent again when the app starts, and when a connection stands anew.
@@ -469,6 +472,7 @@ public actor DeviceLink {
     /// pairing, settings sync), keeps a connection to the service. For an app that keeps running.
     public func start() async {
         isRunning = true
+        isReplaced = false
         await look()
     }
 
@@ -503,6 +507,11 @@ public actor DeviceLink {
     /// One round: takes in what waits, sends what is left to send, syncs. For a keyboard, or an
     /// app that was just opened. Does nothing for a device that was never used for this.
     public func refresh() async {
+        isReplaced = false
+        await round()
+    }
+
+    private func round() async {
         await look()
         guard entitlements != nil, vault != nil else { return }
         await fetch()
@@ -539,7 +548,7 @@ public actor DeviceLink {
 
     /// Opens or closes the connection to match what there is to wait for.
     private func reconsiderConnection() {
-        let isWanted = isRunning && entitlements != nil && (isPairing || !usedHosts.isEmpty || !(vault?.peers.isEmpty ?? true) || vault?.sync?.enabled == true)
+        let isWanted = isRunning && !isReplaced && entitlements != nil && (isPairing || !usedHosts.isEmpty || !(vault?.peers.isEmpty ?? true) || vault?.sync?.enabled == true)
         if isWanted, connection == nil {
             connection = Task { [weak self] in await self?.listen() }
         } else if !isWanted, let running = connection {
@@ -567,6 +576,9 @@ public actor DeviceLink {
                     case .devices:
                         await loadDevices()
                         if state.sync == .waitingForKey { await syncNow() }
+                    case .replaced:
+                        isReplaced = true
+                        wake(in: 2 * minute)
                     }
                 }
             } catch {
@@ -574,8 +586,8 @@ public actor DeviceLink {
                 // The keys, or the sign-in, are gone: whatever brings them back starts this again.
                 if entitlements == nil { break }
             }
-            // One that held for a while starts over. One that is cut at once, as when two
-            // processes take it from each other, slows down.
+            if isReplaced { break }
+            // One that held for a while starts over. One that is cut at once slows down.
             failures = start.duration(to: .now) > .seconds(60) ? 1 : failures + 1
             let wait = min(60, pace / 2 * pow(2, Double(min(failures, 10) - 1)))
             try? await Task.sleep(nanoseconds: UInt64(wait * .random(in: 0.75...1.25) * 1_000_000_000))
@@ -604,7 +616,8 @@ public actor DeviceLink {
 
     private func wakeUp() async {
         alarm = nil
-        await refresh()
+        await round()
+        if isReplaced { wake(in: 2 * minute) }
     }
 
     /// Tries once more in about a minute what failed while the connection stands: no event of the

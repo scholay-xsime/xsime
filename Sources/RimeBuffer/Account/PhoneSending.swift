@@ -34,25 +34,26 @@ struct PhoneSending {
 
     // MARK: Offering it
 
-    /// One phone gets the text at once. Of several, the user picks one from a submenu.
-    func menuItem(subject: String = "", report: Report? = nil, text: @escaping () -> String?) -> NSMenuItem {
-        let item = CapsuleCardMenu.item(title, Self.symbol, isAllowed) { [phones] in send(text(), subject: subject, to: phones[0], report: report) }
+    /// One phone gets the text at once. Of several, the user picks one from a submenu. Text and
+    /// subject are those of the moment it is sent.
+    func menuItem(subject: @autoclosure @escaping () -> String = "", report: Report? = nil, text: @escaping () -> String?) -> NSMenuItem {
+        let item = CapsuleCardMenu.item(title, Self.symbol, isAllowed) { [phones] in send(text(), subject: subject(), to: phones[0], report: report) }
         if isAllowed, phones.count > 1 { item.submenu = menu(subject: subject, report: report, text: text) }
         item.toolTip = help
         return item
     }
 
     /// The same for a button, with the choice in a menu below it.
-    func send(from button: NSView, subject: String = "", report: Report? = nil, text: @escaping () -> String?) {
+    func send(from button: NSView, subject: @autoclosure @escaping () -> String = "", report: Report? = nil, text: @escaping () -> String?) {
         guard isAllowed else { return }
-        guard phones.count > 1 else { return send(text(), subject: subject, to: phones[0], report: report) }
+        guard phones.count > 1 else { return send(text(), subject: subject(), to: phones[0], report: report) }
         menu(subject: subject, report: report, text: text)
             .popUp(positioning: nil, at: NSPoint(x: 0, y: button.isFlipped ? button.bounds.maxY + 4 : -4), in: button)
     }
 
-    private func menu(subject: String, report: Report?, text: @escaping () -> String?) -> NSMenu {
+    private func menu(subject: @escaping () -> String, report: Report?, text: @escaping () -> String?) -> NSMenu {
         CapsuleCardMenu.make(phones.map { phone in
-            (phone.name, Self.symbol, true, { send(text(), subject: subject, to: phone, report: report) })
+            (phone.name, Self.symbol, true, { send(text(), subject: subject(), to: phone, report: report) })
         })
     }
 
