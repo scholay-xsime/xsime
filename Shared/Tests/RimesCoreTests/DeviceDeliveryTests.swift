@@ -523,8 +523,8 @@ final class DeviceDeliveryTests: XCTestCase {
     /// Two versions that cannot read each other must not go on telling each other so.
     func testAReceiptIsNeverAnswered() async throws {
         let (cloud, mac, phone) = try await pairedDevices(), recipient = try mac.ownRecord()
-        let start = Data([2]) + Data(count: 16)
-        let contents = [Data([2]), Data([2]) + Data(repeating: 7, count: 300), start + Data([1, 1]), start + Data([2, 0]), start + Data([77, 9]), start + Data([1, 0, 5])]
+        let start = Data([2]) + Data(count: 16), endings: [[UInt8]] = [[1, 1], [2, 0], [77, 9], [1, 0, 5]]
+        let contents = [Data([2]), Data([2]) + Data(repeating: 7, count: 300)] + endings.map { start + $0 }
         for content in contents {
             for isFilled in [true, false] {
                 var writer = ByteWriter(content)
