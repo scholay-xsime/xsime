@@ -41,6 +41,7 @@ import UIKit
         self.inbox = inbox
         self.defaults = defaults
         self.makeLink = makeLink
+        DeviceInboxSignal.listen
         inboxChanges = NotificationCenter.default.publisher(for: .deviceInboxChanged).receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.reload() }
     }
@@ -99,12 +100,12 @@ import UIKit
     /// The user is looking at the list. Returns the ones that were new. Without Full Access the
     /// keyboard cannot mark the files, so it keeps to itself how far it has shown them.
     func markSeen(isAllowed: Bool) -> Set<String> {
-        let new = items.filter(isNew)
-        guard let last = new.map(\.receivedAt).max() else { return [] }
-        if isAllowed {
-            inbox.markSeen(new)
+        let new = items.filter(isNew), unmarked = items.filter(\.isNew)
+        if isAllowed, !unmarked.isEmpty {
+            // With those shown here before there was Full Access: the app still counts them as new.
+            inbox.markSeen(unmarked)
             reload()
-        } else {
+        } else if let last = new.map(\.receivedAt).max() {
             defaults.set(last.timeIntervalSince1970, forKey: Self.seenKey)
             count()
             onChange?()

@@ -20,6 +20,7 @@ extension DeviceLinkModel {
 
     init(store: DeviceInboxStore = .init()) {
         self.store = store
+        DeviceInboxSignal.listen
         changes = NotificationCenter.default.publisher(for: .deviceInboxChanged).receive(on: DispatchQueue.main).sink { [weak self] _ in self?.reload() }
     }
 

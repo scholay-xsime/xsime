@@ -112,7 +112,7 @@ import XCTest
     func testATextTheAppDeletedIsGoneHereToo() throws {
         try receive("a", "一"); try receive("b", "二")
         let devices = local(), (window, controller) = host(devices); defer { window.isHidden = true }
-        // The app is another process: nobody tells the keyboard.
+        // The app is another process, and its word of it may come late or never.
         func deleteElsewhere(_ id: String) throws {
             let files = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil).filter { $0.lastPathComponent.contains(id) }
             XCTAssertEqual(files.count, 1)
@@ -152,6 +152,10 @@ import XCTest
         XCTAssertEqual(controller.developmentBufferSource.text, "App 收下的")
         controller.developmentOpenSettings(); window.layoutIfNeeded()
         XCTAssertFalse(chips(controller).contains { $0.hasPrefix("computer") })
+        // Once there is Full Access, what was shown without it no longer counts as new in the app.
+        later.reload()
+        XCTAssertEqual(later.markSeen(isAllowed: true).count, 1)
+        XCTAssertEqual(store.items().map(\.isNew), [false, false])
     }
 
     func testNothingIsOfferedToSomebodyWhoIsNotSignedIn() throws {

@@ -3,8 +3,23 @@ import Foundation
 import RimesCore
 
 extension Notification.Name {
-    /// This process changed the inbox: a text came in, was seen or was deleted.
+    /// The inbox changed, by this process or the other: a text came in, was seen or was deleted.
     static let deviceInboxChanged = Notification.Name("XSIMEDeviceInboxChanged")
+}
+
+/// The app and the keyboard are on the screen together in the app's own text fields. This tells
+/// the other one that the inbox changed. It carries nothing: the other looks for itself.
+enum DeviceInboxSignal {
+    private static let name = "org.scholay.rimes.ios.device-inbox" as CFString
+
+    /// Hears the other process, from the first use on. Whatever it changed is announced here too.
+    static let listen: Void = CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil, { _, _, _, _, _ in
+        NotificationCenter.default.post(name: .deviceInboxChanged, object: nil)
+    }, name, nil, .deliverImmediately)
+
+    static func send() {
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFNotificationName(name), nil, nil, true)
+    }
 }
 
 /// 信箱: texts from the user's own devices, waiting for the user. The app and the keyboard share
@@ -123,7 +138,10 @@ struct DeviceInboxStore: Sendable {
         changed()
     }
 
-    private func changed() { NotificationCenter.default.post(name: .deviceInboxChanged, object: nil) }
+    private func changed() {
+        NotificationCenter.default.post(name: .deviceInboxChanged, object: nil)
+        DeviceInboxSignal.send()
+    }
 
     // MARK: Files
 
