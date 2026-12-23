@@ -28,6 +28,7 @@
 - 输入：[候选矩阵](features/candidate-matrix.md)、[并击键位](features/chord-keymaps.md)、[统计与跟打](features/typing-metrics.md)。
 - 内容：[Capsule](features/capsule.md)、[捕获](features/capture.md)、[Mailbox](features/mailbox-workspaces.md)。
 - 插件：[配置契约](development/plugin-configuration.md)、[电音演奏](features/buffer-music.md)、[摩斯电码](features/morse-code.md)、[学术工具](features/scholay-buffer.md)。
+- 协议：[设备身份](protocols/identity.md)、[设备互认](protocols/pairing.md)、[信封](protocols/envelope.md)、[设置同步](protocols/settings-sync.md)。
 - 工程：[命名与兼容](development/branding.md)、[贡献规范](../CONTRIBUTING.md)、[验收附件规则](../validation/README.md)。
 - 分发：[未签名预览](release/unsigned-preview.md)、[跨平台数据预览](release/platform-preview.md)。
 
