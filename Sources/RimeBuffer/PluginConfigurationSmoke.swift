@@ -212,6 +212,7 @@ func runPluginConfigurationSmokeTest() -> Bool {
               ] == nil else {
             return fail("stream runtime bridge")
         }
+        if let problem = try streamInputNoteProblem() { return fail(problem) }
         var fractionalCandidateSnapshot = streamSnapshot
         fractionalCandidateSnapshot[
             StreamInputPluginConfigurationFieldID.candidateCount
@@ -410,6 +411,57 @@ func runPluginConfigurationSmokeTest() -> Bool {
 
     print("PASS: plugin configuration smoke")
     return true
+}
+
+/// The line under the choice of who guesses is in view while the text goes to 犀术AI, also before
+/// the choice is saved.
+private func streamInputNoteProblem() throws -> String? {
+    let suite = "plugin-configuration-note-\(UUID().uuidString)"
+    guard let defaults = UserDefaults(suiteName: suite) else { return "no defaults for the note" }
+    defer { defaults.removePersistentDomain(forName: suite) }
+    var asksBuiltInAI = true
+    let controller = PluginConfigurationViewController(model: try PluginConfigurationCatalog.makeStreamInputModel(
+        defaults: defaults, notificationCenter: NotificationCenter(), asksBuiltInAI: { asksBuiltInAI }))
+    let sheet = PluginConfigurationSheetFactory.make(contentViewController: controller, title: "Note smoke")
+    defer { sheet.close() }
+
+    func all(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(all) }
+    func place(_ view: NSView) -> NSRect { view.convert(view.bounds, to: controller.view) }
+    let views = all(controller.view)
+    guard let popup = views.compactMap({ $0 as? RimeFixedAccentPopUpButton }).first(where: { popup in
+        popup.itemArray.contains { $0.representedObject as? String == AITextProviderKind.openAICompatible.rawValue }
+    }) else { return "there is no choice of who guesses" }
+    func choose(_ kind: AITextProviderKind) {
+        popup.select(popup.itemArray.first { $0.representedObject as? String == kind.rawValue })
+        popup.sendAction(popup.action, to: popup.target)
+        controller.view.layoutSubtreeIfNeeded()
+    }
+    func note() -> NSTextField? {
+        views.compactMap { $0 as? NSTextField }.first { $0.stringValue == "打的字会自动发给犀术AI，正常内容不保存。" && !$0.isHiddenOrHasHiddenAncestor }
+    }
+
+    // As the form opens: 犀术AI is where this starts.
+    controller.view.layoutSubtreeIfNeeded()
+    guard let label = note() else { return "nothing says that what is typed goes to 犀术AI" }
+    let line = place(label), control = place(popup)
+    guard abs(line.minX - control.minX) <= 4, (0...14).contains(control.minY - line.maxY), controller.view.bounds.contains(line),
+          label.cell.map({ $0.cellSize(forBounds: NSRect(x: 0, y: 0, width: line.width, height: 1_000)).height <= line.height + 0.5 }) == true
+    else { return "the line is at \(line), its control at \(control)" }
+    for other in views where other !== label && !other.isHiddenOrHasHiddenAncestor && (other is NSTextField || other is NSButton || other is RimeFixedAccentSwitch) {
+        guard !place(other).insetBy(dx: 1, dy: 1).intersects(line) else { return "the line lies over \(type(of: other)) at \(place(other))" }
+    }
+    let actions = views.compactMap { $0 as? RimePointingHandButton }.filter { $0.title == "保存" }.map(place)
+
+    choose(.codexCLI)
+    guard note() == nil else { return "the line stays with another connector" }
+    guard let save = views.compactMap({ $0 as? RimePointingHandButton }).first(where: { $0.title == "保存" }), place(save).minY > actions[0].minY + 10
+    else { return "a line that is not there leaves a gap" }
+    choose(.openAICompatible)
+    guard note() != nil, place(save) == actions[0] else { return "the line does not come back" }
+    asksBuiltInAI = false
+    choose(.openAICompatible)
+    guard note() == nil else { return "the line is there for the user's own connector" }
+    return nil
 }
 
 /// Reproduces the production sheet sequence, including AppKit's size

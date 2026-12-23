@@ -6,6 +6,8 @@ import RimesCore
 /// account's access token at the moment it starts.
 enum MacBuiltInAI {
     static let displayName = "犀术AI"
+    /// Under the choice of who guesses in 意识流输入, the one function that sends text by itself.
+    static let typingNote = "打的字会自动发给犀术AI，正常内容不保存。"
 
     /// The service session, shared by the input method and the `service-account` window,
     /// which are separate processes. The lock file keeps them from refreshing together.
@@ -60,6 +62,13 @@ enum MacBuiltInAI {
             return BuiltInAI.message(status: 401, chinese: true) ?? "登录已失效"
         }
         return "无法连接犀术AI 的服务，请稍后再试"
+    }
+}
+
+extension AITextConnectorSelectionStore {
+    /// Whether the connector for AI services asks 犀术AI. It need not be the connector in use.
+    func asksBuiltInAI(catalogStore: AIProviderProfileCatalogStore = .shared) -> Bool {
+        (try? selectedProviderRouteReference(catalogStore: catalogStore))?.profileID == BuiltInAI.providerID
     }
 }
 
