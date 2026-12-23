@@ -2485,6 +2485,7 @@ final class ActionPluginHost {
     }
 
     private static func streamFailureSummary(_ message: String) -> String {
+        if message.contains("没有通过审核") { return "没有通过审核" }
         if message.contains("超时") { return "生成超时" }
         if message.contains("目标") { return "评论目标已变化" }
         if message.contains("取消") || message.contains("删除") { return "生成已取消" }

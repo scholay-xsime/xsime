@@ -273,6 +273,9 @@ final class AITextConnectorSelectionStore {
         return kind
     }
 
+    /// Whether anything was ever chosen. Until then `selectedKind` is only where things start.
+    var isChosen: Bool { defaults.object(forKey: Key.selectedKind) != nil }
+
     @discardableResult
     func select(_ kind: AITextProviderKind) -> Bool {
         let previous = selectedKind

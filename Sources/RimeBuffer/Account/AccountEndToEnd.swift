@@ -49,6 +49,45 @@ final class SitePageVisitor: @unchecked Sendable {
     }
 }
 
+/// Passes requests to a model on as they are, and keeps what they carried.
+private final class SentAIRequests: URLProtocol, URLSessionDataDelegate {
+    private static let lock = NSLock()
+    private static var kept: [(source: String?, status: Int)] = []
+    /// Where each request said its text came from, and what it was answered with.
+    static var all: [(source: String?, status: Int)] { lock.withLock { kept } }
+
+    static func configuration() -> URLSessionConfiguration {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [SentAIRequests.self]
+        return configuration
+    }
+
+    private var session: URLSession?
+    private var source: String?
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() { session?.invalidateAndCancel() }
+    override func startLoading() {
+        var onward = request
+        onward.httpBody = request.sentBody
+        source = (onward.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any])?["request_source"] as? String
+        let session = URLSession(configuration: .ephemeral, delegate: self, delegateQueue: nil)
+        self.session = session
+        session.dataTask(with: onward).resume()
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        Self.lock.withLock { Self.kept.append((source, (response as? HTTPURLResponse)?.statusCode ?? 0)) }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        completionHandler(.allow)
+    }
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) { client?.urlProtocol(self, didLoad: data) }
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        if let error { client?.urlProtocol(self, didFailWithError: error) } else { client?.urlProtocolDidFinishLoading(self) }
+        session.finishTasksAndInvalidate()
+    }
+}
+
 /// `account-e2e <folder>`: this Mac and a phone against a running stand-in of the site, whose
 /// address is XSIME_E2E_URL: rssd-center's `rssd/local-site/serve.cjs --client
 /// xsime=xsime://sign-in`, which answers with the Center's own code. The requests, the keys,
@@ -89,7 +128,6 @@ private final class AccountEndToEnd {
     private let habits: InputHabitsStore
     private let catalog: AIProviderProfileCatalogStore
     private let selection: AITextConnectorSelectionStore
-    private let consent: BuiltInAIConsent
     private let mac: MacAccount
 
     private let phoneAccount: ServiceAccountModel
@@ -110,14 +148,13 @@ private final class AccountEndToEnd {
         habits = InputHabitsStore(root: RimesPaths.userDirectory())
         catalog = AIProviderProfileCatalogStore(rootDirectory: files, legacyConfigurationStore: OpenAICompatibleConfigurationStore(rootDirectory: files))
         selection = AITextConnectorSelectionStore(defaults: defaults)
-        consent = BuiltInAIConsent(defaults: defaults)
         let inbox = MacDeviceInbox(bus: { bus })
         let link = DeviceLink(
             account: MacBuiltInAI.account,
             storage: DeviceLinkStorage(secrets: KeychainDeviceSecretStore(service: place.devicesItem), directory: place.devices, host: DeviceHost.digest()),
             platform: .macos, name: "测试 Mac", inbox: inbox, settings: MacSyncedSettings(habits: habits, defaults: defaults, notifications: NotificationCenter(), reloadHabits: {}))
         mac = MacAccount(account: ServiceAccountModel(account: MacBuiltInAI.account, address: address, deviceName: "测试 Mac"), devices: DeviceLinkModel(link: link),
-                         inbox: inbox, consent: consent, selection: selection, catalog: catalog, browser: { page, _ in try await site.agree(to: page) })
+                         inbox: inbox, selection: selection, catalog: catalog, usesDefaultAI: { false }, browser: { page, _ in try await site.agree(to: page) })
         let account = ServiceAccount(store: AccountPreviewSite())
         phoneAccount = ServiceAccountModel(account: account, address: address, deviceName: "测试 iPhone")
         phone = DeviceLinkModel(link: DeviceLink(account: account, storage: DeviceLinkStorage(secrets: MemoryDeviceSecretStore(), directory: files.appendingPathComponent("phone")),
@@ -191,14 +228,33 @@ private final class AccountEndToEnd {
         try await wait("the Mac hears that it arrived") { mac.devices.state.transfers.first?.state == .delivered }
     }
 
-    private func ask(_ text: String) async -> Result<[AITextProviderBlock], AITextProviderError>? {
+    /// What became of a request, and what the blocks it had shown until then say at the end.
+    private typealias Answer = (result: Result<[AITextProviderBlock], AITextProviderError>?, left: [String])
+
+    /// As any function that asks the text AI in use.
+    private func ask(_ text: String) async -> Answer {
+        await answer { AITextConnectorRegistry(selectionStore: self.selection, providers: [self.provider]).generate(AITextProviderRequest(requestID: UUID(), sourceText: text), onEvent: $0, completion: $1) }
+    }
+
+    /// As 意识流输入 asks for a guess while the user writes.
+    private func guess(_ letters: String) async -> Answer {
+        let engine = AIStreamInputInferenceEngine(provider: StreamInputConfiguredAITextProvider(
+            connectorRegistry: AITextConnectorRegistry(selectionStore: selection, providers: [provider]), defaults: defaults))
+        let request = StreamInputInferenceRequest(requestID: UUID(), sourceText: letters, automaticSyllableSpaceOffsets: [],
+                                                  settings: PluginConfigurationCatalog.streamInputSettings(defaults: defaults), enforcingMinimumAfterRetry: false, excludedGuesses: [])
+        return await answer { engine.infer(request, onEvent: $0, completion: $1) }
+    }
+
+    private var provider: AIProviderProfileTextProvider {
         let account = MacBuiltInAI.account
-        let provider = AIProviderProfileTextProvider(selectionStore: selection, catalogStore: catalog, builtInAccount: { account }, builtInConsent: consent)
-        guard let route = try? catalog.routeReference(profileID: BuiltInAI.providerID, routeID: MacBuiltInAI.routeID) else { return nil }
-        var result: Result<[AITextProviderBlock], AITextProviderError>?
-        _ = provider.generate(AITextProviderRequest(requestID: UUID(), sourceText: text, providerRoute: route), onEvent: { _ in }, completion: { result = $0 })
+        return AIProviderProfileTextProvider(selectionStore: selection, catalogStore: catalog, sessionConfigurationFactory: SentAIRequests.configuration, builtInAccount: { account })
+    }
+
+    private func answer(_ start: (@escaping (AITextProviderEvent) -> Void, @escaping (Result<[AITextProviderBlock], AITextProviderError>) -> Void) -> any AITextCancellable) async -> Answer {
+        var result: Result<[AITextProviderBlock], AITextProviderError>?, left: [Int: String] = [:]
+        _ = start({ if case .blockSnapshot(let block) = $0 { left[block.index] = block.text } }, { result = $0 })
         _ = await AccountPreview.wait(20) { result != nil }
-        return result
+        return (result, left.sorted { $0.key < $1.key }.map(\.value))
     }
 
     // MARK: The run
@@ -294,27 +350,71 @@ private final class AccountEndToEnd {
     }
 
     private func useAI() async throws {
-        guard case .failure(.invalidConfiguration(BuiltInAIConsent.missing))? = await ask("你好") else { throw Failure(description: "a request went out without an agreement") }
+        // Signing in was all it took.
+        try check(mac.usesBuiltInAI, "犀术AI is not in use after signing in")
         await mac.account.refresh()
-        let before = mac.account.aiAllowance?.remaining ?? 0
-        mac.useBuiltInAI()
-        let answer = await ask("把这句话润色一下")
-        guard case .success(let blocks)? = answer else { throw Failure(description: "犀术AI did not answer: \(String(describing: answer))") }
+        let before = mac.account.aiAllowance?.remaining ?? 0, mark = UUID().uuidString.prefix(8).lowercased()
+        let question = "把这句话润色一下 \(mark)", letters = "jintiantianqihenhao" + mark
+        let answer = await ask(question)
+        guard case .success(let blocks)? = answer.result else { throw Failure(description: "犀术AI did not answer: \(String(describing: answer.result))") }
         await mac.account.refresh()
         let after = mac.account.aiAllowance?.remaining ?? 0
         try check(before - after == 1, "one request used up \(before - after)")
         print("ok            犀术AI answered with \(blocks.map(\.text.count).reduce(0, +)) characters; \(after) requests left")
         try await picture("uses-ai", .account)
 
+        // What is sent while the user writes says so, and nothing else does. The service keeps an
+        // ordinary question, and nothing of what was typed.
+        let guessed = await guess(letters).result
+        let sent = SentAIRequests.all
+        try check(sent.count == 2 && sent[0].source == nil && sent[1].source == "typing" && sent.allSatisfy { $0.status == 200 }, "犀术AI was asked with \(sent), the guess: \(String(describing: guessed))")
+        try await kept("an ordinary question", question, improving: true, review: true)
+        try await kept("what was typed", letters, improving: false, review: false)
+        print("ok            the service keeps nothing of what was typed")
+
+        // The review turns a question down, or stops an answer on its way. The same words for
+        // both, and nothing of the answer is left.
+        for refused in [await ask("#refuse-input \(mark)"), await ask("#refuse-output \(mark)"), await guess("#refuse-output " + letters)] {
+            guard case .failure(.invalidConfiguration("这段内容没有通过审核，请换个说法再试。"))? = refused.result, refused.left.allSatisfy({ $0 == AITextProviderBlock.takenBack })
+            else { throw Failure(description: "the review was told as \(refused)") }
+        }
+        print("ok            what the review did not let through is told, and gone")
+
+        // Turned off on the Mac, on again on the phone.
+        try check(mac.account.improvement == true && phoneAccount.improvement == true, "the choice to improve 犀术AI does not start on")
+        try check(await mac.account.setImprovement(false), "the choice was not taken: \(String(describing: mac.account.error))")
+        try await kept("the question, turned off,", question, improving: false, review: true)
+        await phoneAccount.refresh()
+        try check(phoneAccount.improvement == false, "the phone does not hear of the choice")
+        try check(await phoneAccount.setImprovement(true), "the choice was not taken: \(String(describing: phoneAccount.error))")
+        await mac.account.refresh()
+        try check(mac.account.improvement == true, "the Mac does not hear of the choice")
+        let another = "再润色一句 \(mark)"
+        _ = await ask(another)
+        try await kept("a question, turned on again,", another, improving: true, review: true)
+        print("ok            the choice to improve 犀术AI is the same on both, and the service holds to it")
+
         try await site.call("/local/settings", body: ["ai": ["settings": ["perMinute": 1]]])
-        guard case .failure(.invalidConfiguration(let words))? = await ask("再来一次") else { throw Failure(description: "the limit of a minute was not kept") }
+        guard case .failure(.invalidConfiguration(let words))? = await ask("再来一次").result else { throw Failure(description: "the limit of a minute was not kept") }
         print("ok            past the limit of a minute: \(words)")
         await mac.account.forgetConversations()
         try check(mac.account.error == nil || mac.account.error?.code == "ai_rate_limited", "deleting the conversations: \(String(describing: mac.account.error))")
         try await site.call("/local/settings", body: ["ai": ["settings": ["perMinute": 10]]])
         try await site.call("/local/counts/clear", body: [:])
-        await mac.account.forgetConversations()
-        try check(mac.account.error == nil, "deleting the conversations: \(String(describing: mac.account.error))")
+        try check(await mac.account.forgetConversations(), "deleting the conversations: \(String(describing: mac.account.error))")
+        try await kept("a deleted conversation", another, improving: false, review: true)
+        print("ok            deleted conversations are gone, but for the copy the review keeps")
+    }
+
+    /// What the service has on record of a text: to improve its answers, and for its review.
+    private func kept(_ what: String, _ text: String, improving: Bool, review: Bool) async throws {
+        let records = try await site.call("/local/records")
+        func holds(_ list: String) throws -> Bool {
+            guard let items = records[list] as? [[String: Any]] else { throw Failure(description: "the service has no list of \(list)") }
+            return try items.contains { String(decoding: try JSONSerialization.data(withJSONObject: $0), as: UTF8.self).contains(text) }
+        }
+        let now = (try holds("conversations"), try holds("reviews"))
+        try check(now == (improving, review), "\(what) is kept to improve the answers: \(now.0), for the review: \(now.1)")
     }
 
     /// The account was signed out everywhere. The pairing outlives that.

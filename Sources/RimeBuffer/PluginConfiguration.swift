@@ -165,6 +165,9 @@ typealias PluginConfigurationFieldValidator = (
     _ snapshot: PluginConfigurationSnapshot
 ) -> String?
 
+/// What the values in the form mean, in one line that stays in view. Nil says nothing.
+typealias PluginConfigurationFieldNote = (_ snapshot: PluginConfigurationSnapshot) -> String?
+
 struct PluginConfigurationField {
     let id: String
     let title: String
@@ -173,6 +176,8 @@ struct PluginConfigurationField {
     let defaultValue: PluginConfigurationValue
     let isRequired: Bool
     let validator: PluginConfigurationFieldValidator?
+    /// Shown under the control, and asked for again whenever a value in the form changes.
+    let note: PluginConfigurationFieldNote?
 
     init(id: String,
          title: String,
@@ -180,7 +185,8 @@ struct PluginConfigurationField {
          kind: PluginConfigurationFieldKind,
          defaultValue: PluginConfigurationValue,
          isRequired: Bool = false,
-         validator: PluginConfigurationFieldValidator? = nil) {
+         validator: PluginConfigurationFieldValidator? = nil,
+         note: PluginConfigurationFieldNote? = nil) {
         self.id = id
         self.title = title
         self.helpText = helpText
@@ -188,6 +194,7 @@ struct PluginConfigurationField {
         self.defaultValue = defaultValue
         self.isRequired = isRequired
         self.validator = validator
+        self.note = note
     }
 
     static func text(id: String,
@@ -259,7 +266,8 @@ struct PluginConfigurationField {
                        helpText: String? = nil,
                        options: [PluginConfigurationChoice],
                        defaultValue: String,
-                       validator: PluginConfigurationFieldValidator? = nil)
+                       validator: PluginConfigurationFieldValidator? = nil,
+                       note: PluginConfigurationFieldNote? = nil)
         -> PluginConfigurationField {
         PluginConfigurationField(
             id: id,
@@ -268,7 +276,8 @@ struct PluginConfigurationField {
             kind: .choice(options: options),
             defaultValue: .string(defaultValue),
             isRequired: true,
-            validator: validator
+            validator: validator,
+            note: note
         )
     }
 
@@ -1145,8 +1154,16 @@ final class PluginConfigurationViewController: NSViewController,
         case number(PluginConfigurationNumberControl)
     }
 
+    private struct NoteRow {
+        let field: NSView
+        let row: NSView
+        let label: NSTextField
+    }
+
     private let model: PluginConfigurationModel
     private var controls: [String: FieldControl] = [:]
+    private var notes: [String: NoteRow] = [:]
+    private let content = NSStackView()
     private let statusLabel = NSTextField(wrappingLabelWithString: "")
     private let saveButton = RimePointingHandButton(
         title: "保存",
@@ -1174,6 +1191,7 @@ final class PluginConfigurationViewController: NSViewController,
 
     override func loadView() {
         controls.removeAll()
+        notes.removeAll()
 
         let root = NSView(frame: NSRect(
             x: 0,
@@ -1184,7 +1202,6 @@ final class PluginConfigurationViewController: NSViewController,
         let heading = NSTextField(labelWithString: model.schema.title)
         heading.font = .systemFont(ofSize: 22, weight: .semibold)
 
-        let content = NSStackView()
         content.translatesAutoresizingMaskIntoConstraints = false
         content.orientation = .vertical
         content.alignment = .leading
@@ -1207,7 +1224,14 @@ final class PluginConfigurationViewController: NSViewController,
                                          constant: -56).isActive = true
 
         for field in model.schema.fields {
-            content.addArrangedSubview(makeRow(for: field))
+            let row = makeRow(for: field)
+            content.addArrangedSubview(row)
+            // In view until the first values are loaded, so the form has room for it.
+            guard field.note != nil else { continue }
+            let note = makeNoteRow(under: row)
+            notes[field.id] = note
+            content.addArrangedSubview(note.row)
+            content.setCustomSpacing(Self.noteSpacing, after: row)
         }
 
         statusLabel.font = .systemFont(ofSize: 11)
@@ -1273,6 +1297,36 @@ final class PluginConfigurationViewController: NSViewController,
         } catch {
             setStatus(error.localizedDescription, isError: true)
         }
+        updateNotes()
+    }
+
+    private static let noteSpacing: CGFloat = 5
+
+    private func updateNotes() {
+        // While a number is being typed there is nothing to go by: the notes stay as they are.
+        guard !notes.isEmpty, let snapshot = try? snapshotFromControls() else { return }
+        for field in model.schema.fields {
+            guard let note = notes[field.id] else { continue }
+            let text = field.note?(snapshot) ?? ""
+            note.label.stringValue = text
+            note.row.isHidden = text.isEmpty
+            content.setCustomSpacing(text.isEmpty ? NSStackView.useDefaultSpacing : Self.noteSpacing, after: note.field)
+        }
+    }
+
+    private func makeNoteRow(under field: NSView) -> NoteRow {
+        let label = NSTextField(wrappingLabelWithString: " ")
+        label.font = .systemFont(ofSize: 11)
+        label.textColor = .secondaryLabelColor
+        label.isSelectable = false
+        label.widthAnchor.constraint(equalToConstant: 350).isActive = true
+        let space = NSView()
+        space.widthAnchor.constraint(equalToConstant: 250).isActive = true
+        let row = NSStackView(views: [space, label])
+        row.orientation = .horizontal
+        row.spacing = 20
+        row.widthAnchor.constraint(equalToConstant: 620).isActive = true
+        return NoteRow(field: field, row: row, label: label)
     }
 
     @objc private func saveTapped(_ sender: Any?) {
@@ -1315,6 +1369,7 @@ final class PluginConfigurationViewController: NSViewController,
 
     @objc private func controlChanged(_ sender: Any?) {
         setStatus("有未保存的更改", isError: false)
+        updateNotes()
     }
 
     func controlTextDidChange(_ obj: Notification) {

@@ -14,7 +14,6 @@ final class AIProviderProfileTextProvider: AITextProvider {
     private let catalogStore: AIProviderProfileCatalogStore
     private let sessionConfigurationFactory: () -> URLSessionConfiguration
     private let builtInAccount: () -> ServiceAccount
-    private let builtInConsent: BuiltInAIConsent
 
     init(
         selectionStore: AITextConnectorSelectionStore = .shared,
@@ -30,11 +29,9 @@ final class AIProviderProfileTextProvider: AITextProvider {
             configuration.waitsForConnectivity = false
             return configuration
         },
-        builtInAccount: @escaping () -> ServiceAccount = { MacBuiltInAI.account },
-        builtInConsent: BuiltInAIConsent = .shared
+        builtInAccount: @escaping () -> ServiceAccount = { MacBuiltInAI.account }
     ) {
         self.builtInAccount = builtInAccount
-        self.builtInConsent = builtInConsent
         self.selectionStore = selectionStore
         self.catalogStore = catalogStore
         self.sessionConfigurationFactory = sessionConfigurationFactory
@@ -76,7 +73,7 @@ final class AIProviderProfileTextProvider: AITextProvider {
             let resolved = try resolvedTextRoute(reference)
             let makeConfiguration = sessionConfigurationFactory
             let account = builtInAccount
-            let start: (String) throws -> any AITextCancellable = { apiKey in
+            let start: (_ apiKey: String, _ takesSource: Bool) throws -> any AITextCancellable = { apiKey, takesSource in
                 let configuration = OpenAICompatibleConfiguration(
                     baseURL: resolved.route.endpointOverride ?? resolved.profile.baseURL,
                     // A route's selected model is part of the frozen profile
@@ -94,7 +91,7 @@ final class AIProviderProfileTextProvider: AITextProvider {
                 // 犀术AI's service is asked in the messages format.
                 if resolved.profile.id == BuiltInAI.providerID {
                     return BuiltInAIMessagesOperation(
-                        request: try BuiltInAIMessagesOperation.request(from: urlRequest, whileTyping: request.isSentWhileTyping),
+                        request: try BuiltInAIMessagesOperation.request(from: urlRequest, whileTyping: request.isSentWhileTyping && takesSource),
                         outputContract: request.outputContract,
                         maximumAlternativeGuessCount: request.maximumAlternativeGuessCount,
                         sessionConfiguration: makeConfiguration(),
@@ -118,11 +115,11 @@ final class AIProviderProfileTextProvider: AITextProvider {
             // 犀术AI has no stored key: it takes the account's access token, which
             // may need refreshing first, so the request starts a moment later.
             if resolved.profile.id == BuiltInAI.providerID {
-                return BuiltInAIDeferredRequest(account: account(), consent: builtInConsent, start: start) { message in
+                return BuiltInAIDeferredRequest(account: account(), start: start) { message in
                     completion(.failure(.invalidConfiguration(message)))
                 }
             }
-            return try start(resolved.apiKey ?? "")
+            return try start(resolved.apiKey ?? "", false)
         } catch let error as AIProviderProfileStoreError {
             completion(.failure(.invalidConfiguration(error.localizedDescription)))
             return AITextNoopCancellation()

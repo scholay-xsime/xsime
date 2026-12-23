@@ -14,7 +14,10 @@ final class AccountSettingsPage: NSView {
     private let source: MacAccount
     private let column = NSStackView()
     private(set) var items: [AccountPageItem] = []
-    private var isWorking = false
+    /// How a question is put. A test answers it without anything on the screen.
+    var present: (NSAlert, NSWindow) async -> NSApplication.ModalResponse = { await $0.beginSheetModal(for: $1) }
+    /// What is being done.
+    private var action: AccountAction?
     private var watching = Set<AnyCancellable>()
     /// Since when a button has been in view that must not be pressed by accident.
     private var shownSince: [AccountAction: Date] = [:]
@@ -56,7 +59,7 @@ final class AccountSettingsPage: NSView {
     }
 
     private func update(always: Bool = false) {
-        let next = page.items(source, working: isWorking)
+        let next = page.items(source, during: action)
         guard always || next != items else { return }
         items = next
         let delayed = Set(next.flatMap(\.buttons).filter { $0.delay > 0 }.map(\.action))
@@ -78,19 +81,25 @@ final class AccountSettingsPage: NSView {
 
     /// One at a time: every other control is off meanwhile. A switch goes back when the user said no.
     private func perform(_ action: AccountAction) {
-        guard !isWorking else { return }
+        guard self.action == nil else { return }
         if action == .deleteAccount { return deleteAccount() }
-        isWorking = true
+        self.action = action
         update()
         Task {
             await source.perform(action) { [weak self] in await self?.ask($0) }
-            isWorking = false
-            update(always: true)
+            finished()
         }
+    }
+
+    private func finished() {
+        action = nil
+        update(always: true)
     }
 
     private func ask(_ question: AccountQuestion) async -> String? {
         guard let window else { return nil }
+        // Nothing left to decide: this says how it went, and the page behind it shows that already.
+        if question.cancel == nil { finished() }
         let alert = NSAlert()
         alert.messageText = question.title
         alert.informativeText = question.text
@@ -104,7 +113,7 @@ final class AccountSettingsPage: NSView {
             alert.window.initialFirstResponder = input
             field = input
         }
-        guard await alert.beginSheetModal(for: window) == .alertFirstButtonReturn else { return nil }
+        guard await present(alert, window) == .alertFirstButtonReturn else { return nil }
         return field?.stringValue ?? ""
     }
 
@@ -113,7 +122,7 @@ final class AccountSettingsPage: NSView {
         let sheet = NSWindow(contentViewController: NSHostingController(rootView: EmptyView()))
         let isPresented = Binding(get: { sheet.sheetParent != nil }, set: { [weak window] in if !$0 { window?.endSheet(sheet) } })
         sheet.contentViewController = NSHostingController(
-            rootView: ServiceAccountDeleteSheet(model: source.account, host: source.host, isPresented: isPresented))
+            rootView: ServiceAccountDeleteSheet(model: source.account, isPresented: isPresented))
         window.beginSheet(sheet)
     }
 
@@ -164,6 +173,18 @@ final class AccountSettingsPage: NSView {
         return view
     }
 
+    /// Text that opens something to read. It changes nothing, so it is never off.
+    private func link(_ button: AccountButton) -> NSButton {
+        let view = AccountControlButton(title: button.title, target: self, action: #selector(pressed(_:)))
+        view.pageAction = button.action
+        view.isBordered = false
+        view.attributedTitle = NSAttributedString(string: button.title, attributes: [
+            .font: NSFont.systemFont(ofSize: 11), .foregroundColor: RimeUI.accentTextColor, .underlineStyle: NSUnderlineStyle.single.rawValue])
+        view.setContentHuggingPriority(.required, for: .horizontal)
+        view.setContentCompressionResistancePriority(.required, for: .horizontal)
+        return view
+    }
+
     @objc private func pressed(_ sender: NSControl) {
         if let action = (sender as? AccountControl)?.pageAction { perform(action) }
     }
@@ -194,6 +215,7 @@ final class AccountSettingsPage: NSView {
             value.setContentHuggingPriority(.defaultHigh, for: .horizontal)
             views.append(value)
         }
+        if let link = row.link { views.append(self.link(link)) }
         switch row.control {
         case .none: break
         case .button(let button): views.append(self.button(button))

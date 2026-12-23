@@ -263,7 +263,8 @@ enum PluginConfigurationCatalog {
 
     static func makeStreamInputModel(
         defaults: UserDefaults = .standard,
-        notificationCenter: NotificationCenter = .default
+        notificationCenter: NotificationCenter = .default,
+        asksBuiltInAI: @escaping () -> Bool = { AITextConnectorSelectionStore.shared.asksBuiltInAI() }
     ) throws -> PluginConfigurationModel {
         let schema = PluginConfigurationSchema(
             pluginID: BuiltInPluginID.streamInput,
@@ -276,7 +277,12 @@ enum PluginConfigurationCatalog {
                     helpText: "意识流猜测完全由所选连接器完成；这是它自己的选择，不会改动其他插件的渠道。",
                     options: aiConnectorChoices,
                     defaultValue:
-                        AITextProviderKind.openAICompatible.rawValue
+                        AITextProviderKind.openAICompatible.rawValue,
+                    note: { snapshot in
+                        guard snapshot.string(StreamInputPluginConfigurationFieldID.connector) == AITextProviderKind.openAICompatible.rawValue,
+                              asksBuiltInAI() else { return nil }
+                        return MacBuiltInAI.typingNote
+                    }
                 ),
                 .number(
                     id: StreamInputPluginConfigurationFieldID.candidateCount,

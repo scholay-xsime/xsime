@@ -17,7 +17,7 @@ enum AccountPage: String, CaseIterable {
 /// Everything a page can be asked to do.
 enum AccountAction: Hashable {
     case signIn, retry, manageInBrowser, signOut, deleteAccount
-    case useBuiltInAI, showTerms, forgetConversations
+    case useBuiltInAI, showPrivacyNotice, setImprovement(Bool), forgetConversations, reportAnswer
     case rename, pair, allowPairing, declinePairing, closePairing, showProtection
     case remove(DeviceID, name: String)
     case setSync(Bool), resetSync, clearSync, explainSync
@@ -44,6 +44,8 @@ struct AccountRow: Equatable {
     var value = ""
     /// More about it, shown while the pointer rests on the title.
     var detail = ""
+    /// Something to read about it, beside the control.
+    var link: AccountButton?
     var control = Control.none
 }
 
@@ -59,7 +61,9 @@ enum AccountPageItem: Equatable {
 
     var buttons: [AccountButton] {
         switch self {
-        case .row(let row): if case .button(let button) = row.control { return [button] } else { return [] }
+        case .row(let row):
+            guard case .button(let button) = row.control else { return row.link.map { [$0] } ?? [] }
+            return [row.link, button].compactMap { $0 }
         case .card(_, _, _, let buttons): return buttons
         case .heading, .code: return []
         }
@@ -68,8 +72,9 @@ enum AccountPageItem: Equatable {
 
 @MainActor
 extension AccountPage {
-    /// `working` is an action under way: nothing else can be asked for until it is done.
-    func items(_ source: MacAccount, working: Bool = false, now: Date = Date()) -> [AccountPageItem] {
+    /// `action` is under way: nothing else can be asked for until it is done.
+    func items(_ source: MacAccount, during action: AccountAction? = nil, now: Date = Date()) -> [AccountPageItem] {
+        let working = action != nil
         guard source.account.loaded else {
             guard source.isUnreadable else { return [] }
             return [.card(title: "", text: "读不到这台 Mac 上保存的登录。请确认登录钥匙串已经解锁，然后重试。", isProblem: true,
@@ -82,7 +87,7 @@ extension AccountPage {
                                buttons: [AccountButton(title: "重试", action: .retry, isEnabled: !working)]))
         }
         switch self {
-        case .account: items += account(source, working, now)
+        case .account: items += account(source, action, now)
         case .devices: items += devices(source, working)
         case .sync: items += sync(source, working)
         }
@@ -100,8 +105,7 @@ extension AccountPage {
         let isWaiting = source.account.phase == .signingIn
         items.append(.card(
             title: "登录犀术IME 账号",
-            text: "账号是可选的，不登录不影响输入。登录后可以使用犀术AI；会员还可以在自己的手机和电脑之间传文字、同步设置。\n\n"
-                + "登录和注册在 \(source.host) 的页面上进行，本应用看不到你的密码。登录会把这台 Mac 的名称发给 \(source.host)，不会上传输入内容、词库或设置。",
+            text: "登录后直接能用犀术AI，不用填 API Key。会员还可以在自己的手机和电脑之间传文字、同步设置。\n\n" + ServiceText.signedOutNote(chinese: true),
             isProblem: false,
             buttons: [AccountButton(title: isWaiting ? "正在等待浏览器里的登录…" : "登录或注册…", action: .signIn, isEnabled: !working && !isWaiting)]))
         return items
@@ -109,8 +113,8 @@ extension AccountPage {
 
     // MARK: 账号
 
-    private func account(_ source: MacAccount, _ working: Bool, _ now: Date) -> [AccountPageItem] {
-        let account = source.account
+    private func account(_ source: MacAccount, _ action: AccountAction?, _ now: Date) -> [AccountPageItem] {
+        let account = source.account, working = action != nil
         let passwordless = account.credentials?.hasPassword == false
         func button(_ title: String, _ action: AccountAction) -> AccountRow.Control {
             .button(AccountButton(title: title, action: action, isEnabled: !working))
@@ -126,26 +130,35 @@ extension AccountPage {
             items.append(.row(AccountRow(symbol: "checkmark.seal", title: "会员", value: ServiceText.membershipValidity(membership, chinese: true),
                                          detail: ServiceText.membershipAIBenefit(membership, chinese: true) ?? "")))
         }
-        items += builtInAI(source, working, now)
+        items += builtInAI(source, action, now)
         items += [
             .heading("退出与注销"),
             .row(AccountRow(symbol: "rectangle.portrait.and.arrow.right", title: "退出登录", detail: Self.signOutConsequences, control: button("退出登录…", .signOut))),
-            .row(AccountRow(symbol: "person.crop.circle.badge.xmark", title: "注销账号", detail: "永久删除这个账号，连同会员、保存的犀术AI 对话、设备列表和同步的设置。",
+            .row(AccountRow(symbol: "person.crop.circle.badge.xmark", title: "注销账号", detail: "永久删除这个账号",
                             control: button("注销账号…", .deleteAccount))),
         ]
         return items
     }
 
-    static let signOutConsequences = "退出后，这台 Mac 不再是账号里的设备：配对会解除，设置同步会关闭，还没发出和还没收到的文字会丢失。词库、设置和已经收到的文字留在本机。"
+    static let signOutConsequences = "退出后会解除配对，还没收到的文字会丢失。词库和设置不受影响。"
 
-    private func builtInAI(_ source: MacAccount, _ working: Bool, _ now: Date) -> [AccountPageItem] {
-        let account = source.account
+    private func builtInAI(_ source: MacAccount, _ action: AccountAction?, _ now: Date) -> [AccountPageItem] {
+        let account = source.account, working = action != nil
+        // Nil from a service that does not offer the choice.
+        let improvement: [AccountPageItem] = account.improvement.map { stored in
+            // A switch stays where the user put it until the service has answered.
+            var isOn = stored
+            if case .setImprovement(let wanted) = action { isOn = wanted }
+            return [.row(AccountRow(symbol: "wand.and.stars", title: ServiceText.improveName(chinese: true), value: ServiceText.improveNote(chinese: true),
+                                    control: .toggle(isOn: isOn, action: .setImprovement(!isOn), isEnabled: !working)))]
+        } ?? []
         // Nil while it is not known, and from a service that has no AI.
-        guard let allowance = account.aiAllowance else { return [] }
+        guard let allowance = account.aiAllowance else { return improvement.isEmpty ? [] : [.heading(MacBuiltInAI.displayName)] + improvement }
         var items: [AccountPageItem] = [.heading(MacBuiltInAI.displayName)]
         if let problem = source.providerProblem { items.append(self.problem(problem)) }
+        let notice = account.privacyPage.map { _ in AccountButton(title: "《隐私说明》", action: .showPrivacyNotice) }
         if account.ai == nil {
-            items.append(.card(title: "", text: ServiceText.noAllowance(member: account.membership != nil, chinese: true), isProblem: false, buttons: []))
+            items.append(.row(AccountRow(symbol: "sparkles", title: "文本 AI", value: ServiceText.noAllowance(member: account.membership != nil, chinese: true), link: notice)))
         } else {
             let note = ServiceText.allowanceNote(allowance, chinese: true) ?? ""
             for window in allowance.windows {
@@ -154,16 +167,17 @@ extension AccountPage {
                 items.append(.row(AccountRow(symbol: "gauge.with.dots.needle.33percent", title: ServiceText.allowanceTitle(window.period, chinese: true),
                                              value: [count, reset].compactMap { $0 }.joined(separator: " · "), detail: note)))
             }
-            let isUsed = source.usesBuiltInAI && source.agreedToBuiltInAI
             items.append(.row(AccountRow(
-                symbol: "sparkles", title: "文本 AI", value: isUsed ? "正在使用" : "", detail: "可以在“连接器”页改用别的 Provider",
-                control: isUsed ? .none : .button(AccountButton(title: source.usesBuiltInAI ? "同意并使用…" : "用作文本 AI", action: .useBuiltInAI, isEnabled: !working)))))
+                symbol: "sparkles", title: "文本 AI", value: source.usesBuiltInAI ? "正在使用" : "", detail: "可以在“连接器”页改用别的 Provider", link: notice,
+                control: source.usesBuiltInAI ? .none : .button(AccountButton(title: "用作文本 AI", action: .useBuiltInAI, isEnabled: !working)))))
         }
+        items.append(.row(AccountRow(symbol: "cpu", title: "模型", value: ServiceText.modelNotice(source.modelNotice, chinese: true))))
+        items += improvement
         items += [
-            .row(AccountRow(symbol: "cpu", title: "模型", value: ServiceText.modelNotice(source.modelNotice, chinese: true))),
-            .row(AccountRow(symbol: "doc.text", title: "内容去向与保存", control: .button(AccountButton(title: "查看说明…", action: .showTerms)))),
-            .row(AccountRow(symbol: "text.bubble", title: "保存的对话", detail: "提交的内容和回答保存最长 6 个月",
+            .row(AccountRow(symbol: "text.bubble", title: ServiceText.deleteConversations(chinese: true),
                             control: .button(AccountButton(title: "删除…", action: .forgetConversations, isEnabled: !working)))),
+            .row(AccountRow(symbol: "exclamationmark.bubble", title: "举报犀术AI 的回答",
+                            control: .button(AccountButton(title: "写邮件…", action: .reportAnswer, isEnabled: !working)))),
         ]
         return items
     }
@@ -252,7 +266,7 @@ extension AccountPage {
         let isOn = state.sync != .off
         var value = "", problem: String?, canReset = false
         switch state.sync {
-        case .off: value = state.canSync ? "" : DeviceLinkText.membersOnly(chinese: true)
+        case .off: value = state.canSync ? DeviceLinkText.syncNote(chinese: true) : DeviceLinkText.membersOnly(chinese: true)
         case .working: value = DeviceLinkText.sync(state.sync, hasDevices: false, chinese: true)
         case .upToDate(let date): value = "\(DeviceLinkText.sync(state.sync, hasDevices: false, chinese: true)) · \(Self.when(date))"
         case .waitingForKey, .failed(.rolledBack), .failed(.unreadable):

@@ -1,5 +1,6 @@
 import AppKit
 import RimesCore
+import SwiftUI
 
 /// Stands in for the service's account and AI routes, for the previews and the smoke test.
 final class AccountPreviewSite: ServiceTransport, ServiceSecretStore, @unchecked Sendable {
@@ -10,8 +11,16 @@ final class AccountPreviewSite: ServiceTransport, ServiceSecretStore, @unchecked
     private var membership: Any = NSNull()
     private var windows: [[String: Any]] = []
     private var isDown = false, isLocked = false
+    private var refused: String?, held: String?
+    private var improve: Bool? = true
+    private var choices: [Choice] = []
     private var forgotten = 0, requests = 0
 
+    /// Whether conversations may be used to improve the answers, as the user said it.
+    struct Choice: Equatable { let agree: Bool; let notice: String }
+
+    /// What the service was told of that choice.
+    var choicesMade: [Choice] { lock.withLock { choices } }
     /// How often the kept conversations were deleted.
     var timesForgotten: Int { lock.withLock { forgotten } }
     /// How often the service was asked for anything.
@@ -31,14 +40,20 @@ final class AccountPreviewSite: ServiceTransport, ServiceSecretStore, @unchecked
 
     func setAllowance(_ list: [[String: Any]]) { lock.withLock { windows = list } }
     func setDown(_ down: Bool) { lock.withLock { isDown = down } }
+    /// One of the service's paths that answers with an error from now on.
+    func setRefused(_ path: String?) { lock.withLock { refused = path } }
+    /// One of the service's paths that does not answer until this is taken back.
+    func setHeld(_ path: String?) { lock.withLock { held = path } }
+    /// Nil for a service that does not offer the choice.
+    func setImprovement(_ isOn: Bool?) { lock.withLock { improve = isOn } }
     /// As while the login keychain is locked.
     func setLocked(_ locked: Bool) { lock.withLock { isLocked = locked } }
 
-    /// Stores a session as signing in would.
-    func signIn() throws {
+    /// Stores a session as signing in would, of an account with a password or one of a platform.
+    func signIn(hasPassword: Bool = true) throws {
         try write(JSONSerialization.data(withJSONObject: [
-            "address": Self.address, "email": "user@example.com", "accessToken": "access",
-            "accessExpiresAt": Date().timeIntervalSinceReferenceDate + 3000, "refreshToken": "refresh",
+            "address": Self.address, "email": hasPassword ? "user@example.com" : "", "identities": hasPassword ? [] : [["platform": "apple", "label": "user"]],
+            "accessToken": "access", "accessExpiresAt": Date().timeIntervalSinceReferenceDate + 3000, "refreshToken": "refresh",
         ] as [String: Any]), key: "site-credentials")
     }
 
@@ -52,10 +67,13 @@ final class AccountPreviewSite: ServiceTransport, ServiceSecretStore, @unchecked
     func delete(_ key: String) throws { lock.withLock { secrets[key] = nil } }
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        let answer: [String: Any] = try lock.withLock {
+        while let path = lock.withLock({ held }), path == request.url?.path { try await Task.sleep(nanoseconds: 5_000_000) }
+        let answer: [String: Any]? = try lock.withLock {
             requests += 1
             guard !isDown else { throw URLError(.notConnectedToInternet) }
-            let account: [String: Any] = ["email": "user@example.com", "identities": [[String: Any]](), "membership": membership]
+            guard request.url?.path != refused else { return nil }
+            var account: [String: Any] = ["email": "user@example.com", "identities": [[String: Any]](), "membership": membership]
+            account["improve"] = improve
             switch request.url?.path {
             case "/api/account/token":
                 return ["tokenType": "Bearer", "accessToken": "access", "expiresIn": 3600, "refreshToken": "refresh", "account": account]
@@ -67,11 +85,17 @@ final class AccountPreviewSite: ServiceTransport, ServiceSecretStore, @unchecked
             case "/api/ai/v1/messages":
                 forgotten += 1
                 return ["conversations": "deleted"]
+            case "/api/account/improve":
+                guard improve != nil, let body = request.httpBody, let said = try JSONSerialization.jsonObject(with: body) as? [String: Any],
+                      let agree = said["agree"] as? Bool, let notice = said["notice"] as? String else { return nil }
+                choices.append(Choice(agree: agree, notice: notice))
+                improve = agree
+                return ["improve": agree]
             default: throw URLError(.badURL)
             }
         }
-        return (try JSONSerialization.data(withJSONObject: answer),
-                HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        return (try JSONSerialization.data(withJSONObject: answer ?? ["error": ["code": "service_failed", "message": ""]]),
+                HTTPURLResponse(url: request.url!, statusCode: answer == nil ? 503 : 200, httpVersion: nil, headerFields: nil)!)
     }
 }
 
@@ -82,9 +106,20 @@ final class AccountPreview {
     let demo: DeviceLinkDemo
     let source: MacAccount
     let selection: AITextConnectorSelectionStore
+    let catalog: AIProviderProfileCatalogStore
+    let surroundings = Surroundings()
     private let defaults: UserDefaults
     private let suite = "account-preview-\(UUID().uuidString)"
     private let folder = FileManager.default.temporaryDirectory.appendingPathComponent("RIMES-account-preview-\(UUID().uuidString)", isDirectory: true)
+
+    /// What the account finds on this Mac beside itself.
+    final class Surroundings {
+        /// Whether the text AI this Mac starts with has been set up.
+        var usesDefaultAI = false
+        /// Whether there is an app for what is opened.
+        var canOpen = true
+        var opened: [URL] = []
+    }
 
     init(isMember: Bool, inbox: MacDeviceInbox? = nil, phoneInbox: DeviceTextInbox? = nil,
          settings: SyncedSettingsSource? = nil, phoneSettings: SyncedSettingsSource? = nil) {
@@ -92,14 +127,19 @@ final class AccountPreview {
         demo = DeviceLinkDemo(isMember: isMember, computerInbox: inbox, phoneInbox: phoneInbox, computerSettings: settings, phoneSettings: phoneSettings)
         defaults = UserDefaults(suiteName: suite)!
         selection = AITextConnectorSelectionStore(defaults: defaults)
+        catalog = AIProviderProfileCatalogStore(rootDirectory: folder, legacyConfigurationStore: OpenAICompatibleConfigurationStore(rootDirectory: folder))
         source = MacAccount(
             account: ServiceAccountModel(account: ServiceAccount(store: site, transport: site), address: AccountPreviewSite.address, deviceName: "书房的 Mac"),
-            devices: demo.computer, inbox: inbox, consent: BuiltInAIConsent(defaults: defaults), selection: selection,
-            catalog: AIProviderProfileCatalogStore(rootDirectory: folder, legacyConfigurationStore: OpenAICompatibleConfigurationStore(rootDirectory: folder)),
+            devices: demo.computer, inbox: inbox, selection: selection, catalog: catalog,
+            usesDefaultAI: { [surroundings] in surroundings.usesDefaultAI },
             browser: { page, _ in
                 // What the site's page answers with once the user has signed in.
                 let state = URLComponents(url: page, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "state" }?.value ?? ""
                 return URL(string: "xsime://sign-in?code=preview&state=\(state)")!
+            },
+            open: { [surroundings] in
+                surroundings.opened.append($0)
+                return surroundings.canOpen
             })
     }
 
@@ -107,6 +147,9 @@ final class AccountPreview {
         defaults.removePersistentDomain(forName: suite)
         try? FileManager.default.removeItem(at: folder)
     }
+
+    /// Lets everything through that was published until now.
+    static func settle() async { await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } } }
 
     /// Waits for something that arrives from another task, and says whether it came.
     static func wait(_ seconds: TimeInterval = 5, until isTrue: () async -> Bool) async -> Bool {
@@ -150,7 +193,12 @@ func renderAccountPages(to directory: String) async -> Bool {
         await $0.source.account.refresh()
     }
     await render("account-member", .account)
-    await render("account-member-uses-ai", .account) { $0.source.useBuiltInAI() }
+    await render("account-uses-another-ai", .account) { $0.selection.select(.codexCLI) }
+    await render("account-improvement-off", .account) { _ = await $0.source.account.setImprovement(false) }
+    await render("account-without-the-choice", .account) {
+        $0.site.setImprovement(nil)
+        await $0.source.account.refresh()
+    }
     await render("account-offline", .account) {
         $0.site.setDown(true)
         await $0.source.account.refresh()
@@ -186,7 +234,45 @@ func renderAccountPages(to directory: String) async -> Bool {
         await preview.demo.computer.link.setSync(true)
         _ = await AccountPreview.wait { preview.demo.computer.state.sync == .waitingForKey }
     }
+    isFine = await renderSheets(to: folder) && isFine
     return await renderPhoneWindows(to: folder) && isFine
+}
+
+/// The sheets that belong to the account but to none of its pages: deleting it, and what 意识流输入
+/// says while 犀术AI guesses.
+@MainActor
+private func renderSheets(to folder: URL) async -> Bool {
+    func draw(_ controller: NSViewController, _ name: String) async -> Bool {
+        let window = NSWindow(contentViewController: controller)
+        window.isReleasedWhenClosed = false
+        window.appearance = RimeUI.appKitAppearance
+        defer { window.close() }
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        window.layoutIfNeeded()
+        guard let view = window.contentView?.superview, let picture = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return false }
+        view.cacheDisplay(in: view.bounds, to: picture)
+        return (try? picture.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent(name + ".png"))) != nil
+    }
+    var isFine = true
+    for hasPassword in [true, false] {
+        let preview = AccountPreview(isMember: true)
+        defer { preview.remove() }
+        try? preview.site.signIn(hasPassword: hasPassword)
+        // Not asked for the account: the made-up one always has a password.
+        preview.site.setDown(true)
+        let model = ServiceAccountModel(account: ServiceAccount(store: preview.site, transport: preview.site), address: AccountPreviewSite.address, deviceName: "书房的 Mac")
+        await model.load()
+        let sheet = ServiceAccountDeleteSheet(model: model, isPresented: .constant(true))
+        isFine = await draw(NSHostingController(rootView: sheet), hasPassword ? "delete" : "delete-on-site") && isFine
+    }
+    let suite = "account-sheets-\(UUID().uuidString)"
+    guard let defaults = UserDefaults(suiteName: suite) else { return false }
+    defer { defaults.removePersistentDomain(forName: suite) }
+    for asksBuiltInAI in [true, false] {
+        guard let form = try? PluginConfigurationCatalog.makeStreamInputModel(defaults: defaults, asksBuiltInAI: { asksBuiltInAI }) else { return false }
+        isFine = await draw(PluginConfigurationViewController(model: form), asksBuiltInAI ? "typing-with-built-in-ai" : "typing-with-another-ai") && isFine
+    }
+    return isFine
 }
 
 @MainActor

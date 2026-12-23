@@ -1100,6 +1100,8 @@ enum BufferWorkbenchStatusText {
             if pluginFailure.contains("未保存") {
                 return "后台插件结果未进入收信箱；请清理收信箱后重新生成"
             }
+            // The same words would be turned down again.
+            if pluginFailure.contains("没有通过审核") { return "这段内容没有通过审核，请换个说法再试。" }
             return "插件生成没有完成，请重新生成"
         }
         switch availability {
@@ -2426,7 +2428,7 @@ final class BufferWindowController: NSObject, NSWindowDelegate {
     private override init() {
         dispatchPrecondition(condition: .onQueue(.main))
         let initialWorkspace = DerivedBufferWorkspaceRouter.selectedWorkspace
-        let initialSnapshot = initialWorkspace?.railSnapshot
+        let initialSnapshot = initialWorkspace?.shownSnapshot
         let initialStyle = BufferDerivedPresentationRules.style(
             for: initialWorkspace?.workspacePluginKey
         )
@@ -3185,7 +3187,7 @@ final class BufferWindowController: NSObject, NSWindowDelegate {
         } else if let selectedWorkspace {
             previewMode = BufferDerivedPresentationRules.layoutMode(
                 style: previewStyle,
-                snapshot: selectedWorkspace.railSnapshot
+                snapshot: selectedWorkspace.shownSnapshot
             )
         } else {
             previewMode = .standard
@@ -3883,7 +3885,7 @@ final class BufferWindowController: NSObject, NSWindowDelegate {
             return
         }
         let workspace = DerivedBufferWorkspaceRouter.selectedWorkspace
-        let snapshot = workspace?.railSnapshot
+        let snapshot = workspace?.shownSnapshot
         let style = BufferDerivedPresentationRules.style(
             for: workspace?.workspacePluginKey
         )
@@ -4041,7 +4043,7 @@ final class BufferWindowController: NSObject, NSWindowDelegate {
         // geometry and rendering so row count cannot tear across a refresh.
         let derivedSnapshot = contentProtected
             ? nil
-            : derivedWorkspace?.railSnapshot
+            : derivedWorkspace?.shownSnapshot
         let inlineComposition: InlineCompositionProjection?
         if rimeOwnsInput,
            !contentProtected,
@@ -4512,6 +4514,11 @@ final class BufferWindowController: NSObject, NSWindowDelegate {
             $0.frame.width + 0.5 >= $0.fittingSize.width && utilityShelf.bounds.contains($0.convert($0.bounds, to: utilityShelf))
         }.compactMap { $0.accessibilityLabel() }
     }
+
+    /// What the rail says, and what its marks say when the pointer rests on them.
+    var railForSmoke: (texts: [String], marks: [String]) { (bufferRail.renderedTextFragments, bufferRail.renderedTargetStatusDescriptions) }
+
+    func showCompositionForSmoke(_ preedit: String) { renderInlineRail(preedit: preedit, cursorPosUTF8: preedit.utf8.count) }
 
     /// The selected plug-in's toolbar with all it can hold: a result to go back from, its label
     /// and a paired phone. Gives what the indicators say, and how wide the window has to be for it.
@@ -5680,7 +5687,7 @@ final class BufferWindowController: NSObject, NSWindowDelegate {
             style: BufferDerivedPresentationRules.style(
                 for: workspace.workspacePluginKey
             ),
-            snapshot: workspace.railSnapshot,
+            snapshot: workspace.shownSnapshot,
             contentProtected: lastSecureInputState || sessionProtectionActive
         )
         pluginLoadingIndicator.isHidden = !loading

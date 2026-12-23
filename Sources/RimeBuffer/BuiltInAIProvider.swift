@@ -6,6 +6,8 @@ import RimesCore
 /// account's access token at the moment it starts.
 enum MacBuiltInAI {
     static let displayName = "犀术AI"
+    /// Under the choice of who guesses in 意识流输入, the one function that sends text by itself.
+    static let typingNote = "打的字会自动发给犀术AI，正常内容不保存。"
 
     /// The service session, shared by the input method and the `service-account` window,
     /// which are separate processes. The lock file keeps them from refreshing together.
@@ -33,7 +35,7 @@ enum MacBuiltInAI {
 
     /// Brings the catalog in line with what the service offers now: adds or updates the
     /// profile, or removes it when signed out or no longer offered. Returns true when the
-    /// catalog changed. Nothing is selected here; using it is the user's choice.
+    /// catalog changed. Nothing is selected here: `MacAccount` does that.
     @discardableResult
     static func sync(offer: ServiceAIOffer?,
                      catalogStore: AIProviderProfileCatalogStore = .shared) throws -> Bool {
@@ -63,6 +65,13 @@ enum MacBuiltInAI {
     }
 }
 
+extension AITextConnectorSelectionStore {
+    /// Whether the connector for AI services asks 犀术AI. It need not be the connector in use.
+    func asksBuiltInAI(catalogStore: AIProviderProfileCatalogStore = .shared) -> Bool {
+        (try? selectedProviderRouteReference(catalogStore: catalogStore))?.profileID == BuiltInAI.providerID
+    }
+}
+
 /// Cancels a request that is still waiting for its access token, or the request itself once
 /// it has started.
 final class BuiltInAIDeferredRequest: AITextCancellable {
@@ -71,25 +80,25 @@ final class BuiltInAIDeferredRequest: AITextCancellable {
     private var inner: (any AITextCancellable)?
     private var task: Task<Void, Never>?
 
-    /// Fetches a token, then calls `start` with it on the main thread. `fail` gets the
-    /// message when the user has not agreed to the terms, no token can be had or `start` throws.
+    /// Fetches a token, then calls `start` with it on the main thread, and with whether the
+    /// service can be told where a text comes from. `fail` gets the message when no token can
+    /// be had or `start` throws.
     init(account: ServiceAccount = MacBuiltInAI.account,
-         consent: BuiltInAIConsent = .shared,
-         start: @escaping (String) throws -> any AITextCancellable,
+         start: @escaping (_ token: String, _ takesSource: Bool) throws -> any AITextCancellable,
          fail: @escaping (String) -> Void) {
         // The task keeps this object alive until the request has started or failed: callers
         // are free to drop the cancellable they get back.
         task = Task {
-            let signedInAt = await account.credentials()?.address
             let outcome: Result<String, Error>
             do { outcome = .success(try await account.accessToken().token) } catch { outcome = .failure(error) }
+            // That came with the choice to improve the answers. A service from before it would
+            // hand the word on to its model.
+            let takesSource = await account.credentials()?.improvement != nil
             await MainActor.run {
                 guard !self.isCancelled else { return }
                 switch outcome {
-                case .success where !consent.isGiven(to: signedInAt):
-                    fail(BuiltInAIConsent.missing)
                 case .success(let token):
-                    do { self.adopt(try start(token)) }
+                    do { self.adopt(try start(token, takesSource)) }
                     catch let error as AITextProviderError { fail(error.userFacingMessage) }
                     catch let error as AIProviderProfileStoreError { fail(error.localizedDescription) }
                     catch { fail("Provider 配置不可用") }
@@ -120,12 +129,36 @@ final class BuiltInAIDeferredRequest: AITextCancellable {
     }
 }
 
+extension AITextProviderBlock {
+    /// What stands in a block whose text was taken back.
+    static let takenBack = "…"
+}
+
+extension DerivedBufferWorkspace {
+    /// The rail as the workbench shows it. Of an answer that was taken back only the reason is
+    /// left, which the rail then has room for.
+    var shownSnapshot: TranslationRailSnapshot {
+        let rail = railSnapshot
+        func isGone(_ block: TranslationOutputBlock) -> Bool { block.text == AITextProviderBlock.takenBack }
+        guard rail.phase == .failed, rail.outputBlocks.contains(where: isGone) else { return rail }
+        let rows = rail.outputRows.filter { !$0.blocks.allSatisfy(isGone) }
+        return TranslationRailSnapshot(
+            sourceText: rail.sourceText, sourceSelected: rail.sourceSelected, showsSourceRail: rail.showsSourceRail, sourceRailPinned: rail.sourceRailPinned,
+            outputBlocks: rail.outputBlocks.filter { !isGone($0) }, outputRows: rows.isEmpty ? nil : rows, outputRowsAreIndependent: rail.outputRowsAreIndependent,
+            phase: rail.phase, message: rail.message, transientThought: rail.transientThought, sourceRole: rail.sourceRole, targetRole: rail.targetRole,
+            sourceEmptyText: rail.sourceEmptyText, targetEmptyText: rail.targetEmptyText, waitingText: rail.waitingText,
+            processingText: rail.processingText, updatingText: rail.updatingText)
+    }
+}
+
 /// One 犀术AI request. The service is asked in the messages format: the request is built as
 /// for any provider, then turned into that format, and the answer is read with RimesCore's
 /// decoder for it. Events and the result are the same as any provider's.
 final class BuiltInAIMessagesOperation: AITextCancellable {
     private let lock = NSLock()
     private var settled = false
+    /// The blocks of the answer that have been shown while it was arriving.
+    private var shown = Set<Int>()
     private var task: Task<Void, Never>?
     private let onEvent: (AITextProviderEvent) -> Void
     private let completion: (Result<[AITextProviderBlock], AITextProviderError>) -> Void
@@ -176,6 +209,7 @@ final class BuiltInAIMessagesOperation: AITextCancellable {
                     self.settle(.success(try AITextResultDecoder.decodeAlternativeGuesses(text, maximumCount: limit)))
                 }
             } catch let refusal as ServiceError {
+                if refusal.isContentRefused { self.takeBack() }
                 self.settle(.failure(.invalidConfiguration(await explain(refusal))))
             } catch {
                 self.settle(.failure(Self.failure(error)))
@@ -191,7 +225,17 @@ final class BuiltInAIMessagesOperation: AITextCancellable {
         emit(.activity(AITextProviderActivity(kind: .composing, message: "犀术AI 正在流式返回")))
         for block in AITextProviderStreamingOutput.blocks(from: text, outputContract: outputContract,
                                                          maximumAlternativeGuessCount: limit) {
+            _ = lock.withLock { shown.insert(block.index) }
             emit(.blockSnapshot(block))
+        }
+    }
+
+    /// The service's review can stop an answer on its way. What was shown of it must not stay.
+    /// Most of the Mac clears an answer that failed; consciousness-stream input leaves it standing
+    /// and goes on from it. A block cannot be removed by its connector, only be overwritten.
+    private func takeBack() {
+        for index in lock.withLock({ shown }).sorted() {
+            emit(.blockSnapshot(AITextProviderBlock(index: index, text: AITextProviderBlock.takenBack, title: nil)))
         }
     }
 

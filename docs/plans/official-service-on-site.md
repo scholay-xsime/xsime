@@ -80,13 +80,14 @@ App 内可以注销（App Store 要求）。已登录时设置页最下面有"�
 ### 同意
 
 - **同意只在登录时问一次**（所有者 2026-12-23 定）。xsime.com 的注册和登录页有一个勾，不预先勾上："我已阅读并同意《隐私说明》，
-  发给犀术 AI 的内容会交给阿里云处理"。登录成功就能用犀术AI，App、键盘和手表都不再弹同意页。
+  发给犀术 AI 的内容会交给阿里云处理"。登录成功就能用犀术AI，Mac、iPhone 的 App 和键盘、手表都不再弹同意页。
   依据是苹果审核指南 5.1.2(i)：交给第三方 AI 之前要说清楚并取得明确许可。所以这个勾和《隐私说明》要先上线，客户端才能送审。
 - 不想用的人在账号页关掉"用作键盘的 AI 服务"，或者退出登录。用户原来选了自己的服务时，登录不改他的选择。
+- Mac 上登录后，犀术AI 就是文本 AI。用户选过别的，或者默认的 Codex 已经登录时，不改他的选择，账号页留一个"用作文本 AI"的按钮，
+  按下也不再问。《隐私说明》的链接就在旁边。
 - 用户自己配的服务照旧：第一次发送之前键盘面板先问，因为那是发给别家（`ProviderConfiguration.needsConsent`）。
   同意记在 `AppConfiguration.consents`，值是接口地址。
 - 界面和网页的文字都写明了阿里云。换成别的公司，要改文字、发新版客户端，并在网页上重新请用户同意。
-- macOS 还有自己的同意页（`BuiltInAIConsent`），会照 iPhone 的做法去掉。它用到的旧文字放在 `ServiceMacLegacy.swift`，到时一起删。
 
 ### 意识流输入和次数
 
@@ -108,7 +109,10 @@ App 内可以注销（App Store 要求）。已登录时设置页最下面有"�
   按每分钟 10 次算，连续用 20 分钟。
 - 意识流输入是唯一会自己发送文字的功能，所有者 2026-12-23 定：它的正文不保存。发给犀术AI 的每次请求都在请求体里带
   `"request_source": "typing"`，站点看到就不留这次的提问和回答，没通过安全审核的除外。其他功能不带；用户自己接的连接器也不带，
-  免得把多余的字段发给别家。从插件到实际发出的请求体，由 `built-in-ai-smoke` 检查。
+  免得把多余的字段发给别家。账号信息里没有 `improve` 时也不带：那是旧版站点，会把不认识的字段转给模型。
+  从插件到实际发出的请求体，由 `built-in-ai-smoke` 检查；站点真的没留，由 `account-e2e` 检查。
+- 插件设置里的"猜测模型"选了"通用 Open API（OpenAI 兼容）"，而选中的 AI 服务是犀术AI 时，下面有一行："打的字会自动发给犀术AI，正常内容不保存。"
+  （`MacBuiltInAI.typingNote`）
 
 ### 模型公示
 
@@ -130,6 +134,8 @@ App 内可以注销（App Store 要求）。已登录时设置页最下面有"�
   不问模型、不扣次数，应答 `{"conversations":"deleted"}`。安全审核的副本到期才删，"帮助改进"的选择不变。平时的请求不带这个字段。
 - 内容没有通过站点的安全审核时返回 `ai_content_refused`，流式回答的中途也会来（事件里的 `error.code`）。
   哪种情形都只说一句话，已经显示的部分先移除。键盘不会为了换一种参数写法把同样的内容再发一次，手表也不给"再问一次"。
+  Mac 由 `BuiltInAIMessagesOperation` 把已经显示的块换成"…"，再报告失败。多数界面失败时本来就会清空；意识流输入会留着，
+  所以缓冲区这时只显示原因（`shownSnapshot`），接着打字就重新猜。
 - AI 写的内容旁边一直显示"AI 生成"（GB 45438-2025）：键盘在结果行末尾，手表在回答下面。用户自己的 AI 服务同样标识；
   Apple 本地翻译不标。
 - Mac 上显示"内容由 AI 生成"（`AIGeneratedLabel`）：缓冲区在工具栏右侧，有 AI 写的内容时一直在，生成途中的思考摘要也算；
@@ -188,8 +194,7 @@ iPhone 一侧的约定：
 | `Shared/Sources/RimesCore/ServiceSignInBrowser.swift` | 系统登录窗口的封装 |
 | `Shared/Sources/RimesCore/ServiceAI.swift` | 内置 AI 在 Provider 列表里的条目、次数的周期、模型公示、错误提示、删除保存的对话 |
 | `Shared/Sources/RimesCore/WatchAIHandoff.swift` | 手表向 iPhone 要访问令牌的约定 |
-| `Sources/RimeBuffer/Account/`、`platforms/ios/App/ServiceAccountView.swift` | 两个平台的账号页。Mac 的这个目录还有同意页、我的设备、收发和设置同步 |
-| `Shared/Sources/RimesCore/ServiceMacLegacy.swift` | Mac 的同意页还在用的旧文字，和它一起删 |
+| `Sources/RimeBuffer/Account/`、`platforms/ios/App/ServiceAccountView.swift` | 两个平台的账号页。Mac 的这个目录还有我的设备、收发和设置同步 |
 | `platforms/ios/App/ServiceAccountLink.swift` | iPhone 上账号和 Provider 列表的联动、没登录时的入口 |
 | `platforms/ios/Keyboard/BuiltInAIPlugin.swift` | 键盘里用犀术AI 执行插件，以及各种拒绝的提示 |
 
@@ -204,11 +209,20 @@ iPhone 一侧的约定：
   XSIME_E2E_URL=http://127.0.0.1:8794 "$(swift build --show-bin-path)/RimeBuffer" built-in-ai-e2e
   ```
 
-- 也可以对着 Center 自己的代码跑（需要 rssd-center 仓库），设备、传文字和同步只有它有。第一次先 `npm ci --prefix rssd/local-site`。
-  它没有网站的转发层，要用犀术AI 时，前面得有一层把 `/api/ai/v1/` 转到 `/api/ai/`：
+- 也可以对着 Center 自己的代码跑（需要 rssd-center 仓库），设备、传文字、同步、"帮助改进"和内容审核只有它有。
+  第一次先 `npm ci --prefix rssd/local-site`：
 
   ```bash
   node rssd/local-site/serve.cjs --port 8794 --client xsime=xsime://sign-in
+  ```
+
+- `account-e2e` 用一台 Mac 和一部手机对着它走完登录、配对、收发、同步、犀术AI、会员到期和退出，截图放进给它的文件夹。
+  三个目录要用空的临时目录：这样它用单独的钥匙串项目，碰不到本机真正的登录。
+
+  ```bash
+  T=$(mktemp -d); mkdir -p "$T/user" "$T/local" "$T/plugins"; touch "$T/user/.rimes-migrated-from-rimebuffer"
+  XSIME_E2E_URL=http://127.0.0.1:8794 RIMEBUFFER_USER_DIR="$T/user" RIMEBUFFER_LOCAL_DATA_ROOT="$T/local" RIMEBUFFER_PLUGIN_ROOT="$T/plugins" \
+    "$(swift build --show-bin-path)/RimeBuffer" account-e2e "$T/pictures" -ServiceAccountAddress http://127.0.0.1:8794
   ```
 
 - 手工试界面时，把服务地址指到假服务：macOS 用 `RimeBuffer service-account -ServiceAccountAddress http://127.0.0.1:8794`；
@@ -225,7 +239,7 @@ iPhone 一侧的约定：
 
 - 用真实账号在两个平台上走一遍：登录、犀术AI、注销。目前只对着假服务验证过。
 - xsime.com 登录页的勾、《隐私说明》第 2 版，以及 Center 的 `improve` 和 `ai_content_refused` 要先上线。
-  Center 也要设好保存期限、到期真的删除，界面上写的 30 天才属实。客户端目前只对着本机替身验证过。
+  Center 也要设好保存期限、到期真的删除，界面上写的 30 天才属实。Mac 对着 Center 的代码（rssd-center 的 `0234939e`）走通过，线上没试过。
 - 隐私政策、商店隐私标签和审核说明按新的数据流更新，由上架材料一线起草，所有者点头后发布。审核要附一个测试账号。
   App 内隐私页和 `PrivacyInfo.xcprivacy` 已经按同一套事实改好，文字同样等所有者点头。
 - Center 的多周期次数和 `disclosure` 要设置好数值和文字；没设时客户端按"每天"显示，并用内置的模型公示。
