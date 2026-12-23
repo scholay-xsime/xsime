@@ -1844,8 +1844,9 @@ private final class BufferWorkbenchStatusIndicatorView: NSStackView {
         switch tone {
         case .healthy: color = .systemGreen
         case .warning: color = .systemOrange
-        case .inactive: color = RimeUI.textMuted
+        case .inactive, .plain: color = RimeUI.textMuted
         }
+        dot.isHidden = tone == .plain
         dot.layer?.backgroundColor = color.cgColor
         label.textColor = tone == .inactive ? RimeUI.textMuted : RimeUI.textSecondary
         layer?.backgroundColor = RimeUI.surface2.withAlphaComponent(0.74).cgColor
@@ -4165,7 +4166,12 @@ final class BufferWindowController: NSObject, NSWindowDelegate {
         case .danger: statusLabel.textColor = .systemRed
         }
         refreshContextualStatusIndicators(
-            contentProtected ? nil : derivedWorkspace
+            contentProtected ? nil : derivedWorkspace,
+            showsAIText: !contentProtected && AIGeneratedLabel.isNeeded(
+                workspace: derivedWorkspace,
+                snapshot: derivedSnapshot,
+                blocks: BufferModel.shared.blocks
+            )
         )
 
         assert(
@@ -4442,11 +4448,14 @@ final class BufferWindowController: NSObject, NSWindowDelegate {
     }
 
     private func refreshContextualStatusIndicators(
-        _ workspace: (any DerivedBufferWorkspace)?
+        _ workspace: (any DerivedBufferWorkspace)?,
+        showsAIText: Bool
     ) {
         let indicators = (workspace as? any WorkbenchStatusIndicatorProviding)?
             .workbenchStatusIndicators ?? []
-        reconcileContextualStatusIndicators(indicators)
+        reconcileContextualStatusIndicators(
+            indicators + (showsAIText ? [AIGeneratedLabel.indicator] : [])
+        )
     }
 
     private func setWorkbenchStatusText(_ text: String) {
@@ -4483,21 +4492,65 @@ final class BufferWindowController: NSObject, NSWindowDelegate {
 
     var sendToPhoneButtonForSmoke: NSButton { sendToPhoneButton }
 
-    /// What would be copied: the generated result if there is one, else what is staged.
-    private func textForPhone() -> String? {
+    /// A menu has its width while there is room. In a narrow workbench its title is cut, rather
+    /// than the window made wider by what comes after it. The higher `order`, the sooner.
+    private static func setMenuWidth(of popup: NSPopUpButton, _ width: CGFloat, minimum: CGFloat, givesWay order: Int) {
+        popup.translatesAutoresizingMaskIntoConstraints = false
+        let preferred = popup.widthAnchor.constraint(equalToConstant: width)
+        // Below what holds the window at its size.
+        preferred.priority = NSLayoutConstraint.Priority(NSLayoutConstraint.Priority.windowSizeStayPut.rawValue - 10 - Float(order))
+        NSLayoutConstraint.activate([preferred, popup.widthAnchor.constraint(greaterThanOrEqualToConstant: minimum)])
+        popup.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        popup.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    }
+
+    /// What the toolbar's indicators say, as far as they can be read in full.
+    var indicatorsForSmoke: [String] {
+        panel.contentView?.layoutSubtreeIfNeeded()
+        guard !contextualStatusControl.isHidden, !utilityShelf.isHidden else { return [] }
+        return contextualStatusControl.arrangedSubviews.filter {
+            $0.frame.width + 0.5 >= $0.fittingSize.width && utilityShelf.bounds.contains($0.convert($0.bounds, to: utilityShelf))
+        }.compactMap { $0.accessibilityLabel() }
+    }
+
+    /// The selected plug-in's toolbar with all it can hold: a result to go back from, its label
+    /// and a paired phone. Gives what the indicators say, and how wide the window then is.
+    func fullToolbarForSmoke(width: CGFloat, picture: String) -> (indicators: [String], width: CGFloat)? {
+        let frame = panel.frame, wasAdjusting = adjustingFrame
+        adjustingFrame = true
+        defer {
+            panel.setFrame(frame, display: false)
+            adjustingFrame = wasAdjusting
+        }
+        panel.setFrame(NSRect(origin: frame.origin, size: NSSize(width: width, height: frame.height)), display: false)
+        refresh()
+        exchangeEditSlot.setControlVisible(true)
+        sendToPhoneButton.isHidden = false
+        reconcileContextualStatusIndicators([AIGeneratedLabel.indicator])
+        let shown = indicatorsForSmoke
+        return renderCurrentContent(to: picture, scale: 2) ? (shown, panel.frame.width) : nil
+    }
+
+    /// What would be copied: the generated result if there is one, else what is staged. And
+    /// whether that is what an AI wrote.
+    private func textForPhone() -> (text: String, isByAI: Bool)? {
         guard !sessionProtectionActive, !hiddenForSession,
               !IsSecureEventInputEnabled() else { return nil }
         if let result = BufferGeneratedResultCopyRules.freeze(protected: false) {
-            return BufferGeneratedResultCopyRules.revalidatedText(for: result, protected: false)
+            // An outside plug-in has a result of its own only where the connector wrote it.
+            let isByAI = (BufferDeliveryContentRouter.current() as? any DerivedBufferWorkspace)?.writesWithAI ?? true
+            return BufferGeneratedResultCopyRules.revalidatedText(for: result, protected: false).map { ($0, isByAI) }
         }
         let text = BufferModel.shared.stagedText
-        return text.contains { !$0.isWhitespace } ? text : nil
+        return text.contains { !$0.isWhitespace } ? (text, AIGeneratedLabel.isNeeded(blocks: BufferModel.shared.blocks)) : nil
     }
 
     /// The Buffer stays open and keeps its content: this is a copy for the phone.
     @objc private func sendToPhoneTapped() {
         MainActor.assumeIsolated {
-            PhoneSending.current?.send(from: sendToPhoneButton) { [weak self] in self?.textForPhone() }
+            PhoneSending.current?.send(from: sendToPhoneButton, subject: self.textForPhone()?.isByAI == true ? AIGeneratedLabel.title : "") {
+                [weak self] in self?.textForPhone()?.text
+            }
         }
     }
 
@@ -4879,19 +4932,16 @@ final class BufferWindowController: NSObject, NSWindowDelegate {
 
         // CLI channel plug-ins allow model and effort selection here. The API
         // channel continues to show its Provider model as a read-only label.
-        let aiPopupWidths: [(FirstMousePopUpButton, CGFloat)] = [
-            (aiModelPopup, 132),
-            (aiEffortPopup, 88),
-            (aiSkillPopup, 118),
+        // The longest titles give way first.
+        let aiPopupWidths: [(FirstMousePopUpButton, CGFloat, CGFloat)] = [
+            (aiEffortPopup, 88, 60),
+            (aiSkillPopup, 118, 52),
+            (aiModelPopup, 132, 72),
         ]
-        for (popup, width) in aiPopupWidths {
+        for (order, (popup, width, minimum)) in aiPopupWidths.enumerated() {
             popup.controlSize = .mini
             popup.font = .systemFont(ofSize: 10)
-            popup.translatesAutoresizingMaskIntoConstraints = false
-            popup.widthAnchor.constraint(equalToConstant: width).isActive = true
-            popup.setContentHuggingPriority(.required, for: .horizontal)
-            popup.setContentCompressionResistancePriority(.required,
-                                                          for: .horizontal)
+            Self.setMenuWidth(of: popup, width, minimum: minimum, givesWay: order)
         }
         aiModelPopup.target = self
         aiModelPopup.action = #selector(aiModelChanged)
@@ -4903,19 +4953,15 @@ final class BufferWindowController: NSObject, NSWindowDelegate {
         aiSkillPopup.action = #selector(aiSkillChanged)
         aiSkillPopup.setAccessibilityLabel("AI 技能")
 
-        for (popup, width) in [
+        for (order, (popup, width)) in [
             (scholayProviderPopup, CGFloat(112)),
             (scholayStylePopup, CGFloat(110)),
             (academicProviderPopup, CGFloat(112)),
             (latexModePopup, CGFloat(138)),
-        ] {
+        ].enumerated() {
             popup.controlSize = .mini
             popup.font = .systemFont(ofSize: 10)
-            popup.translatesAutoresizingMaskIntoConstraints = false
-            popup.widthAnchor.constraint(equalToConstant: width).isActive = true
-            popup.setContentHuggingPriority(.required, for: .horizontal)
-            popup.setContentCompressionResistancePriority(.required,
-                                                          for: .horizontal)
+            Self.setMenuWidth(of: popup, width, minimum: 72, givesWay: order)
         }
         scholayProviderPopup.target = self
         scholayProviderPopup.action = #selector(scholayProviderChanged)

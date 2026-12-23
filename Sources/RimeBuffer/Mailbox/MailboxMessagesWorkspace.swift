@@ -255,7 +255,9 @@ final class MailboxMessagesWorkspace: NSViewController, NSSearchFieldDelegate {
         let name = local ? "本地备注" : message.role == .user ? "你" : message.author ?? thread.source.displayName
         let identity = MailboxUI.label(name, size: 12, weight: .semibold, secondary: local)
         let timestamp = MailboxUI.label(streaming ? "生成中" : MailboxUI.time(message.createdAt), size: 10, secondary: true)
-        let row = MailboxUI.stack([identity, MailboxUI.spacer(), timestamp], vertical: false)
+        let isAIText = AIGeneratedLabel.isNeeded(for: message, in: thread)
+        let row = MailboxUI.stack([identity, MailboxUI.spacer()]
+            + (isAIText ? [MailboxUI.label(AIGeneratedLabel.text, size: 10, secondary: true)] : []) + [timestamp], vertical: false)
         let body = MailboxUI.body(message)
         let block = MailboxUI.stack([row, body], spacing: MailboxUI.messageSpacing)
         if let data = store.imageData(for: message), let image = NSImage(data: data) {
@@ -287,7 +289,8 @@ final class MailboxMessagesWorkspace: NSViewController, NSSearchFieldDelegate {
                     let phone = MailboxActionButton(sending.title, symbol: PhoneSending.symbol) {}
                     phone.handler = { [weak self, weak phone] in
                         guard let phone else { return }
-                        sending.send(from: phone, subject: thread.displayTitle, report: { text, _ in self?.feedback.stringValue = text }) { message.body }
+                        sending.send(from: phone, subject: isAIText ? AIGeneratedLabel.titled(thread.displayTitle) : thread.displayTitle,
+                                     report: { text, _ in self?.feedback.stringValue = text }) { message.body }
                     }
                     phone.isEnabled = sending.isAllowed
                     phone.toolTip = sending.help
@@ -449,7 +452,9 @@ final class MailboxMessagesWorkspace: NSViewController, NSSearchFieldDelegate {
             guard let review = adapter.review(threadID: threadID), adapter.canSendToBuffer(reviewID: review.id),
                   adapter.sendToBuffer(reviewID: review.id) else { feedback.stringValue = "这条外部消息当前无法加入 Buffer"; return }
         } else {
-            BufferModel.shared.stageExternalSemantic(message.body, origin: .plugin(id: module.pluginKey.rawID))
+            // An AI's answer is one from a conversation, whichever page shows it, and keeps its label.
+            let from = AIGeneratedLabel.isNeeded(for: message, in: thread) ? MailboxModuleID.chat : module
+            BufferModel.shared.stageExternalSemantic(message.body, origin: .plugin(id: from.pluginKey.rawID))
         }
         feedback.stringValue = "已加入 Buffer，打开 Buffer 后可继续编辑"
     }

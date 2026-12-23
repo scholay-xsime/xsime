@@ -12,6 +12,8 @@ final class MyPromptWorkspace: DerivedBufferWorkspace,
         rawID: BuiltInPluginID.myPrompt
     )
     static let processorID = "my-prompt"
+    /// The user's own prompts, found and handed over as they are.
+    var writesWithAI: Bool { false }
     static let searchDebounce: TimeInterval = 0.060
 
     struct Candidate: Equatable {
