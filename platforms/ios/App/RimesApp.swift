@@ -740,7 +740,10 @@ struct PrivacyView: View {
             Section(L("统计图片", "Stats images")) { Text(L("图片在本机生成，只含汇总统计，不含输入正文。保存时只申请相册添加权限，不读取你的照片；App 同时保留最新一张主动保存的卡片，不参与备份，可在卡片页面删除。相册中的副本请在照片 App 中删除。", "Images are generated on-device with aggregate statistics, without typed text. Saving requests add-only access and never reads your photos. The app keeps the latest explicitly saved card, excluded from backup and deletable on its page. Delete Photos copies in the Photos app.")) }
             Section("AI") { Text(L("只发送你主动提交的 Buffer 文本到你配置并同意的服务；API Key 保存在仅限本设备的 Keychain 中。请求不会跟随重定向。", "Only explicitly submitted Buffer text goes to your configured, consented service. API keys stay in this device's Keychain. Requests never follow redirects.")) }
             if ServiceFeature.isEnabled() {
-                Section(L("犀术账号与犀术AI", "XSIME account & XSIME AI")) { Text(L("账号可选。注册和登录在 xsime.com 完成，App 只在本机 Keychain 保存登录令牌。犀术AI 只接收你主动提交的 Buffer 文本，经 xsime.com 转给模型服务；不保存正文和回答，只按天计数。可在“服务与账号”里退出登录或注销账号。", "The account is optional. You register and sign in on xsime.com; the app keeps only sign-in tokens in this device's Keychain. XSIME AI receives only Buffer text you submit, passed through xsime.com to the model service; text and answers are not stored, only daily counts. Sign out or delete the account under Service & account.")) }
+                Section(L("犀术账号与犀术AI", "XSIME account & XSIME AI")) {
+                    Text(L("使用犀术AI 时，你发送的内容由阿里云生成回答，对话保存在服务器上。在自己的设备之间传的文字和同步的设置，在设备上加密，服务器看不到内容。存什么、存多久，见《隐私说明》。", "When you use XSIME AI, Alibaba Cloud generates the answer from what you send, and the conversation is kept on the server. Text sent between your devices and synced settings are encrypted on the device, so the server cannot read them. See the privacy notice for what is kept and for how long."))
+                    Link(L("《隐私说明》", "Privacy notice"), destination: URL(string: "https://xsime.com/privacy/")!)
+                }
             }
             Section(L("Apple 本地翻译", "Apple on-device translation")) { Text(L("翻译在设备上使用已下载的 Apple 语言模型。下载语言包可能需要联网；翻译不可用时不会自动改用 AI 服务。", "Translation uses downloaded Apple language models on your device. Preparing languages may need a network connection. Unavailable translations never fall back to an AI service automatically.")) }
             Section {
