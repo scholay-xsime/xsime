@@ -271,6 +271,14 @@ func renderAccountPages(to directory: String) async -> Bool {
         await preview.demo.computer.link.setSync(true)
         _ = await AccountPreview.wait { preview.demo.computer.state.sync == .waitingForKey }
     }
+    await render("sync-waiting-clock", .sync) { preview in
+        await preview.demo.pair()
+        await preview.demo.phone.link.setSync(true)
+        _ = await AccountPreview.wait { if case .upToDate = preview.demo.phone.state.sync { return true } else { return false } }
+        await preview.demo.cloud.setClock(ahead: 8 * 86_400)
+        await preview.demo.computer.link.setSync(true)
+        isFine = await AccountPreview.wait { preview.demo.computer.state.sync == .waitingForKey && preview.demo.computer.state.problem == .clockBehind } && isFine
+    }
     isFine = await renderSheets(to: folder) && isFine
     return await renderPhoneWindows(to: folder) && isFine
 }
