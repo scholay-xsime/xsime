@@ -409,32 +409,49 @@ final class DeviceDeliveryTests: XCTestCase {
     }
 
     /// What has been seen is noted until it has expired. A clock that runs ahead for a while
-    /// clears it away too early.
-    func testWhatWasClearedAwayTooEarlyIsNotTakenAgain() async throws {
-        let (cloud, mac, phone) = try await pairedDevices(), days: TimeInterval = 9 * 86_400
+    /// clears it away too early. Then nobody can tell a text that has been here from one that was
+    /// only on its way: neither is taken in, and the sender hears of it.
+    func testWhatWasClearedAwayTooEarly() async throws {
+        let (cloud, mac, phone) = try await pairedDevices(), other = TestDevice(cloud, .macos, "时间也不对的电脑"), days: TimeInterval = 9 * 86_400
+        try await pair(other, phone)
+        mac.clock.offset = 60
         try await mac.link.send("只有一次", to: phone.id())
         let seen = try await XCTUnwrapAsync(await cloud.sent.last), record = try mac.ownRecord()
         let id = try DeviceEnvelope.authenticate(seen, recipient: phone.id(), sender: { _ in record }, now: phone.clock.now).id
         func isNoted() throws -> Bool { try phone.storage.replayLog(now: UInt64(phone.clock.now.timeIntervalSince1970)).entries[id] != nil }
         await phone.link.refresh()
+        await mac.link.refresh()
         XCTAssertTrue(try isNoted())
-        pass(days, mac, phone)
-        try await mac.link.send("两边都快了九天", to: phone.id())
+        mac.clock.offset = 0
+        try await mac.link.send("还在路上", to: phone.id())
+        let gone = DeviceIdentity().id
+        await mac.link.remove(gone)
+        pass(days, other, phone)
+        try await other.link.send("两边都快了九天", to: phone.id())
         await phone.link.refresh()
         XCTAssertFalse(try isNoted())
-        pass(-days, mac, phone)
+        pass(-days, other, phone)
 
-        let answers = try await waiting(cloud, mac)
+        // As after pairing anew: the phone waits for a word from the computer.
+        var vault = try phone.vault()
+        try vault.add(record, confirmed: true, now: Date())
+        try phone.storage.save(vault)
         await cloud.inject(seen, to: try phone.id(), from: try mac.id())
         await phone.link.refresh()
-        let after = try await waiting(cloud, mac)
-        XCTAssertEqual(after, answers, "taken as if it were new")
-        // What is really new still arrives.
-        pass(60, mac, phone)
+        XCTAssertEqual(try phone.vault().peer(mac.id())?.needsHello, true, "what may be old is no such word")
+        XCTAssertEqual(try phone.vault().removed, [gone], "a notice counts: done twice it is the same")
+        await mac.link.refresh()
+        var texts = await phone.inbox.texts.map(\.text)
+        let states = await mac.link.currentState.transfers.map(\.state)
+        XCTAssertEqual(texts, ["只有一次", "两边都快了九天"])
+        XCTAssertEqual(states, [.uncertain, .delivered], "what the sender knows stands")
+
+        // What is written from then on arrives.
+        pass(120, mac, phone)
         try await mac.link.send("时间改对以后", to: phone.id())
         await phone.link.refresh()
-        let last = await phone.inbox.texts.last?.text
-        XCTAssertEqual(last, "时间改对以后")
+        texts = await phone.inbox.texts.map(\.text)
+        XCTAssertEqual(texts.last, "时间改对以后")
     }
 
     func testAppAndKeyboardWithTheSameTextInHand() async throws {

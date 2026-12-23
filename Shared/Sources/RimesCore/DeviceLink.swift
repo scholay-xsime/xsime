@@ -1375,12 +1375,12 @@ public actor DeviceLink {
         // From here on the sender is known.
         let sender = envelope.sender.id, id = envelope.id
         var log = try storage.replayLog(now: clock)
-        let known = log.entries[id]
-        guard known == nil ? !log.hasDropped(expiry: envelope.expiry) : !log.isAnswered(id, now: clock) else { return .done(wantsSync: false) }
+        guard !log.isAnswered(id, now: clock) else { return .done(wantsSync: false) }
+        let known = log.entries[id], isNew = known == nil && !log.hasDropped(expiry: envelope.expiry)
 
         var next = stored, receipt: DeviceReceipt?, isReceipt = false, isAnswered = false, wantsSync = false
-        // What has been here before says nothing about the other device now.
-        if known == nil { next.hear(from: sender) }
+        // What may have been here before says nothing about the other device now.
+        if isNew { next.hear(from: sender) }
         do {
             let content = try envelope.decrypted(as: identity)
             isReceipt = DeviceMessage.isReceipt(content)
@@ -1388,7 +1388,7 @@ public actor DeviceLink {
             case .text(let title, let text):
                 if let known {
                     receipt = known.receipt
-                } else if !log.covers(envelope.createdAt) {
+                } else if !isNew || !log.covers(envelope.createdAt) {
                     receipt = .rejected(.uncertain)
                 } else {
                     try keep(next)
