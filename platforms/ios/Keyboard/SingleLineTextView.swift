@@ -236,6 +236,23 @@ final class SingleLineTextView: UIScrollView {
     }
 }
 
+/// Says at the end of the output line that an AI wrote what is on it. The rules on labelling
+/// generated content want the words "AI" and "生成" in sight all the while, so this does not
+/// scroll away with the text.
+final class AIGeneratedMark: UILabel {
+    /// What the line keeps free for it: the words and the space on both sides.
+    let reservedWidth: CGFloat
+    override init(frame: CGRect) {
+        let words = L("AI 生成", "AI-generated"), font = UIFont.systemFont(ofSize: 10, weight: .medium)
+        reservedWidth = ceil((words as NSString).size(withAttributes: [.font: font]).width) + 12
+        super.init(frame: frame)
+        text = words; self.font = font
+        textAlignment = .center; textColor = .secondaryLabel
+        accessibilityLabel = ServiceText.aiGenerated(chinese: L("zh", "en") == "zh")
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+}
+
 extension UIScrollView {
     /// iOS 26+ blurs a scroll view's edges wherever floating chrome overlaps it, such as a
     /// host's search bar hovering over the top of the keyboard. Keyboard rows are controls,

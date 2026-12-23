@@ -39,7 +39,8 @@ final class WatchBridge: NSObject, WCSessionDelegate {
         case .success(let provider):
             do {
                 let token = try await ServiceAccount.sharedOnDevice().accessToken()
-                return WatchAIHandoff.reply(.init(baseURL: provider.baseURL, token: token.token, expiresAt: token.expiresAt))
+                return WatchAIHandoff.reply(.init(baseURL: provider.baseURL, token: token.token, expiresAt: token.expiresAt,
+                                                  model: configuration.serviceNote.shownModel))
             } catch let error as ServiceError where error.endsSession {
                 return WatchAIHandoff.reply(.signedOut)
             } catch {

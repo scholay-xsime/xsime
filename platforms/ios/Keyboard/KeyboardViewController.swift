@@ -26,8 +26,6 @@ final class KeyboardViewController: UIInputViewController {
     private lazy var delivery = ProxyTextDelivery(controller: self) { [weak self] in self?.onscreen ?? false }
     private let store = ConfigurationStore(), secrets = KeychainStore()
     private lazy var serviceAccount = ServiceAccount.sharedOnDevice()
-    private var builtInToken: (token: String, expiresAt: Date)?
-    private var builtInTokenTask: Task<Void, Never>?
     private var resultPluginAuthorization: String?
     private var officialPlugins = try? MobileOfficialPlugins.makeStore()
     // Presentation only. Refresh with the menu/lifecycle, never on each key.
@@ -54,6 +52,7 @@ final class KeyboardViewController: UIInputViewController {
     private var autoAwaitingOrdinaryEdit = false
     private var defaultDelay = UserDefaults.standard.double(forKey: "defaultBuffer.autoDelay")
     private let typingStats = TypingStatsView()
+    private let aiMark = AIGeneratedMark()
     private let holdBar = HoldProgressBar()
     private lazy var returnHold = UILongPressGestureRecognizer(target: self, action: #selector(returnHeld(_:)))
     private var typingCardPreview: TypingCardPreview?
@@ -468,6 +467,8 @@ final class KeyboardViewController: UIInputViewController {
         result.onTapBlock = { [weak self] index in self?.readOutputBlock(index) }
         result.onTapBackground = { [weak self] in if self?.isDefaultBuffer == true { self?.showTypingCard() } }
         result.addSubview(typingStats)
+        aiMark.isHidden = true; aiMark.accessibilityIdentifier = "keyboard.buffer.aiMark"
+        bufferPanel.addSubview(aiMark)
         bufferPanel.addSubview(holdBar)
         refreshPluginMenu()
         if #available(iOS 26, *) {
@@ -1611,6 +1612,10 @@ final class KeyboardViewController: UIInputViewController {
                 if arriving { revealGeneration = nil; if reveal.following { result.setContentOffset(.zero, animated: false) } } else { result.scrollToStart() }
             }
         }
+        // For as long as an AI's words, its thinking included, are on the line or on their way to it.
+        let written = selectedPlugin?.isAI == true && (buffer.generating || !buffer.pluginPending.isEmpty)
+        aiMark.isHidden = !written
+        result.trailingAccessoryWidth = written ? aiMark.reservedWidth : 0
         aiButton.isHidden = !bufferEnabled
         insertionSlot.isHidden = !bufferEnabled
         settingsButton.isHidden = !bufferEnabled
@@ -1785,6 +1790,7 @@ final class KeyboardViewController: UIInputViewController {
             // readout drops below it. Plugins send their output, which stays on top.
             if isDefaultBuffer { source.frame = topLine; result.frame = bottomLine } else { result.frame = topLine; source.frame = bottomLine }
             typingStats.frame = CGRect(x: 8, y: 0, width: max(0, result.bounds.width - 16), height: unit)
+            aiMark.frame = CGRect(x: result.frame.maxX - aiMark.reservedWidth, y: result.frame.minY, width: aiMark.reservedWidth, height: unit)
             // The hold line lives on the input box alone, clipped to its rounded corners.
             holdBar.frame = source.frame; holdBar.layer.cornerRadius = source.layer.cornerRadius
             holdBar.tintColor = preferences.resolvedTheme.palette.accent; bufferPanel.bringSubviewToFront(holdBar)
@@ -2521,8 +2527,20 @@ final class KeyboardViewController: UIInputViewController {
     }
     private func aiReadinessHint() -> String? {
         if !canRunAI { return L("AI 插件需要在系统设置中为 \(ProductBrand.name) 开启“完全访问”", "AI plugins need Full Access for \(ProductBrand.name) in Settings") }
-        if config.provider == nil { return L("请先在 \(ProductBrand.name) App 中配置 AI 服务", "Configure an AI service in the \(ProductBrand.name) app first") }
-        return nil
+        guard config.provider == nil else { return nil }
+        // A keyboard may not open its app, so this says where to go instead of offering a button.
+        if !ServiceFeature.isEnabled() || config.serviceNote.signedIn {
+            return L("还没有可用的 AI 服务：打开 \(ProductBrand.name) App，在“设置 → AI 服务”里添加", "No AI service yet: in the \(ProductBrand.name) app, add one under Settings → AI services")
+        }
+        return L("登录后就能用：打开 \(ProductBrand.name) App，在首页点“登录或注册”；也可以在“设置 → AI 服务”里用自己的服务",
+                 "Sign in to use this: open the \(ProductBrand.name) app and tap Sign in or register on Home, or add your own service under Settings → AI services")
+    }
+    private var usesBuiltInAI: Bool { config.provider?.id == BuiltInAI.providerID }
+    private var showsChinese: Bool { L("zh", "en") == "zh" }
+    /// The service and the model behind it on one line, for the panel; the user's own provider names its model itself.
+    private func providerLine(_ provider: ProviderConfiguration) -> String {
+        guard provider.id == BuiltInAI.providerID else { return "\(provider.name) · \(provider.model)" }
+        return "\(provider.name) · \(ServiceText.modelNotice(config.serviceNote.shownModel, chinese: showsChinese))"
     }
     // MARK: Settings panel
     private func isCurrentClipboard(_ id: UUID) -> Bool {
@@ -2620,18 +2638,32 @@ final class KeyboardViewController: UIInputViewController {
             return
         }
         if let pending = pendingAIConsent {
-            panel.show(title: L("发送到 AI 服务", "Send to AI service"), sections: [
-                PanelSection(title: pending.provider.name,
-                    note: pending.provider.consentIdentity + "\n\n" + L("仅发送当前 Buffer 原文，不读取宿主全文。接收方的数据政策适用。", "Only the current Buffer text will be sent. Host documents are not read. The recipient's data policy applies."),
+            let name = pending.provider.name, builtIn = pending.provider.id == BuiltInAI.providerID
+            panel.show(title: builtIn ? L("发送到\(name)", "Send to \(name)") : L("发送到 AI 服务", "Send to AI service"), sections: [
+                PanelSection(title: builtIn ? "" : name, note: consentNote(pending.provider),
                     items: [PanelItem(id: "cancel", title: L("取消", "Cancel"), symbol: "xmark"),
                             PanelItem(id: "agree", title: L("同意并发送", "Agree and send"), symbol: "paperplane")],
-                    customKey: pending.id.uuidString) { [weak self] id in
+                    customKey: pending.id.uuidString, pinned: true) { [weak self] id in
                     self?.resolveAIConsent(pending.id, agreed: id == "agree")
                 }
             ])
             return
         }
         panel.show(title: L("Buffer 设置", "Buffer settings"), sections: panelSections())
+    }
+    /// Who gets the text and what is sent, said before the first send. 犀术AI passes the text on
+    /// to another company's model, which has to be named here; an own provider is shown by its address.
+    /// The model's filing number is left to the panel's “AI 服务” and the app, to keep this readable.
+    private func consentNote(_ provider: ProviderConfiguration) -> String {
+        guard provider.id == BuiltInAI.providerID else {
+            return provider.consentIdentity + "\n\n" + L("仅发送当前 Buffer 原文，不读取宿主全文。接收方的数据政策适用。", "Only the current Buffer text will be sent. Host documents are not read. The recipient's data policy applies.")
+        }
+        let host = URL(string: provider.baseURL)?.host ?? provider.baseURL
+        let model = ServiceAIModelNotice(name: config.serviceNote.shownModel.name)
+        return ServiceText.aiRecipients(host: host, model: model, chinese: showsChinese)
+            + "\n" + ServiceText.aiKept(chinese: showsChinese)
+            + "\n" + ServiceText.aiNeverSent(chinese: showsChinese)
+            + "\n" + L("可随时在 App 的“我的 → 服务与账号”里允许或收回。", "Allow it for good or take it back under Me → Service & account in the app.")
     }
     private func panelSections() -> [PanelSection] {
         var sections: [PanelSection] = []
@@ -2678,7 +2710,7 @@ final class KeyboardViewController: UIInputViewController {
                 if value.cardIDs.contains(card) { value.cardIDs.removeAll { $0 == card } } else { value.cardIDs.append(card) }
             }))
         default:
-            sections.append(PanelSection(title: L("AI 服务", "AI service"), note: config.provider.map { $0.id == BuiltInAI.providerID ? $0.name : "\($0.name) · \($0.model)" } ?? L("未配置。请在 \(ProductBrand.name) App 的“AI 服务”中添加。", "Not set up. Add one under AI services in the \(ProductBrand.name) app."), items: []) { _ in })
+            sections.append(PanelSection(title: L("AI 服务", "AI service"), note: config.provider.map(providerLine) ?? aiReadinessHint(), items: []) { _ in })
         }
         if selectedPlugin?.isAI == true {
             sections.append(PanelSection(title: L("思考深度", "Thinking depth"),
@@ -2780,7 +2812,7 @@ final class KeyboardViewController: UIInputViewController {
             case .success(let output):
                 guard output.revision == revision else { return }; self.buffer.finish(output.text, id: id, blocks: output.blocks)
             case .failure(let error):
-                self.buffer.cancel(); self.reveal.stop(); self.caption.stop(); self.revealGeneration = nil; self.lastRunFailed = true; self.status.text = self.builtInAIFailure(error) ?? (error as? LocalizedError)?.errorDescription ?? L("请求未完成，原文已保留", "Request failed; source preserved")
+                self.buffer.cancel(); self.reveal.stop(); self.caption.stop(); self.revealGeneration = nil; self.lastRunFailed = true; self.status.text = (error as? LocalizedError)?.errorDescription ?? L("请求未完成，原文已保留", "Request failed; source preserved")
             }
             self.metrics.sampleMemory(); self.metrics.save(); self.render()
         })
@@ -2830,16 +2862,9 @@ final class KeyboardViewController: UIInputViewController {
         }
         #endif
         do {
-            let key: String
-            if provider.id == BuiltInAI.providerID {
-                // The built-in AI has no API key: it takes the account's access token, which
-                // lasts an hour. Fetch (and refresh) it first, then come back through the checks above.
-                guard let token = builtInToken, token.expiresAt.timeIntervalSinceNow > 90 else { fetchBuiltInToken(then: plugin); return }
-                key = token.token
-            } else {
-                key = try secrets.read(provider.id)
-                guard !key.isEmpty else { status.text = L("请在 App 中保存 API Key", "Save your API Key in the app"); return }
-            }
+            // The built-in AI has no key: it is asked as the signed-in account.
+            let key = usesBuiltInAI ? "" : try secrets.read(provider.id)
+            guard usesBuiltInAI || !key.isEmpty else { status.text = L("请在 App 中保存 API Key", "Save your API Key in the app"); return }
             cancelRequest(); buffer.invalidateResult(); status.text = ""
             // Text art is forced onto its grid, one row per block, so rows sent one by one keep the frame.
             let art = preferences.art
@@ -2847,34 +2872,14 @@ final class KeyboardViewController: UIInputViewController {
                 let rows = TextArt.normalize(reply, options: art)
                 return rows.enumerated().map { $0.offset == rows.count - 1 ? $0.element : $0.element + "\n" }
             } : nil
-            run(AITextPlugin(id: plugin.gateID, title: plugin.title, provider: provider, key: key, consent: identity, instruction: instruction,
-                             thinking: preferences.thinking, shape: shape), delay: 0)
-        } catch { status.text = (error as? CoreError)?.localizedDescription ?? L("无法读取 AI 配置", "Unable to read AI configuration") }
-    }
-    private func fetchBuiltInToken(then plugin: KeyboardPlugin) {
-        builtInTokenTask?.cancel(); status.text = ""
-        builtInTokenTask = Task { [weak self] in
-            guard let account = self?.serviceAccount else { return }
-            do {
-                let token = try await account.accessToken()
-                guard let self, !Task.isCancelled else { return }
-                // A token that is already about to expire would send us round again.
-                guard token.expiresAt.timeIntervalSinceNow > 90 else { throw ServiceError.badResponse }
-                self.builtInToken = token; self.generate(plugin)
-            } catch {
-                guard let self, !Task.isCancelled else { return }
-                self.builtInToken = nil
-                self.status.text = (error as? ServiceError)?.isUnauthorized == true
-                    ? BuiltInAI.message(status: 401, chinese: L("zh", "en") == "zh")
-                    : L("无法连接犀术AI 的服务，请稍后再试", "Could not reach the XSIME AI service. Try again shortly")
+            if usesBuiltInAI {
+                run(BuiltInAIPlugin(id: plugin.gateID, title: plugin.title, account: serviceAccount, provider: provider, consent: identity,
+                                    instruction: instruction, thinking: preferences.thinking, shape: shape), delay: 0)
+            } else {
+                run(AITextPlugin(id: plugin.gateID, title: plugin.title, provider: provider, key: key, consent: identity, instruction: instruction,
+                                 thinking: preferences.thinking, shape: shape), delay: 0)
             }
-        }
-    }
-    /// Built-in AI failures get their own wording: the status says what the user can do.
-    private func builtInAIFailure(_ error: Error) -> String? {
-        guard config.provider?.id == BuiltInAI.providerID, case CoreError.response(let code) = error else { return nil }
-        if code == 401 { builtInToken = nil }
-        return BuiltInAI.message(status: code, chinese: L("zh", "en") == "zh")
+        } catch { status.text = (error as? CoreError)?.localizedDescription ?? L("无法读取 AI 配置", "Unable to read AI configuration") }
     }
     private func isCurrentConsent(_ pending: PendingAIConsent) -> Bool {
         onscreen && bufferEnabled && canRunAI && selectedPlugin == pending.plugin && config.provider == pending.provider

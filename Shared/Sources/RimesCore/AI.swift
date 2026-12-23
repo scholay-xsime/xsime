@@ -11,7 +11,12 @@ public struct ProviderConfiguration: Codable, Identifiable, Equatable {
               u.user == nil, u.password == nil, u.query == nil, u.fragment == nil else { throw CoreError.invalidEndpoint }
         return u.appendingPathComponent(resource)
     }
-    public var consentIdentity: String { (try? endpoint("chat/completions").absoluteString) ?? "" }
+    /// What a consent to send text is given to: the address, and for 犀术AI also the terms that
+    /// were shown, so that new terms are agreed to again.
+    public var consentIdentity: String {
+        guard let address = try? endpoint("chat/completions").absoluteString else { return "" }
+        return id == BuiltInAI.providerID ? "\(address)#\(BuiltInAI.consentTerms)" : address
+    }
     /// 犀术AI's service is asked in the messages format; every other provider in the chat format.
     public var wireFormat: AIWireFormat { id == BuiltInAI.providerID ? .messages : .chat }
 }
@@ -292,13 +297,26 @@ public final class AIClient: @unchecked Sendable {
     private let makeConfiguration: @Sendable () -> URLSessionConfiguration
     public init(configuration: @escaping @Sendable () -> URLSessionConfiguration = { .ephemeral }) { makeConfiguration = configuration }
     /// `progress` receives the answer so far and the recent thinking.
-    public func generate(_ request: URLRequest, progress: @escaping @Sendable (_ text: String, _ reasoning: String) async -> Void) async throws -> String {
+    ///
+    /// A request that is turned down throws `CoreError.response` with the status. With
+    /// `explained` it throws what the service answered instead, a `ServiceError` whose code
+    /// says why: 犀术AI's service has several reasons for one status.
+    public func generate(_ request: URLRequest, explained: Bool = false,
+                         progress: @escaping @Sendable (_ text: String, _ reasoning: String) async -> Void) async throws -> String {
         // A request to the messages resource is answered in that format.
         request.url?.lastPathComponent == AIWireFormat.messages.resource
-            ? try await generate(request, decoder: MessagesTextDecoder(), progress: progress)
-            : try await generate(request, decoder: SSETextDecoder(), progress: progress)
+            ? try await generate(request, explained: explained, decoder: MessagesTextDecoder(), progress: progress)
+            : try await generate(request, explained: explained, decoder: SSETextDecoder(), progress: progress)
     }
-    private func generate<Decoder: AIStreamDecoder>(_ request: URLRequest, decoder start: Decoder,
+    /// The refusal in an answer, read no further than a refusal can reasonably be.
+    private static func refusal(_ status: Int, _ bytes: URLSession.AsyncBytes) async throws -> ServiceError {
+        var body = Data()
+        do {
+            for try await byte in bytes { body.append(byte); if body.count >= 16 * 1024 { break } }
+        } catch { try Task.checkCancellation() } // cut off: the status alone still says something
+        return ServiceError(status: status, body: body)
+    }
+    private func generate<Decoder: AIStreamDecoder>(_ request: URLRequest, explained: Bool, decoder start: Decoder,
                                                     progress: @escaping @Sendable (_ text: String, _ reasoning: String) async -> Void) async throws -> String {
         let config = makeConfiguration()
         config.urlCache = nil; config.httpCookieStorage = nil; config.httpShouldSetCookies = false
@@ -306,7 +324,11 @@ public final class AIClient: @unchecked Sendable {
         let session = URLSession(configuration: config, delegate: NoRedirectSessionDelegate(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         let (bytes, response) = try await session.bytes(for: request)
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { throw CoreError.response((response as? HTTPURLResponse)?.statusCode ?? 0) }
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(status) else {
+            if explained { throw try await Self.refusal(status, bytes) }
+            throw CoreError.response(status)
+        }
         var decoder = start, packet = Data(), previous = "", previousReasoning = ""
         for try await byte in bytes {
             try Task.checkCancellation(); packet.append(byte)

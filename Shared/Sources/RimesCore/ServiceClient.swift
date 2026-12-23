@@ -13,6 +13,14 @@ public struct ServiceError: Error, Equatable {
         self.message = message
     }
 
+    /// Reads the refusal in an answer. The account routes and both formats of the AI routes put
+    /// the code and the message under `error`; an answer without them is known by its status.
+    init(status: Int, body: Data) {
+        let json = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
+        let error = json?["error"] as? [String: Any]
+        self.init(status: status, code: error?["code"] as? String ?? "http_\(status)", message: error?["message"] as? String ?? "")
+    }
+
     public static let invalidAddress = ServiceError(status: 0, code: "invalid_address", message: "The service address must be an HTTPS address.")
     public static let badResponse = ServiceError(status: 0, code: "bad_response", message: "The service sent an unexpected response.")
     /// The user closed the sign-in page or chose not to agree.
@@ -60,7 +68,7 @@ public struct ServiceIdentity: Codable, Equatable, Sendable {
 /// What the service's owner has given an account beyond an ordinary one. Nobody buys a
 /// membership and the app cannot start one: the owner grants it, with an end or without.
 public struct ServiceMembership: Codable, Equatable, Sendable {
-    /// The entitlement for a larger daily allowance at the service's AI.
+    /// The entitlement for more requests at the service's AI.
     public static let ai = "ai"
 
     public var plan: String
@@ -96,11 +104,12 @@ public struct ServiceTokens: Equatable, Sendable {
     public var account: ServiceAccountInfo
 }
 
-/// What the site's AI offers the signed-in account today.
+/// What the site's AI offers the signed-in account now.
 public struct ServiceAISession: Equatable, Sendable {
     public var signedIn: Bool
-    public var limit: Int
-    public var remaining: Int
+    public var allowance: ServiceAIAllowance
+    /// The model notice, when the site gives one.
+    public var model: ServiceAIModelNotice?
 }
 
 public protocol ServiceTransport: Sendable {
@@ -182,13 +191,8 @@ public struct ServiceClient: Sendable {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
         let (data, response) = try await transport.send(req)
-        let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
-        guard (200..<300).contains(response.statusCode) else {
-            let error = json["error"] as? [String: Any]
-            throw ServiceError(status: response.statusCode, code: error?["code"] as? String ?? "http_\(response.statusCode)",
-                               message: error?["message"] as? String ?? "")
-        }
-        return json
+        guard (200..<300).contains(response.statusCode) else { throw ServiceError(status: response.statusCode, body: data) }
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
     }
 
     // MARK: Sign-in
@@ -324,12 +328,43 @@ public struct ServiceClient: Sendable {
 
     // MARK: AI
 
-    /// Today's allowance for the signed-in account. A site whose AI is switched off answers 403.
-    /// Whatever else the answer lists (older sites list their models) is not read.
+    /// Reads the periods the account is counted over. Nil when the answer lists none, as an
+    /// older site's does not. A period this build does not know, or cannot read, is left out.
+    static func windows(_ value: Any?) -> [ServiceAIWindow]? {
+        guard let list = value as? [Any] else { return nil }
+        let read = list.compactMap { item -> ServiceAIWindow? in
+            guard let item = item as? [String: Any], let period = (item["period"] as? String).flatMap(ServiceAIPeriod.init(rawValue:)),
+                  let limit = item["limit"] as? Int, let remaining = item["remaining"] as? Int else { return nil }
+            return ServiceAIWindow(period: period, limit: limit, remaining: remaining, resetsAt: (item["resetsAt"] as? String).flatMap(date))
+        }
+        return ServiceAIPeriod.allCases.compactMap { period in read.first { $0.period == period } }
+    }
+
+    /// Reads `disclosure`, the site owner's words for the model notice. Both are null until they
+    /// are filled in, and one without a model says nothing.
+    static func modelNotice(_ value: Any?) -> ServiceAIModelNotice? {
+        func line(_ value: Any?) -> String { (value as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+        guard let json = value as? [String: Any] else { return nil }
+        let notice = ServiceAIModelNotice(name: line(json["model"]), filing: line(json["filing"]))
+        return notice.name.isEmpty ? nil : notice
+    }
+
+    /// The requests the signed-in account has left, and the model notice. A site whose AI is
+    /// switched off answers 403. Whatever else the answer lists (older sites list their models)
+    /// is not read.
     public func aiSession(token: String) async throws -> ServiceAISession {
         let json = try await request("GET", "api/ai/session", token: token)
         guard let signedIn = json["signedIn"] as? Bool, let limit = json["limit"] as? Int, let remaining = json["remaining"] as? Int
         else { throw ServiceError.badResponse }
-        return ServiceAISession(signedIn: signedIn, limit: limit, remaining: remaining)
+        return ServiceAISession(signedIn: signedIn,
+                                allowance: ServiceAIAllowance(limit: limit, remaining: remaining, windows: Self.windows(json["windows"])),
+                                model: Self.modelNotice(json["disclosure"]))
+    }
+
+    /// Takes back the agreement to keep conversations: the site deletes what it kept of this
+    /// account. It is the AI route with this one word in place of a question.
+    public func forgetConversations(token: String) async throws {
+        let json = try await request("POST", "api/ai/v1/messages", token: token, body: ["conversation_consent": "withdrawn"])
+        guard json["conversations"] as? String == "deleted" else { throw ServiceError.badResponse }
     }
 }

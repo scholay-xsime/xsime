@@ -6,22 +6,38 @@ import RimesCore
 @main
 struct RimesApp: App {
     @StateObject private var model = SettingsModel()
+    /// One session for the whole app: every page shows the same account.
+    @StateObject private var account = ServiceAccountModel.makeForApp()
     /// The watch app may wake this app in the background to borrow 犀术AI (WatchBridge).
     init() { WatchBridge.shared.start() }
-    var body: some Scene { WindowGroup { HomeView().environmentObject(model).tint(.teal).task {
+    var body: some Scene { WindowGroup { HomeView().modifier(ServiceAccountLink()).environmentObject(model).environmentObject(account).tint(.teal).task {
         #if DEBUG
         await DevelopmentSmoke.runIfRequested()
         #endif
     } } }
 }
 @MainActor final class SettingsModel: ObservableObject {
-    @Published var value = ConfigurationStore().load()
+    @Published var value = AppConfiguration()
     @Published var error: String?
+    /// False until the saved settings have been read. The watch can start this app while the
+    /// phone is locked, when their file is closed.
+    private(set) var loaded = false
     init() {
-        do { try MobileOfficialPlugins.makeStore().bootstrap() }
+        loadIfNeeded()
+        do { try MobileOfficialPlugins.prepare() }
         catch { self.error = error.localizedDescription }
     }
-    func save() { do { try ConfigurationStore().save(value) } catch { self.error = error.localizedDescription } }
+    /// Reads the saved settings unless that has been done. Called again when the app comes to the front.
+    func loadIfNeeded() {
+        let store = ConfigurationStore()
+        guard !loaded, store.isReadable else { return }
+        value = store.load(); loaded = true
+    }
+    func save() {
+        // Never put the defaults in the place of settings that were not read.
+        guard loaded else { error = L("设置还没有读出来，这次的更改没有保存。请解锁后重新打开 App。", "The settings could not be read yet, so this change was not saved. Unlock the phone and reopen the app."); return }
+        do { try ConfigurationStore().save(value) } catch { self.error = error.localizedDescription }
+    }
 }
 /// The app's pages. The bar at the bottom switches between them, and each keeps its own
 /// navigation stack, so coming back to a page finds it where it was left.
@@ -72,21 +88,34 @@ struct HomeView: View {
     }
 }
 
-/// Whose session is stored on this device. It is read from the keychain and the service is not asked, so a
-/// session that was ended elsewhere still shows as signed in until the account page is opened.
+/// Who is signed in on this device, as the account rows of 首页 and 我的 show it.
 enum HomeAccount: Equatable {
     /// Not read yet.
     case unknown
     case signedOut
-    /// `email` is empty for an account that has no address.
-    case signedIn(email: String)
+    /// `name` is the account's address, or who it is on the platform it signs in with. It is empty for an
+    /// account the service gives neither for.
+    case signedIn(name: String, member: Bool)
 
-    @MainActor static func stored() async -> HomeAccount {
+    @MainActor init(_ model: ServiceAccountModel) {
         #if DEBUG
-        if let preview = DevelopmentSmoke.accountPreview { return preview }
+        if let preview = DevelopmentSmoke.accountPreview { self = preview; return }
         #endif
-        guard let session = await ServiceAccount.sharedOnDevice().credentials() else { return .signedOut }
-        return .signedIn(email: session.email.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard model.loaded else { self = .unknown; return }
+        guard model.phase == .signedIn, let session = model.credentials else { self = .signedOut; return }
+        self = .signedIn(name: session.displayName.trimmingCharacters(in: .whitespacesAndNewlines), member: model.membership != nil)
+    }
+}
+
+/// 会员: shown beside the account's name while a membership lasts, and nowhere else. It is granted by the
+/// service's owner, so nothing here leads to getting one.
+struct MemberBadge: View {
+    var body: some View {
+        Text(L("会员", "Member")).font(.caption.weight(.semibold)).foregroundStyle(.white)
+            .padding(.horizontal, 8).padding(.vertical, 3)
+            .background(Color.teal, in: Capsule())
+            .fixedSize()
+            .accessibilityIdentifier("account.member")
     }
 }
 
@@ -95,7 +124,7 @@ enum HomeAccount: Equatable {
 private struct StartPage: View {
     @Environment(\.scenePhase) private var phase
     @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var account = HomeAccount.unknown
+    @EnvironmentObject private var account: ServiceAccountModel
     /// The figures of the stats card last saved from the keyboard.
     @State private var record: TypingCardRecord?
     @State private var showingCard = false
@@ -134,17 +163,15 @@ private struct StartPage: View {
 
     /// The brand card's second row: who is signed in, or the way to sign in.
     @ViewBuilder private var accountLabel: some View {
-        switch account {
-        case .signedIn(let email) where email.isEmpty:
-            Label(L("已登录", "Signed in"), systemImage: "person.crop.circle.fill")
-        case .signedIn(let email):
+        switch HomeAccount(account) {
+        case .signedIn(let name, let member):
             Label {
-                let state = Text(L("已登录", "Signed in")).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
-                // On one line when the address fits beside the state, otherwise the state goes under it. Only the
-                // largest text sizes let the address take more than one line.
+                let shown = name.isEmpty ? L("已登录", "Signed in") : name
+                // On one line when the name fits beside the state, otherwise the state goes under it. Only the
+                // largest text sizes let the name take more than one line.
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) { Text(email).lineLimit(1); Spacer(minLength: 0); state }
-                    VStack(alignment: .leading, spacing: 2) { Text(email).lineLimit(typeSize.isAccessibilitySize ? 3 : 1).truncationMode(.middle); state }
+                    HStack(spacing: 8) { Text(shown).lineLimit(1); Spacer(minLength: 0); accountState(name: name, member: member) }
+                    VStack(alignment: .leading, spacing: 2) { Text(shown).lineLimit(typeSize.isAccessibilitySize ? 3 : 1).truncationMode(.middle); accountState(name: name, member: member) }
                 }
             } icon: { Image(systemName: "person.crop.circle.fill") }
         case .signedOut:
@@ -153,6 +180,12 @@ private struct StartPage: View {
             // Keeps the row's height until the session is read, without saying something that may be wrong.
             Label(L("登录或注册", "Sign in or register"), systemImage: "person.crop.circle").hidden()
         }
+    }
+
+    /// A member's badge says that the account is signed in too.
+    @ViewBuilder private func accountState(name: String, member: Bool) -> some View {
+        if member { MemberBadge() }
+        else if !name.isEmpty { Text(L("已登录", "Signed in")).font(.footnote).foregroundStyle(.secondary).lineLimit(1) }
     }
 
     private var setup: some View {
@@ -181,10 +214,7 @@ private struct StartPage: View {
         }
     }
 
-    private func reload() {
-        record = TypingCardStore().record()
-        if ServiceFeature.isEnabled() { Task { account = await HomeAccount.stored() } }
-    }
+    private func reload() { record = TypingCardStore().record() }
 }
 
 /// The hosts that plugins belong to, in the order the 插件 page shows them. A host that comes to this phone
@@ -314,13 +344,14 @@ private struct SettingsPage: View {
 
 /// 我的: the account and the app itself.
 private struct MePage: View {
+    @EnvironmentObject private var account: ServiceAccountModel
     var body: some View {
         List {
             if ServiceFeature.isEnabled() {
                 Section {
-                    NavigationLink { ServiceAccountView() } label: { Label(L("服务与账号", "Service & account"), systemImage: "person.crop.circle") }
+                    NavigationLink { ServiceAccountView() } label: { accountCard }
                         .accessibilityIdentifier("settings.home.service")
-                }
+                }.listRowBackground(Color.teal.opacity(0.08))
             }
             Section {
                 NavigationLink { StoreUpdateView() } label: { Label(L("检查更新", "Software update"), systemImage: "arrow.down.circle") }
@@ -339,6 +370,36 @@ private struct MePage: View {
                 }.font(.footnote).frame(maxWidth: .infinity)
             }
         }.navigationTitle(HomeTab.me.title)
+    }
+
+    /// Who is signed in, and until when a membership lasts. Everything about the account is behind it.
+    private var accountCard: some View {
+        HStack(spacing: 14) {
+            let shown = HomeAccount(account)
+            Image(systemName: shown == .signedOut ? "person.crop.circle.badge.plus" : "person.crop.circle.fill")
+                .font(.system(size: 40)).foregroundStyle(.tint).frame(width: 52).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                switch shown {
+                case .signedIn(let name, let member):
+                    Text(name.isEmpty ? L("已登录", "Signed in") : name).font(.headline).lineLimit(1).truncationMode(.middle)
+                    if member, let membership = account.membership {
+                        HStack(spacing: 8) {
+                            MemberBadge()
+                            Text(ServiceText.membershipValidity(membership, chinese: L("zh", "en") == "zh")).font(.footnote).foregroundStyle(.secondary)
+                        }
+                    } else {
+                        Text(L("服务与账号", "Service & account")).font(.footnote).foregroundStyle(.secondary)
+                    }
+                case .signedOut:
+                    Text(L("登录或注册", "Sign in or register")).font(.headline)
+                    Text(L("登录后直接使用犀术AI", "Sign in to use XSIME AI")).font(.footnote).foregroundStyle(.secondary)
+                case .unknown:
+                    // Keeps the row's height until the session is read, without saying something that may be wrong.
+                    Text(L("登录或注册", "Sign in or register")).font(.headline).hidden()
+                    Text(L("服务与账号", "Service & account")).font(.footnote).hidden()
+                }
+            }
+        }.padding(.vertical, 8).accessibilityElement(children: .combine)
     }
 }
 struct SetupView: View {
@@ -387,13 +448,30 @@ struct EngineCheckView: View {
 }
 struct ProvidersView: View {
     @EnvironmentObject private var model: SettingsModel
+    @EnvironmentObject private var account: ServiceAccountModel
     @State private var editing: ProviderConfiguration?
+    @State private var askingConsent = false
+    /// Under the name: where 犀术AI comes from and the filed model behind it, or the model the user entered.
+    private func detail(_ p: ProviderConfiguration) -> String {
+        guard p.id == BuiltInAI.providerID else { return p.model }
+        let source = L("来自已登录的账号", "From the signed-in account")
+        return source + "\n" + ServiceText.modelNotice(model.value.serviceNote.shownModel, chinese: L("zh", "en") == "zh")
+    }
     var body: some View {
         List {
+            // Listed while signed out too, so the service that needs no key can be found here.
+            if ServiceFeature.isEnabled(), account.loaded, account.phase != .signedIn {
+                Section {
+                    NavigationLink { ServiceAccountView() } label: {
+                        Label { VStack(alignment: .leading) { Text(L("犀术AI", "XSIME AI")); Text(L("登录后直接使用，不用填 API Key", "Sign in to use it. No API key needed")).font(.caption).foregroundStyle(.secondary) } }
+                            icon: { Image(systemName: "person.crop.circle.badge.plus") }
+                    }.accessibilityIdentifier("ai.entry.signIn")
+                }
+            }
             Section {
                 ForEach(model.value.providers) { p in
-                    Button { if p.id == BuiltInAI.providerID { model.value.selectedProvider = p.id; model.save() } else { editing = p } } label: { HStack { VStack(alignment:.leading) { Text(p.name); Text(p.id == BuiltInAI.providerID ? L("来自已登录的账号", "From the signed-in account") : p.model).font(.caption).foregroundStyle(.secondary) }; Spacer(); if model.value.selectedProvider == p.id { Image(systemName:"checkmark.circle.fill") } } }
-                    .swipeActions { if p.id != BuiltInAI.providerID { Button(role:.destructive) { do { try KeychainStore().delete(p.id); model.value.providers.removeAll { $0.id == p.id }; if model.value.selectedProvider == p.id { model.value.selectedProvider = nil }; model.save() } catch { model.error = error.localizedDescription } } label: { Label("Delete",systemImage:"trash") } } }
+                    Button { if p.id == BuiltInAI.providerID { model.value.selectedProvider = p.id; model.save(); askingConsent = model.value.needsBuiltInAIConsent } else { editing = p } } label: { HStack { VStack(alignment:.leading) { Text(p.name).foregroundStyle(Color.primary); Text(detail(p)).font(.caption).foregroundStyle(Color.secondary) }; Spacer(); if model.value.selectedProvider == p.id { Image(systemName:"checkmark.circle.fill") } } }
+                    .swipeActions { if p.id != BuiltInAI.providerID { Button(role:.destructive) { do { try KeychainStore().delete(p.id); model.value.providers.removeAll { $0.id == p.id }; if model.value.selectedProvider == p.id { model.value.selectedProvider = model.value.providers.first?.id }; model.save() } catch { model.error = error.localizedDescription } } label: { Label(L("删除", "Delete"),systemImage:"trash") }.tint(.red) } }
                 }
                 Button { editing = ProviderConfiguration() } label: { Label(L("添加服务", "Add service"),systemImage:"plus") }
             } footer: {
@@ -407,6 +485,7 @@ struct ProvidersView: View {
             }
         }.navigationTitle(L("AI 服务", "AI services"))
         .sheet(item:$editing) { ProviderEditor(provider:$0).environmentObject(model) }
+        .sheet(isPresented: $askingConsent) { BuiltInAIConsentView().environmentObject(model) }
     }
 }
 struct ProviderEditor: View {
@@ -486,6 +565,11 @@ struct PoemLibraryView: View {
     @State private var card: PoemWordCard?
     var body: some View {
         List {
+            Section {
+                AIServiceEntry { title, detail, symbol in
+                    Label { VStack(alignment: .leading) { Text(title); Text(detail).font(.caption).foregroundStyle(.secondary) } } icon: { Image(systemName: symbol) }
+                }
+            }
             Section { Text(L("在键盘里打开“AI 作诗”，点输入行左侧的选项键选择即兴、藏头或藏尾，以及每句字数、句式和词卡。写好后点 ▶ 才会生成。", "Open AI Poem in the keyboard and use the options key left of the input line to choose improvise, hidden start or hidden end, line length, pattern and word cards. Nothing is generated until you tap ▶.")).font(.callout) }
             Section(L("内置句式", "Built-in patterns")) {
                 ForEach(PoemPattern.builtIn) { item in VStack(alignment: .leading, spacing: 2) { Text(item.name); Text(item.instruction).font(.caption).foregroundStyle(.secondary) } }
