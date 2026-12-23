@@ -49,6 +49,9 @@ struct ByteWriter {
         integer(count)
         data.append(bytes)
     }
+
+    /// Adds zeros up to a multiple of `block`.
+    mutating func fill(to block: Int) { data.append(Data(count: (block - data.count % block) % block)) }
 }
 
 /// Reads the same layouts strictly: a short read, invalid UTF-8 or a byte left over is an error.
@@ -76,6 +79,11 @@ struct ByteReader {
 
     func finish() throws {
         guard remaining == 0 else { throw DeviceProtocolError.malformed }
+    }
+
+    /// What is left has to be the zeros `ByteWriter.fill` adds: no more of them than needed.
+    func finish(filledTo block: Int) throws {
+        guard remaining < block, bytes[offset...].allSatisfy({ $0 == 0 }) else { throw DeviceProtocolError.malformed }
     }
 
     /// Decoding repairs invalid UTF-8, so anything that does not come back as the same bytes was invalid.

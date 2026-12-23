@@ -12,7 +12,7 @@ enum MacBuiltInAI {
     static let account: ServiceAccount = {
         let place = MacServicePlace.current
         try? FileManager.default.createDirectory(at: place.directory, withIntermediateDirectories: true)
-        return ServiceAccount(store: KeychainServiceSecretStore(service: place.accountItem), refreshLock: place.refreshLock)
+        return ServiceAccount(store: MacServiceStore(KeychainServiceSecretStore(service: place.accountItem)), refreshLock: place.refreshLock)
     }()
 
     /// The one route of the 犀术AI profile. Its ID never changes, so a selection made once

@@ -148,6 +148,9 @@ final class DeviceProtocolTests: XCTestCase {
                 XCTAssertEqual(try message.encoded(), plaintext, name)
             }
         }
+        for entry in try XCTUnwrap(vectors["ignored_receipts"] as? [JSON]) {
+            XCTAssertEqual(try open(hex(entry["envelope"]), as: mac, from: phone, now: now), .receipt(message: Data(0..<16), .ignored), "\(entry["name"] ?? "")")
+        }
         for entry in try XCTUnwrap(vectors["accepted_at_the_limit"] as? [JSON]) {
             XCTAssertEqual(try open(hex(entry["envelope"]), as: mac, from: phone, now: XCTUnwrap(entry["now"] as? Int)), .text(title: "", text: "x"))
         }
@@ -199,7 +202,21 @@ final class DeviceProtocolTests: XCTestCase {
         var long = ByteWriter(Data([1, 0, 0, 0]))
         long.integer(UInt32(65_537))
         long.raw(Data(repeating: 0x61, count: 65_537))
+        long.fill(to: DeviceMessage.block)
         XCTAssertEqual(error { _ = try DeviceMessage(decoding: long.data) }, "bad_content")
+    }
+
+    /// Whoever carries an envelope sees its size and how long it is good for.
+    func testNeitherSizeNorLifetimeGivesTheKindAway() throws {
+        let from = DeviceIdentity(), to = DeviceIdentity(), id = DeviceRandom.bytes(16), now = Date()
+        let recipient = try DeviceRecord(identity: to, platform: .macos, name: "Mac", sequence: 1)
+        let messages: [DeviceMessage] = [.text(title: "", text: "好"), .text(title: "标题", text: String(repeating: "字", count: 70)), .receipt(message: id, .accepted),
+                                         .receipt(message: id, .rejected(.uncertain)), .hello, .deviceRemoved(from.id, rotates: true), .syncKeyRequest(keyID: id),
+                                         .syncKey(.init(key: try .init(generation: 1), versions: [.init(className: "settings", object: "shared", version: 3)], removed: []))]
+        let sealed = try messages.map { try DeviceEnvelope.seal($0, from: from, to: recipient, now: now) }
+        XCTAssertEqual(Set(sealed.map(\.bytes.count)), [436])
+        XCTAssertEqual(Set(sealed.map(\.expiresAt)), [Date(timeIntervalSince1970: now.timeIntervalSince1970.rounded(.down) + 7 * 86_400)])
+        XCTAssertEqual(try DeviceEnvelope.seal(.text(title: "", text: String(repeating: "a", count: 249)), from: from, to: recipient, now: now).bytes.count, 436 + 256)
     }
 
     func testEveryChangedByteOfAnEnvelopeIsRefused() throws {
@@ -252,15 +269,76 @@ final class DeviceProtocolTests: XCTestCase {
 
     func testReceiptsAndKeyGrantsAreStrict() throws {
         let id = Data(count: 16)
-        XCTAssertEqual(try DeviceMessage(decoding: Data([2]) + id + Data([2, 200])), .receipt(message: id, .rejected(.other)))
-        XCTAssertEqual(try DeviceMessage(decoding: Data([2]) + id + Data([3, 0])), .receipt(message: id, .ignored))
-        XCTAssertEqual(try DeviceMessage(decoding: Data([2]) + id + Data([4, 7])), .receipt(message: id, .ignored))
-        XCTAssertEqual(error { _ = try DeviceMessage(decoding: Data([2]) + id + Data([5, 0])) }, "bad_content")
+        func receipt(_ status: UInt8, _ reason: UInt8) throws -> DeviceMessage {
+            var writer = ByteWriter(Data([2]) + id + Data([status, reason]))
+            writer.fill(to: DeviceMessage.block)
+            return try DeviceMessage(decoding: writer.data)
+        }
+        XCTAssertEqual(try receipt(1, 0), .receipt(message: id, .accepted))
+        XCTAssertEqual(try receipt(2, 5), .receipt(message: id, .rejected(.uncertain)))
+        XCTAssertEqual(try receipt(2, 200), .receipt(message: id, .rejected(.other)), "a reason that is not known is still a no")
+        for (status, reason) in [(0, 0), (3, 0), (4, 7)] as [(UInt8, UInt8)] { XCTAssertEqual(try receipt(status, reason), .receipt(message: id, .ignored)) }
+        XCTAssertThrowsError(try DeviceMessage.receipt(message: id, .ignored).encoded())
         XCTAssertEqual(error { _ = try DeviceMessage(decoding: Data()) }, "bad_content")
         let devices = (0..<201).map { _ in DeviceIdentity().id }
         let grant = DeviceSyncKeyGrant(key: try .init(generation: 1), versions: [], removed: Array(devices.prefix(200)))
         XCTAssertEqual(try DeviceMessage(decoding: DeviceMessage.syncKey(grant).encoded()), .syncKey(grant))
         XCTAssertThrowsError(try DeviceMessage.syncKey(.init(key: grant.key, versions: [], removed: devices)).encoded())
+    }
+
+    /// Bytes changed, cut off, added, or not from here at all. Nothing of that may be taken for
+    /// genuine, or be read as something that is written differently, or end the app.
+    func testDamagedInput() throws {
+        let a = DeviceIdentity(), b = DeviceIdentity(), now = Date()
+        let ofA = try DeviceRecord(identity: a, platform: .macos, name: "测试 Mac", sequence: 1), ofB = try DeviceRecord(identity: b, platform: .ios, name: "测试 iPhone", sequence: 1)
+        let key = try SettingsSyncKey(generation: 1), code = PairingCode(computer: a.id)
+        let envelope = try DeviceEnvelope.seal(.text(title: "t", text: "正文"), from: a, to: ofB, now: now).bytes
+        let messages = try [DeviceMessage.text(title: "标题", text: "正文 text"), .receipt(message: Data(count: 16), .accepted), .hello, .deviceRemoved(a.id, rotates: true), .syncKeyRequest(keyID: key.id),
+                            .syncKey(.init(key: key, versions: [.init(className: "settings", object: "shared", version: 3)], removed: [a.id, b.id]))].map { try $0.encoded() }
+        let request = try PairingMessage(.request, code: code, from: b, record: ofB, to: a.id, now: now).bytes
+        let document = try SettingsSyncDocument([.init(name: "a", value: .flag(true), modifiedAt: 5, device: a.id), .init(name: "b", value: .text("zh>en"), modifiedAt: 6, device: b.id)]).encoded()
+        let object = try SettingsSyncObject.seal(document, key: key, version: 1)
+        var log = DeviceReplayLog(created: 0)
+        for index in 0..<5 { log.record(id: DeviceRandom.bytes(16), expiry: 1_000, receipt: index.isMultiple(of: 2) ? .accepted : nil, now: 10) }
+        _ = log.refuses(a.id, now: 10)
+
+        var generator = SystemRandomNumberGenerator()
+        func damaged(_ data: Data) -> Data {
+            var bytes = [UInt8](data)
+            func any() -> UInt8 { UInt8.random(in: .min ... .max, using: &generator) }
+            switch Int.random(in: 0..<10, using: &generator) {
+            case 0: bytes.removeLast(Int.random(in: 1...bytes.count, using: &generator))
+            case 1: bytes += (0..<Int.random(in: 1...40, using: &generator)).map { _ in any() }
+            case 2: bytes.insert(any(), at: Int.random(in: 0...bytes.count, using: &generator))
+            case 3: bytes = (0..<Int.random(in: 0...400, using: &generator)).map { _ in any() }
+            case 4:
+                // Lengths and counts at their largest.
+                let start = Int.random(in: 0..<bytes.count, using: &generator)
+                for index in start..<min(bytes.count, start + Int.random(in: 1...8, using: &generator)) { bytes[index] = 0xFF }
+            default:
+                for _ in 0..<Int.random(in: 1...6, using: &generator) { bytes[Int.random(in: 0..<bytes.count, using: &generator)] = any() }
+            }
+            return Data(bytes)
+        }
+        for round in 0..<3_000 {
+            let message = damaged(messages[round % messages.count])
+            switch try? DeviceMessage(decoding: message) {
+            case nil, .receipt(_, .ignored), .receipt(_, .rejected(.other)): break
+            case let read?: XCTAssertEqual(try? read.encoded(), message, "read as something else than it says")
+            }
+            let changed = damaged(document)
+            if let read = try? SettingsSyncDocument(decoding: changed) { XCTAssertEqual(try read.encoded(), changed) }
+            _ = try? DeviceReplayLog(decoding: damaged(log.encoded()))
+            _ = try? PairingCode(scanned: String(decoding: damaged(Data(code.text.utf8)), as: UTF8.self))
+            _ = DeviceID(text: String(decoding: damaged(Data(a.id.text.utf8)), as: UTF8.self))
+            if let head = try? SettingsSyncObject.head(of: damaged(object)) { XCTAssertTrue((1...UInt32(Int32.max)).contains(head.generation)) }
+            guard round.isMultiple(of: 5) else { continue }
+            let sealed = damaged(envelope), record = damaged(ofA.signed), asked = damaged(request), stored = damaged(object)
+            if sealed != envelope { XCTAssertNil(try? DeviceEnvelope.authenticate(sealed, recipient: b.id, sender: { _ in ofA }, now: now)) }
+            if record != ofA.signed { XCTAssertNil(try? DeviceRecord(signed: record)) }
+            if asked != request { XCTAssertNil(try? PairingMessage(asked).verified(with: code)) }
+            if stored != object { XCTAssertNil(try? SettingsSyncObject.open(stored, key: key, version: 1)) }
+        }
     }
 
     // MARK: Pairing
@@ -294,8 +372,8 @@ final class DeviceProtocolTests: XCTestCase {
         XCTAssertFalse(host.isOpen)
         XCTAssertEqual(guest.receive(try hex(vectors["accept"]), stored: { _ in nil }), .accepted(mac.record))
         for entry in try XCTUnwrap(vectors["decline"] as? [JSON]) {
-            let reason = try XCTUnwrap(PairingMessage.Reason(rawValue: UInt8(XCTUnwrap(entry["reason"] as? Int))))
-            XCTAssertEqual(guest.receive(try hex(entry["message"]), stored: { _ in nil }), .declined(reason))
+            let reason = try XCTUnwrap(PairingMessage.Reason(rawValue: UInt8(XCTUnwrap(entry["counts_as"] as? Int))))
+            XCTAssertEqual(guest.receive(try hex(entry["message"]), stored: { _ in nil }), .declined(reason), "reason \(entry["reason"] ?? "")")
         }
     }
 
@@ -319,7 +397,7 @@ final class DeviceProtocolTests: XCTestCase {
             XCTAssertEqual(try document.encoded(), plaintext)
         }
         for entry in try XCTUnwrap(vectors["invalid"] as? [JSON]) {
-            let object = padded(try hex(entry["object"]), entry), version = UInt64(try XCTUnwrap(entry["version"] as? Int))
+            let object = padded(try hex(entry["object"]), entry), version = try XCTUnwrap(entry["version"] as? UInt64)
             XCTAssertEqual(error { _ = try SettingsSyncDocument(decoding: SettingsSyncObject.open(object, key: key, version: version)) },
                            entry["error"] as? String, "\(entry["name"] ?? "")")
         }
@@ -364,6 +442,26 @@ final class DeviceProtocolTests: XCTestCase {
         XCTAssertEqual(changed["translation/speak"]?.modifiedAt, 9_000_001)
         XCTAssertEqual(document.merged(with: changed)["translation/speak"]?.setting, .flag(false))
         XCTAssertEqual(try document.recording(["translation/speak": .standard], device: me, now: 5)["translation/speak"]?.type, 0, "a removal is a change")
+
+        // As far ahead as a time can be. There is no later one, and nothing may run over.
+        let last = try SettingsSyncDocument([.init(name: "translation/speak", value: .flag(true), modifiedAt: SettingsSyncItem.maximumTime, device: ahead)])
+        XCTAssertEqual(try last.recording(["translation/speak": .flag(false)], device: me, now: .max)["translation/speak"]?.modifiedAt, SettingsSyncItem.maximumTime)
+        XCTAssertThrowsError(try SettingsSyncItem(name: "a", value: .flag(true), modifiedAt: SettingsSyncItem.maximumTime + 1, device: me))
+    }
+
+    func testNumbersThatNobodyCountsUpToAreRefused() throws {
+        for generation in [0, UInt32(Int32.max) + 1, .max] { XCTAssertThrowsError(try SettingsSyncKey(generation: generation)) }
+        let key = try SettingsSyncKey(generation: UInt32(Int32.max)), plaintext = Data([1, 0, 0])
+        XCTAssertNoThrow(try SettingsSyncObject.seal(plaintext, key: key, version: UInt64(Int64.max)))
+        XCTAssertThrowsError(try SettingsSyncObject.seal(plaintext, key: key, version: UInt64(Int64.max) + 1))
+        var sync = DeviceVault.Sync(enabled: true)
+        XCTAssertTrue(sync.canFollow(1_001_000))
+        XCTAssertFalse(sync.canFollow(1_001_001))
+        sync.key = try .init(generation: 2_000_000)
+        XCTAssertTrue(sync.canFollow(2_001_000))
+        XCTAssertFalse(sync.canFollow(2_001_001))
+        sync.key = key
+        XCTAssertTrue(sync.canFollow(UInt32(Int32.max)), "nothing runs over here either")
     }
 
     func testJoiningKeepsWhatIsThere() throws {

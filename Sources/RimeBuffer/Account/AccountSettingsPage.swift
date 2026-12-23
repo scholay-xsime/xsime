@@ -16,6 +16,9 @@ final class AccountSettingsPage: NSView {
     private(set) var items: [AccountPageItem] = []
     private var isWorking = false
     private var watching = Set<AnyCancellable>()
+    /// Since when a button has been in view that must not be pressed by accident.
+    private var shownSince: [AccountAction: Date] = [:]
+    private var isShown = false
     private weak var countdown: NSTextField?
     private var codeExpires = Date.distantPast
     private var clock: Timer?
@@ -45,10 +48,20 @@ final class AccountSettingsPage: NSView {
     required init?(coder: NSCoder) { nil }
     deinit { clock?.invalidate() }
 
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard isShown != (window != nil) else { return }
+        isShown.toggle()
+        if isShown { source.appeared(page) } else { source.disappeared(page) }
+    }
+
     private func update(always: Bool = false) {
         let next = page.items(source, working: isWorking)
         guard always || next != items else { return }
         items = next
+        let delayed = Set(next.flatMap(\.buttons).filter { $0.delay > 0 }.map(\.action))
+        shownSince = shownSince.filter { delayed.contains($0.key) }
+        for action in delayed where shownSince[action] == nil { shownSince[action] = Date() }
         clock?.invalidate()
         clock = nil
         column.arrangedSubviews.forEach { $0.removeFromSuperview() }
@@ -139,6 +152,13 @@ final class AccountSettingsPage: NSView {
         view.pageAction = button.action
         view.bezelStyle = .rounded
         view.isEnabled = button.isEnabled
+        if button.isEnabled, let since = shownSince[button.action] {
+            let left = button.delay - Date().timeIntervalSince(since)
+            if left > 0 {
+                view.isEnabled = false
+                DispatchQueue.main.asyncAfter(deadline: .now() + left) { [weak view] in view?.isEnabled = true }
+            }
+        }
         view.setContentHuggingPriority(.required, for: .horizontal)
         view.setContentCompressionResistancePriority(.required, for: .horizontal)
         return view

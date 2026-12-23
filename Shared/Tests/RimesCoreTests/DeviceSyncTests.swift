@@ -444,9 +444,9 @@ final class DeviceSyncTests: XCTestCase {
         // The last answer is lost, so the key has to be found again.
         await cloud.loseNextWriteAnswer()
         await mac.link.remove(try lost.id())
-        XCTAssertEqual(try mac.vault().sync?.needsNewKey, true)
+        XCTAssertEqual(try mac.vault().sync?.isReplacingKey, true)
         await settle(mac, phone)
-        XCTAssertEqual(try mac.vault().sync?.needsNewKey, false)
+        XCTAssertEqual(try mac.vault().sync?.isReplacingKey, false)
         XCTAssertEqual(try mac.vault().sync?.key?.generation, 2)
         XCTAssertEqual(try mac.vault().sync?.key, try phone.vault().sync?.key)
         XCTAssertEqual(try phone.vault().removed, [try lost.id()], "whoever has the new key knows whom not to give it")
@@ -471,7 +471,7 @@ final class DeviceSyncTests: XCTestCase {
             await mac.link.remove(try lost.id())
             await settle(phone, mac)
             XCTAssertEqual(try phone.vault().sync?.key?.generation, 2)
-            XCTAssertEqual(try phone.vault().sync?.needsNewKey, false)
+            XCTAssertEqual(try phone.vault().sync?.isReplacingKey, false)
             try await assertLockedOut(lost, cloud, generation: 2)
         }
     }
@@ -489,6 +489,7 @@ final class DeviceSyncTests: XCTestCase {
         await mac.link.remove(try lost.id())
         await settle(mac, phone, other)
         XCTAssertEqual(try other.vault().sync?.key, try mac.vault().sync?.key)
+        XCTAssertEqual(try other.vault().sync?.key?.generation, 2, "the lost phone cannot know it, so it is not replaced once more")
         XCTAssertEqual(try other.vault().removed, [try lost.id()], "or it would hand the new key to the lost phone")
         let phones = await other.link.currentState.phones.map(\.id)
         XCTAssertEqual(phones, [try phone.id()])
@@ -502,8 +503,8 @@ final class DeviceSyncTests: XCTestCase {
         await mac.link.remove(gone)
         await settle(mac, phone)
         XCTAssertEqual(try mac.vault().sync?.key, try phone.vault().sync?.key)
-        XCTAssertEqual(try mac.vault().sync?.needsNewKey, false)
-        XCTAssertEqual(try phone.vault().sync?.needsNewKey, false)
+        XCTAssertEqual(try mac.vault().sync?.isReplacingKey, false)
+        XCTAssertEqual(try phone.vault().sync?.isReplacingKey, false)
         let done = await [isUpToDate(mac), isUpToDate(phone)]
         XCTAssertEqual(done, [true, true])
         try await assertLockedOut(lost, cloud, generation: 2)
@@ -514,17 +515,18 @@ final class DeviceSyncTests: XCTestCase {
         let old = try XCTUnwrap(mac.vault().sync?.key)
         func answers() async throws -> Int {
             let request = try DeviceEnvelope.seal(.syncKeyRequest(keyID: old.id), from: phone.identity(), to: mac.ownRecord(), now: Date())
-            let before = try mac.storage.outbox().waiting.count
+            func answers() throws -> Int { try mac.storage.outbox().entries.filter { if case .answer = $0.kind { return true } else { return false } }.count }
+            let before = try answers()
             await cloud.inject(request.bytes, to: try mac.id(), from: try phone.id())
             await mac.link.refresh()
-            return try mac.storage.outbox().waiting.count - before
+            return try answers() - before
         }
         // Without a membership nothing is sent or written, so what the Mac wants to say stays in its outbox.
         await cloud.setMember(false)
         var count = try await answers()
         XCTAssertEqual(count, 1)
         await mac.link.remove(try lost.id())
-        XCTAssertEqual(try mac.vault().sync?.needsNewKey, true)
+        XCTAssertEqual(try mac.vault().sync?.isReplacingKey, true)
         count = try await answers()
         XCTAssertEqual(count, 0)
         let state = await mac.link.currentState.sync
@@ -535,7 +537,172 @@ final class DeviceSyncTests: XCTestCase {
         XCTAssertEqual(try mac.vault().sync?.key, try phone.vault().sync?.key)
     }
 
+    /// The one that removed a device says that it replaces the key, and is not seen again.
+    func testTheOthersReplaceTheKeyAfterADay() async throws {
+        let (cloud, mac, phone, lost) = try await threeDevices()
+        mac.connection.onNextWrite { throw DeviceCloudError.offline }
+        await mac.link.remove(try lost.id())
+        XCTAssertEqual(try mac.vault().sync?.key?.generation, 1)
+        for hours in [0, 23] {
+            phone.clock.offset = TimeInterval(hours) * 3_600
+            await phone.link.refresh()
+            XCTAssertEqual(try phone.vault().removed, [try lost.id()])
+            XCTAssertEqual(try phone.vault().sync?.key?.generation, 1, "somebody else does it")
+            XCTAssertEqual(try phone.vault().sync?.isReplacingKey, true)
+        }
+        phone.clock.offset = 25 * 3_600
+        await phone.restarted().link.refresh()
+        XCTAssertEqual(try phone.vault().sync?.key?.generation, 2)
+        XCTAssertEqual(try phone.vault().sync?.isReplacingKey, false)
+        try await assertLockedOut(lost, cloud, generation: 2)
+        mac.clock.offset = 25 * 3_600
+        await settle(mac, phone)
+        XCTAssertEqual(try mac.vault().sync?.key, try phone.vault().sync?.key)
+        XCTAssertEqual(try mac.vault().sync?.key?.generation, 2, "once is enough")
+    }
+
+    /// While the app runs nobody has to open anything for that.
+    func testTheDayIsNotForgotten() async throws {
+        let (_, mac, phone, lost) = try await threeDevices()
+        mac.connection.onNextWrite { throw DeviceCloudError.offline }
+        await mac.link.remove(try lost.id())
+        await phone.link.refresh()
+        phone.clock.offset = DeviceLink.replacementTime - 2
+        await phone.link.start()
+        XCTAssertEqual(try phone.vault().sync?.key?.generation, 1)
+        try await eventually { try phone.vault().sync?.key?.generation == 2 }
+        await phone.link.stop()
+    }
+
+    /// Somebody else read the code from the screen as well. By the time that shows, the phone that
+    /// was allowed may have been given the key.
+    func testAPairingThatIsUndoneTakesTheKeyWithIt() async throws {
+        let cloud = MemoryDeviceCloud(), mac = TestDevice(cloud, .macos, "Mac", settings: [commit: .flag(true)])
+        let phone = TestDevice(cloud, .ios, "手机"), other = TestDevice(cloud, .ios, "别人的")
+        await mac.link.setSync(true)
+        let code = try await mac.showCode()
+        await phone.link.scan(code)
+        try await eventually { await mac.link.currentState.pairing == .asking(name: "手机", platform: .ios) }
+        await mac.link.allowPairing()
+        try await eventually { await mac.link.currentState.pairing == .paired(name: "手机") }
+        await phone.link.setSync(true)
+        await settle(mac, phone)
+        XCTAssertEqual(try phone.vault().sync?.key, try mac.vault().sync?.key)
+        let known = try phone.vault().sync?.key
+        await other.link.scan(code)
+        await mac.link.refresh()
+        try await eventually { await mac.link.currentState.pairing == .failed(.codeSeenElsewhere) }
+        try await eventually { try mac.vault().sync?.key?.generation == 2 }
+        let object = try await object(cloud)
+        XCTAssertThrowsError(try SettingsSyncObject.open(object.bytes, key: XCTUnwrap(known), version: object.version))
+        XCTAssertEqual(try mac.vault().removed, [])
+    }
+
     // MARK: Limits
+
+    /// An object nobody can read. What it says about its key is not vouched for by anybody.
+    private func unreadable(generation: UInt32) -> Data {
+        var writer = ByteWriter(Data("XSS".utf8))
+        writer.integer(UInt8(1))
+        writer.integer(generation)
+        writer.raw(Data(count: 16 + 12 + 16 + 3))
+        return writer.data
+    }
+
+    func testStartingAnewOverWhateverTheServiceShows() async throws {
+        let last = UInt32(Int32.max)
+        // Followed as far as it can be true, and not beyond: one large number would otherwise use up all there are.
+        for (shown, expected) in [(0, 2), (1, 2), (7, 8), (1_001_000, 1_001_001), (1_001_001, 2), (last - 1, 2), (last, 2), (last + 1, 2), (.max, 2)] as [(UInt32, UInt32)] {
+            for clears in [false, true] {
+                let (cloud, mac, _) = try await pairedDevices()
+                await mac.link.setSync(true)
+                await cloud.replaceObject(objectName, version: 5, bytes: unreadable(generation: shown))
+                if clears {
+                    try await mac.link.clearSync()
+                    await mac.link.setSync(true)
+                } else {
+                    await mac.link.resetSync()
+                }
+                let done = await isUpToDate(mac)
+                XCTAssertTrue(done, "\(shown)")
+                XCTAssertEqual(try mac.vault().sync?.key?.generation, expected, "\(shown)")
+            }
+        }
+    }
+
+    func testAVersionNobodyCanHaveCountedToIsNotUsed() async throws {
+        let wrong = SettingsSyncState.failed(.service(.other("bad_response")))
+        for version in [UInt64(Int64.max) + 1, .max] {
+            let (cloud, mac, _) = try await pairedDevices()
+            await mac.link.setSync(true)
+            let good = try await object(cloud)
+            await cloud.replaceObject(objectName, version: version, bytes: unreadable(generation: 1))
+            await mac.link.refresh()
+            var state = await mac.link.currentState.sync
+            XCTAssertEqual(state, wrong)
+            await mac.link.resetSync()
+            state = await mac.link.currentState.sync
+            XCTAssertEqual(state, wrong)
+            // The same in the answer to a write.
+            mac.connection.show(CloudObject(epoch: 1, version: good.version, bytes: good.bytes))
+            await mac.link.resetSync()
+            state = await mac.link.currentState.sync
+            XCTAssertEqual(state, wrong)
+        }
+    }
+
+    func testAKeyFromFarAheadIsNotTaken() async throws {
+        let (cloud, mac, phone) = try await syncedDevices(), before = try mac.vault()
+        for generation in [1_001_001, UInt32(Int32.max)] {
+            let grant = DeviceSyncKeyGrant(key: try .init(generation: generation), versions: [.init(className: "settings", object: "shared", version: 99)], removed: [DeviceIdentity().id])
+            let sealed = try DeviceEnvelope.seal(.syncKey(grant), from: phone.identity(), to: mac.ownRecord(), now: Date())
+            await cloud.inject(sealed.bytes, to: try mac.id(), from: try phone.id())
+            await mac.link.refresh()
+            XCTAssertEqual(try mac.vault(), before, "nothing of it is used")
+        }
+        let done = await isUpToDate(mac)
+        XCTAssertTrue(done)
+    }
+
+    /// Where the versions begin again at 1, an object from the first time fits in the place of the
+    /// new one in everything but the key.
+    func testEveryNewStartHasANewKey() async throws {
+        let (cloud, mac, _) = try await pairedDevices()
+        await mac.link.setSync(true)
+        var keys = [try XCTUnwrap(mac.vault().sync?.key)], old: [Data] = []
+        for round in 0..<4 {
+            let bytes = try await object(cloud).bytes
+            old.append(bytes)
+            switch round {
+            case 0:
+                await cloud.emptyStorage()
+                await mac.link.refresh()
+                let state = await mac.link.currentState.sync
+                XCTAssertEqual(state, .failed(.rolledBack), "that is for the user to decide")
+                await mac.link.resetSync()
+            case 1:
+                try await mac.link.clearSync()
+                await mac.link.setSync(true)
+            case 2:
+                // The first write is lost on its way, and the second is another start.
+                await cloud.emptyStorage()
+                mac.connection.onNextWrite { throw DeviceCloudError.offline }
+                await mac.link.resetSync()
+                // It may have arrived all the same, so its key is used up as well.
+                keys.append(try XCTUnwrap(mac.vault().sync?.pending))
+                await mac.link.resetSync()
+            default:
+                await mac.link.resetSync()
+            }
+            let done = await isUpToDate(mac)
+            XCTAssertTrue(done, "round \(round)")
+            let key = try XCTUnwrap(mac.vault().sync?.key), object = try await object(cloud)
+            XCTAssertGreaterThan(key.generation, keys[keys.count - 1].generation)
+            XCTAssertFalse(keys.contains { $0.secret == key.secret })
+            for bytes in old { XCTAssertThrowsError(try SettingsSyncObject.open(bytes, key: key, version: object.version)) }
+            keys.append(key)
+        }
+    }
 
     func testDocumentLimits() throws {
         let device = DeviceIdentity().id

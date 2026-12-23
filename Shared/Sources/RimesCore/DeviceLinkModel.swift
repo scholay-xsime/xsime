@@ -122,7 +122,8 @@ public enum DeviceLinkText {
         case .declined: return pick(chinese, "电脑上选择了不允许。", "The computer did not allow it.")
         case .expired: return pick(chinese, "二维码已过期，请重新配对。", "The code has expired. Start again.")
         case .clocksDiffer: return pick(chinese, "两台设备的时间相差超过 10 分钟，请把时间设为自动后再试。", "The clocks of the two devices are more than ten minutes apart. Set both to automatic and try again.")
-        case .removedBefore: return pick(chinese, "这台手机以前被移除过，现在已换成新的身份，请再扫一次。", "This phone had been removed before. It has a new identity now: scan once more.")
+        case .removedBefore: return pick(chinese, "这台手机以前被移除过，登录已经结束。请重新登录，再扫一次。", "This phone had been removed before, so its sign-in has ended. Sign in again, then scan once more.")
+        case .computerRemovedBefore: return pick(chinese, "这台电脑以前被移除过。请在电脑上退出登录，重新登录后再扫一次。", "This computer had been removed before. Sign out and in again on it, then scan once more.")
         case .codeSeenElsewhere: return pick(chinese, "有另一台设备也用了这个二维码，这次配对已作废。请确认周围没有别人在拍屏幕，再重新配对。", "Another device used the same code, so this pairing was cancelled. Make sure nobody else can see the screen, then start again.")
         case .notACode: return pick(chinese, "这不是犀术IME 的配对二维码。", "This is not an XSIME pairing code.")
         case .needsUpdate: return pick(chinese, "电脑上的版本较新，请先更新这台设备上的犀术IME。", "The computer runs a newer version. Update XSIME on this device first.")
@@ -143,6 +144,7 @@ public enum DeviceLinkText {
         case .tooLong: return pick(chinese, "“\(name)”没有收下：文字太长", "“\(name)” did not take it: too long")
         case .blocked: return pick(chinese, "“\(name)”没有收下：对方设置为不接收", "“\(name)” did not take it: it does not accept text")
         case .unsupported: return pick(chinese, "“\(name)”没有收下：对方的版本需要更新", "“\(name)” did not take it: it needs an update")
+        case .uncertain: return pick(chinese, "“\(name)”没有收下，请过 10 分钟再发一次", "“\(name)” did not take it. Send it again in ten minutes")
         case .refused: return pick(chinese, "“\(name)”没有收下", "“\(name)” did not take it")
         case .expired: return pick(chinese, "7 天内没有送达，已过期", "Not delivered in seven days, and expired")
         case .failed(.recipientAway): return pick(chinese, "没有发出：“\(name)”目前没有登录这个账号", "Not sent: “\(name)” is not signed in to this account")
@@ -217,7 +219,7 @@ public enum DeviceLinkText {
 
     public static func problem(_ problem: DeviceLinkProblem, chinese: Bool) -> String {
         switch problem {
-        case .clock: return pick(chinese, "有一条内容因为时间不对被丢弃。请把两台设备的时间都设为自动。", "A message was dropped because the clocks do not match. Set both devices to automatic time.")
+        case .clock: return pick(chinese, "有内容因为时间不对还没收下。把两台设备的时间都设为自动后会再收。", "Something has not been taken in because the clocks do not match. Set both devices to automatic time, and it will be.")
         case .storage: return pick(chinese, "暂时读不到这台设备的配对信息。", "The pairing data of this device cannot be read right now.")
         case .newerData: return pick(chinese, "配对信息由更新的版本写入，请更新犀术IME。", "The pairing data was written by a newer version. Update XSIME.")
         case .service(let error): return service(error, chinese: chinese)

@@ -46,8 +46,8 @@ struct CloudDeviceList: Equatable, Sendable {
         var isCurrent: Bool
     }
 
-    /// The service's own name for the account, the same on all its devices. Nil when it gives none.
-    var account: String?
+    /// The service's own name for the account, the same on all its devices.
+    var account: String
     var devices: [Device]
 }
 
@@ -86,6 +86,8 @@ enum DeviceCloudEvent: Equatable, Sendable {
 protocol DeviceCloud: Sendable {
     /// The entitlements of the signed-in account, or nil while nobody is signed in. Sends nothing.
     func entitlements() async -> Set<String>?
+    /// Gives up this device's sign-in, here and at the service.
+    func signOut() async
     func register(record: Data) async throws
     func devices() async throws -> CloudDeviceList
     func remove(_ device: DeviceID) async throws
@@ -128,7 +130,7 @@ public actor MemoryDeviceCloud {
         var expiresAt: Date
     }
 
-    var account: String? = "memory-account"
+    var account = "memory-account"
     var isMember: Bool
     var isOffline = false
     var isUnavailable = false
@@ -163,13 +165,17 @@ public actor MemoryDeviceCloud {
         isOffline = offline
         if offline { sessions.keys.forEach { close($0, error: .offline) } }
     }
-    func set(account: String?) { self.account = account }
+    /// Ends every sign-in, as when the user signs out everywhere.
+    public func endSignIns() { for id in Array(sessions.keys) { endSession(id) } }
+    func set(account: String) { self.account = account }
     func set(inboxLimit: Int) { self.inboxLimit = inboxLimit }
     func set(inboxPage: Int) { self.inboxPage = inboxPage }
     func loseNextWriteAnswer() { losesNextWriteAnswer = true }
     /// What a service that turns against its users could do.
     func replaceObject(_ name: String, version: UInt64, bytes: Data) { objects[name] = (version, bytes); notify(.storage) }
     func emptyStorage() { objects = [:]; epoch += 1; notify(.storage) }
+    /// What the Center does when its database comes back from a crash: nothing that waited is there any more.
+    func loseWaiting() { waiting = [:] }
     func inject(_ bytes: Data, to device: DeviceID, from: DeviceID) {
         receipts += 1
         waiting[device, default: []].append(.init(receipt: receipts, id: DeviceRandom.bytes(16), from: from, bytes: bytes, expiresAt: now() + 86_400))
@@ -332,6 +338,7 @@ struct MemoryDeviceConnection: DeviceCloud {
         if await cloud.isEnded(session) { return nil }
         return await cloud.isMember ? [DeviceEntitlement.relay, DeviceEntitlement.sync] : []
     }
+    func signOut() async { await cloud.endSession(session) }
     func register(record: Data) async throws { try await cloud.register(session, record: record) }
     func devices() async throws -> CloudDeviceList { try await cloud.list(session) }
     func remove(_ device: DeviceID) async throws { try await cloud.remove(session, device: device) }

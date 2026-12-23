@@ -15,7 +15,7 @@ enum AccountPage: String, CaseIterable {
 }
 
 /// Everything a page can be asked to do.
-enum AccountAction: Equatable {
+enum AccountAction: Hashable {
     case signIn, retry, manageInBrowser, signOut, deleteAccount
     case useBuiltInAI, showTerms, forgetConversations
     case rename, pair, allowPairing, declinePairing, closePairing, showProtection
@@ -27,6 +27,9 @@ struct AccountButton: Equatable {
     let title: String
     let action: AccountAction
     var isEnabled = true
+    /// Nothing happens until it has been in view for this long. For what appears by itself: the
+    /// click that is on its way then was meant for something else.
+    var delay: TimeInterval = 0
 }
 
 struct AccountRow: Equatable {
@@ -53,13 +56,25 @@ enum AccountPageItem: Equatable {
     case card(title: String, text: String, isProblem: Bool, buttons: [AccountButton])
     /// A code for the phone to scan, until then.
     case code(String, until: Date)
+
+    var buttons: [AccountButton] {
+        switch self {
+        case .row(let row): if case .button(let button) = row.control { return [button] } else { return [] }
+        case .card(_, _, _, let buttons): return buttons
+        case .heading, .code: return []
+        }
+    }
 }
 
 @MainActor
 extension AccountPage {
     /// `working` is an action under way: nothing else can be asked for until it is done.
     func items(_ source: MacAccount, working: Bool = false, now: Date = Date()) -> [AccountPageItem] {
-        guard source.account.loaded else { return [] }
+        guard source.account.loaded else {
+            guard source.isUnreadable else { return [] }
+            return [.card(title: "", text: "读不到这台 Mac 上保存的登录。请确认登录钥匙串已经解锁，然后重试。", isProblem: true,
+                          buttons: [AccountButton(title: "重试", action: .retry, isEnabled: !working)])]
+        }
         guard source.account.phase == .signedIn else { return signedOut(source, working) }
         var items: [AccountPageItem] = []
         if let error = source.account.error {
@@ -215,7 +230,7 @@ extension AccountPage {
         case .asking(let name, let platform):
             return [.card(title: DeviceLinkText.pairingQuestion(name: name, platform: platform, chinese: true),
                           text: DeviceLinkText.pairingConsequences(chinese: true), isProblem: false,
-                          buttons: [AccountButton(title: "不允许", action: .declinePairing), AccountButton(title: "允许", action: .allowPairing)])]
+                          buttons: [AccountButton(title: "不允许", action: .declinePairing), AccountButton(title: "允许", action: .allowPairing, delay: 1)])]
         case .confirming(let name):
             return [.card(title: "正在和“\(name)”配对…", text: "已允许，正在等手机确认。请让手机上的犀术IME 保持打开。", isProblem: false,
                           buttons: [AccountButton(title: "关闭", action: .closePairing)])]

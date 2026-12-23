@@ -21,6 +21,9 @@ private final class ContractSite: ServiceTransport, DeviceStreamTransport, @unch
     private let lock = NSLock()
     private var connections: [String: MemoryDeviceConnection] = [:]
     private var refusals: [Refusal] = []
+    private var raw: (status: Int, body: Data)?
+    private var answers: [String: [String: Any]] = [:]
+    private var ending: String?
     private var lines: [String]?
     private(set) var problems: [String] = []
     private(set) var paths: [String] = []
@@ -32,6 +35,12 @@ private final class ContractSite: ServiceTransport, DeviceStreamTransport, @unch
 
     /// Refuses the next request with this.
     func refuse(_ status: Int, _ code: String, _ extra: [String: Any] = [:]) { with { refusals.append(.init(status: status, code: code, extra: extra)) } }
+    /// Answers the next request with this, whatever it was.
+    func answerNext(_ status: Int, _ body: String) { with { raw = (status, Data(body.utf8)) } }
+    /// Answers this path so from now on.
+    func answer(_ path: String, _ json: [String: Any]) { with { answers[path] = json } }
+    /// Why every sign-in here is over, as a refresh says it.
+    func endSignIns(because reason: String) { with { ending = reason } }
     /// What the next stream says, and then ends.
     func say(_ text: [String]) { with { lines = text } }
 
@@ -76,8 +85,16 @@ private final class ContractSite: ServiceTransport, DeviceStreamTransport, @unch
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let path = request.url!.path
         with { paths.append(request.httpMethod! + " " + path) }
+        if let raw = with({ () -> (status: Int, body: Data)? in defer { raw = nil }; return raw }) {
+            return (raw.body, HTTPURLResponse(url: request.url!, statusCode: raw.status, httpVersion: nil, headerFields: nil)!)
+        }
+        if let json = with({ answers[path] }) { return reply(request, 200, json) }
         // Tokens are not what is tested here: a refresh ends the sign-in.
-        if !path.hasPrefix("/api/relay/"), !path.hasPrefix("/api/storage/"), !path.hasPrefix("/api/account/device") { return reply(request, 400, ["error": ["code": "account_grant_invalid", "message": "x"]]) }
+        if !path.hasPrefix("/api/relay/"), !path.hasPrefix("/api/storage/"), !path.hasPrefix("/api/account/device") {
+            var body = ["code": "account_grant_invalid", "message": "x"]
+            body["reason"] = with { ending }
+            return reply(request, 401, ["error": body])
+        }
         var failure = with { refusals.isEmpty ? nil : refusals.removeFirst() }
         if failure == nil, request.url!.scheme != "https" { complain("not HTTPS") }
         if failure == nil {
@@ -132,15 +149,17 @@ private final class ContractSite: ServiceTransport, DeviceStreamTransport, @unch
             return ["device": [String: Any]()]
         case "GET /api/account/devices":
             let list = try await connection.devices()
-            return ["devices": list.devices.map { device -> [String: Any] in
+            return ["account": list.account, "devices": list.devices.map { device -> [String: Any] in
                 let record = try! DeviceRecord(signed: device.record)
                 return ["deviceId": record.id.text, "signedRecord": DeviceBase64.encode(device.record), "platform": record.platform.rawValue, "name": record.name,
                         "registeredAt": Self.time(Date()), "lastSeenAt": Self.time(device.lastSeen ?? Date()), "current": device.isCurrent]
             }]
         case "POST /api/account/devices/remove":
             guard let device = (try body(request, ["deviceId"])["deviceId"] as? String).flatMap(DeviceID.init(text:)) else { throw DeviceCloudError.other("invalid_request") }
+            let isThere = try await connection.devices().devices.contains { (try? DeviceRecord(signed: $0.record))?.id == device }
             try await connection.remove(device)
-            return ["removed": true]
+            // The Center also answers this way when somebody else was quicker. That is no failure.
+            return ["removed": isThere]
         case "POST /api/relay/send":
             let json = try body(request, ["to", "id", "expiresAt", "ciphertext"])
             guard let to = (json["to"] as? String).flatMap(DeviceID.init(text:)), let id = json["id"] as? String, (16...64).contains(id.count),
@@ -337,9 +356,74 @@ final class DeviceSiteCloudTests: XCTestCase {
         XCTAssertNil(entitlements)
     }
 
-    func testTheStream() async throws {
+    /// Without it nobody could tell that the user has signed in to another account, and the
+    /// devices of the last one would still be trusted.
+    func testAnAnswerWithoutTheAccountIsNotUsed() async throws {
+        let site = ContractSite(MemoryDeviceCloud()), mac = device(site, .macos, "Mac")
+        for json in [["devices": [[String: Any]]()], ["account": "", "devices": [[String: Any]]()], ["account": NSNull(), "devices": [[String: Any]]()]] as [[String: Any]] {
+            site.answer("/api/account/devices", json)
+            await mac.link.loadDevices()
+            let problem = await mac.link.currentState.problem
+            XCTAssertEqual(problem, .service(.other("bad_response")))
+        }
+        let registered = await site.cloud.devices.count
+        XCTAssertEqual(registered, 0, "nothing is registered either")
+        XCTAssertNil(try mac.vault().account)
+    }
+
+    /// The Center refuses a very large body before it looks at it, and not in its usual words.
+    func testARefusalByTheServerItselfIsUnderstood() async throws {
         let site = ContractSite(MemoryDeviceCloud()), (cloud, _, _) = site.signIn()
+        for body in ["", "<html>Payload Too Large</html>", #"{"statusCode":413,"message":"request entity too large"}"#] {
+            site.answerNext(413, body)
+            do {
+                try await cloud.send(Data([1]), id: DeviceRandom.bytes(16), to: DeviceIdentity().id, expiresAt: Date() + 60)
+                XCTFail(body)
+            } catch {
+                XCTAssertEqual(error as? DeviceCloudError, .tooLarge, body)
+            }
+        }
+    }
+
+    func testARemovalThatWasDoneAlreadyIsNoFailure() async throws {
+        let site = ContractSite(MemoryDeviceCloud()), mac = device(site, .macos, "Mac"), gone = DeviceIdentity().id
+        await mac.link.loadDevices()
+        await mac.link.remove(gone)
+        let problem = await mac.link.currentState.problem
+        XCTAssertNil(problem)
+        XCTAssertEqual(try mac.vault().removalsToReport, [])
+        XCTAssertTrue(site.paths.contains("POST /api/account/devices/remove"))
+    }
+
+    /// The stream ends first. What the account page shows is asked for before the sign-in is gone.
+    func testWhyASignInEndedIsKeptForTheAccountPage() async throws {
+        for reason in ["device_removed", "signed_out"] {
+            let site = ContractSite(MemoryDeviceCloud()), (cloud, _, store) = site.signIn()
+            site.endSignIns(because: reason)
+            site.say(["event: ready", "data: {}", "event: end", #"data: {"reason":""# + reason + #""}"#])
+            do {
+                for try await _ in try await cloud.events() {}
+                XCTFail("not signed out")
+            } catch {
+                XCTAssertEqual(error as? DeviceCloudError, .signedOut)
+            }
+            XCTAssertNil(try store.read("site-credentials"))
+            let ending = await cloud.account.ending()
+            XCTAssertEqual(ending?.isDeviceRemoved, reason == "device_removed")
+        }
+    }
+
+    func testSigningOutReachesTheSite() async throws {
+        let site = ContractSite(MemoryDeviceCloud()), (cloud, _, store) = site.signIn()
+        await cloud.signOut()
+        XCTAssertNil(try store.read("site-credentials"))
+        XCTAssertEqual(site.paths.count, 1)
+    }
+
+    func testTheStream() async throws {
+        let site = ContractSite(MemoryDeviceCloud())
         func events() async throws -> ([DeviceCloudEvent], DeviceCloudError?) {
+            let cloud = site.signIn().cloud
             var seen: [DeviceCloudEvent] = []
             do {
                 for try await event in try await cloud.events() { seen.append(event) }

@@ -3,18 +3,39 @@ import Foundation
 
 // End-to-end encrypted, signed messages between paired devices: docs/protocols/envelope.md.
 
-/// What a receipt says about a text.
+/// What a receipt says about a text, or about the news that a device was removed.
 enum DeviceReceipt: Equatable, Sendable {
     enum Reason: UInt8, Sendable, Codable {
         case tooLarge = 1, blocked, unsupported, invalid
+        /// The recipient lost its record of what it has had, and cannot tell whether this was in it.
+        case uncertain
         /// A reason a newer version gives.
         case other = 255
     }
 
     case accepted
     case rejected(Reason)
-    /// Defined for later versions, not acted on.
+    /// A status for later versions. Not acted on.
     case ignored
+
+    init(status: UInt8, reason: UInt8) throws {
+        switch (status, reason) {
+        case (1, 0): self = .accepted
+        case (2, 1...): self = .rejected(.init(rawValue: reason) ?? .other)
+        case (1, _), (2, _): throw DeviceProtocolError.badContent
+        default: self = .ignored
+        }
+    }
+
+    var status: UInt8 {
+        switch self {
+        case .accepted: return 1
+        case .rejected: return 2
+        case .ignored: return 0
+        }
+    }
+
+    var reason: UInt8 { if case .rejected(let reason) = self { return reason.rawValue } else { return 0 } }
 }
 
 /// The key of the account's synced settings, as one device hands it to another.
@@ -38,6 +59,10 @@ enum DeviceMessage: Equatable, Sendable {
     static let maximumTextBytes = 65_536
     static let maximumGrantVersions = 32
     static let maximumRemovedDevices = 200
+    /// Every content is filled up with zeros to a multiple of this, so that its length does not
+    /// say what it is or, within one block, how long a text is.
+    static let block = 256
+    private static let receiptKind: UInt8 = 2
 
     case text(title: String, text: String)
     case receipt(message: Data, DeviceReceipt)
@@ -46,14 +71,9 @@ enum DeviceMessage: Equatable, Sendable {
     case syncKeyRequest(keyID: Data)
     case syncKey(DeviceSyncKeyGrant)
 
-    /// How long one is worth delivering. Texts and what the sender must not miss last the full
-    /// seven days a receiver allows.
-    var lifetime: TimeInterval {
-        switch self {
-        case .text, .receipt, .deviceRemoved: return DeviceEnvelope.maximumLifetime
-        case .hello, .syncKeyRequest, .syncKey: return 86_400
-        }
-    }
+    /// Whether this is the content of a receipt, well formed or not. A receipt is never answered:
+    /// two versions that do not understand each other would go on for ever.
+    static func isReceipt(_ content: Data) -> Bool { content.first == receiptKind }
 
     func encoded() throws -> Data {
         var writer = ByteWriter()
@@ -67,19 +87,11 @@ enum DeviceMessage: Equatable, Sendable {
             writer.integer(UInt32(bytes.count))
             writer.raw(bytes)
         case .receipt(let message, let receipt):
-            guard message.count == DeviceEnvelope.idLength else { throw DeviceProtocolError.badContent }
-            writer.integer(UInt8(2))
+            guard message.count == DeviceEnvelope.idLength, receipt != .ignored else { throw DeviceProtocolError.badContent }
+            writer.integer(Self.receiptKind)
             writer.raw(message)
-            switch receipt {
-            case .accepted:
-                writer.integer(UInt8(1))
-                writer.integer(UInt8(0))
-            case .rejected(let reason):
-                writer.integer(UInt8(2))
-                writer.integer(reason.rawValue)
-            case .ignored:
-                throw DeviceProtocolError.badContent
-            }
+            writer.integer(receipt.status)
+            writer.integer(receipt.reason)
         case .hello:
             writer.integer(UInt8(3))
         case .deviceRemoved(let device, let rotates):
@@ -105,12 +117,15 @@ enum DeviceMessage: Equatable, Sendable {
             writer.integer(UInt8(grant.removed.count))
             grant.removed.forEach { writer.raw($0.bytes) }
         }
+        writer.fill(to: Self.block)
         return writer.data
     }
 
-    /// Reads the content of an authenticated envelope. Every field is checked and no byte may be left over.
+    /// Reads the content of an authenticated envelope. Every field is checked, and nothing may
+    /// follow but the zeros that fill the last block.
     init(decoding data: Data) throws {
         do {
+            guard data.count.isMultiple(of: Self.block) else { throw DeviceProtocolError.badContent }
             var reader = ByteReader(data)
             switch try reader.integer(UInt8.self) {
             case 1:
@@ -119,15 +134,9 @@ enum DeviceMessage: Equatable, Sendable {
                 let count = try reader.integer(UInt32.self)
                 guard title.utf8.count <= Self.maximumTitleBytes, count >= 1, count <= UInt32(Self.maximumTextBytes) else { throw DeviceProtocolError.badContent }
                 self = .text(title: title, text: try ByteReader.text(reader.raw(Int(count))))
-            case 2:
+            case Self.receiptKind:
                 let message = try reader.raw(DeviceEnvelope.idLength)
-                let status = try reader.integer(UInt8.self), reason = try reader.integer(UInt8.self)
-                switch (status, reason) {
-                case (1, 0): self = .receipt(message: message, .accepted)
-                case (2, 1...): self = .receipt(message: message, .rejected(.init(rawValue: reason) ?? .other))
-                case (3, _), (4, _): self = .receipt(message: message, .ignored)
-                default: throw DeviceProtocolError.badContent
-                }
+                self = .receipt(message: message, try DeviceReceipt(status: reader.integer(UInt8.self), reason: reader.integer(UInt8.self)))
             case 3:
                 self = .hello
             case 4:
@@ -145,7 +154,9 @@ enum DeviceMessage: Equatable, Sendable {
                 guard versionCount <= Self.maximumGrantVersions else { throw DeviceProtocolError.badContent }
                 for _ in 0..<versionCount {
                     let version = DeviceSyncKeyGrant.Version(className: try reader.string(), object: try reader.string(), version: try reader.integer(UInt64.self))
-                    guard SettingsSyncObject.isValid(className: version.className), SettingsSyncObject.isValid(object: version.object) else { throw DeviceProtocolError.badContent }
+                    guard SettingsSyncObject.isValid(className: version.className), SettingsSyncObject.isValid(object: version.object),
+                          version.version <= SettingsSyncObject.maximumVersion
+                    else { throw DeviceProtocolError.badContent }
                     versions.append(version)
                 }
                 let removedCount = try reader.integer(UInt8.self)
@@ -158,7 +169,7 @@ enum DeviceMessage: Equatable, Sendable {
             default:
                 throw DeviceProtocolError.unsupportedContent
             }
-            try reader.finish()
+            try reader.finish(filledTo: Self.block)
         } catch DeviceProtocolError.malformed {
             throw DeviceProtocolError.badContent
         }
@@ -187,15 +198,22 @@ struct AuthenticDeviceEnvelope: Sendable {
     fileprivate let ephemeralKey: Data
     fileprivate let ciphertext: Data
 
+    /// Whether this version of the app can read it at all.
+    var isReadable: Bool { version == DeviceEnvelope.version }
+
     /// Decrypts and reads the content. The caller must have checked `id` against the replay log.
-    func open(as identity: DeviceIdentity) throws -> DeviceMessage {
-        guard version == DeviceEnvelope.version else { throw DeviceProtocolError.unsupportedVersion }
+    func open(as identity: DeviceIdentity) throws -> DeviceMessage { try DeviceMessage(decoding: decrypted(as: identity)) }
+
+    /// The content as it was sealed, for a caller that has to know what it was meant to be even
+    /// where it cannot be read.
+    func decrypted(as identity: DeviceIdentity) throws -> Data {
+        guard isReadable else { throw DeviceProtocolError.unsupportedVersion }
         let shared = try DeviceAgreement.shared(identity.agreement, with: ephemeralKey)
         let key = DeviceEnvelope.key(shared, header: header, recipientKey: identity.agreement.publicKey.rawRepresentation)
         guard let box = try? ChaChaPoly.SealedBox(nonce: DeviceEnvelope.nonce(), ciphertext: ciphertext.dropLast(16), tag: ciphertext.suffix(16)),
               let plaintext = try? ChaChaPoly.open(box, using: key, authenticating: header)
         else { throw DeviceProtocolError.undecryptable }
-        return try DeviceMessage(decoding: plaintext)
+        return plaintext
     }
 }
 
@@ -205,6 +223,8 @@ enum DeviceEnvelope {
     static let headerLength = 100
     static let minimumLength = headerLength + 1 + 16 + 64
     static let maximumLength = 66_560
+    /// How long any message is worth delivering. One length for all of them: with two, a clock that
+    /// was wrong for a while could make the shorter ones look like replays.
     static let maximumLifetime: TimeInterval = 7 * 86_400
     static let clockTolerance: UInt64 = 600
     private static let marker = Data("XSE".utf8)
@@ -216,7 +236,7 @@ enum DeviceEnvelope {
     static func seal(_ message: DeviceMessage, from identity: DeviceIdentity, to recipient: DeviceRecord, now: Date) throws -> SealedDeviceEnvelope {
         let created = UInt64(max(0, now.timeIntervalSince1970))
         return try seal(plaintext: message.encoded(), from: identity, to: recipient, id: DeviceRandom.bytes(idLength),
-                        createdAt: created, expiresAt: created + UInt64(message.lifetime), ephemeral: .init())
+                        createdAt: created, expiresAt: created + UInt64(maximumLifetime), ephemeral: .init())
     }
 
     /// The deterministic part, for the test vectors. An ephemeral key must never be used for

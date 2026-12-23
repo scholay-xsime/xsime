@@ -61,8 +61,19 @@ struct DeviceVault: Equatable, Sendable, Codable {
         /// The peer's signed record, as checked when it was paired or last renewed.
         var record: Data
         var pairedAt: Date
-        /// Whether anything valid has arrived from it since. A computer sends nothing before.
+        /// Whether anything new and valid has arrived from it since. A computer sends nothing before.
         var confirmed: Bool
+        /// On a phone: the computer has not been heard of since it was told hello, so it is told again.
+        var needsHello: Bool
+    }
+
+    /// Somebody who still has to hear that a device was removed. Kept until the answer to that
+    /// is here, however long the other one is away.
+    struct Notice: Equatable, Sendable, Codable {
+        let removed: DeviceID
+        let recipient: DeviceID
+        /// Whether a device has taken on to replace the sync key.
+        let rotates: Bool
     }
 
     struct Sync: Equatable, Sendable, Codable {
@@ -71,16 +82,37 @@ struct DeviceVault: Equatable, Sendable, Codable {
         var key: SettingsSyncKey?
         /// A key made here that no object is known to use yet.
         var pending: SettingsSyncKey?
-        /// Keys other devices sent, until the object at the service names one of them.
+        /// Other keys the object may turn out to use: those other devices sent, and those made
+        /// here before `pending`.
         var offered: [SettingsSyncKey] = []
+        /// The name of the key the object uses, while this device does not have it.
+        var wanted: Data?
         var mark: SettingsSyncMark?
-        /// A device that knows the key was removed. Nothing is written until the key is replaced.
-        var needsNewKey = false
+        /// Devices that were removed and may know the key, and from when on this device replaces
+        /// it. Until then the one who removed them may do that. The key is handed to nobody
+        /// while there are any.
+        var exposed: [DeviceID: Date] = [:]
+        /// The highest turn of the key from before the service was emptied on the user's word.
+        var past: UInt32 = 0
+
+        /// The highest turn of the key this device knows of. One made here for a fresh start comes after it.
+        var generation: UInt32 {
+            ([past, key?.generation ?? 0, pending?.generation ?? 0, mark?.generation ?? 0] + offered.map(\.generation)).max() ?? 0
+        }
+
+        /// Whether a turn of the key that nobody has vouched for can be right. The number goes up
+        /// by one at a time. Without a bound a single wrong one would use up all there are.
+        func canFollow(_ generation: UInt32) -> Bool { generation <= max(self.generation, 1_000_000) + 1_000 }
+
+        func needsNewKey(at now: Date) -> Bool { exposed.values.contains { $0 <= now } }
+        /// Whether this device sees to it that the key is replaced, now or later.
+        var isReplacingKey: Bool { enabled && !exposed.isEmpty }
     }
 
     static let version = 1
     static let maximumPeers = 50
     static let maximumRemoved = 200
+    static let maximumNotices = 200
 
     var version = DeviceVault.version
     /// Which machine the keys were made on, where the keychain does not see to that itself.
@@ -97,6 +129,7 @@ struct DeviceVault: Equatable, Sendable, Codable {
     private(set) var peers: [Peer] = []
     /// Devices that may not come back, the latest last.
     private(set) var removed: [DeviceID] = []
+    private(set) var notices: [Notice] = []
     /// Removed here, and the service has not been told yet.
     var removalsToReport: [DeviceID] = []
     var sync: Sync?
@@ -118,15 +151,19 @@ struct DeviceVault: Equatable, Sendable, Codable {
         return record
     }
 
+    /// Trusts a device from now on. A phone knows that the computer trusts it, and says hello; a
+    /// computer waits for that.
     mutating func add(_ record: DeviceRecord, confirmed: Bool, now: Date) throws {
         peers.removeAll { $0.id == record.id }
         guard peers.count < Self.maximumPeers else { throw DeviceCloudError.other("too_many_devices") }
-        peers.append(Peer(id: record.id, record: record.signed, pairedAt: now, confirmed: confirmed))
+        peers.append(Peer(id: record.id, record: record.signed, pairedAt: now, confirmed: confirmed, needsHello: confirmed))
     }
 
-    mutating func confirm(_ device: DeviceID) {
+    /// Something new and valid has arrived from a device.
+    mutating func hear(from device: DeviceID) {
         guard let index = peers.firstIndex(where: { $0.id == device }) else { return }
         peers[index].confirmed = true
+        peers[index].needsHello = false
     }
 
     /// Takes a newer record of a trusted device, if it is one.
@@ -137,42 +174,95 @@ struct DeviceVault: Equatable, Sendable, Codable {
         peers[index].record = record.signed
     }
 
-    /// Stops trusting a device, for good. Returns whether it was trusted.
-    @discardableResult
-    mutating func remove(_ device: DeviceID) -> Bool {
-        let before = peers.count
-        peers.removeAll { $0.id == device }
+    /// Stops trusting a device, for good. `date`: from when on this device replaces the sync key,
+    /// or nil if that device cannot know the one in use.
+    mutating func remove(_ device: DeviceID, replacingKeyFrom date: Date?) {
+        forget(device)
         removed.removeAll { $0 == device }
         removed.append(device)
         removed.removeFirst(max(0, removed.count - Self.maximumRemoved))
-        return peers.count < before
+        if let date { expose(device, from: date) }
+    }
+
+    /// Takes back that a device is trusted, as if it had never been: it may be paired again.
+    mutating func revoke(_ device: DeviceID, now: Date) {
+        // Nothing is sent to one that is not confirmed, no key either.
+        let mayKnowKey = peer(device)?.confirmed == true
+        forget(device)
+        if mayKnowKey { expose(device, from: now) }
+    }
+
+    private mutating func forget(_ device: DeviceID) {
+        peers.removeAll { $0.id == device }
+        notices.removeAll { $0.recipient == device }
+    }
+
+    private mutating func expose(_ device: DeviceID, from date: Date) {
+        guard let sync, sync.key != nil || !sync.offered.isEmpty else { return }
+        self.sync?.exposed[device] = min(date, sync.exposed[device] ?? date)
+        // One is enough to have the key replaced.
+        if let exposed = self.sync?.exposed, exposed.count > Self.maximumRemoved, let latest = exposed.max(by: { $0.value < $1.value }) {
+            self.sync?.exposed[latest.key] = nil
+        }
+    }
+
+    /// Everybody this device trusts, except the one it has it from, is to hear of a removal.
+    mutating func announce(removalOf device: DeviceID, rotates: Bool, except source: DeviceID? = nil) {
+        notices.removeAll { $0.removed == device }
+        notices += peers.filter { $0.id != source }.map { Notice(removed: device, recipient: $0.id, rotates: rotates) }
+        notices.removeFirst(max(0, notices.count - Self.maximumNotices))
+    }
+
+    /// The recipient has answered.
+    mutating func settle(noticeOf device: DeviceID, to recipient: DeviceID) {
+        notices.removeAll { $0.removed == device && $0.recipient == recipient }
     }
 }
 
 /// The envelopes this device has already dealt with, shared by its processes and kept across
-/// restarts. An envelope it cannot judge counts as seen.
+/// restarts, each with what was answered: a sender that missed the answer sends the same bytes
+/// again, and must get the same answer without the user getting the text twice.
 struct DeviceReplayLog: Equatable, Sendable {
+    struct Entry: Equatable, Sendable {
+        var expiry: UInt64
+        /// What the sender was told, if it was told how it went.
+        var receipt: DeviceReceipt?
+        /// When this device last answered. 0 if it has not.
+        var answeredAt: UInt64 = 0
+    }
+
     static let maximumEntries = 20_000
     /// How long an entry outlives its envelope.
     static let margin: UInt64 = 86_400
+    /// How long one answer has to do.
+    static let answerInterval: UInt64 = 3_600
     private static let marker = Data("XSR".utf8)
 
-    /// When the log was started anew because the one before was gone: what is not newer may have
-    /// been seen. 0 for the log made together with the keys, before which nothing can have been.
-    let created: UInt64
+    /// When the log was started anew because the one before was gone. A text that is not newer
+    /// may have been here. 0 for the log made together with the keys, before which nothing can have been.
+    private(set) var created: UInt64
     /// The latest expiry of any entry that was cleared away.
     private(set) var floor: UInt64 = 0
-    private(set) var entries: [Data: UInt64] = [:]
+    private(set) var entries: [Data: Entry] = [:]
+    /// When each device was last told that this one is too old for its messages.
+    private(set) var refusals: [DeviceID: UInt64] = [:]
 
     init(created: UInt64) { self.created = created }
 
     init(decoding data: Data) throws {
         var reader = ByteReader(data)
-        guard try reader.raw(3) == Self.marker, try reader.integer(UInt8.self) == 1 else { throw DeviceProtocolError.malformed }
+        guard try reader.raw(3) == Self.marker else { throw DeviceProtocolError.malformed }
+        guard try reader.integer(UInt8.self) == 1 else { throw DeviceProtocolError.unsupportedVersion }
         created = try reader.integer(UInt64.self)
         floor = try reader.integer(UInt64.self)
         for _ in 0..<(try reader.integer(UInt32.self)) {
-            entries[try reader.raw(DeviceEnvelope.idLength)] = try reader.integer(UInt64.self)
+            let id = try reader.raw(DeviceEnvelope.idLength), expiry = try reader.integer(UInt64.self)
+            let status = try reader.integer(UInt8.self), reason = try reader.integer(UInt8.self)
+            entries[id] = Entry(expiry: expiry, receipt: status == 0 ? nil : try DeviceReceipt(status: status, reason: reason), answeredAt: try reader.integer(UInt64.self))
+        }
+        for _ in 0..<(try reader.integer(UInt16.self)) {
+            guard let device = DeviceID(bytes: try reader.raw(DeviceID.length)) else { throw DeviceProtocolError.malformed }
+            refusals[device] = try reader.integer(UInt64.self)
         }
         try reader.finish()
     }
@@ -183,34 +273,91 @@ struct DeviceReplayLog: Equatable, Sendable {
         writer.integer(created)
         writer.integer(floor)
         writer.integer(UInt32(entries.count))
-        for (id, expiry) in entries {
+        for (id, entry) in entries {
             writer.raw(id)
-            writer.integer(expiry)
+            writer.integer(entry.expiry)
+            writer.integer(entry.receipt?.status ?? 0)
+            writer.integer(entry.receipt?.reason ?? 0)
+            writer.integer(entry.answeredAt)
+        }
+        writer.integer(UInt16(refusals.count))
+        for (device, time) in refusals {
+            writer.raw(device.bytes)
+            writer.integer(time)
         }
         return writer.data
     }
 
-    func check(_ envelope: AuthenticDeviceEnvelope) throws { try check(id: envelope.id, createdAt: envelope.createdAt, expiry: envelope.expiry) }
+    /// Whether an envelope that has no entry may have had one.
+    func hasDropped(expiry: UInt64) -> Bool { expiry <= floor }
 
-    func check(id: Data, createdAt: UInt64, expiry: UInt64) throws {
-        guard entries[id] == nil, expiry > floor, created == 0 || createdAt > created + DeviceEnvelope.clockTolerance else { throw DeviceProtocolError.replayed }
+    /// Whether a text made at this time would be in the log if it had been here before.
+    func covers(_ createdAt: UInt64) -> Bool { created == 0 || createdAt > created + DeviceEnvelope.clockTolerance }
+
+    /// Whether the answer to an envelope is still good. A time still to come is from a clock that has been put right since.
+    func isAnswered(_ id: Data, now: UInt64) -> Bool { entries[id].map { Self.isRecent($0.answeredAt, now) } ?? false }
+
+    private static func isRecent(_ time: UInt64, _ now: UInt64) -> Bool { time <= now && now - time < answerInterval }
+
+    mutating func record(id: Data, expiry: UInt64, receipt: DeviceReceipt? = nil, answered: Bool = false, now: UInt64) {
+        entries[id] = Entry(expiry: expiry, receipt: receipt, answeredAt: answered ? now : entries[id]?.answeredAt ?? 0)
+        var gone = entries.filter { $0.value.expiry + Self.margin < now }.map(\.key)
+        if entries.count - gone.count > Self.maximumEntries {
+            gone = entries.sorted { $0.value.expiry < $1.value.expiry }.prefix(entries.count - Self.maximumEntries).map(\.key)
+        }
+        for id in gone { floor = max(floor, entries.removeValue(forKey: id)?.expiry ?? 0) }
     }
 
-    mutating func record(id: Data, expiry: UInt64, now: UInt64) {
-        entries[id] = expiry
-        var gone = entries.filter { $0.value + Self.margin < now }.map(\.key)
-        if entries.count - gone.count > Self.maximumEntries {
-            gone = entries.sorted { $0.value < $1.value }.prefix(entries.count - Self.maximumEntries).map(\.key)
-        }
-        for id in gone { floor = max(floor, entries.removeValue(forKey: id) ?? 0) }
+    /// Whether to tell a device that this one is too old for its message, and notes that it is
+    /// told. Nobody can say here what the message was. If it was the same from the other side,
+    /// two versions would go on refusing each other for ever.
+    mutating func refuses(_ device: DeviceID, now: UInt64) -> Bool {
+        refusals = refusals.filter { Self.isRecent($0.value, now) }
+        guard refusals[device] == nil else { return false }
+        refusals[device] = now
+        return true
+    }
+
+    /// A log started while the clock ran ahead would call every text older than itself. Returns whether it was one.
+    mutating func followClock(_ now: UInt64) -> Bool {
+        guard created > now + DeviceEnvelope.clockTolerance else { return false }
+        created = now
+        return true
     }
 }
 
 /// What this device has sent or still has to send. Only sealed bytes are kept, never a text.
+///
+/// That the service took an envelope does not mean that it arrives: what waits there can be lost.
+/// So whatever has an answer is kept until that is here, and the same bytes are sent again.
 struct DeviceOutbox: Equatable, Sendable, Codable {
+    enum Kind: Equatable, Sendable, Codable {
+        /// Shown to the user. Answered with a receipt.
+        case text
+        /// That a device was removed. Answered with a receipt.
+        case removal(DeviceID, rotates: Bool)
+        /// Answered with hello, or anything else from the computer.
+        case hello
+        /// The wish for the key with this name. Answered with the key.
+        case keyRequest(Data)
+        /// The answer to the message with this number. Should it get lost, the message comes again.
+        case answer(Data)
+        /// A new sync key for a device that has not asked. Should it get lost, the device will ask.
+        case key
+
+        var message: DeviceMessage? {
+            switch self {
+            case .removal(let device, let rotates): return .deviceRemoved(device, rotates: rotates)
+            case .hello: return .hello
+            case .keyRequest(let key): return .syncKeyRequest(keyID: key)
+            case .text, .answer, .key: return nil
+            }
+        }
+    }
+
     enum State: Equatable, Sendable, Codable {
         case waiting
-        /// The service has it.
+        /// The service has had it.
         case sent
         case accepted
         case rejected(DeviceReceipt.Reason)
@@ -220,84 +367,130 @@ struct DeviceOutbox: Equatable, Sendable, Codable {
     struct Entry: Equatable, Sendable, Codable {
         let id: Data
         let recipient: DeviceID
-        /// Only texts are shown to the user and answered with a receipt.
-        let isText: Bool
+        let kind: Kind
         let createdAt: Date
         let expiresAt: Date
-        /// The sealed bytes, until the service has them. Sending again sends these.
+        /// The sealed bytes, for as long as they may have to be sent. Sending again sends these.
         var envelope: Data?
-        var state: State
+        var state = State.waiting
+        /// How often it was offered to the service, and when last.
+        var tries = 0
+        var triedAt: Date?
+
+        var isOpen: Bool { envelope != nil && (state == .waiting || state == .sent) }
+        /// A text the service has not had yet. How that goes is told to the user.
+        var isNewText: Bool { kind == .text && state == .waiting }
+
+        /// When to send it next. `minute` is that long, except in tests.
+        func due(minute: TimeInterval, isFreshStart: Bool) -> Date {
+            guard let triedAt else { return .distantPast }
+            let waits: [Double] = [1, 10, 60, 360]
+            return triedAt + minute * (isFreshStart ? 1 : tries <= waits.count ? waits[max(tries, 1) - 1] : 720)
+        }
     }
 
     static let maximumTexts = 100
-    static let maximumEntries = 1_000
+    static let maximumOthers = 900
+    /// For all envelopes together. A keyboard has little memory.
+    static let maximumBytes = 2_000_000
     private(set) var entries: [Entry] = []
 
-    var waiting: [Entry] { entries.filter { $0.state == .waiting && $0.envelope != nil } }
-
-    mutating func add(_ envelope: SealedDeviceEnvelope, isText: Bool, now: Date) {
-        entries.append(Entry(id: envelope.id, recipient: envelope.recipient, isText: isText, createdAt: now, expiresAt: envelope.expiresAt,
-                             envelope: envelope.bytes, state: .waiting))
+    mutating func add(_ envelope: SealedDeviceEnvelope, as kind: Kind, now: Date) {
+        entries.append(Entry(id: envelope.id, recipient: envelope.recipient, kind: kind, createdAt: now, expiresAt: envelope.expiresAt, envelope: envelope.bytes))
     }
 
-    mutating func markSent(_ id: Data) {
-        guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
-        if entries[index].isText {
-            entries[index].envelope = nil
-            // A receipt may have been quicker than the answer to our own request.
-            if entries[index].state == .waiting { entries[index].state = .sent }
-        } else {
-            entries.remove(at: index)
+    func contains(_ kind: Kind, for device: DeviceID) -> Bool { entries.contains { $0.kind == kind && $0.recipient == device } }
+
+    /// What to offer to the service now. A time still to come is from a clock that has been put right since.
+    func due(at now: Date, minute: TimeInterval, isFreshStart: Bool) -> [Entry] {
+        entries.filter { $0.isOpen && now <= $0.expiresAt && ($0.due(minute: minute, isFreshStart: isFreshStart) <= now || $0.triedAt.map { $0 > now } == true) }
+    }
+
+    /// When there is something to offer again.
+    func nextDue(after now: Date, minute: TimeInterval) -> Date? {
+        entries.filter { $0.isOpen && now <= $0.expiresAt }.map { $0.due(minute: minute, isFreshStart: false) }.min()
+    }
+
+    /// Notes that an entry was offered to the service, whether it was taken, and if not, why, as
+    /// far as that is something to tell the user.
+    mutating func tried(_ id: Data, wasTaken: Bool, _ failure: DeviceTransferFailure? = nil, now: Date) {
+        // The answer to it may have been quicker than the service's own.
+        guard let index = entries.firstIndex(where: { $0.id == id }), entries[index].isOpen else { return }
+        entries[index].tries += 1
+        entries[index].triedAt = now
+        switch entries[index].kind {
+        case .answer, .key:
+            if wasTaken { entries.remove(at: index) }
+        case .text, .removal, .hello, .keyRequest:
+            if wasTaken {
+                entries[index].state = .sent
+            } else if let failure, entries[index].kind == .text, entries[index].state == .waiting {
+                // The user decides. A text the service has had before is offered again all the same.
+                entries[index].state = .failed(failure)
+                entries[index].envelope = nil
+            }
         }
     }
 
-    mutating func fail(_ id: Data, _ failure: DeviceTransferFailure) {
-        guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
-        if entries[index].isText {
-            entries[index].envelope = nil
-            entries[index].state = .failed(failure)
-        } else {
-            entries.remove(at: index)
-        }
-    }
-
-    /// Takes a receipt only for a text sent to the very device it comes from.
-    mutating func receive(_ receipt: DeviceReceipt, for message: Data, from device: DeviceID) {
-        guard let index = entries.firstIndex(where: { $0.id == message && $0.isText && $0.recipient == device }) else { return }
-        switch entries[index].state {
-        case .waiting, .sent: break
-        case .accepted, .rejected, .failed: return
-        }
+    /// Takes a receipt only for something sent to the very device it comes from. The first one
+    /// stands. Returns what it was for.
+    @discardableResult
+    mutating func receive(_ receipt: DeviceReceipt, for message: Data, from device: DeviceID) -> Kind? {
+        guard let index = entries.firstIndex(where: { $0.id == message && $0.recipient == device }) else { return nil }
+        let entry = entries[index], state: State
         switch receipt {
-        case .accepted: entries[index].state = .accepted
-        case .rejected(let reason): entries[index].state = .rejected(reason)
-        case .ignored: return
+        case .accepted: state = .accepted
+        case .rejected(let reason): state = .rejected(reason)
+        case .ignored: return nil
         }
-        entries[index].envelope = nil
+        switch (entry.kind, entry.state) {
+        case (.text, .accepted), (.text, .rejected): return nil
+        // Also for one that is not sent again, or that the service seemed to refuse: it has arrived.
+        case (.text, _):
+            entries[index].state = state
+            entries[index].envelope = nil
+        case (.removal, _): entries.remove(at: index)
+        case (.hello, _), (.keyRequest, _), (.answer, _), (.key, _): return nil
+        }
+        return entry.kind
     }
 
-    mutating func removeAll(for device: DeviceID) { entries.removeAll { $0.recipient == device } }
+    /// Drops what no longer has to be said until it is answered.
+    mutating func keep(standing: [(kind: Kind, recipient: DeviceID)]) {
+        entries.removeAll { entry in
+            switch entry.kind {
+            case .removal, .hello, .keyRequest: return !standing.contains { $0.kind == entry.kind && $0.recipient == entry.recipient }
+            case .text, .answer, .key: return false
+            }
+        }
+    }
+
+    mutating func removeAll(for device: DeviceID, _ kind: Kind? = nil) { entries.removeAll { $0.recipient == device && (kind == nil || $0.kind == kind) } }
 
     /// Drops what has run out. Finished texts stay for a day so the user can see how they went.
     mutating func prune(now: Date) {
         entries.removeAll { entry in
+            guard entry.kind == .text else { return now > entry.expiresAt }
             switch entry.state {
-            case .waiting: return entry.isText ? now > entry.expiresAt + 86_400 : now > entry.expiresAt
-            case .sent: return now > entry.expiresAt + 86_400
+            case .waiting, .sent: return now > entry.expiresAt + 86_400
             case .accepted, .rejected, .failed: return now > entry.createdAt + 86_400
             }
         }
-        let texts = entries.filter(\.isText)
-        if texts.count > Self.maximumTexts {
-            let gone = Set(texts.filter { $0.state != .waiting }.prefix(texts.count - Self.maximumTexts).map(\.id))
-            entries.removeAll { gone.contains($0.id) }
+        let texts = entries.filter { $0.kind == .text }, others = entries.filter { $0.kind != .text }
+        let gone = Set(texts.filter { $0.state != .waiting }.prefix(max(0, texts.count - Self.maximumTexts)).map(\.id)
+            + others.prefix(max(0, others.count - Self.maximumOthers)).map(\.id))
+        entries.removeAll { gone.contains($0.id) }
+        var bytes = 0
+        for index in entries.indices.reversed() {
+            bytes += entries[index].envelope?.count ?? 0
+            // The service had it: the oldest of these are the ones not sent again.
+            if bytes > Self.maximumBytes, entries[index].state == .sent { entries[index].envelope = nil }
         }
-        entries.removeFirst(max(0, entries.count - Self.maximumEntries))
     }
 }
 
 /// A lock on a file, which holds between processes and between tasks of one process. It is
-/// only ever held for work on this device, never while waiting for the network.
+/// only ever held for a short piece of work on this device, never while waiting for anything.
 final class DeviceFileLock: @unchecked Sendable {
     private var descriptor: Int32
 
@@ -305,6 +498,8 @@ final class DeviceFileLock: @unchecked Sendable {
     deinit { release() }
 
     static func acquire(_ url: URL) async throws -> DeviceFileLock {
+        // Whoever has no time left must not take it.
+        try Task.checkCancellation()
         let descriptor = open(url.path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
         guard descriptor >= 0 else { throw DeviceStorageError.unavailable }
         for _ in 0..<500 {
@@ -364,8 +559,15 @@ public struct DeviceLinkStorage: Sendable {
     // MARK: Keychain
 
     /// The stored keys, or nil when this is not a device yet. Keys that were made on another
-    /// machine are deleted: two machines must never be the same device.
+    /// machine are not this one's: two machines must never be the same device.
     func vault() throws -> DeviceVault? {
+        guard let stored = try storedVault(), stored.host == host else { return nil }
+        return stored
+    }
+
+    private func storedVault() throws -> DeviceVault? {
+        // A machine that cannot tell which one it is neither uses what is stored nor deletes it.
+        guard host?.isEmpty != true else { throw DeviceStorageError.unavailable }
         let data: Data
         do {
             guard let stored = try secrets.read() else { return nil }
@@ -377,11 +579,22 @@ public struct DeviceLinkStorage: Sendable {
         guard let version = try? JSONDecoder().decode(Version.self, from: data).version else { throw DeviceStorageError.unavailable }
         guard version <= DeviceVault.version else { throw DeviceStorageError.newer }
         guard let vault = try? JSONDecoder().decode(DeviceVault.self, from: data) else { throw DeviceStorageError.unavailable }
-        if let made = vault.host, let host, made != host {
-            try erase()
-            return nil
-        }
         return vault
+    }
+
+    /// Whether `repair` has something to do.
+    func needsRepair(now: UInt64) throws -> Bool {
+        guard let stored = try storedVault() else { return false }
+        guard stored.host == host, var log = try storedLog() else { return true }
+        return log.followClock(now)
+    }
+
+    /// Deletes keys that came here from another machine, and makes the record of seen messages
+    /// good again. Only while holding the lock: another process may be making new ones.
+    func repair(now: UInt64) throws {
+        guard let stored = try storedVault() else { return }
+        guard stored.host == host else { return try erase() }
+        _ = try replayLog(now: now)
     }
 
     /// Stores the keys of a device made just now. Whatever an earlier one left behind goes first.
@@ -442,10 +655,26 @@ public struct DeviceLinkStorage: Sendable {
 
     private func remove(_ name: String) { try? FileManager.default.removeItem(at: directory.appendingPathComponent(name)) }
 
-    /// A log that cannot be read stops everything that depends on it. It never counts as empty.
+    /// Nil when there is none, or none that can be made out. One that cannot be read now stops
+    /// everything that depends on it: it does not count as gone.
+    private func storedLog() throws -> DeviceReplayLog? {
+        guard let data = try read(Self.seenFile) else { return nil }
+        do {
+            return try DeviceReplayLog(decoding: data)
+        } catch DeviceProtocolError.unsupportedVersion {
+            throw DeviceStorageError.newer
+        } catch {
+            return nil
+        }
+    }
+
+    /// The record of seen messages. One that is gone is started anew and stored at once, before
+    /// anything is judged by it: made again for every message, it would be younger than all of
+    /// them. Only while holding the lock.
     func replayLog(now: UInt64) throws -> DeviceReplayLog {
-        guard let data = try read(Self.seenFile) else { return DeviceReplayLog(created: now) }
-        guard let log = try? DeviceReplayLog(decoding: data) else { throw DeviceStorageError.unavailable }
+        let stored = try storedLog()
+        var log = stored ?? DeviceReplayLog(created: now)
+        if log.followClock(now) || stored == nil { try save(log) }
         return log
     }
 

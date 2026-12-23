@@ -110,12 +110,14 @@ public protocol SyncedSettingsSource: Sendable {
 struct SettingsSyncKey: Equatable, Sendable, Codable {
     static let length = 32
     static let idLength = 16
+    /// The turns there are, so that counting on never runs over.
+    static let generations: ClosedRange<UInt32> = 1...UInt32(Int32.max)
 
     let generation: UInt32
     let secret: Data
 
     init(generation: UInt32, secret: Data = DeviceRandom.bytes(SettingsSyncKey.length)) throws {
-        guard generation > 0, generation <= UInt32(Int32.max), secret.count == Self.length else { throw DeviceProtocolError.badContent }
+        guard Self.generations.contains(generation), secret.count == Self.length else { throw DeviceProtocolError.badContent }
         self.generation = generation
         self.secret = secret
     }
@@ -134,6 +136,7 @@ struct SettingsSyncKey: Equatable, Sendable, Codable {
 enum SettingsSyncObject {
     static let settingsClass = "settings"
     static let settingsObject = "shared"
+    static let maximumVersion = UInt64(Int64.max)
     static let headLength = 24
     static let maximumLength = headLength + 12 + SettingsSyncDocument.maximumLength + 16
     private static let marker = Data("XSS".utf8)
@@ -161,7 +164,9 @@ enum SettingsSyncObject {
         var reader = ByteReader(data)
         _ = try reader.raw(3)
         guard try reader.integer(UInt8.self) == 1 else { throw DeviceProtocolError.unsupportedVersion }
-        return Head(generation: try reader.integer(UInt32.self), keyID: try reader.raw(SettingsSyncKey.idLength))
+        let head = Head(generation: try reader.integer(UInt32.self), keyID: try reader.raw(SettingsSyncKey.idLength))
+        guard SettingsSyncKey.generations.contains(head.generation) else { throw DeviceProtocolError.malformed }
+        return head
     }
 
     /// Ties the ciphertext to its key, its place and its version number, so the service can
@@ -178,7 +183,7 @@ enum SettingsSyncObject {
     /// `nonce` is given only by the test vectors; every other object gets a fresh random one.
     static func seal(_ plaintext: Data, key: SettingsSyncKey, className: String = settingsClass, object: String = settingsObject,
                      version: UInt64, nonce: ChaChaPoly.Nonce = .init()) throws -> Data {
-        guard isValid(className: className), isValid(object: object) else { throw DeviceProtocolError.malformed }
+        guard isValid(className: className), isValid(object: object), version <= maximumVersion else { throw DeviceProtocolError.malformed }
         var writer = ByteWriter(marker)
         writer.integer(UInt8(1))
         writer.integer(key.generation)
@@ -192,6 +197,7 @@ enum SettingsSyncObject {
     static func open(_ received: Data, key: SettingsSyncKey, className: String = settingsClass, object: String = settingsObject,
                      version: UInt64) throws -> Data {
         let data = Data(received)
+        guard version <= maximumVersion else { throw DeviceProtocolError.malformed }
         guard try head(of: data).keyID == key.id else { throw DeviceProtocolError.unknownKey }
         let head = Data(data.prefix(headLength)), body = Data(data.dropFirst(headLength + 12))
         guard let nonce = try? ChaChaPoly.Nonce(data: data.dropFirst(headLength).prefix(12)),
@@ -207,6 +213,8 @@ enum SettingsSyncObject {
 struct SettingsSyncItem: Equatable, Sendable {
     static let maximumNameBytes = 200
     static let maximumTextBytes = 4_096
+    /// The end of the year 9999, in milliseconds.
+    static let maximumTime: UInt64 = 253_402_300_799_999
 
     let name: String
     let modifiedAt: UInt64
@@ -215,7 +223,7 @@ struct SettingsSyncItem: Equatable, Sendable {
     let value: Data
 
     init(name: String, modifiedAt: UInt64, device: DeviceID, type: UInt8, value: Data) throws {
-        guard (1...Self.maximumNameBytes).contains(name.utf8.count) else { throw DeviceProtocolError.badContent }
+        guard (1...Self.maximumNameBytes).contains(name.utf8.count), modifiedAt <= Self.maximumTime else { throw DeviceProtocolError.badContent }
         switch type {
         case 0: guard value.isEmpty else { throw DeviceProtocolError.badContent }
         case 1: guard value == Data([0]) || value == Data([1]) else { throw DeviceProtocolError.badContent }
@@ -332,7 +340,8 @@ struct SettingsSyncDocument: Equatable, Sendable {
         for (name, value) in values {
             let known = self[name]
             if known?.setting == value || (known == nil && value == .standard) { continue }
-            result.set(try .init(name: name, value: value, modifiedAt: max(now, (known?.modifiedAt).map { $0 &+ 1 } ?? 0), device: device))
+            let time = min(max(now, (known?.modifiedAt).map { $0 + 1 } ?? 0), SettingsSyncItem.maximumTime)
+            result.set(try .init(name: name, value: value, modifiedAt: time, device: device))
         }
         return result
     }

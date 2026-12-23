@@ -143,6 +143,11 @@ def text_plain(text, title="", fmt=0):
     return u8(1) + u8(fmt) + lstr(title) + u32(len(raw)) + raw
 
 
+def filled(plaintext):
+    """Zero bytes up to a multiple of 256, so that the size does not give the kind away."""
+    return plaintext + bytes(-len(plaintext) % 256)
+
+
 def envelope_vectors():
     counter = [0]
 
@@ -162,6 +167,7 @@ def envelope_vectors():
          {"kind": "receipt", "message_id": bytes(range(16)).hex(), "status": 1, "reason": 0}),
         ("rejected receipt", u8(2) + bytes(range(16)) + u8(2) + u8(1),
          {"kind": "receipt", "message_id": bytes(range(16)).hex(), "status": 2, "reason": 1}),
+        ("text that fills its block", text_plain("b" * 248), {"kind": "text", "title": "", "text": "b" * 248}),
         ("hello", u8(3), {"kind": "hello"}),
         ("device removed", u8(4) + OTHER.id + u8(1), {"kind": "device_removed", "device": OTHER.id.hex(), "rotates": True}),
         ("sync key request", u8(5) + bytes(range(0x10, 0x20)), {"kind": "sync_key_request", "key_id": bytes(range(0x10, 0x20)).hex()}),
@@ -172,21 +178,29 @@ def envelope_vectors():
     valid = []
     for name, plaintext, content in plaintexts:
         mid, eph_seed = fresh()
+        plaintext = filled(plaintext)
         sealed = seal(PHONE, MAC, plaintext, mid, eph_seed)
         valid.append({"name": name, "id": mid.hex(), "eph_priv": eph_seed.hex(), "created_at": NOW,
                       "expires_at": NOW + 7 * DAY, "content": content, "plaintext": plaintext.hex(),
                       "shared": sealed["shared"].hex(), "key": sealed["key"].hex(), "envelope": sealed["envelope"].hex()})
 
+    assert len(filled(text_plain("b" * 248))) == 256
+
+    # Not known, and not an error either: whoever gets one changes nothing.
+    ignored = []
+    for name, status, reason in [("status zero", 0, 0), ("a status that is not defined yet", 3, 0), ("and a reason with it", 9, 7)]:
+        ignored.append({"name": name, "envelope": seal(PHONE, MAC, filled(u8(2) + bytes(range(16)) + u8(status) + u8(reason)), *fresh())["envelope"].hex()})
+
     # Too long to store: rebuild it from the fields and compare the digest.
     mid, eph_seed = fresh()
-    longest = seal(PHONE, MAC, text_plain("字" * 21_845 + "a", "t" * 512), mid, eph_seed)
+    longest = seal(PHONE, MAC, filled(text_plain("字" * 21_845 + "a", "t" * 512)), mid, eph_seed)
     longest_text = {"id": mid.hex(), "eph_priv": eph_seed.hex(), "created_at": NOW, "expires_at": NOW + 7 * DAY,
                     "title": {"repeat": "t", "count": 512}, "text": {"repeat": "字", "count": 21_845, "then": "a"},
                     "unsigned_length": len(longest["envelope"]) - 64,
                     "unsigned_sha256": hashlib.sha256(longest["envelope"][:-64]).hexdigest()}
 
     mid, eph_seed = fresh()
-    base = seal(PHONE, MAC, text_plain("改一个字节就不能通过", "标题"), mid, eph_seed)
+    base = seal(PHONE, MAC, filled(text_plain("改一个字节就不能通过", "标题")), mid, eph_seed)
     good = base["envelope"]
     end_of_text = len(good) - 64
     invalid = []
@@ -236,27 +250,39 @@ def envelope_vectors():
     bad("another sender's ciphertext under this sender's name",
         relabelled + PHONE.sign.sign(b"xsime-envelope-sig-v1\0" + relabelled), "undecryptable")
 
-    def content(name, plaintext, error="bad_content"):
-        bad(name, seal(PHONE, MAC, plaintext, *fresh())["envelope"], error)
+    def content(name, plaintext, error="bad_content", fill=filled):
+        bad(name, seal(PHONE, MAC, fill(plaintext), *fresh())["envelope"], error)
 
-    content("text with a trailing byte", text_plain("x") + b"\0")
-    content("text cut short", text_plain("xyz")[:-1])
+    def as_it_is(plaintext):
+        return plaintext
+
+    content("not filled up", text_plain("x"), fill=as_it_is)
+    content("filled up one byte short", filled(text_plain("x"))[:-1], fill=as_it_is)
+    content("filled up one byte too far", filled(text_plain("x")) + b"\0", fill=as_it_is)
+    content("filled up with a whole block too many", filled(text_plain("x")) + bytes(256), fill=as_it_is)
+    content("a full block and an empty one", text_plain("b" * 248) + bytes(256), fill=as_it_is)
+    content("filled up with something else than zero", filled(text_plain("x"))[:-1] + b"\1", fill=as_it_is)
+    content("unknown kind, not filled up", u8(200) + b"anything", fill=as_it_is)
+    content("text with a trailing byte", text_plain("x") + b"\1")
+    content("text cut short", text_plain("x" * 300)[:256])
     content("text length larger than the data", u8(1) + u8(0) + lstr("") + u32(2**32 - 1) + b"x")
     content("empty text", text_plain(""))
     content("text is not UTF-8", text_plain(b"\xc3\x28"))
     content("text has an overlong encoding", text_plain(b"\xc0\xaf"))
     content("title is not UTF-8", text_plain("x", b"\xff"))
     content("title of 513 bytes", text_plain("x", "t" * 513))
-    content("receipt with a trailing byte", u8(2) + bytes(18) + b"\0")
+    content("receipt with a trailing byte", u8(2) + bytes(16) + u8(1) + u8(0) + b"\1")
     content("accepted receipt with a reason", u8(2) + bytes(16) + u8(1) + u8(1))
     content("rejected receipt without a reason", u8(2) + bytes(16) + u8(2) + u8(0))
-    content("receipt with status zero", u8(2) + bytes(16) + u8(0) + u8(0))
-    content("hello with a trailing byte", u8(3) + b"\0")
+    content("hello with a trailing byte", u8(3) + b"\1")
     content("device removed with an undefined flag", u8(4) + OTHER.id + u8(2))
-    content("sync key request cut short", u8(5) + bytes(15))
+    content("sync key request with a trailing byte", u8(5) + bytes(16) + b"\1")
     content("sync key with generation zero", u8(6) + u32(0) + bytes(32) + u8(0) + u8(0))
+    content("sync key with a generation over the maximum", u8(6) + u32(2**31) + bytes(32) + u8(0) + u8(0))
+    content("sync key with a version over the maximum",
+            u8(6) + u32(1) + bytes(32) + u8(1) + lstr("settings") + lstr("shared") + u64(2**63) + u8(0))
     content("sync key with an invalid class name", u8(6) + u32(1) + bytes(32) + u8(1) + lstr("Settings") + lstr("shared") + u64(1) + u8(0))
-    content("sync key with a trailing byte", key_message + b"\0")
+    content("sync key with a trailing byte", key_message + b"\1")
     content("unknown text format", text_plain("x", fmt=1), "unsupported_content")
     content("unknown kind", u8(200) + b"anything", "unsupported_content")
     content("kind zero", u8(0), "unsupported_content")
@@ -269,13 +295,13 @@ def envelope_vectors():
     ]:
         mid, eph_seed = fresh()
         boundary.append({"name": name, "now": now,
-                         "envelope": seal(PHONE, MAC, text_plain("x"), mid, eph_seed, created, expires)["envelope"].hex()})
+                         "envelope": seal(PHONE, MAC, filled(text_plain("x")), mid, eph_seed, created, expires)["envelope"].hex()})
     return {
         "note": "Sent from phone to mac. `other` is a registered device that is not paired. CryptoKit randomizes "
                 "Ed25519, so compare everything except the last 64 bytes, and check that these signatures verify. "
                 "Where `pad_to` is given, append zero bytes up to that length.",
         "mac": MAC.dump(), "phone": PHONE.dump(), "other": OTHER.dump(), "now": NOW,
-        "valid": valid, "longest_text": longest_text, "accepted_at_the_limit": boundary, "invalid": invalid,
+        "valid": valid, "ignored_receipts": ignored, "longest_text": longest_text, "accepted_at_the_limit": boundary, "invalid": invalid,
     }
 
 
@@ -349,7 +375,6 @@ def pairing_vectors():
     bad("answers another request", "phone", pair_message(2, MAC, PHONE, hashlib.sha256(b"x").digest()), "wrong_session")
     bad("an accept with a reason", "phone", pair_message(2, MAC, PHONE, prev, reason=1), "malformed")
     bad("a decline without a reason", "phone", pair_message(3, MAC, PHONE, prev), "malformed")
-    bad("a decline with an unknown reason", "phone", pair_message(3, MAC, PHONE, prev, reason=9), "malformed")
     bad("the request sent back", "phone", request, "malformed")
     bad("answered by another device", "phone", pair_message(2, OTHER, PHONE, prev), "wrong_device")
     bad("made without the secret", "phone", pair_message(2, MAC, PHONE, prev, mac_key=bytes(32)), "bad_mac")
@@ -361,7 +386,9 @@ def pairing_vectors():
         "mac": MAC.dump(), "phone": PHONE.dump(), "other": OTHER.dump(), "now": NOW,
         "secret": SECRET.hex(), "qr": qr, "session": SESSION.hex(), "mac_key": MAC_KEY.hex(),
         "request": request.hex(), "accept": accept.hex(),
-        "decline": [{"reason": r, "message": pair_message(3, MAC, PHONE, prev, reason=r, sent_at=NOW + 5).hex()} for r in (1, 2, 3)],
+        # A reason that is not known counts as 1.
+        "decline": [{"reason": r, "counts_as": r if r <= 4 else 1, "message": pair_message(3, MAC, PHONE, prev, reason=r, sent_at=NOW + 5).hex()}
+                    for r in (1, 2, 3, 4, 9, 255)],
         "invalid_qr": [{"name": n, "qr": q, "error": e} for n, q, e in invalid_qr],
         "invalid": invalid,
     }
@@ -426,6 +453,10 @@ def settings_vectors():
     bad("over the maximum", good, "malformed", pad_to=98_357)
     bad("wrong marker", flip(good, 0), "malformed")
     bad("unknown object version", sync_object(plaintext, 7, fmt=2), "unsupported_version")
+    bad("generation zero", sync_object(plaintext, 7, generation=0), "malformed")
+    bad("generation over the maximum", sync_object(plaintext, 7, generation=2**31), "malformed")
+    bad("the largest generation", sync_object(plaintext, 7, generation=2**32 - 1), "malformed")
+    bad("version over the maximum", sync_object(plaintext, 2**63), "malformed", 2**63)
     bad("another key", sync_object(plaintext, 7, adk=bytes(32)), "unknown_key")
     bad("key id changed", flip(good, 8), "unknown_key")
     bad("given a newer version number", good, "undecryptable", 8)
@@ -452,6 +483,7 @@ def settings_vectors():
     content("empty name", items_plain([item("", 1, MAC.id, 1, b"\1")]))
     content("name of 201 bytes", items_plain([item("n" * 201, 1, MAC.id, 1, b"\1")]))
     content("name is not UTF-8", items_plain([lstr(b"\xff") + a[3:]]))
+    content("changed after the year 9999", items_plain([item("a", 253_402_300_800_000, MAC.id, 1, b"\1")]))
     content("yes-or-no value of two", items_plain([item("a", 1, MAC.id, 1, b"\2")]))
     content("yes-or-no value of two bytes", items_plain([item("a", 1, MAC.id, 1, b"\0\1")]))
     content("removed item with a value", items_plain([item("a", 1, MAC.id, 0, b"\1")]))
