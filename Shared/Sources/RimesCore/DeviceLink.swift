@@ -41,8 +41,10 @@ public enum DevicePairingFailure: Equatable, Sendable {
     case expired
     /// The two clocks are more than ten minutes apart.
     case clocksDiffer
-    /// This phone had been removed. It has new keys now: scan once more.
+    /// The computer had removed this phone. The phone is signed out now and has to sign in anew.
     case removedBefore
+    /// This phone had removed the computer. It is the computer that has to sign in anew.
+    case computerRemovedBefore
     /// Two devices used one code: somebody else saw it. Neither is trusted.
     case codeSeenElsewhere
     /// What was scanned is not a pairing code.
@@ -106,6 +108,9 @@ public struct DeviceTransfer: Identifiable, Equatable, Sendable {
         case blocked
         /// The other device needs an update.
         case unsupported
+        /// The other device did not take it: it had lost its record of what it has had, and
+        /// cannot tell whether this was in it. In ten minutes it can.
+        case uncertain
         case refused
         /// Nobody fetched it in seven days.
         case expired
@@ -142,7 +147,8 @@ public enum SettingsSyncState: Equatable, Sendable {
 }
 
 public enum DeviceLinkProblem: Equatable, Sendable {
-    /// A message was dropped because the clocks of the two devices are too far apart.
+    /// Something waits at the service that by this device's clock has expired or is not yet
+    /// written. It is taken in once the clocks of the two devices agree.
     case clock
     case storage
     /// A newer version of the app wrote what is stored here.
@@ -251,9 +257,12 @@ public actor DeviceLink {
     let now: @Sendable () -> Date
     private let platform: DevicePlatform
     private let systemName: String
+    private let backgroundTime: BackgroundTime
     /// Seconds between two looks at the inbox while a pairing is open, and before the first
-    /// new attempt after a connection broke.
+    /// new attempt after a connection broke. Everything else that waits is counted in minutes
+    /// of thirty of these, so that a test need not take that long.
     private let pace: TimeInterval
+    private var minute: TimeInterval { pace * 30 }
 
     private(set) var state = DeviceLinkState()
     private var observers: [@Sendable (DeviceLinkState) -> Void] = []
@@ -263,34 +272,42 @@ public actor DeviceLink {
     private var entitlements: Set<String>?
     /// Whether the service knows which device this sign-in runs on, as far as this process has seen.
     private var isRegistered = false
+    private var registering: Task<DeviceVault, Error>?
     private var listed: [DeviceID: LinkedDevice]?
 
     private var isRunning = false
     private var connection: Task<Void, Never>?
     private var isFetching = false, fetchAgain = false
     private var flushing: Task<Void, Never>?, flushAgain = false
+    /// Whatever has not been answered is sent again when the app starts, and when a connection stands anew.
+    private var isFreshStart = true
     var isSyncing = false, syncAgain = false, wantsReset = false
     var syncDelay: Task<Void, Never>?
-    private var retry: Task<Void, Never>?
-    /// When each device was last asked for a key, by the key's name.
-    var askedForKey: [DeviceID: (key: Data, at: Date)] = [:]
+    /// The next look that nothing at the service will prompt.
+    private var alarm: (at: ContinuousClock.Instant, task: Task<Void, Never>)?
 
     private var host: PairingHost?
+    /// When the user was asked about a phone.
+    private var askedAt: ContinuousClock.Instant?
     /// Codes that have done their work. They are watched until their time is up, in case a
     /// second device turns up with one.
     private var usedHosts: [PairingHost] = []
     private var guest: PairingGuest?
+    /// On the phone: pairings that the computer can still take back, for that reason.
+    private var usedGuests: [PairingGuest] = []
     private var pairingDevice: DeviceID?
     private var pairingWatch: Task<Void, Never>?
 
     init(cloud: DeviceCloud, storage: DeviceLinkStorage, platform: DevicePlatform, name: String, inbox: DeviceTextInbox?,
-         settings: SyncedSettingsSource?, pace: TimeInterval = 2, now: @escaping @Sendable () -> Date = { Date() }) {
+         settings: SyncedSettingsSource?, backgroundTime: BackgroundTime = .unlimited, pace: TimeInterval = 2,
+         now: @escaping @Sendable () -> Date = { Date() }) {
         self.cloud = cloud
         self.storage = storage
         self.platform = platform
         systemName = DeviceRecord.displayName(name, fallback: platform.rawValue)
         self.inbox = inbox
         self.settings = settings
+        self.backgroundTime = backgroundTime
         self.pace = pace
         self.now = now
     }
@@ -332,7 +349,7 @@ public actor DeviceLink {
     }
 
     private func showTransfers(_ outbox: DeviceOutbox) {
-        let transfers = outbox.entries.filter(\.isText).reversed().map { transfer($0) }
+        let transfers = outbox.entries.filter { $0.kind == .text }.reversed().map { transfer($0) }
         publish { $0.transfers = transfers }
     }
 
@@ -345,6 +362,7 @@ public actor DeviceLink {
         case .rejected(.tooLarge): state = .tooLong
         case .rejected(.blocked): state = .blocked
         case .rejected(.unsupported): state = .unsupported
+        case .rejected(.uncertain): state = .uncertain
         case .rejected: state = .refused
         case .failed(let failure): state = .failed(failure)
         }
@@ -368,17 +386,41 @@ public actor DeviceLink {
 
     // MARK: Stored state
 
-    /// Runs one change to what is stored, alone among all processes that share it. The vault
-    /// given is as it is now; the change keeps its own with `keep`. Never waits for the network.
-    func locked<T: Sendable>(_ change: (DeviceVault) async throws -> T) async throws -> T {
-        let lock = try await storage.lock()
-        defer { lock.release() }
-        guard let stored = try storage.vault() else {
-            vault = nil
-            throw DeviceCloudError.notRegistered
+    /// Runs one step with what is stored, alone among all processes that share it. A step cannot
+    /// wait for anything, neither the service nor the app nor the user: iOS ends a process that
+    /// it suspends with the lock in its hands, and `backgroundTime` puts that off for a while only.
+    private func alone<T: Sendable>(_ step: @escaping @Sendable (isolated DeviceLink) throws -> T) async throws -> T {
+        let storage = storage
+        return try await backgroundTime.run("Devices") {
+            let lock = try await storage.lock()
+            defer { lock.release() }
+            return try await step(self)
         }
-        vault = stored
-        return try await change(stored)
+    }
+
+    /// Runs one change to what is stored. The vault given is as it is now; the change keeps its
+    /// own with `keep`.
+    @discardableResult
+    func locked<T: Sendable>(_ change: @escaping @Sendable (isolated DeviceLink, DeviceVault) throws -> T) async throws -> T {
+        try await alone { link in
+            guard let stored = try link.storage.vault() else {
+                link.vault = nil
+                throw DeviceCloudError.notRegistered
+            }
+            link.vault = stored
+            return try change(link, stored)
+        }
+    }
+
+    /// The same, for a change to nothing but the vault. Returns what is stored then.
+    @discardableResult
+    private func changeVault(_ change: @escaping @Sendable (inout DeviceVault) -> Void) async throws -> DeviceVault {
+        try await locked { link, stored in
+            var next = stored
+            change(&next)
+            try link.keep(next)
+            return next
+        }
     }
 
     func keep(_ next: DeviceVault) throws {
@@ -388,19 +430,19 @@ public actor DeviceLink {
     }
 
     /// The stored keys, made now if this is not a device yet.
+    @discardableResult
     func ownVault() async throws -> DeviceVault {
-        let lock = try await storage.lock()
-        defer { lock.release() }
-        if let stored = try storage.vault() {
-            vault = stored
-        } else {
-            isRegistered = false
-            let made = DeviceVault(identity: DeviceIdentity(), host: storage.host, name: systemName)
-            try storage.begin(made)
-            vault = made
+        try await alone { link in
+            if let stored = try link.storage.vault() {
+                link.vault = stored
+                return stored
+            }
+            link.isRegistered = false
+            let made = DeviceVault(identity: DeviceIdentity(), host: link.storage.host, name: link.systemName)
+            try link.storage.begin(made)
+            link.vault = made
+            return made
         }
-        guard let vault else { throw DeviceStorageError.unavailable }
-        return vault
     }
 
     func ownRecord(_ vault: DeviceVault) throws -> DeviceRecord {
@@ -409,14 +451,14 @@ public actor DeviceLink {
 
     /// Forgets keys, trusted devices, sync key and what is under way. The next use makes a new device.
     private func forget() async throws {
-        let lock = try await storage.lock()
-        defer { lock.release() }
-        try storage.erase()
-        vault = nil
-        isRegistered = false
-        listed = nil
-        askedForKey = [:]
-        usedHosts = []
+        try await alone { link in
+            try link.storage.erase()
+            link.vault = nil
+            link.isRegistered = false
+            link.listed = nil
+            link.usedHosts = []
+            link.usedGuests = []
+        }
         endPairing(.idle)
         publish { $0.transfers = []; $0.problem = nil }
     }
@@ -433,8 +475,8 @@ public actor DeviceLink {
     /// Closes the connection, for an app that goes to the background.
     public func stop() {
         isRunning = false
-        retry?.cancel()
-        retry = nil
+        alarm?.task.cancel()
+        alarm = nil
         reconsiderConnection()
     }
 
@@ -442,6 +484,9 @@ public actor DeviceLink {
     public func look() async {
         entitlements = await cloud.entitlements()
         do {
+            // Now, and not with the first message: whatever was written before a record of seen
+            // messages was started anew has to be refused.
+            if try storage.needsRepair(now: clock) { try await alone { try $0.storage.repair(now: $0.clock) } }
             vault = try storage.vault()
             if vault != nil {
                 var outbox = try storage.outbox()
@@ -512,6 +557,7 @@ public actor DeviceLink {
                 for try await event in try await cloud.events() {
                     switch event {
                     case .ready:
+                        isFreshStart = true
                         await loadDevices()
                         await fetch()
                         await flush()
@@ -542,49 +588,65 @@ public actor DeviceLink {
         if !Task.isCancelled { connection = nil }
     }
 
+    /// Looks again by itself after this long, for as long as the app runs. There is one such look
+    /// at a time, the soonest.
+    private func wake(in seconds: TimeInterval) {
+        guard isRunning else { return }
+        let at = ContinuousClock.now.advanced(by: .seconds(seconds))
+        if let alarm, alarm.at <= at { return }
+        alarm?.task.cancel()
+        alarm = (at, Task { [weak self] in
+            try? await Task.sleep(until: at, clock: .continuous)
+            guard !Task.isCancelled else { return }
+            await self?.wakeUp()
+        })
+    }
+
+    private func wakeUp() async {
+        alarm = nil
+        await refresh()
+    }
+
     /// Tries once more in about a minute what failed while the connection stands: no event of the
     /// service would prompt it.
     func retryLater(after error: Error) {
         switch error {
-        case DeviceCloudError.offline, DeviceCloudError.busy, DeviceCloudError.notRegistered, DeviceStorageError.unavailable: break
-        default: return
+        case DeviceCloudError.offline, DeviceCloudError.busy, DeviceCloudError.notRegistered, DeviceStorageError.unavailable:
+            wake(in: minute * .random(in: 0.75...1.25))
+        default: break
         }
-        guard isRunning, retry == nil else { return }
-        let wait = UInt64(pace * 30 * .random(in: 0.75...1.25) * 1_000_000_000)
-        retry = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: wait)
-            guard !Task.isCancelled else { return }
-            await self?.retryNow()
-        }
-    }
-
-    private func retryNow() async {
-        retry = nil
-        await refresh()
     }
 
     // MARK: This device at the service
 
-    /// Makes sure the service knows which device this sign-in runs on.
+    /// How far the service's number for this device's record may be ahead of the one here. More
+    /// is not a count that was lost, and to follow it would use up all numbers there are.
+    private static let maximumLead: UInt64 = 1_000_000
+
+    /// Makes sure the service knows which device this sign-in runs on. Whoever asks while that is
+    /// under way waits for it: two at once would refuse each other's record.
     @discardableResult
     func register() async throws -> DeviceVault {
+        if let registering { return try await registering.value }
+        let task = Task { try await registerNow() }
+        registering = task
+        defer { registering = nil }
+        return try await task.value
+    }
+
+    private func registerNow() async throws -> DeviceVault {
         guard let granted = await cloud.entitlements() else { throw DeviceCloudError.signedOut }
         entitlements = granted
         var own = try await ownVault()
         if isRegistered { return own }
         let list = try await cloud.devices()
-        if let account = list.account, account != own.account {
+        if list.account != own.account {
             // Keys and trust belong to one account.
             if own.account != nil {
                 try await forget()
-                own = try await ownVault()
+                try await ownVault()
             }
-            own.account = account
-            try await locked { stored in
-                var next = stored
-                next.account = account
-                try keep(next)
-            }
+            own = try await changeVault { $0.account = list.account }
         }
         let name = own.chosenName ?? systemName
         if let current = list.devices.first(where: \.isCurrent).flatMap({ try? DeviceRecord(signed: $0.record) }) {
@@ -604,32 +666,18 @@ public actor DeviceLink {
 
     private func announce(_ name: String) async throws {
         for _ in 0..<4 {
-            let record = try await locked { stored in
-                var next = stored
-                next.sequence += 1
-                next.name = name
-                try keep(next)
-                return try ownRecord(next).signed
-            }
+            let own = try await changeVault { $0.sequence += 1; $0.name = name }
             do {
-                return try await cloud.register(record: record)
-            } catch DeviceCloudError.staleRecord(let sequence) where sequence < UInt64(Int64.max) {
-                try await locked { stored in
-                    var next = stored
-                    next.sequence = max(stored.sequence, sequence)
-                    try keep(next)
-                }
+                return try await cloud.register(record: ownRecord(own).signed)
+            } catch DeviceCloudError.staleRecord(let sequence) where sequence <= own.sequence + Self.maximumLead {
+                try await changeVault { $0.sequence = max($0.sequence, sequence) }
             } catch DeviceCloudError.deviceRemoved {
                 // Another device of the account removed this one, which is for good. It starts
                 // anew, with nobody it trusts and nobody who trusts it.
-                let account = vault?.account
+                let account = own.account
                 try await forget()
-                _ = try await ownVault()
-                try await locked { stored in
-                    var next = stored
-                    next.account = account
-                    try keep(next)
-                }
+                try await ownVault()
+                try await changeVault { $0.account = account }
             }
         }
         throw DeviceCloudError.busy
@@ -654,11 +702,7 @@ public actor DeviceLink {
             let list = try await cloud.devices()
             take(list)
             let renewed = list.devices.compactMap { try? DeviceRecord(signed: $0.record) }
-            try await locked { stored in
-                var next = stored
-                renewed.forEach { next.renew($0) }
-                try keep(next)
-            }
+            try await changeVault { vault in renewed.forEach { vault.renew($0) } }
             publish { if $0.problem != .clock { $0.problem = nil } }
         } catch {
             note(error)
@@ -670,11 +714,7 @@ public actor DeviceLink {
         do {
             try await register()
             let chosen = DeviceRecord.displayName(name, fallback: "")
-            try await locked { stored in
-                var next = stored
-                next.chosenName = chosen.isEmpty ? nil : chosen
-                try keep(next)
-            }
+            try await changeVault { $0.chosenName = chosen.isEmpty ? nil : chosen }
             try await announce(chosen.isEmpty ? systemName : chosen)
             publish { $0.problem = nil }
         } catch {
@@ -684,22 +724,30 @@ public actor DeviceLink {
 
     // MARK: Removing
 
+    /// How long a device that has taken on to replace the sync key has for it, before the others do.
+    static let replacementTime: TimeInterval = 86_400
+
     /// Stops trusting a device, for good. That holds here at once; telling the service and the
     /// other devices, and replacing the sync key, is made up for later when it fails now.
     public func remove(_ device: DeviceID) async {
         do {
-            try await locked { stored in
-                guard device != (try stored.identity().id) else { return }
+            let isWaiting = try await locked { link, stored in
+                guard device != (try stored.identity().id) else { return false }
+                // It has not answered yet, so nobody else has heard of it, nor does the user mean for good.
+                if stored.peer(device)?.confirmed == false { return true }
                 var next = stored
-                try drop(device, from: &next)
-                next.removalsToReport.append(device)
-                try keep(next)
-                // Whoever has the key and may use it replaces it. If that is not this device, the others do.
-                let rotates = next.sync.map { $0.enabled && $0.needsNewKey } ?? false
-                try queue(.deviceRemoved(device, rotates: rotates), to: next.peers.map(\.id), vault: next)
+                try link.drop(device, replacingKeyFrom: link.now(), in: &next)
+                if !next.removalsToReport.contains(device) { next.removalsToReport.append(device) }
+                next.announce(removalOf: device, rotates: next.sync?.isReplacingKey ?? false)
+                try link.keep(next)
+                return false
             }
-            listed?[device] = nil
-            publish()
+            if isWaiting {
+                await withdraw(device)
+            } else {
+                listed?[device] = nil
+                publish()
+            }
         } catch {
             note(error)
         }
@@ -707,20 +755,35 @@ public actor DeviceLink {
         await syncNow()
     }
 
-    /// What removing means on this device, whoever asked for it.
-    func drop(_ device: DeviceID, from vault: inout DeviceVault) throws {
-        vault.remove(device)
-        if vault.sync?.key != nil || vault.sync?.pending != nil { vault.sync?.needsNewKey = true }
+    /// What removing means on this device, whoever asked for it. `date`: from when on the sync
+    /// key is replaced here, or nil if that device cannot know it.
+    func drop(_ device: DeviceID, replacingKeyFrom date: Date?, in vault: inout DeviceVault) throws {
+        vault.remove(device, replacingKeyFrom: date)
+        try dropMail(for: device)
+    }
+
+    /// Takes over from another device that one was removed, and passes it on to the others. They
+    /// may not know the one this comes from.
+    func learn(_ device: DeviceID, from source: DeviceID, rotates: Bool, replacingKeyFrom date: Date?, in vault: inout DeviceVault) throws {
+        try drop(device, replacingKeyFrom: date, in: &vault)
+        vault.announce(removalOf: device, rotates: rotates || vault.sync?.isReplacingKey ?? false, except: source)
+    }
+
+    private func dropMail(for device: DeviceID) throws {
         var outbox = try storage.outbox()
         outbox.removeAll(for: device)
         try storage.save(outbox)
+        showTransfers(outbox)
     }
 
     // MARK: Pairing
 
+    /// How long the user is asked about a phone. Less than the phone waits for an answer.
+    private static let askingMinutes = 4.0
+
     /// On the computer: makes a code and shows it for five minutes.
     public func showCode() async {
-        endPairing(.idle)
+        await closePairing()
         do {
             let own = try await register()
             guard entitlements?.contains(DeviceEntitlement.relay) == true else { throw DeviceCloudError.membership }
@@ -740,10 +803,11 @@ public actor DeviceLink {
             let (device, answer) = try asked.allow(now: now())
             // Trusted first, told second: an answer to a phone this device does not know would mislead it.
             host = nil
-            try await locked { stored in
+            askedAt = nil
+            try await locked { link, stored in
                 var next = stored
-                try next.add(device, confirmed: false, now: now())
-                try keep(next)
+                try next.add(device, confirmed: false, now: link.now())
+                try link.keep(next)
             }
             host = asked
             pairingDevice = device.id
@@ -757,11 +821,13 @@ public actor DeviceLink {
         }
     }
 
-    public func declinePairing() async {
+    public func declinePairing() async { await refuse(.idle) }
+
+    private func refuse(_ result: DevicePairingState) async {
         guard var asked = host, case .asking = state.pairing else { return }
         let refusal = try? asked.decline(now: now())
         host = asked
-        endPairing(.idle)
+        endPairing(result)
         if let refusal { try? await deliver(refusal.answer, to: refusal.device) }
     }
 
@@ -770,7 +836,9 @@ public actor DeviceLink {
         endPairing(.idle)
         do {
             // Read first: a picture of something else must not make this a device.
-            _ = try PairingCode(scanned: text)
+            let code = try PairingCode(scanned: text)
+            // Its keys are not wanted here any more, and asking would not change that.
+            guard try storage.vault()?.removed.contains(code.computer) != true else { return endPairing(.failed(.computerRemovedBefore)) }
             let own = try await register()
             let next = try PairingGuest(scanned: text, identity: own.identity(), record: ownRecord(own), now: now())
             guest = next
@@ -782,30 +850,37 @@ public actor DeviceLink {
         }
     }
 
-    /// Closes the pairing screen. One that is under way is given up; a finished one stands.
-    public func closePairing() { endPairing(.idle) }
+    /// Closes the pairing screen. One that is under way is given up, and a phone that is asking
+    /// is told no; a finished one stands.
+    public func closePairing() async {
+        if case .asking = state.pairing { await refuse(.idle) } else { endPairing(.idle) }
+    }
 
     private func endPairing(_ result: DevicePairingState) {
-        if let host, !host.isOpen { watchUsed(host) }
+        if let host, !host.isOpen {
+            usedHosts.append(host)
+            dropUsedCodesLater()
+        }
         host = nil
         guest = nil
+        askedAt = nil
         pairingDevice = nil
         pairingWatch?.cancel()
         pairingWatch = nil
         publish { $0.pairing = result }
     }
 
-    /// A code that has done its work is watched until its time is up.
-    private func watchUsed(_ host: PairingHost) {
-        usedHosts.append(host)
+    /// Codes that have done their work are watched until their time is up.
+    private func dropUsedCodesLater() {
         Task { [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(PairingCode.lifetime * 1_000_000_000))
-            await self?.dropExpiredHosts()
+            try? await Task.sleep(nanoseconds: UInt64((PairingCode.lifetime + 1) * 1_000_000_000))
+            await self?.dropUsedCodes()
         }
     }
 
-    private func dropExpiredHosts() {
+    private func dropUsedCodes() {
         usedHosts.removeAll { $0.isExpired() }
+        usedGuests.removeAll { $0.isExpired() }
         reconsiderConnection()
     }
 
@@ -821,6 +896,15 @@ public actor DeviceLink {
         default: failure = .storage
         }
         endPairing(.failed(failure))
+    }
+
+    private static func failure(_ reason: PairingMessage.Reason) -> DevicePairingFailure {
+        switch reason {
+        case .declined: return .declined
+        case .clocksDiffer: return .clocksDiffer
+        case .removed: return .removedBefore
+        case .codeSeen: return .codeSeenElsewhere
+        }
     }
 
     /// Pairing messages are their own number: the same bytes are the same message. Each side
@@ -848,7 +932,13 @@ public actor DeviceLink {
     }
 
     private func watchPairingOnce(_ round: Int) async -> Bool {
-        if host?.isExpired() == true || guest?.isExpired() == true {
+        let isOver = host?.isExpired() == true || guest?.isExpired() == true
+        if case .asking = state.pairing, isOver || askedAt.map({ $0.duration(to: .now) >= .seconds(minute * Self.askingMinutes) }) == true {
+            // Nobody is there to say yes or no. The phone must not go on waiting for it.
+            await refuse(.failed(.expired))
+            return false
+        }
+        if isOver {
             if case .confirming = state.pairing { endPairing(.idle) } else { endPairing(.failed(.expired)) }
             return false
         }
@@ -861,10 +951,11 @@ public actor DeviceLink {
 
     private func receivePairing(_ data: Data) async {
         usedHosts.removeAll { $0.isExpired() }
+        usedGuests.removeAll { $0.isExpired() }
         let removed = Set(vault?.removed ?? [])
         for index in usedHosts.indices {
             switch try? usedHosts[index].receive(data, stored: { vault?.record(of: $0) }, removed: removed, now: now()) {
-            case .conflict(let allowed): return await codeWasSeen(allowed: allowed)
+            case .conflict(let allowed, let refusals): return await codeWasSeen(allowed, refusals)
             case .answer(let answer, let device, _): return (try? await deliver(answer, to: device)) ?? ()
             case .ask, .ignored, nil: continue
             }
@@ -874,53 +965,99 @@ public actor DeviceLink {
             host = current
             switch event {
             case .ask(let name, let platform):
+                askedAt = .now
                 publish { $0.pairing = .asking(name: name, platform: platform) }
             case .answer(let answer, let device, let refused):
                 try? await deliver(answer, to: device)
-                if let refused { endPairing(.failed(refused == .clocksDiffer ? .clocksDiffer : .removedBefore)) }
-            case .conflict(let allowed):
-                await codeWasSeen(allowed: allowed)
+                if let refused { endPairing(.failed(Self.failure(refused))) }
+            case .conflict(let allowed, let refusals):
+                await codeWasSeen(allowed, refusals)
             case .ignored, nil:
                 break
             }
-        } else if let current = guest {
+            return
+        }
+        if let current = guest {
             switch current.receive(data, stored: { vault?.record(of: $0) }) {
-            case .accepted(let computer): await accept(computer)
-            case .declined(.declined): endPairing(.failed(.declined))
-            case .declined(.clocksDiffer): endPairing(.failed(.clocksDiffer))
-            case .declined(.removed): await startAnew()
+            case .accepted(let computer): return await accept(computer, as: current)
+            case .declined(.removed): return await leave()
+            case .declined(let reason): return endPairing(.failed(Self.failure(reason)))
             case .ignored: break
             }
         }
+        for used in usedGuests {
+            // It had said yes, and takes it back.
+            guard case .declined(let reason) = used.receive(data, stored: { vault?.record(of: $0) }) else { continue }
+            usedGuests.removeAll { $0.code == used.code }
+            await takeBack(used.code.computer)
+            if !isPairing { publish { $0.pairing = .failed(Self.failure(reason)) } }
+            return await syncNow()
+        }
     }
 
-    /// Two devices came with one code, so one of them is not the user's. Whatever was allowed is undone.
-    private func codeWasSeen(allowed: DeviceID?) async {
+    /// Two devices came with one code, so one of them is not the user's. Whatever was allowed is
+    /// undone, not removed: the one that was allowed may well be the user's own.
+    private func codeWasSeen(_ allowed: DeviceID?, _ refusals: [PairingHost.Answered]) async {
         endPairing(.failed(.codeSeenElsewhere))
-        if let allowed { await remove(allowed) }
+        if let allowed { await takeBack(allowed) }
+        for refusal in refusals { try? await deliver(refusal.answer, to: refusal.device) }
+        if allowed != nil { await syncNow() }
     }
 
-    private func accept(_ computer: DeviceRecord) async {
+    /// The user has thought better of a phone that has not answered yet.
+    private func withdraw(_ device: DeviceID) async {
+        await takeBack(device)
+        var refusal: Data?
+        if host?.allowed == device {
+            refusal = try? host?.decline(now: now()).answer
+            endPairing(.idle)
+        } else if let index = usedHosts.firstIndex(where: { $0.allowed == device && !$0.isExpired() }) {
+            refusal = try? usedHosts[index].decline(now: now()).answer
+        }
+        // It listens for as long as the code is good. Later there is nothing it would believe.
+        if let refusal { try? await deliver(refusal, to: device) }
+    }
+
+    /// Undoes a pairing as if it had never been. The device may be paired again, no other device
+    /// hears of it, and in the account it stays.
+    private func takeBack(_ device: DeviceID) async {
         do {
-            try await locked { stored in
+            try await locked { link, stored in
                 var next = stored
-                try next.add(computer, confirmed: true, now: now())
-                try keep(next)
-                // This is what the computer waits for.
-                try queue(.hello, to: [computer.id], vault: next)
+                next.revoke(device, now: link.now())
+                try link.dropMail(for: device)
+                try link.keep(next)
+            }
+            publish()
+        } catch {
+            note(error)
+        }
+    }
+
+    private func accept(_ computer: DeviceRecord, as guest: PairingGuest) async {
+        do {
+            try await locked { link, stored in
+                var next = stored
+                try next.add(computer, confirmed: true, now: link.now())
+                try link.keep(next)
             }
             endPairing(.paired(name: computer.shownName))
+            usedGuests.append(guest.accepted())
+            dropUsedCodesLater()
+            // Says hello, which is what the computer waits for.
             await flush()
         } catch {
             failPairing(error)
         }
     }
 
-    /// The computer says this phone was removed before. Its keys are of no use any more.
-    private func startAnew() async {
+    /// The computer says this phone was removed before. Its keys are of no use any more, and the
+    /// service ties a sign-in to its keys. So the sign-in goes with them.
+    private func leave() async {
+        await cloud.signOut()
+        entitlements = nil
         do {
             try await forget()
-            try await register()
             endPairing(.failed(.removedBefore))
         } catch {
             failPairing(error)
@@ -940,10 +1077,12 @@ public actor DeviceLink {
         guard entitlements.contains(DeviceEntitlement.relay) else { throw DeviceSendError.membership }
         let id: Data
         do {
-            id = try await locked { stored in
+            id = try await locked { link, stored in
                 guard let peer = stored.peer(device) else { throw DeviceSendError.notPaired }
                 guard peer.confirmed else { throw DeviceSendError.notConfirmed }
-                return try queue(.text(title: title.prefix(utf8Bytes: DeviceMessage.maximumTitleBytes), text: text), to: [device], vault: stored)[0]
+                let message = DeviceMessage.text(title: title.prefix(utf8Bytes: DeviceMessage.maximumTitleBytes), text: text)
+                guard let id = try link.queue(message, as: .text, to: device, vault: stored) else { throw DeviceSendError.notPaired }
+                return id
             }
         } catch let error as DeviceSendError {
             throw error
@@ -957,33 +1096,45 @@ public actor DeviceLink {
         return transfer(entry)
     }
 
-    /// Seals a message once for each recipient and puts it into the outbox. Call it while locked.
+    /// Seals a message for a trusted device and puts it into the outbox. Returns its number, or
+    /// nil when there is no such device or the same answer waits there already. Call it while locked.
     @discardableResult
-    func queue(_ message: DeviceMessage, to devices: [DeviceID], vault: DeviceVault) throws -> [Data] {
-        guard !devices.isEmpty else { return [] }
-        let identity = try vault.identity()
-        var outbox = try storage.outbox(), ids: [Data] = []
+    func queue(_ message: DeviceMessage, as kind: DeviceOutbox.Kind, to device: DeviceID, vault: DeviceVault) throws -> Data? {
+        guard let recipient = vault.record(of: device) else { return nil }
+        var outbox = try storage.outbox()
         outbox.prune(now: now())
-        for device in devices {
-            guard let recipient = vault.record(of: device) else { continue }
-            let sealed = try DeviceEnvelope.seal(message, from: identity, to: recipient, now: now())
-            var isText = false
-            if case .text = message { isText = true }
-            outbox.add(sealed, isText: isText, now: now())
-            ids.append(sealed.id)
+        switch kind {
+        case .answer: if outbox.contains(kind, for: device) { return nil }
+        // Only the latest is of any use.
+        case .key: outbox.removeAll(for: device, .key)
+        case .text, .removal, .hello, .keyRequest: break
         }
+        let sealed = try DeviceEnvelope.seal(message, from: vault.identity(), to: recipient, now: now())
+        outbox.add(sealed, as: kind, now: now())
         try storage.save(outbox)
         showTransfers(outbox)
-        return ids
+        return sealed.id
     }
 
-    private func changeOutbox(_ change: (inout DeviceOutbox) -> Void) async throws {
-        try await locked { _ in
-            var outbox = try storage.outbox()
-            change(&outbox)
-            try storage.save(outbox)
-            showTransfers(outbox)
+    /// The outbox, with everything in it that has to be said until it is answered, and nothing
+    /// of that kind that has been answered. What that is stands in the vault: an envelope expires,
+    /// and the outbox may be gone. Call it while locked.
+    private func stockedOutbox(_ stored: DeviceVault) throws -> DeviceOutbox {
+        let before = try storage.outbox(), identity = try stored.identity(), peers = stored.peers.filter(\.confirmed)
+        var outbox = before
+        outbox.prune(now: now())
+        var standing: [(kind: DeviceOutbox.Kind, recipient: DeviceID)] = stored.notices.filter { notice in peers.contains { $0.id == notice.recipient } }
+            .map { (.removal($0.removed, rotates: $0.rotates), $0.recipient) }
+        standing += peers.filter(\.needsHello).map { (.hello, $0.id) }
+        if let key = stored.sync?.wanted { standing += peers.map { (.keyRequest(key), $0.id) } }
+        outbox.keep(standing: standing)
+        for (kind, recipient) in standing where !outbox.contains(kind, for: recipient) {
+            guard let message = kind.message, let record = stored.record(of: recipient) else { continue }
+            outbox.add(try DeviceEnvelope.seal(message, from: identity, to: record, now: now()), as: kind, now: now())
         }
+        if outbox != before { try storage.save(outbox) }
+        showTransfers(outbox)
+        return outbox
     }
 
     /// Sends what is left to send, and tells the service about removed devices.
@@ -1010,16 +1161,29 @@ public actor DeviceLink {
         defer { flushing = nil }
         repeat {
             flushAgain = false
+            let isFresh = isFreshStart
+            isFreshStart = false
             do {
                 guard vault != nil else { return }
-                let waiting = try storage.outbox().waiting.filter { $0.expiresAt > now() }
-                guard !waiting.isEmpty || !(vault?.removalsToReport.isEmpty ?? true) else { return }
-                try await register()
-                try await reportRemovals()
-                let mayNotSend = entitlements?.contains(DeviceEntitlement.relay) != true
-                // Without a membership only a text is tried, to tell the user. The rest waits.
-                for entry in waiting where entry.isText || !mayNotSend { try await flush(entry) }
+                func due() async throws -> [DeviceOutbox.Entry] {
+                    try await locked { link, stored in
+                        try link.stockedOutbox(stored).due(at: link.now(), minute: link.minute, isFreshStart: isFresh)
+                    }
+                }
+                var isMember = true
+                if try await !due().isEmpty || !(vault?.removalsToReport.isEmpty ?? true) {
+                    try await register()
+                    try await reportRemovals()
+                    isMember = entitlements?.contains(DeviceEntitlement.relay) == true
+                    // Without a membership only a text the user has just sent is tried, to say so.
+                    // The rest waits. Asked for again, because registering may have made this a new device.
+                    for entry in try await due() where isMember || entry.isNewText {
+                        do { try await offer(entry) } catch DeviceCloudError.membership { isMember = false }
+                    }
+                }
+                try planNextRound(isMember: isMember)
             } catch {
+                if isFresh { isFreshStart = true }
                 note(error)
                 retryLater(after: error)
                 return
@@ -1027,33 +1191,47 @@ public actor DeviceLink {
         } while flushAgain
     }
 
+    /// Looks again when something has waited long enough for its answer, or for another device to
+    /// replace the sync key.
+    private func planNextRound(isMember: Bool) throws {
+        var times: [Date] = []
+        if isMember, let next = try storage.outbox().nextDue(after: now(), minute: minute) { times.append(next) }
+        if let sync = vault?.sync, sync.enabled { times += sync.exposed.values.filter { $0 > now() } }
+        if let next = times.min() { wake(in: max(minute, next.timeIntervalSince(now()))) }
+    }
+
     private func reportRemovals() async throws {
         for device in vault?.removalsToReport ?? [] {
             try await cloud.remove(device)
-            try await locked { stored in
-                var next = stored
-                next.removalsToReport.removeAll { $0 == device }
-                try keep(next)
-            }
+            try await changeVault { $0.removalsToReport.removeAll { $0 == device } }
         }
     }
 
-    private func flush(_ entry: DeviceOutbox.Entry) async throws {
+    /// Offers one envelope to the service. What stands in the way of all of them is thrown; what
+    /// is wrong with this one must not hold back those behind it.
+    private func offer(_ entry: DeviceOutbox.Entry) async throws {
         guard let bytes = entry.envelope else { return }
+        var failure: DeviceTransferFailure?, wasTaken = false
         do {
             try await cloud.send(bytes, id: entry.id, to: entry.recipient, expiresAt: entry.expiresAt)
-            try await changeOutbox { $0.markSent(entry.id) }
+            wasTaken = true
+        } catch DeviceCloudError.unknownRecipient {
+            failure = .recipientAway
+        } catch DeviceCloudError.recipientFull {
+            failure = .recipientFull
+        } catch DeviceCloudError.tooLarge {
+            failure = .tooLarge
+        } catch DeviceCloudError.membership where entry.isNewText {
+            failure = .membership
         } catch let error as DeviceCloudError {
-            let failure: DeviceTransferFailure
-            switch error {
-            case .unknownRecipient: failure = .recipientAway
-            case .recipientFull: failure = .recipientFull
-            case .tooLarge: failure = .tooLarge
-            case .membership: failure = .membership
-            default: throw error
-            }
-            // The user is told how a text went. The rest is kept: a device can come back, and a membership too.
-            if entry.isText { try await changeOutbox { $0.fail(entry.id, failure) } } else if error == .membership { throw error }
+            guard case .other = error else { throw error }
+            note(error)
+        }
+        try await locked { [failure, wasTaken] link, _ in
+            var outbox = try link.storage.outbox()
+            outbox.tried(entry.id, wasTaken: wasTaken, failure, now: link.now())
+            try link.storage.save(outbox)
+            link.showTransfers(outbox)
         }
     }
 
@@ -1082,20 +1260,34 @@ public actor DeviceLink {
             do {
                 guard vault != nil else { return false }
                 try await register()
-                var page = try await cloud.inbox(after: nil), left: Set<String> = []
+                var page = try await cloud.inbox(after: nil), left: Set<String> = [], isTimeWrong = false
                 while let last = page.items.last?.receipt {
                     var done: [String] = []
                     for item in page.items {
-                        if try await take(item.bytes) { done.append(item.receipt) } else { left.insert(item.receipt) }
+                        switch try await take(item.bytes) {
+                        case .done: done.append(item.receipt)
+                        case .later: left.insert(item.receipt)
+                        case .wrongTime:
+                            left.insert(item.receipt)
+                            isTimeWrong = true
+                        }
                     }
                     if !done.isEmpty { try await cloud.acknowledge(done) }
-                    // Texts that have to stay for now must not hide the pairing or the receipt behind them.
+                    // What has to stay for now must not hide the pairing or the receipt behind it.
+                    // Where it was left is not remembered: the next round meets it again.
                     guard page.more else { break }
                     page = try await cloud.inbox(after: last)
                     if page.items.contains(where: { left.contains($0.receipt) }) { break }
                 }
-                // The service answers again. A keyboard asks for nothing else that would say so.
-                publish { if case .service = $0.problem { $0.problem = nil } }
+                publish { [isTimeWrong] state in
+                    switch state.problem {
+                    // The service answers again. A keyboard asks for nothing else that would say so.
+                    case nil, .service, .clock: state.problem = isTimeWrong ? .clock : nil
+                    case .storage, .newerData: break
+                    }
+                }
+                // No event tells of a clock that was put right.
+                if isTimeWrong { wake(in: minute * 10) }
             } catch {
                 note(error)
                 retryLater(after: error)
@@ -1105,86 +1297,137 @@ public actor DeviceLink {
         return true
     }
 
-    /// Deals with one item. False when it has to stay at the service for now.
-    private func take(_ bytes: Data) async throws -> Bool {
-        if PairingMessage.matches(bytes) {
-            await receivePairing(bytes)
-            return true
-        }
-        var wantsSync = false, confirmed: DeviceID?
-        let isDone = try await locked { stored -> Bool in
-            let identity = try stored.identity()
-            var log = try storage.replayLog(now: clock)
-            let envelope: AuthenticDeviceEnvelope
-            do {
-                envelope = try DeviceEnvelope.authenticate(bytes, recipient: identity.id, sender: { stored.record(of: $0) }, now: now())
-                try log.check(envelope)
-            } catch let error as DeviceProtocolError {
-                if error == .expired || error == .fromFuture { publish { $0.problem = .clock } }
-                return true
-            }
-
-            // From here on the sender is known, and whatever happens the number is written down.
-            if state.problem == .clock { publish { $0.problem = nil } }
-            var next = stored, answer: DeviceReceipt?
-            let sender = envelope.sender.id
-            if stored.peer(sender)?.confirmed == false {
-                next.confirm(sender)
-                confirmed = sender
-            }
-            do {
-                switch try envelope.open(as: identity) {
-                case .text(let title, let text):
-                    switch await handOver(text, title: title, envelope) {
-                    case .accepted: answer = .accepted
-                    case .tooLarge: answer = .rejected(.tooLarge)
-                    case .blocked: answer = .rejected(.blocked)
-                    case .later: return false
-                    }
-                case .receipt(let message, let receipt):
-                    var outbox = try storage.outbox()
-                    outbox.receive(receipt, for: message, from: sender)
-                    try storage.save(outbox)
-                    showTransfers(outbox)
-                case .hello:
-                    break
-                case .deviceRemoved(let device, let rotates):
-                    guard device != identity.id, device != sender, !next.removed.contains(device) else { break }
-                    let neededNewKey = next.sync?.needsNewKey ?? false
-                    try drop(device, from: &next)
-                    // The one who removed it replaces the key, if that one has sync on.
-                    if rotates { next.sync?.needsNewKey = neededNewKey }
-                    wantsSync = !rotates
-                case .syncKeyRequest(let keyID):
-                    try answerKeyRequest(keyID, from: sender, vault: next)
-                case .syncKey(let grant):
-                    wantsSync = try take(grant, from: sender, me: identity.id, vault: &next)
-                }
-            } catch DeviceProtocolError.unsupportedVersion, DeviceProtocolError.unsupportedContent {
-                answer = .rejected(.unsupported)
-            } catch DeviceProtocolError.badContent {
-                answer = .rejected(.invalid)
-            } catch is DeviceProtocolError {
-                // Signed by a trusted device, and still not readable. There is nothing to say to that.
-            }
-            try keep(next)
-            log.record(id: envelope.id, expiry: envelope.expiry, now: clock)
-            try storage.save(log)
-            if let answer { try queue(.receipt(message: envelope.id, answer), to: [sender], vault: next) }
-            return true
-        }
-        if let confirmed, confirmed == pairingDevice, case .confirming(let name) = state.pairing { endPairing(.paired(name: name)) }
-        publish()
-        if wantsSync { await syncNow() }
-        return isDone
+    private enum Taken {
+        /// There is nothing more to do with it.
+        case done
+        /// The app has no room for it.
+        case later
+        /// By this device's clock it has expired, or is not written yet. The service hands out
+        /// nothing that has expired, so it is a clock that is wrong, and the message is good.
+        case wrongTime
     }
 
-    private func handOver(_ text: String, title: String, _ envelope: AuthenticDeviceEnvelope) async -> DeviceInboxAnswer {
-        guard text.count <= Self.maximumCharacters else { return .tooLarge }
-        guard let inbox else { return .later }
-        return await inbox.receive(ReceivedDeviceText(id: DeviceBase64.encode(envelope.id), text: text, title: title, device: envelope.sender.id,
-                                                      deviceName: envelope.sender.shownName, platform: envelope.sender.platform,
-                                                      sentAt: Date(timeIntervalSince1970: TimeInterval(envelope.createdAt))))
+    private enum Reading: Sendable {
+        case wrongTime
+        case done(wantsSync: Bool)
+        /// A new text. Nothing about it is written down before the app has it.
+        case text(ReceivedDeviceText, AuthenticDeviceEnvelope)
+    }
+
+    /// Deals with one item. Only what is done with is acknowledged; the service keeps the rest.
+    private func take(_ bytes: Data) async throws -> Taken {
+        if PairingMessage.matches(bytes) {
+            await receivePairing(bytes)
+            return .done
+        }
+        switch try await locked({ link, stored in try link.read(bytes, stored) }) {
+        case .wrongTime:
+            return .wrongTime
+        case .done(let wantsSync):
+            if wantsSync { await syncNow() }
+        case .text(let text, let envelope):
+            let receipt: DeviceReceipt
+            // Not while locked: how long the app takes for this is not known here.
+            switch text.text.count > Self.maximumCharacters ? .tooLarge : await inbox?.receive(text) ?? .later {
+            case .accepted: receipt = .accepted
+            case .tooLarge: receipt = .rejected(.tooLarge)
+            case .blocked: receipt = .rejected(.blocked)
+            case .later: return .later
+            }
+            try await locked { link, stored in
+                var log = try link.storage.replayLog(now: link.clock)
+                // The keyboard may have had it at the same moment. The app sorts out the two by the number.
+                guard log.entries[envelope.id] == nil else { return }
+                try link.queue(.receipt(message: envelope.id, receipt), as: .answer(envelope.id), to: envelope.sender.id, vault: stored)
+                log.record(id: envelope.id, expiry: envelope.expiry, receipt: receipt, answered: true, now: link.clock)
+                try link.storage.save(log)
+            }
+        }
+        return .done
+    }
+
+    /// Reads one envelope and does what it says, except that a new text goes to the app first.
+    /// Everything but a text does the same when it is done twice, so an envelope that comes again
+    /// is read again, unless it was answered a short while ago. Call it while locked.
+    private func read(_ bytes: Data, _ stored: DeviceVault) throws -> Reading {
+        let identity = try stored.identity(), envelope: AuthenticDeviceEnvelope
+        do {
+            envelope = try DeviceEnvelope.authenticate(bytes, recipient: identity.id, sender: { stored.record(of: $0) }, now: now())
+        } catch DeviceProtocolError.expired, DeviceProtocolError.fromFuture {
+            return .wrongTime
+        } catch is DeviceProtocolError {
+            return .done(wantsSync: false)
+        }
+
+        // From here on the sender is known.
+        let sender = envelope.sender.id, id = envelope.id
+        var log = try storage.replayLog(now: clock)
+        let known = log.entries[id]
+        guard known == nil ? !log.hasDropped(expiry: envelope.expiry) : !log.isAnswered(id, now: clock) else { return .done(wantsSync: false) }
+
+        var next = stored, receipt: DeviceReceipt?, isReceipt = false, isAnswered = false, wantsSync = false
+        // What has been here before says nothing about the other device now.
+        if known == nil { next.hear(from: sender) }
+        do {
+            let content = try envelope.decrypted(as: identity)
+            isReceipt = DeviceMessage.isReceipt(content)
+            switch try DeviceMessage(decoding: content) {
+            case .text(let title, let text):
+                if let known {
+                    receipt = known.receipt
+                } else if !log.covers(envelope.createdAt) {
+                    receipt = .rejected(.uncertain)
+                } else {
+                    try keep(next)
+                    finishPairing(with: sender)
+                    return .text(ReceivedDeviceText(id: DeviceBase64.encode(id), text: text, title: title, device: sender, deviceName: envelope.sender.shownName,
+                                                    platform: envelope.sender.platform, sentAt: Date(timeIntervalSince1970: TimeInterval(envelope.createdAt))), envelope)
+                }
+            case .receipt(let message, let about):
+                var outbox = try storage.outbox()
+                if case .removal(let device, _)? = outbox.receive(about, for: message, from: sender) { next.settle(noticeOf: device, to: sender) }
+                try storage.save(outbox)
+                showTransfers(outbox)
+            case .hello:
+                // The phone says it again and again until it hears something. It does not answer hello itself.
+                if platform.isComputer {
+                    try queue(.hello, as: .answer(id), to: sender, vault: next)
+                    isAnswered = true
+                }
+            case .deviceRemoved(let device, let rotates):
+                // Known already, or pointless, it is answered all the same: the sender goes on until it is.
+                receipt = .accepted
+                if device != identity.id, device != sender, !next.removed.contains(device) {
+                    try learn(device, from: sender, rotates: rotates, replacingKeyFrom: rotates ? now() + Self.replacementTime : now(), in: &next)
+                    wantsSync = !rotates
+                }
+            case .syncKeyRequest(let keyID):
+                isAnswered = try answerKeyRequest(keyID, id, from: sender, vault: next)
+            case .syncKey(let grant):
+                wantsSync = try take(grant, from: sender, me: identity.id, vault: &next)
+            }
+        } catch DeviceProtocolError.unsupportedVersion {
+            if log.refuses(sender, now: clock) { receipt = .rejected(.unsupported) }
+        } catch DeviceProtocolError.unsupportedContent {
+            receipt = .rejected(.unsupported)
+        } catch DeviceProtocolError.badContent {
+            // A receipt is never answered, whether it can be read or not.
+            if !isReceipt { receipt = .rejected(.invalid) }
+        } catch is DeviceProtocolError {
+            // Signed by a trusted device, and still not readable. There is nothing to say to that.
+        }
+        try keep(next)
+        if let receipt { try queue(.receipt(message: id, receipt), as: .answer(id), to: sender, vault: next) }
+        log.record(id: id, expiry: envelope.expiry, receipt: receipt ?? known?.receipt, answered: receipt != nil || isAnswered, now: clock)
+        try storage.save(log)
+        finishPairing(with: sender)
+        publish()
+        return .done(wantsSync: wantsSync)
+    }
+
+    /// The phone has answered: the pairing on the screen is done.
+    private func finishPairing(with device: DeviceID) {
+        if device == pairingDevice, vault?.peer(device)?.confirmed == true, case .confirming(let name) = state.pairing { endPairing(.paired(name: name)) }
     }
 
     /// There is room for received texts again.

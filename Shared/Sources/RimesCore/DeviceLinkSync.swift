@@ -45,8 +45,6 @@ private struct SettingsNotApplied: Error {}
 
 extension DeviceLink {
     private static let attempts = 6
-    /// How long to wait before asking a device for the same key again.
-    private static let askingInterval: TimeInterval = 3_600
     private static let maximumOffers = 8
 
     private var milliseconds: UInt64 { UInt64(max(0, now().timeIntervalSince1970 * 1_000)) }
@@ -55,15 +53,16 @@ extension DeviceLink {
     /// others have and adds only what nobody has set yet.
     public func setSync(_ isOn: Bool) async {
         do {
-            _ = try await ownVault()
-            try await locked { stored in
+            try await ownVault()
+            try await locked { link, stored in
                 guard stored.sync?.enabled ?? false != isOn else { return }
-                var next = stored
-                if next.sync == nil { next.sync = .init(enabled: isOn) }
-                next.sync?.enabled = isOn
+                var sync = stored.sync ?? .init(enabled: isOn)
+                sync.enabled = isOn
+                // Off, it needs no key; on again, it finds out which one.
+                sync.wanted = nil
                 // Whatever is changed while sync is off stays here: turned on again, it joins anew.
-                try storage.save(base: nil, device: stored.identity().id)
-                try keep(next)
+                try link.storage.save(base: nil, device: stored.identity().id)
+                try link.keep(stored, sync)
             }
             publish { $0.sync = isOn ? .working : .off }
         } catch {
@@ -85,20 +84,19 @@ extension DeviceLink {
     /// loses a setting. Ask first.
     public func clearSync() async throws {
         if vault?.sync?.enabled == true { await setSync(false) }
-        var generation: UInt32 = 0
+        var seen: UInt32 = 0
         for attempt in 1...3 {
             let object = try await readObject()
-            generation = max(generation, object.bytes.flatMap { try? SettingsSyncObject.head(of: $0).generation } ?? 0)
+            seen = max(seen, Self.generation(of: object, vault?.sync))
             do {
                 try await cloud.clear(epoch: object.epoch)
                 break
             } catch DeviceCloudError.epochChanged where attempt < 3 {}
         }
         guard vault != nil else { return }
-        try await locked { stored in
-            // Turned on again some day, sync starts under a key that the others can tell is a newer one.
-            let known = [stored.sync?.key?.generation, stored.sync?.pending?.generation, stored.sync?.mark?.generation, generation]
-            try keep(stored, DeviceVault.Sync(enabled: false, pending: SettingsSyncKey(generation: (known.compactMap { $0 }.max() ?? 0) + 1)))
+        try await locked { [seen] link, stored in
+            // Turned on again some day, sync starts with a key that the others can tell is a newer one.
+            try link.keep(stored, DeviceVault.Sync(enabled: false, past: max(stored.sync?.generation ?? 0, seen)))
         }
     }
 
@@ -159,14 +157,43 @@ extension DeviceLink {
         }
     }
 
+    // MARK: The object at the service
+
+    /// What the service holds, as it was found.
+    private struct Found: Sendable {
+        let object: CloudObject
+        let key: SettingsSyncKey
+        let mark: SettingsSyncMark
+        let document: SettingsSyncDocument
+        /// The document with what was changed here.
+        let merged: SettingsSyncDocument
+    }
+
     private enum Step: Sendable {
         case done
+        case needsKey
+        /// Apply it here, then go on with `adopt`.
+        case merge(Found)
         case write(Data, SettingsSyncKey)
-        case needsKey(Data)
     }
 
     private func readObject() async throws -> CloudObject {
-        try await cloud.object(className: SettingsSyncObject.settingsClass, object: SettingsSyncObject.settingsObject)
+        try Self.checked(await cloud.object(className: SettingsSyncObject.settingsClass, object: SettingsSyncObject.settingsObject))
+    }
+
+    /// A version nobody can have counted up to is not the object's.
+    private static func checked(_ object: CloudObject) throws -> CloudObject {
+        guard object.version <= SettingsSyncObject.maximumVersion else { throw DeviceCloudError.other("bad_response") }
+        return object
+    }
+
+    /// Which turn of the key an object says it is under, if that can be right. Nobody has vouched
+    /// for it: 0 where there is nothing to go by.
+    private static func generation(of object: CloudObject, _ sync: DeviceVault.Sync?) -> UInt32 {
+        guard let bytes = object.bytes, let head = try? SettingsSyncObject.head(of: bytes),
+              (sync ?? .init(enabled: false)).canFollow(head.generation)
+        else { return 0 }
+        return head.generation
     }
 
     /// Reads, merges, applies, and writes only if there is something to add. Whoever wrote in
@@ -174,10 +201,16 @@ extension DeviceLink {
     private func syncOnce(_ settings: SyncedSettingsSource, resetting: Bool) async throws -> SettingsSyncState {
         var object = try await readObject(), hasLookedAgain = false
         for _ in 0..<Self.attempts {
-            let current = object, step: Step
+            let current = object, values = SyncedSettings.withoutDefaults(try await settings.values())
+            var step: Step
             do {
-                step = try await locked { stored in
-                    try await resetting ? replace(current, stored, settings) : merge(current, stored, settings)
+                step = try await locked { link, stored in
+                    try resetting ? link.replace(current, stored, values) : link.merge(current, stored, values)
+                }
+                if case .merge(let found) = step {
+                    // Not while locked: how long the app takes to change its settings is not known here.
+                    let applied = try await apply(found.merged, to: values, settings)
+                    step = try await locked { link, stored in try link.adopt(found, stored, applied) }
                 }
             } catch DeviceProtocolError.rolledBack where !hasLookedAgain {
                 // Another device may have written and told this one about it since the object was read.
@@ -186,10 +219,9 @@ extension DeviceLink {
                 continue
             }
             switch step {
-            case .done:
+            case .done, .merge:
                 return .upToDate(now())
-            case .needsKey(let id):
-                try await askForKey(id)
+            case .needsKey:
                 return .waitingForKey
             case .write(let bytes, let key):
                 do {
@@ -198,15 +230,15 @@ extension DeviceLink {
                     case .written(let version):
                         // The version is part of what was encrypted. Under any other nobody can read it.
                         guard version == current.version + 1 else { throw DeviceCloudError.other("bad_version") }
-                        try await locked { stored in
-                            guard var sync = stored.sync else { return }
+                        try await locked { link, stored in
+                            guard var sync = stored.sync, sync.enabled else { return }
                             let mark = SettingsSyncMark(object: bytes, generation: key.generation, version: version)
                             sync.mark = sync.mark?.raised(to: mark) ?? mark
-                            try use(key, sync, stored)
+                            try link.use(key, sync, stored)
                         }
                         return .upToDate(now())
                     case .conflict(let newer):
-                        object = newer
+                        object = try Self.checked(newer)
                     }
                 } catch DeviceCloudError.epochChanged {
                     object = try await readObject()
@@ -216,15 +248,15 @@ extension DeviceLink {
         throw DeviceCloudError.busy
     }
 
-    /// One look at the object: what of it to apply here, and what to write back.
-    private func merge(_ object: CloudObject, _ stored: DeviceVault, _ settings: SyncedSettingsSource) async throws -> Step {
+    /// One look at the object. Call it while locked.
+    private func merge(_ object: CloudObject, _ stored: DeviceVault, _ values: [String: SyncedSettingValue]) throws -> Step {
         guard var sync = stored.sync, sync.enabled else { return .done }
         let me = try stored.identity().id
 
         guard let bytes = object.bytes else {
             // This device knows better than to take that for a first time.
             guard sync.mark == nil else { throw DeviceProtocolError.rolledBack }
-            return try await start(sync.pending ?? SettingsSyncKey(generation: 1), over: object, sync, stored, settings)
+            return try start(after: sync.generation, over: object, sync, stored, values)
         }
 
         let head = try SettingsSyncObject.head(of: bytes)
@@ -232,67 +264,81 @@ extension DeviceLink {
         guard let key = ([sync.key, sync.pending].compactMap { $0 } + sync.offered).first(where: { $0.id == head.keyID }) else {
             // Another device's key is in use, so one made here never will be.
             sync.pending = nil
+            // Asked for with every envelope that goes out, until it is here.
+            sync.wanted = head.keyID
             if sync.mark == nil { try storage.save(base: nil, device: me) }
             try keep(stored, sync)
-            return .needsKey(head.keyID)
+            return .needsKey
         }
         let document = try SettingsSyncDocument(decoding: SettingsSyncObject.open(bytes, key: key, version: object.version))
         guard head.generation == key.generation else { throw DeviceProtocolError.badContent }
         let mark = SettingsSyncMark(object: bytes, generation: head.generation, version: object.version)
         try sync.mark?.check(mark)
 
-        var values = SyncedSettings.withoutDefaults(try await settings.values())
         // A base left by a first write that another device was quicker with is not one to merge from.
         let base = sync.mark != nil || key == sync.pending ? try storage.syncBase() : nil
         let merged = try base?.merged(with: document, values, device: me, now: milliseconds) ?? document.joined(by: values, device: me, now: milliseconds)
-        try await apply(merged, to: &values, settings)
-        try storage.save(base: SettingsSyncBase(document: merged, values: values), device: me)
-        sync.mark = mark
-        sync = try use(key, sync, stored)
-
-        if sync.needsNewKey {
-            // A device that knows this key was removed.
-            let next = try sync.pending.flatMap { $0.generation > key.generation ? $0 : nil } ?? SettingsSyncKey(generation: key.generation + 1)
-            sync.pending = next
-            try keep(vault ?? stored, sync)
-            return .write(try SettingsSyncObject.seal(merged.encoded(), key: next, version: object.version + 1), next)
-        }
-        guard merged != document else { return .done }
-        return .write(try SettingsSyncObject.seal(merged.encoded(), key: key, version: object.version + 1), key)
+        return .merge(Found(object: object, key: key, mark: mark, document: document, merged: merged))
     }
 
     /// Changes the settings here that the merged document says are different, or none of them.
-    private func apply(_ merged: SettingsSyncDocument, to values: inout [String: SyncedSettingValue], _ settings: SyncedSettingsSource) async throws {
+    /// Returns this device's settings as they are then.
+    private func apply(_ merged: SettingsSyncDocument, to values: [String: SyncedSettingValue], _ settings: SyncedSettingsSource) async throws -> [String: SyncedSettingValue] {
         var changes: [String: SyncedSettingValue] = [:]
         for item in merged.items {
             guard let value = item.setting, SyncedSettings.accepts(value, for: item.name), let mine = values[item.name] else { continue }
             if let wanted = SyncedSettings.withoutDefaults([item.name: value])[item.name], wanted != mine { changes[item.name] = wanted }
         }
-        guard !changes.isEmpty else { return }
-        let before = values.filter { changes[$0.key] != nil }
+        guard !changes.isEmpty else { return values }
         do {
             try await settings.apply(SyncedSettings.withDefaults(changes))
         } catch {
-            try? await settings.apply(SyncedSettings.withDefaults(before))
+            try? await settings.apply(SyncedSettings.withDefaults(values.filter { changes[$0.key] != nil }))
             throw SettingsNotApplied()
         }
-        values.merge(changes) { $1 }
+        return values.merging(changes) { $1 }
     }
 
-    /// A new start from this device's settings, over whatever is there.
-    private func replace(_ object: CloudObject, _ stored: DeviceVault, _ settings: SyncedSettingsSource) async throws -> Step {
+    /// The object has been taken over here. Notes that, and says what to write back. Call it while locked.
+    private func adopt(_ found: Found, _ stored: DeviceVault, _ values: [String: SyncedSettingValue]) throws -> Step {
+        guard var sync = stored.sync, sync.enabled else { return .done }
+        let me = try stored.identity().id
+        // Another device may have told of something newer meanwhile.
+        try sync.mark?.check(found.mark)
+        try storage.save(base: SettingsSyncBase(document: found.merged, values: values), device: me)
+        sync.mark = found.mark
+        sync = try use(found.key, sync, stored)
+
+        let version = found.object.version + 1
+        if sync.needsNewKey(at: now()) {
+            // A device that knows this key was removed.
+            let next = try sync.pending.flatMap { $0.generation > found.key.generation ? $0 : nil } ?? SettingsSyncKey(generation: found.key.generation + 1)
+            sync.pending = next
+            try keep(vault ?? stored, sync)
+            return .write(try SettingsSyncObject.seal(found.merged.encoded(), key: next, version: version), next)
+        }
+        guard found.merged != found.document else { return .done }
+        return .write(try SettingsSyncObject.seal(found.merged.encoded(), key: found.key, version: version), found.key)
+    }
+
+    /// A new start from this device's settings, over whatever is there. Call it while locked.
+    private func replace(_ object: CloudObject, _ stored: DeviceVault, _ values: [String: SyncedSettingValue]) throws -> Step {
         guard let sync = stored.sync, sync.enabled else { return .done }
-        let known = [sync.key?.generation, sync.pending?.generation, sync.mark?.generation, object.bytes.flatMap { try? SettingsSyncObject.head(of: $0).generation }]
-        return try await start(SettingsSyncKey(generation: (known.compactMap { $0 }.max() ?? 0) + 1), over: object, sync, stored, settings)
+        return try start(after: max(sync.generation, Self.generation(of: object, sync)), over: object, sync, stored, values)
     }
 
-    /// Writes this device's settings, and nothing else, under a key made here.
-    private func start(_ key: SettingsSyncKey, over object: CloudObject, _ sync: DeviceVault.Sync, _ stored: DeviceVault, _ settings: SyncedSettingsSource) async throws -> Step {
-        let me = try stored.identity().id, values = SyncedSettings.withoutDefaults(try await settings.values())
+    /// Writes this device's settings, and nothing else, under a key made for it. It is never one
+    /// from before: where the versions begin again at 1, an object from the first time would
+    /// otherwise fit in the place of a new one.
+    private func start(after generation: UInt32, over object: CloudObject, _ sync: DeviceVault.Sync, _ stored: DeviceVault, _ values: [String: SyncedSettingValue]) throws -> Step {
+        let me = try stored.identity().id, key = try SettingsSyncKey(generation: generation + 1)
         let document = try SettingsSyncDocument().recording(values, device: me, now: milliseconds)
         var sync = sync
+        // The write before this one may be there after all, or still on its way.
+        if let pending = sync.pending { sync.offered = (sync.offered + [pending]).suffix(Self.maximumOffers) }
         // Kept before it is used: should the answer to the write be lost, this is what opens the object.
         sync.pending = key
+        sync.wanted = nil
         try keep(stored, sync)
         try storage.save(base: SettingsSyncBase(document: document, values: values), device: me)
         return .write(try SettingsSyncObject.seal(document.encoded(), key: key, version: object.version + 1), key)
@@ -311,15 +357,19 @@ extension DeviceLink {
         var sync = sync
         let isNewFromHere = key == sync.pending
         sync.key = key
+        sync.wanted = nil
         sync.offered.removeAll { $0.generation <= key.generation }
         if isNewFromHere {
             sync.pending = nil
-            sync.needsNewKey = false
+            // Nobody has had it so far, so none of those who were removed knows it.
+            sync.exposed = [:]
         }
         var next = stored
         next.sync = sync
         try keep(next)
-        if isNewFromHere, key.generation > 1 { try queue(grant(key, sync.mark, next), to: next.peers.filter(\.confirmed).map(\.id), vault: next) }
+        if isNewFromHere, key.generation > 1 {
+            for peer in next.peers where peer.confirmed { try queue(grant(key, sync.mark, next), as: .key, to: peer.id, vault: next) }
+        }
         return sync
     }
 
@@ -330,34 +380,27 @@ extension DeviceLink {
                        removed: vault.removed))
     }
 
-    private func askForKey(_ id: Data) async throws {
-        try await locked { stored in
-            let due = stored.peers.filter(\.confirmed).map(\.id).filter { device in
-                guard let last = askedForKey[device] else { return true }
-                return last.key != id || now().timeIntervalSince(last.at) >= Self.askingInterval
-            }
-            try queue(.syncKeyRequest(keyID: id), to: due, vault: stored)
-            due.forEach { askedForKey[$0] = (id, now()) }
-        }
-    }
-
     /// Hands the key to a device that asks for the one this device has, if sync is on here.
-    func answerKeyRequest(_ keyID: Data, from device: DeviceID, vault: DeviceVault) throws {
-        // While a removal waits for a new key, the old one is not passed on any more.
-        guard let sync = vault.sync, sync.enabled, !sync.needsNewKey, let key = sync.key, key.id == keyID, vault.peer(device) != nil else { return }
-        try queue(grant(key, sync.mark, vault), to: [device], vault: vault)
+    /// Returns whether it did. Call it while locked.
+    func answerKeyRequest(_ keyID: Data, _ message: Data, from device: DeviceID, vault: DeviceVault) throws -> Bool {
+        // While somebody who was removed may know it, it is not passed on any more.
+        guard let sync = vault.sync, sync.enabled, sync.exposed.isEmpty, let key = sync.key, key.id == keyID, vault.peer(device) != nil else { return false }
+        try queue(grant(key, sync.mark, vault), as: .answer(message), to: device, vault: vault)
+        return true
     }
 
     /// Takes a key another device sent. It counts only once the object at the service uses it.
     /// The devices the sender no longer trusts are removed here first, so that whoever has a
-    /// new key also knows who must not get it. Returns whether to sync now.
+    /// new key also knows who must not get it. Returns whether to sync now. Call it while locked.
     func take(_ grant: DeviceSyncKeyGrant, from sender: DeviceID, me: DeviceID, vault: inout DeviceVault) throws -> Bool {
-        guard let sync = vault.sync, sync.enabled, grant.key.generation >= (sync.key?.generation ?? 0) else { return false }
-        for device in grant.removed where device != me && device != sender && !vault.removed.contains(device) {
-            // The sender replaces the key itself.
-            let neededNewKey = vault.sync?.needsNewKey ?? false
-            try drop(device, from: &vault)
-            vault.sync?.needsNewKey = neededNewKey
+        guard let held = vault.sync, held.enabled else { return false }
+        guard held.canFollow(grant.key.generation) else { throw DeviceProtocolError.badContent }
+        let generation = held.key?.generation ?? 0, isNewer = grant.key.generation > generation
+        guard grant.key.generation >= generation else { return false }
+        for device in grant.removed where device != me && device != sender {
+            // Nobody hands out a key that one it has removed may know.
+            if isNewer { vault.sync?.exposed[device] = nil }
+            if !vault.removed.contains(device) { try learn(device, from: sender, rotates: isNewer, replacingKeyFrom: isNewer ? nil : now(), in: &vault) }
         }
         guard var sync = vault.sync else { return false }
         // What a first write from here left behind is not something this device has synced.

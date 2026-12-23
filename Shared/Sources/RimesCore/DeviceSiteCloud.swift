@@ -55,6 +55,8 @@ struct SiteDeviceCloud: DeviceCloud {
         return Set(membership.entitlements)
     }
 
+    func signOut() async { await account.signOut() }
+
     // MARK: Devices
 
     func register(record: Data) async throws {
@@ -63,8 +65,10 @@ struct SiteDeviceCloud: DeviceCloud {
 
     func devices() async throws -> CloudDeviceList {
         let json = try await call("GET", "api/account/devices")
-        guard let devices = json["devices"] as? [[String: Any]] else { throw DeviceCloudError.other("bad_response") }
-        return CloudDeviceList(account: (json["account"] as? String).flatMap { $0.isEmpty ? nil : $0 }, devices: devices.compactMap { device in
+        // Without the account's name nobody could tell that the user signed in to another one, and
+        // the devices of the last one would still be trusted.
+        guard let account = json["account"] as? String, !account.isEmpty, let devices = json["devices"] as? [[String: Any]] else { throw DeviceCloudError.other("bad_response") }
+        return CloudDeviceList(account: account, devices: devices.compactMap { device in
             guard let record = (device["signedRecord"] as? String).flatMap(DeviceBase64.decode) else { return nil }
             return .init(record: record, lastSeen: (device["lastSeenAt"] as? String).flatMap(ServiceClient.date), isCurrent: device["current"] as? Bool ?? false)
         })
@@ -164,8 +168,10 @@ struct SiteDeviceCloud: DeviceCloud {
                         case "devices": continuation.yield(.devices)
                         case "end":
                             let reason = ((try? JSONSerialization.jsonObject(with: Data(data.utf8))) as? [String: Any])?["reason"] as? String
-                            let isOver = reason == "signed_out" || reason == "device_removed"
-                            return continuation.finish(throwing: isOver ? DeviceCloudError.signedOut : nil)
+                            guard reason == "signed_out" || reason == "device_removed" else { return continuation.finish() }
+                            // Finds the sign-in gone, and keeps the reason for the account page.
+                            try? await account.checkSession()
+                            return continuation.finish(throwing: DeviceCloudError.signedOut)
                         default: break
                         }
                         name = ""
@@ -236,6 +242,8 @@ struct SiteDeviceCloud: DeviceCloud {
         case 401: return .signedOut
         // A site that does not have these routes.
         case 404, 405: return .unavailable
+        // The Center refuses a very large body before it looks at it, and in words of its own.
+        case 413: return .tooLarge
         case 429: return .busy
         case 500...: return .offline
         default: return .other(code)
@@ -282,8 +290,11 @@ extension DeviceLink {
     ///
     /// `name` is what the system calls the device. `inbox` takes received texts, and `settings`
     /// reads and changes the settings that sync; a process that has no part in one leaves it out.
+    /// `backgroundTime` is for a process that the system may suspend: while this holds the lock on
+    /// what is stored, it must not be.
     public init(account: ServiceAccount, storage: DeviceLinkStorage, platform: DevicePlatform, name: String,
-                inbox: DeviceTextInbox? = nil, settings: SyncedSettingsSource? = nil) {
-        self.init(cloud: SiteDeviceCloud(account: account), storage: storage, platform: platform, name: name, inbox: inbox, settings: settings)
+                inbox: DeviceTextInbox? = nil, settings: SyncedSettingsSource? = nil, backgroundTime: BackgroundTime = .unlimited) {
+        self.init(cloud: SiteDeviceCloud(account: account), storage: storage, platform: platform, name: name, inbox: inbox, settings: settings,
+                  backgroundTime: backgroundTime)
     }
 }

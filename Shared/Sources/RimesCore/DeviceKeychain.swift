@@ -64,15 +64,16 @@ public struct KeychainDeviceSecretStore: DeviceSecretStore {
 
 public enum DeviceHost {
     /// Names this machine by a digest of its hardware number. Kept with the keys, it shows when
-    /// they were carried to another Mac. Nil on systems whose keychain rules that out itself.
+    /// they were carried to another Mac. Empty when the number cannot be read: then nothing that
+    /// is stored may be used, or deleted. Nil on systems whose keychain rules a copy out itself.
     public static func digest() -> Data? {
         #if os(macOS)
         let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPlatformExpertDevice"))
-        guard service != 0 else { return nil }
+        guard service != 0 else { return Data() }
         defer { IOObjectRelease(service) }
         guard let number = IORegistryEntryCreateCFProperty(service, kIOPlatformUUIDKey as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? String,
               !number.isEmpty
-        else { return nil }
+        else { return Data() }
         return Data(SHA256.hash(data: Data(("xsime-device-host-v1\0" + number).utf8)))
         #else
         return nil

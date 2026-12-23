@@ -41,7 +41,11 @@ struct PairingCode: Equatable, Sendable {
 /// One pairing message, in the single layout all three kinds share.
 struct PairingMessage: Sendable {
     enum Kind: UInt8, Sendable { case request = 1, accept, decline }
-    enum Reason: UInt8, Sendable { case declined = 1, clocksDiffer, removed }
+    enum Reason: UInt8, Sendable {
+        case declined = 1, clocksDiffer, removed
+        /// Two devices came with one code. Also said to one that had been allowed.
+        case codeSeen
+    }
 
     static let marker = Data("XSP".utf8)
     static let maximumLength = 1_024
@@ -83,8 +87,9 @@ struct PairingMessage: Sendable {
         self.kind = kind
         self.from = from
         self.to = to
-        reason = Reason(rawValue: rawReason)
-        guard kind == .decline ? reason != nil : rawReason == 0,
+        // A reason from a newer version is still a no. To wait for another answer would be in vain.
+        reason = kind == .decline ? Reason(rawValue: rawReason) ?? .declined : nil
+        guard (kind == .decline) == (rawReason != 0),
               kind != .request || previous == Data(count: 32)
         else { throw DeviceProtocolError.malformed }
     }
@@ -126,6 +131,13 @@ struct PairingMessage: Sendable {
 /// The computer's side of one pairing: from showing a code until that code's five minutes are over.
 /// Pure state; sending, storing and asking the user are the caller's.
 struct PairingHost: Sendable {
+    /// What one request was answered with. The same request gets the same answer.
+    struct Answered: Equatable, Sendable {
+        let device: DeviceID
+        let request: Data
+        let answer: Data
+    }
+
     enum Event: Equatable, Sendable {
         /// Not for this pairing or not valid. The code stays usable.
         case ignored(DeviceProtocolError)
@@ -135,15 +147,15 @@ struct PairingHost: Sendable {
         /// the reason given.
         case answer(Data, to: DeviceID, refused: PairingMessage.Reason? = nil)
         /// A second device used the same code. Nobody can tell which one is the user's, so
-        /// neither is trusted; a device already allowed has to be removed.
-        case conflict(allowed: DeviceID?)
+        /// neither is trusted: take back what was allowed, then tell both.
+        case conflict(allowed: DeviceID?, refusals: [Answered])
     }
 
     private enum State: Sendable {
         case open
         case asked(DeviceRecord, request: Data)
-        case answered(request: Data, from: DeviceID, answer: Data, allowed: Bool)
-        case closed
+        case answered(Answered, isAllowed: Bool)
+        case seen([Answered])
     }
 
     let code: PairingCode
@@ -185,15 +197,14 @@ struct PairingHost: Sendable {
             break
         case .asked(let first, let request):
             if request == message.bytes || first.id == sender.id { return .ignored(.replayed) }
-            state = .closed
-            return .conflict(allowed: nil)
-        case .answered(let request, let first, let answer, let allowed):
-            if request == message.bytes { return .answer(answer, to: first) }
-            if first == sender.id { return .ignored(.replayed) }
-            state = .closed
-            return .conflict(allowed: allowed ? first : nil)
-        case .closed:
-            return .ignored(.replayed)
+            return try refuse([(first.id, request), (sender.id, message.bytes)], allowed: nil, now: now)
+        case .answered(let first, let isAllowed):
+            if first.request == message.bytes { return .answer(first.answer, to: first.device) }
+            if first.device == sender.id { return .ignored(.replayed) }
+            return try refuse([(first.device, first.request), (sender.id, message.bytes)], allowed: isAllowed ? first.device : nil, now: now)
+        case .seen(let all):
+            guard let one = all.first(where: { $0.request == message.bytes }) else { return .ignored(.replayed) }
+            return .answer(one.answer, to: one.device)
         }
 
         state = .asked(sender, request: message.bytes)
@@ -209,15 +220,35 @@ struct PairingHost: Sendable {
     mutating func allow(now: Date) throws -> (device: DeviceRecord, answer: Data) {
         guard case .asked(let device, let request) = state, !isExpired() else { throw DeviceProtocolError.expired }
         let answer = try PairingMessage(.accept, code: code, from: identity, record: record, to: device.id, answering: request, now: now).bytes
-        state = .answered(request: request, from: device.id, answer: answer, allowed: true)
+        state = .answered(Answered(device: device.id, request: request, answer: answer), isAllowed: true)
         return (device, answer)
     }
 
+    /// Says no to the device that asked. One that was allowed is told that this is taken back.
     mutating func decline(_ reason: PairingMessage.Reason = .declined, now: Date) throws -> (device: DeviceID, answer: Data) {
-        guard case .asked(let device, let request) = state else { throw DeviceProtocolError.expired }
-        let answer = try PairingMessage(.decline, reason: reason, code: code, from: identity, record: record, to: device.id, answering: request, now: now).bytes
-        state = .answered(request: request, from: device.id, answer: answer, allowed: false)
-        return (device.id, answer)
+        let device: DeviceID, request: Data
+        switch state {
+        case .asked(let asked, let asking): (device, request) = (asked.id, asking)
+        case .answered(let allowed, isAllowed: true): (device, request) = (allowed.device, allowed.request)
+        case .open, .answered, .seen: throw DeviceProtocolError.expired
+        }
+        let refusal = try refusal(reason, to: device, request, now: now)
+        state = .answered(refusal, isAllowed: false)
+        return (device, refusal.answer)
+    }
+
+    /// The device that was allowed with this code, if one was.
+    var allowed: DeviceID? { if case .answered(let answered, isAllowed: true) = state { return answered.device } else { return nil } }
+
+    private func refusal(_ reason: PairingMessage.Reason, to device: DeviceID, _ request: Data, now: Date) throws -> Answered {
+        Answered(device: device, request: request, answer: try PairingMessage(.decline, reason: reason, code: code, from: identity, record: record,
+                                                                              to: device, answering: request, now: now).bytes)
+    }
+
+    private mutating func refuse(_ asked: [(DeviceID, Data)], allowed: DeviceID?, now: Date) throws -> Event {
+        let refusals = try asked.map { try refusal(.codeSeen, to: $0, $1, now: now) }
+        state = .seen(refusals)
+        return .conflict(allowed: allowed, refusals: refusals)
     }
 }
 
@@ -233,7 +264,7 @@ struct PairingGuest: Sendable {
     /// Send these bytes; when in doubt, send the same bytes again.
     let request: Data
     private let me: DeviceID
-    private let deadline: ContinuousClock.Instant
+    private var deadline: ContinuousClock.Instant
 
     init(scanned text: String, identity: DeviceIdentity, record: DeviceRecord, now: Date, started: ContinuousClock.Instant = .now) throws {
         code = try PairingCode(scanned: text)
@@ -252,6 +283,13 @@ struct PairingGuest: Sendable {
     }
 
     func isExpired(at instant: ContinuousClock.Instant = .now) -> Bool { instant >= deadline }
+
+    /// The same, once the computer has said yes: for as long again it may take that back.
+    func accepted(at instant: ContinuousClock.Instant = .now) -> PairingGuest {
+        var next = self
+        next.deadline = instant.advanced(by: .seconds(PairingCode.lifetime))
+        return next
+    }
 
     func receive(_ data: Data, stored: (DeviceID) -> DeviceRecord?, at instant: ContinuousClock.Instant = .now) -> Event {
         guard !isExpired(at: instant) else { return .ignored(.expired) }
