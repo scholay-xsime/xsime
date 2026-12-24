@@ -1230,7 +1230,7 @@ LRESULT CALLBACK SettingsUiHost::Procedure(HWND hwnd, UINT message,
           const auto id = LOWORD(wparam);
           if ((HIWORD(wparam) == BN_CLICKED &&
                (id == 6001 || id == 6002 || id == 6003 || id == 6013 || id == 6016 ||
-                id == 6024 || id == 6025 || id == 6041 || id == 6042 || id == 6050 || id == 6060 || id == 6062)))
+                id == 6024 || id == 6025 || id == 6041 || id == 6042 || id == 6050 || (id >= 6060 && id <= 6062))))
             self->QueueSave(true);
           else if (id == 6000 && HIWORD(wparam) == CBN_SELCHANGE && self->pending_save_)
             self->CommitSave();
