@@ -186,6 +186,7 @@ std::jthread Answer(int button) {
 }
 void Window(const fs::path& output) {
   Fixture f(L"-window");
+  (void)f.review->CaptureNow(Kind::Chinese);  // the state to compare the first day with
   f.dictionary.Learn("你好", "ni hao", 3); f.dictionary.Learn("泥号", "ni hao", 1); f.dictionary.Learn("天气", "tian qi", 2);
   auto preferences = f.review->Preferences(); preferences.records_daily = preferences.scoring.enabled = true; f.review->SetPreferences(preferences);
   (void)f.review->CaptureNow(Kind::Chinese);
