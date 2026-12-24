@@ -97,7 +97,7 @@
     "native/windows/metrics.cpp": "0a22b85680a1880fb7a026f18d428f8232c6339dab2d8486624c42b02e840aea",
     "native/windows/metrics.hpp": "0ffdb55c55df43cbdac22eb4d999fe5fda441ce10eef93328f1f8ea3c98bd389",
     "native/windows/metrics_articles.cpp": "ffc10eb55e47f0d01dc6f600e29e8fb519061242b78d008326305dd8125037ae",
-    "native/windows/metrics_ui.cpp": "e7be3593765e7d679b2b8a4856c4780d53c59969cd24cabd317238bdae3ba8f0",
+    "native/windows/metrics_ui.cpp": "f96ca27e39ec465965c84865e849790768a19993ffd130ec9622d080202bb7fe",
     "native/windows/metrics_ui.hpp": "6347001fa5333fb55e71443b881cc495b6a92baad73e59f609ecdfdd03d1cd9a",
     "native/windows/my_combo.schema.yaml": "d2937f55ac93fe746bf2e854aa523d8488d426392e0e6d8b63f96966c8ec6bc9",
     "native/windows/official_features.hpp": "6f8dca1211437bfa9d7eb0a22aff5bfbc01cb5e187c297649756990d9de80459",
@@ -130,6 +130,6 @@
     "source-map.json": "6dcf116604f17b3aa689f23a05ea504f8df09b435a7775ed0a2671d97bd7b2dc"
   },
   "repository": "https://github.com/scholay-xsime/xsime-plugins",
-  "revision": "47bf88c2992508a765170866a925f32713b93cdb",
+  "revision": "8f4acb848b4b004a16c999e7627040575d9e7d19",
   "schemaVersion": 1
 }
