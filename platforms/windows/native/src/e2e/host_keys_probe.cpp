@@ -193,6 +193,10 @@ int main(int argc, char** argv) {
     step("after-single", word);
     step("back-to-chinese", [] { Tap(VK_LSHIFT); });
     step("after-back", word);
+    // Nothing happens in the window before the tap: no cursor, no mouse.
+    step("tap-after-pause", [] { Pump(1200); Tap(VK_LSHIFT); });
+    step("after-pause", word);
+    step("back-after-pause", [] { Pump(1200); Tap(VK_LSHIFT); });
     step("shift-letter", [] { Send(VK_LSHIFT, true); Pump(30); Tap('A'); Send(VK_LSHIFT, false); Pump(60); });
     step("after-shift-letter", word);
     step("long-shift", [] { Tap(VK_LSHIFT, 700); });
@@ -208,12 +212,12 @@ int main(int argc, char** argv) {
   }
   const auto word = [] { Tap('N'); Tap('I'); Tap(VK_SPACE); };
   const auto mark = [](WORD key) { Tap(key); Pump(200); };  // F-keys separate the steps in Java's list.
-  word(); mark(VK_F6);
+  word(); Pump(1200); mark(VK_F6);
   Tap(VK_LSHIFT); Tap(VK_LSHIFT); mark(VK_F7);
   word(); mark(VK_F8);
   Tap(VK_LSHIFT); mark(VK_F9);
   word(); mark(VK_F11);
-  Tap(VK_LSHIFT); word(); mark(VK_F12);
+  Pump(1200); Tap(VK_LSHIFT); word(); mark(VK_F12);
   CoUninitialize();
   return 0;
 }

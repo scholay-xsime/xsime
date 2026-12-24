@@ -21,7 +21,8 @@ class ShiftTap {
     bool right = false;
     std::uint32_t key_data = 0;  // LPARAM of the key message.
     bool other_keys = false;     // Control, Alt, Windows or the other Shift is down.
-    std::uint32_t message_time = 0;  // When the key was pressed, if the host tells.
+    // When the keyboard or mouse was last used, as GetTickCount; 0 if unknown.
+    std::uint32_t input_time = 0;
     std::uint64_t now = 0;
   };
 
@@ -31,7 +32,7 @@ class ShiftTap {
     if ((event.key_data & (1U << 30U)) != 0) return;
     armed_ = !event.other_keys;
     right_ = event.right;
-    message_time_ = event.message_time;
+    input_time_ = event.input_time;
     now_ = event.now;
   }
   // True exactly once, for the release that completes a tap.
@@ -45,16 +46,20 @@ class ShiftTap {
   void Cancel() noexcept { armed_ = false; }
 
  private:
-  // A busy program may handle both events late but close together, or the second
-  // one late. The time of the message is when the key was really used.
+  // A busy program may handle the release late. The time of the last input is
+  // then still when the key was really released. GetMessageTime is no help: a
+  // host that asks before it has taken the message shows the previous one's
+  // time, so a tap after a pause looks long and a long press looks short.
   std::uint64_t Elapsed(const Event& event) const noexcept {
-    const std::uint32_t used = event.message_time - message_time_;
-    return used != 0 ? used : event.now - now_;
+    const auto by_clock = event.now - now_;
+    if (event.input_time == 0 || input_time_ == 0) return by_clock;
+    const std::uint32_t used = event.input_time - input_time_;
+    return used < by_clock ? used : by_clock;
   }
 
   bool armed_ = false;
   bool right_ = false;
-  std::uint32_t message_time_ = 0;
+  std::uint32_t input_time_ = 0;
   std::uint64_t now_ = 0;
 };
 

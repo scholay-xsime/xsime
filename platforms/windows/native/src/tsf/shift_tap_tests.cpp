@@ -72,12 +72,18 @@ int main() {
     ShiftTap::Event up{false, 0xc02a0001, false, 1090, 51'500};
     tap.Down(down);
     Expect(tap.Up(up), "a busy program that handles the release late still sees a tap");
-    up.message_time = 1000;
+    up.input_time = 2500;
     tap.Down(down);
-    Expect(!tap.Up(up), "without message times the clock decides");
-    down.message_time = 0xffffffc0U; up.message_time = 0x20U; up.now = 50'100;
+    Expect(!tap.Up(up), "a long press stays one");
+    up.input_time = 0;
     tap.Down(down);
-    Expect(tap.Up(up), "the message clock may wrap");
+    Expect(!tap.Up(up), "without input times the clock decides");
+    down.input_time = 0xffffffc0U; up.input_time = 0x20U;
+    tap.Down(down);
+    Expect(tap.Up(up), "the input clock may wrap");
+    down.input_time = 1000; up.input_time = 900; up.now = 50'080;
+    tap.Down(down);
+    Expect(tap.Up(up), "an input time that goes backwards leaves the clock");
   }
   if (failures) return EXIT_FAILURE;
   std::cout << "Shift tap tests passed\n";

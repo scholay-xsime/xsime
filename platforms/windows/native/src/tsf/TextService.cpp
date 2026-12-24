@@ -716,11 +716,13 @@ void TextService::ObserveShift(bool down, WPARAM virtual_key,
   const auto held = [](int key) { return (GetKeyState(key) & 0x8000) != 0; };
   const bool right = virtual_key == VK_RSHIFT ||
       (virtual_key == VK_SHIFT && ((key_data >> 16) & 0xff) == 0x36);
+  LASTINPUTINFO last{sizeof(last), 0};
+  if (!GetLastInputInfo(&last)) last.dwTime = 0;
   const ShiftTap::Event event{
       right, static_cast<std::uint32_t>(key_data),
       held(VK_CONTROL) || held(VK_MENU) || held(VK_LWIN) || held(VK_RWIN) ||
           held(right ? VK_LSHIFT : VK_RSHIFT),
-      static_cast<std::uint32_t>(GetMessageTime()), GetTickCount64()};
+      last.dwTime, GetTickCount64()};
   if (down) {
     shift_tap_.Down(event);
     return;
