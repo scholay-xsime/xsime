@@ -33,7 +33,6 @@ struct Generation {
   std::uint64_t id = 0, revision = 0, settings_revision = 0;
   std::string source;
   bool translation = false;
-  bool by_ai = true;  // Only a local translator says it is not.
   std::size_t source_offset = 0;
   std::string prefix;
   std::string plugin_id, plugin_grant, instruction;
@@ -43,6 +42,7 @@ struct Generation {
   // Per-request observers, guarded by Runtime identity and grant checks.
   std::function<bool(const std::string&)> snapshot;
   std::function<bool(bool, const std::string&)> progress;
+  bool by_ai = true;  // Only a local translator says it is not.
 };
 // Pure state machine. Broker serializes calls. Nothing here persists source
 // text.
