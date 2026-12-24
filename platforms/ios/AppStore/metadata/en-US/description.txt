@@ -1,28 +1,35 @@
-XSIME is a keyboard and text assistant for your iPhone, formerly RIMES / Lingxi IME. Type locally, organize your words in Buffer, and choose optional translation or AI assistance when you need it.
+XSIME is a keyboard and text assistant for your iPhone, formerly RIMES / Lingxi IME. Type locally, organize your words in Buffer, and choose translation or AI assistance when you need it.
 
 TYPE YOUR WAY
-Use Pinyin, nine-key Pinyin, Ziranma double Pinyin, Wubi 86, XSIME Wubi, English or slide chords. Switch Simplified and Traditional Chinese, customize key layouts, and import compatible Rime scheme ZIPs or coded UTF-8 text dictionaries. XSIME Wubi combines Wubi and Pinyin; Wubi 86 offers z-prefixed Pinyin lookup. Both Wubi schemes can commit a unique four-key Wubi match automatically.
+Use Pinyin, nine-key Pinyin, Ziranma double Pinyin, Wubi 86, XSIME Wubi, English or slide chords. Switch Simplified and Traditional Chinese, customize key layouts, and import compatible Rime scheme ZIPs or coded UTF-8 text dictionaries. XSIME Wubi combines Wubi and Pinyin; Wubi 86 offers z-prefixed Pinyin lookup. Both Wubi schemes can commit a unique four-key match automatically.
 
 A BUFFER FOR YOUR WORDS
-Compose and edit before inserting text into your app. Tap to insert one block, or hold for one second to insert all remaining blocks. Default Buffer also offers optional timed insertion, off by default; translation and AI results require explicit insertion. Inserting text never sends a message for you.
+Compose and edit before inserting text into your app. Tap to insert one block, or hold for one second to insert the rest. Timed insertion is off by default; translation and AI results are inserted only when you choose. Inserting text never sends a message for you.
 
-Explicitly import readable text from the current input field, or collect clipboard text with the system Paste control. Saved clipboard entries stay in a separate local history that you can delete or clear; opening the list does not read the system clipboard.
+Import readable text from the current input field, or collect clipboard text with the system Paste control. Saved clipboard entries stay in a separate local history that you can delete or clear.
 
-OPTIONAL APPLE TRANSLATION
-On iOS 26 or later, Apple translation uses downloaded on-device language models. Prepare the required languages in the XSIME app, then choose a language pair in Buffer. Availability depends on supported languages and downloaded models. No external AI fallback is used when local translation is unavailable.
+XSIME AI
+Sign in with an XSIME account to use it, with no model or key to set up: polish, rewrite, write a poem or ask a question. Only text you submit is sent. It goes through xsime.com to Alibaba Cloud Model Studio, where a Qwen model (通义千问大模型, China filing no. ZheJiang-TongYiQianWen-20230901) writes the answer. Each account has a limited number of requests. AI answers can be wrong, so check what matters.
+
+Or use your own HTTPS AI service with your model and API key. Your provider's data policy applies, and it may require a separate account or payment.
+
+MEMBERS
+Membership is granted by the operator and is not for sale. Members have more XSIME AI requests and can also:
+• Send text between their iPhone and a Mac with XSIME. Pair them once by scanning a QR code, then tap the paper plane in Buffer to send. Text is end-to-end encrypted, and you decide what to do with it when it arrives.
+• Sync a few settings, such as Wubi typing habits and translation languages. They are encrypted on the device before upload.
+
+APPLE TRANSLATION
+On iOS 26 or later, Apple translation uses downloaded on-device language models. Prepare the languages in the app, then choose a pair in Buffer. It never falls back to AI.
 
 EXPERIMENTAL VOICE AND HANDWRITING
-Enable these optional input schemes in the app. Voice input requires Full Access, microphone and speech-recognition permissions, and an explicit tap to start. Recognition runs on-device when supported; otherwise audio is sent to Apple for recognition. Handwriting recognition runs on-device without Full Access.
-
-YOUR CHOICE OF EXTERNAL AI
-For optional AI polishing, rewriting and other writing tools, configure your own HTTPS AI service that supports a general-purpose interface format, along with your model and API key. The recipient is shown before you grant permission. Only Buffer text you explicitly submit is sent to the configured, consented service. Your provider's data policy applies and its service may require a separate account or payment. XSIME does not include an AI subscription, provider credentials or a hosted AI service.
+Enable these in the app. Voice input requires Full Access, microphone and speech-recognition permissions, and a tap to start. Recognition runs on the device when supported; otherwise audio is sent to Apple. Handwriting is recognized on the device without Full Access.
 
 PERSONALIZE YOUR KEYBOARD
-Manage built-in Buffer tools, keyboard appearance, custom chord mappings and status-light pets. View local typing statistics and create a statistics card. Local learned associations suggest what you may want to type next.
+Choose Buffer tools, keyboard appearance, chord mappings and status-light pets. See your local typing statistics and make a statistics card. Learned associations suggest what may come next.
 
 LOCAL EVERYDAY INPUT
-Ordinary typing and Buffer editing work offline without Full Access, an app account or a subscription. XSIME has no ads or keyboard-text telemetry. API keys use this device's Keychain. External AI, collecting clipboard text from the keyboard and keyboard image export require Full Access; saving an image to Photos requests add-only photo access. Buffer drafts are cleared when the keyboard session ends; separately saved clipboard history, learned words and settings remain on the device.
+Typing and Buffer work offline, without an account and without Full Access. No ads and no keyboard-text telemetry. Learned words and clipboard history stay on the device; API keys and sign-in tokens are kept in its Keychain. AI, sending or fetching text in the keyboard, collecting clipboard text and exporting images need Full Access. The camera is used only to scan the pairing code, and saving an image requests add-only photo access. You can delete your account in the app at any time.
 
 Enable XSIME in Settings > General > Keyboard > Keyboards, then choose it with the globe key. Secure fields and apps that prohibit third-party keyboards use the system keyboard.
 
-Requires an iPhone running iOS 17 or later. Apple local translation requires iOS 26 or later and supported language models. Haptics depend on device and system settings.
+Requires an iPhone with iOS 17 or later. Apple translation requires iOS 26 or later and supported language models.

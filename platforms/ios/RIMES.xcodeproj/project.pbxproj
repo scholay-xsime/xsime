@@ -176,7 +176,6 @@
 		E72C1337034D54AE30ACC983 /* CustomLayoutStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9EAE414E60D30449530F1531 /* CustomLayoutStore.swift */; };
 		E7C082A62E527CF06FCCA487 /* TextClipboardInteractionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0166AF62B01E99472F3442D9 /* TextClipboardInteractionTests.swift */; };
 		E858892DBEC8D6E1149D9F05 /* KeyboardThemeStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA3FB5E8F813ABA8A7A97E00 /* KeyboardThemeStore.swift */; };
-		ED517E8588E236B93EB785B8 /* XSIMEWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = BEB1062D7F2FBCEB856B7614 /* XSIMEWatch.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		EF0666B8B677F607F0DC86AB /* trainer.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 267042E7388DA1BFB31DA743 /* trainer.cpp */; settings = {COMPILER_FLAGS = "-DHAVE_CONFIG_H -std=gnu++11 -w"; }; };
 		EF77D479D951B072336BAA11 /* TranslationChoice.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F82430314ACFFF8E33FC462 /* TranslationChoice.swift */; };
 		EFB230A5D9C002E063042BD2 /* StorefrontRegion.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B384251EBEEBA6FDDD91E86 /* StorefrontRegion.swift */; };
@@ -196,13 +195,6 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
-		4F8EDABEAE3CEBABBDAD3D98 /* PBXContainerItemProxy */ = {
-			isa = PBXContainerItemProxy;
-			containerPortal = 3C24AC1759D20490388A0068 /* Project object */;
-			proxyType = 1;
-			remoteGlobalIDString = E149CC5914A814F25AAB9E9C;
-			remoteInfo = XSIMEWatch;
-		};
 		5DD2D981B312B20451AA19E0 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 3C24AC1759D20490388A0068 /* Project object */;
@@ -220,17 +212,6 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
-		13BEF9020FD2FE0F64416E07 /* Embed Watch Content */ = {
-			isa = PBXCopyFilesBuildPhase;
-			buildActionMask = 2147483647;
-			dstPath = "$(CONTENTS_FOLDER_PATH)/Watch";
-			dstSubfolderSpec = 16;
-			files = (
-				ED517E8588E236B93EB785B8 /* XSIMEWatch.app in Embed Watch Content */,
-			);
-			name = "Embed Watch Content";
-			runOnlyForDeploymentPostprocessing = 0;
-		};
 		FCD79B9223FA07C65DF13BA2 /* Embed Foundation Extensions */ = {
 			isa = PBXCopyFilesBuildPhase;
 			buildActionMask = 2147483647;
@@ -743,13 +724,11 @@
 				6B3A3452CC8393E902841226 /* Resources */,
 				71E4DFEF2620E99EE22CB08A /* Frameworks */,
 				FCD79B9223FA07C65DF13BA2 /* Embed Foundation Extensions */,
-				13BEF9020FD2FE0F64416E07 /* Embed Watch Content */,
 			);
 			buildRules = (
 			);
 			dependencies = (
 				18576031FBB751E567318A63 /* PBXTargetDependency */,
-				5804D7EEB3E5A5FDF824ED91 /* PBXTargetDependency */,
 			);
 			name = RIMES;
 			packageProductDependencies = (
@@ -1079,11 +1058,6 @@
 			isa = PBXTargetDependency;
 			target = EC4CCCDBB1A3610A10D396CE /* RIMESKeyboard */;
 			targetProxy = 5DD2D981B312B20451AA19E0 /* PBXContainerItemProxy */;
-		};
-		5804D7EEB3E5A5FDF824ED91 /* PBXTargetDependency */ = {
-			isa = PBXTargetDependency;
-			target = E149CC5914A814F25AAB9E9C /* XSIMEWatch */;
-			targetProxy = 4F8EDABEAE3CEBABBDAD3D98 /* PBXContainerItemProxy */;
 		};
 		AB02CCFDB17827E307FD56CA /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
