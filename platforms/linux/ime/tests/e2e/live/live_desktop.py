@@ -290,7 +290,7 @@ class Desktop:
             file.write(struct.pack("q", now + int(seconds * 1000)))
 
     # Fcitx5 with the built add-on, and a host window of another program.
-    def fcitx(self):
+    def fcitx(self, without=()):
         profile = self.root / "config/fcitx5"
         profile.mkdir()
         (profile / "profile").write_text("[Groups/0]\nName=Default\nDefault Layout=us\nDefaultIM=rimes\n\n"
@@ -301,7 +301,7 @@ class Desktop:
             shutil.copyfile(self.build / "test-data" / kind / "rimes.conf", target / "rimes.conf")
         arch = self.run("dpkg-architecture", "-qDEB_HOST_MULTIARCH")
         self.env["FCITX_ADDON_DIRS"] = f"{self.build}:/usr/lib/{arch}/fcitx5"
-        self.start("fcitx", "fcitx5", "--disable=wayland,kimpanel,notificationitem")
+        self.start("fcitx", "fcitx5", "--disable=" + ",".join(("wayland", "kimpanel", "notificationitem", *without)))
         wait(lambda: self.run("fcitx5-remote"), "Fcitx5", 30)
 
     def open(self, keys):
