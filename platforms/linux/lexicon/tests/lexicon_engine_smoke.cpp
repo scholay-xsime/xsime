@@ -4,6 +4,7 @@
 #include "lexicon/lexicon_process.hpp"
 #include "lexicon_task.hpp"
 #include "rime_dictionaries.hpp"
+#include <algorithm>
 #include <chrono>
 #include <csignal>
 #include <iostream>
@@ -166,9 +167,11 @@ int main(int argc, char** argv) {
     int status = 0;
     CHECK(lock >= 0 && waitpid(child, &status, 0) == child && WIFSIGNALED(status));
     CHECK(host.engine.EndDictionaryWork(&host.error));
-    const auto open_round = library().rounds.front();
-    CHECK(!open_round.undone_at && storage.List(lx::Files(dictionary).Backups()).size() == 2);
-    undo.round = open_round.id;
+    // Two rounds of the same second stand in no particular order.
+    const auto rounds = library().rounds;
+    const auto open = std::find_if(rounds.begin(), rounds.end(), [](const auto& round) { return !round.undone_at; });
+    CHECK(rounds.size() == 2 && open != rounds.end() && storage.List(lx::Files(dictionary).Backups()).size() == 2);
+    undo.round = open->id;
     CHECK(run(undo).at("ok") == true && library().entries.count(key) == 1);
     CHECK(host.Type("putao") == learned);
 
