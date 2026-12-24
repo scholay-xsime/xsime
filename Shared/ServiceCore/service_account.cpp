@@ -43,8 +43,24 @@ std::optional<ServiceCredentials> ServiceCredentials::Decode(std::string_view da
     return out;
 }
 
+namespace {
+/// Ends each request also when `closing` is called off.
+class ClosingTransport final : public Transport {
+  public:
+    ClosingTransport(std::shared_ptr<Transport> transport, CancelToken closing) : transport_(std::move(transport)), closing_(std::move(closing)) {}
+    void Stream(const HttpRequest& request, const std::function<bool(int)>& status, const std::function<bool(std::string_view)>& data, const CancelToken& cancel) override {
+        const CancelSource either({cancel, closing_});
+        transport_->Stream(request, status, data, either.token());
+    }
+
+  private:
+    const std::shared_ptr<Transport> transport_;
+    const CancelToken closing_;
+};
+} // namespace
+
 ServiceAccount::ServiceAccount(std::shared_ptr<ServiceSecretStore> store, std::shared_ptr<Transport> transport, ServiceAccountOptions options)
-    : store_(std::move(store)), transport_(std::move(transport)), options_(std::move(options)) {}
+    : store_(std::move(store)), transport_(std::make_shared<ClosingTransport>(std::move(transport), closing_.token())), options_(std::move(options)) {}
 
 // Session state
 

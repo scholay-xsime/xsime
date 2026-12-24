@@ -1,56 +1,11 @@
 // The account and the device put together, and a sign-in that knows its machine.
 #include "../machine_store.hpp"
 #include "../user_service.hpp"
-#include "contract_site.hpp"
+#include "whole_site.hpp"
 
 namespace xsime::service::testing {
 namespace {
 using Phase = ServiceAccountState::Phase;
-const Json kMemberJson{{"plan", "member"}, {"until", nullptr}, {"entitlements", {"ai", "relay", "sync"}}};
-
-/// One address with the account of a user behind it, and the devices of that account: `account`
-/// deals with the tokens, and `devices` is shared by all who sign in to the same account.
-class WholeSite final : public Transport {
-  public:
-    explicit WholeSite(std::shared_ptr<ContractSite> devices) : devices(std::move(devices)) {
-        account.Set([](auto& s) { s.membership = kMemberJson; });
-    }
-    FakeSite account;
-    const std::shared_ptr<ContractSite> devices;
-
-    void Stream(const HttpRequest& request, const std::function<bool(int)>& status, const std::function<bool(std::string_view)>& data, const CancelToken& cancel) override {
-        const auto path = Url::Parse(request.url)->path;
-        const auto starts = [&](const char* prefix) { return path.rfind(prefix, 0) == 0; };
-        if (!starts("/api/account/device") && !starts("/api/account/events") && !starts("/api/relay/") && !starts("/api/storage/")) {
-            // Another sign-in is another connection to the devices' service, whatever it was before.
-            if (request.body.find("authorization_code") != std::string::npos) {
-                const std::lock_guard<std::mutex> lock(mutex_);
-                token_ = "sign-in-" + Base64Encode(TheCrypto().Random(9));
-                devices->Admit(token_);
-            }
-            return account.Stream(request, status, data, cancel);
-        }
-        HttpRequest inner = request;
-        {
-            const std::lock_guard<std::mutex> lock(mutex_);
-            for (auto& [name, value] : inner.headers)
-                if (name == "Authorization") value = !ended_ && value == "Bearer " + account.access() ? "Bearer " + token_ : "Bearer nobody";
-        }
-        devices->Stream(inner, status, data, cancel);
-    }
-    /// The service ends the sign-in: this device was taken off the list.
-    void End() {
-        account.RemoveDevice();
-        const std::lock_guard<std::mutex> lock(mutex_);
-        ended_ = true;
-    }
-
-  private:
-    std::mutex mutex_;
-    std::string token_;
-    bool ended_ = false;
-};
-
 /// A program on one machine.
 struct Program {
     explicit Program(const std::shared_ptr<ContractSite>& devices, Platform platform, std::string name)
@@ -178,12 +133,25 @@ TEST(user_service, ClosingEndsWhatIsUnderWay) {
     Program program(devices, Platform::Linux, "书房的电脑");
     program.SignIn();
     // The follower is in the middle of asking.
+    const int before = program.site->account.seen().me_started;
     program.site->account.Set([](auto& s) { s.me_delay = 60; });
-    auto asking = std::async(std::launch::async, [&] { program.service->ShowAccount(); program.service->page().Refresh(); });
-    Sleep(0.05);
+    auto asking = std::async(std::launch::async, [&] { program.service->ShowAccount(); });
+    // Whoever asks without a way to call it off, before and after.
+    auto refreshing = std::async(std::launch::async, [&] { program.service->account().RefreshAccount(); });
+    EVENTUALLY(program.site->account.seen().me_started > before);
     const auto start = std::chrono::steady_clock::now();
     program.service->Close();
     program.service->Close();
+    asking.wait();
+    bool is_called_off = false;
+    try {
+        refreshing.get();
+    } catch (const CancelledError&) {
+        is_called_off = true;
+    }
+    CHECK(is_called_off);
+    program.service->page().Refresh();
+    CHECK(!program.service->page().state().error);
     CHECK(std::chrono::steady_clock::now() - start < std::chrono::duration<double>(2 * Patience()));
     program.site->account.Set([](auto& s) { s.me_delay = 0; });
 }

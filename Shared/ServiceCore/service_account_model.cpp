@@ -211,8 +211,8 @@ void ServiceAccountModel::Refresh(const CancelToken& cancel) {
         if (refreshing_ == asked) refreshing_.reset();
         if (asked != session_) return;
         if (failure) {
-            // Whoever asked did not wait for the answer: a page was closed. Nothing has failed.
-            if (!has_ended && cancel.IsCancelled()) return;
+            // Whoever asked did not wait for the answer: a page was closed, or the program ends. Nothing has failed.
+            if (!has_ended && (cancel.IsCancelled() || failure->code == "cancelled")) return;
             state.error = failure;
             refresh_failure_ = failure;
             if (has_ended) ShowSignedOut(state);

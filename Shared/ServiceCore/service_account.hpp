@@ -87,8 +87,9 @@ class ServiceAccount {
     ServiceAccount(std::shared_ptr<ServiceSecretStore> store, std::shared_ptr<Transport> transport, ServiceAccountOptions options = {});
     ~ServiceAccount() { Close(); }
 
-    /// Calls off a refresh that is under way, for a program that ends. The sign-in stays as it is
-    /// and the next start goes on with it.
+    /// Calls off every request that is under way, and each that comes after, for a program that
+    /// ends: they throw `CancelledError`. The sign-in stays as it is and the next start goes on
+    /// with it.
     void Close() { closing_.Cancel(); }
 
     /// The stored session, or nothing when signed out. Always re-read: another process sharing the
@@ -184,9 +185,10 @@ class ServiceAccount {
     ServiceCredentials Amend(const std::function<void(ServiceCredentials&)>& change);
 
     const std::shared_ptr<ServiceSecretStore> store_;
+    CancelSource closing_;
+    /// Ends every request when this is closed, whoever asked for it.
     const std::shared_ptr<Transport> transport_;
     const ServiceAccountOptions options_;
-    CancelSource closing_;
 
     /// Held for a moment only, never while the service is asked or a turn is waited for: what is
     /// read from the store under it is still there when it is written.

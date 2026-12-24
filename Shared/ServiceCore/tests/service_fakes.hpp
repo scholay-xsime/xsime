@@ -132,7 +132,7 @@ class FakeSite final : public Transport {
         std::function<void()> while_me_travels;
     };
     struct Seen {
-        int refresh_calls = 0, me_calls = 0, forgotten = 0;
+        int refresh_calls = 0, me_started = 0, me_calls = 0, forgotten = 0;
         std::vector<std::pair<bool, std::string>> improve_asked;
         std::vector<std::string> revoked, device_names;
         bool deleted = false;
@@ -206,6 +206,7 @@ class FakeSite final : public Transport {
         const bool is_refresh = json::Text(body, "grantType") == "refresh_token", is_me = path == "/api/account/me";
         const auto settings = [&] {
             const std::lock_guard<std::mutex> lock(mutex_);
+            if (is_me) ++seen_.me_started;
             return settings_;
         }();
         if (settings.offline) throw NetworkError("offline");
