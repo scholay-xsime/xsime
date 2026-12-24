@@ -1,13 +1,17 @@
 #include <cstdio>
 #include <cstdlib>
 
-// Stands in for the librime of stock fcitx5-rime, which sits in the global
-// scope of the Fcitx5 process. Preloaded, it is found before anything else;
-// XSIME must not take its engine from there.
-// Only in this process: the deploy helper it starts uses its own engine.
-__attribute__((constructor)) static void KeepFromChildren() { unsetenv("LD_PRELOAD"); }
-
-extern "C" __attribute__((visibility("default"))) void* rime_get_api() {
+// Stands in for stock fcitx5-rime, whose librime and glog enter the global
+// scope of the Fcitx5 process while XSIME still prepares its dictionaries.
+// XSIME must not take anything from there.
+#define FOREIGN extern "C" __attribute__((visibility("default")))
+FOREIGN void* rime_get_api() {
     std::fputs("FAILED: XSIME asked the other input method's engine\n", stderr);
     std::abort();
 }
+namespace google {
+__attribute__((visibility("default"))) void InitGoogleLogging(const char*) {
+    std::fputs("FAILED: XSIME started the other input method's glog\n", stderr);
+    std::abort();
+}
+} // namespace google

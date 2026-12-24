@@ -92,7 +92,7 @@ echo "==> live librime smoke (nihao / number / paging / Escape)"
 echo "==> in-process Fcitx5 testfrontend"
 "$BUILD_DIR/rimes-fcitx-e2e" "$BUILD_DIR" "." "test-data"
 echo "==> the same while another input method exports its own librime"
-LD_PRELOAD="$BUILD_DIR/rimes-foreign-engine.so" "$BUILD_DIR/rimes-fcitx-e2e" "$BUILD_DIR" "." "test-data"
+RIMES_TEST_FOREIGN_ENGINE="$(realpath "$BUILD_DIR")/rimes-foreign-engine.so" "$BUILD_DIR/rimes-fcitx-e2e" "$BUILD_DIR" "." "test-data"
 
 if [[ ! -x "$BUILD_DIR/rimes-buffer-fcitx-e2e" ]]; then
     echo "error: missing $BUILD_DIR/rimes-buffer-fcitx-e2e" >&2

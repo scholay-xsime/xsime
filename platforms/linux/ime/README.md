@@ -157,8 +157,9 @@ Fcitx5 process. The deb ships its Rime, glog and gflags libraries under private
 SONAMEs (`librimes-*`), so neither engine shares the other's logging state; a
 shared glog aborts Fcitx5 with "You called InitGoogleLogging() twice!". The
 stock add-on also exports its engine to the whole process, so `rimes.so` is only
-a loader: it opens `rimes-addon.so` with `RTLD_DEEPBIND`, and XSIME finds its own
-engine first whichever of the two was loaded before. A
+a loader: it opens `rimes-addon.so` at the start of Fcitx5 and settles every
+library name at once. Loaded after the stock engine, for instance into an Fcitx5
+that is already running, XSIME stays off until Fcitx5 is restarted. A
 source install links the distro's glog and still has that conflict: disable or
 remove `fcitx5-rime` there, or use the deb.
 

@@ -182,7 +182,7 @@ def main():
                 # Kiosk mode gives this public page a stable viewport without
                 # depending on browser chrome, first-run prompts or URL focus.
                 run("xdotool", "mousemove", "--window", window, 100, 100, "click", 1)
-            run("fcitx5-remote", "-o")
+            wait(lambda: run("fcitx5-remote", "-o") == "", "fcitx5-remote")
             wait(lambda: "librime deploy finished" in (output / "fcitx.log").read_text(), "Rime deployment", 150)
             # A mapped Qt window can precede its asynchronous IM module/IC.
             # Wait for this new host's real activation, not just X window focus.
@@ -303,7 +303,7 @@ document.addEventListener('compositionend',()=>{composing=false;record()});docum
             if args.firefox:
                 profile = root / "firefox-profile"
                 profile.mkdir()
-                (profile / "user.js").write_text('user_pref("browser.shell.checkDefaultBrowser", false);\nuser_pref("browser.startup.homepage_override.mstone", "ignore");\nuser_pref("datareporting.policy.dataSubmissionEnabled", false);\nuser_pref("toolkit.telemetry.enabled", false);\n')
+                (profile / "user.js").write_text('user_pref("browser.shell.checkDefaultBrowser", false);\nuser_pref("browser.startup.homepage_override.mstone", "ignore");\nuser_pref("datareporting.policy.dataSubmissionEnabled", false);\nuser_pref("toolkit.telemetry.enabled", false);\nuser_pref("termsofuse.bypassNotification", true);\nuser_pref("datareporting.policy.dataSubmissionPolicyBypassNotification", true);\nuser_pref("browser.aboutwelcome.enabled", false);\n')
                 firefox = args.firefox.resolve()
                 version = next(line for line in run(firefox, "--version").splitlines() if line.startswith("Mozilla Firefox "))
                 browser_host("firefox", version, firefox, "--no-remote", "--new-instance", "--kiosk", "--profile", profile, page.as_uri())
