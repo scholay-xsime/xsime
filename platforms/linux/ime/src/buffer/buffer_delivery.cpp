@@ -52,6 +52,8 @@ void BufferService::SynchronizeResultDelivery() {
     result_pending_id_ = result->id;
 }
 bool BufferService::CanDeliverDerived() {
+    if (Streaming()) return CanDeliverStream();
+    if (Keying()) return CanDeliverMorse();
     auto* target = LiveTarget();
     if (!target || !model_.visible() || !model_.capture_enabled() || model_.secure() || model_.password_field() ||
         ProtectedInput(target->capabilityFlags()) || !model_.preedit().empty() || delivery_conflict_) return false;
@@ -69,6 +71,8 @@ bool BufferService::CanDeliverDerived() {
     } catch (const std::exception&) { return false; }
 }
 bool BufferService::DeliverDerived(bool all) {
+    if (Streaming()) return DeliverStream(all);
+    if (Keying()) return DeliverMorse(all);
     SynchronizeDerived();
     if (!CanDeliverDerived()) return false;
     auto* const target = LiveTarget();

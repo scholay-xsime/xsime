@@ -21,7 +21,9 @@
 #include "buffer_auto_send.hpp"
 #include "buffer_protocol.hpp"
 #include "buffer_return.hpp"
+#include "ai_plugins.hpp"
 #include "configuration.hpp"
+#include "stream_core.hpp"
 #include "codex_image_jobs.hpp"
 #include "units.hpp"
 
@@ -82,6 +84,15 @@ public:
         std::function<rimes::runtime::RequestConfiguration(std::string_view)> freeze);
     // Only compiled adapters may register here, never renderer commands.
     void RegisterDerivedAdapter(std::string id, std::string capability, RunDerived run, bool live_expand = true);
+    // 意识流输入 has no request and answer of its own to run: it holds a line and
+    // asks as the person types.
+    using AskStream = std::function<void(std::string prompt, std::size_t maximum, rimes::runtime::RequestConfiguration,
+        std::shared_ptr<std::atomic<bool>>, rimes::runtime::StreamReceive)>;
+    void BindStream(AskStream ask);
+    void StreamTick();
+    // 摩斯电码: Space is the key; pauses make letters and words, on this thread.
+    void BindMorse(std::function<double()> clock = {}); // seconds; tests bring their own
+    void MorseTick();
     using StartImage = std::function<bool(rimes::buffer::DerivedRequest, rimes::runtime::RequestConfiguration)>;
     void BindImages(StartImage start, std::function<rimes::mailbox::ImageState()> state,
                     std::function<void()> cancel, std::function<void(const std::string&)> open);
@@ -172,6 +183,38 @@ private:
     bool TranslationActive() const;
     void SynchronizeTranslation();
     void CancelTranslation(bool clear);
+    struct Morse;
+    std::shared_ptr<Morse> morse_;
+    std::uint32_t morse_space_ = 0;
+    bool Keying() const;
+    double MorseNow() const;
+    bool MorseGranted() const;
+    void SynchronizeMorse();
+    void PauseMorse();
+    void SettleMorseRelease(double time);
+    void ArmMorseTimer();
+    bool HandleMorseRelease(KeyEvent& event);
+    bool HandleMorseKey(KeyEvent& event, bool composing);
+    bool HandleMorseCommand(const rimes::buffer::Command& command);
+    bool CanDeliverMorse() const;
+    bool DeliverMorse(bool all);
+    void ShowMorse(rimes::buffer::Snapshot& snapshot);
+    struct Stream;
+    std::shared_ptr<Stream> stream_;
+    bool Streaming() const;
+    bool StreamGranted() const;
+    void ForgetStream();
+    void SynchronizeStream();
+    bool ApplyStream(rimes::stream::Step step);
+    void ReceiveStream(std::uint64_t request, rimes::runtime::StreamAnswer answer);
+    void ArmStreamTimer();
+    void StreamText(std::string_view text);
+    bool HandleStreamKey(KeyEvent& event, bool composing);
+    void StreamReturn();
+    bool HandleStreamCommand(const rimes::buffer::Command& command);
+    bool CanDeliverStream() const;
+    bool DeliverStream(bool all);
+    void ShowStream(rimes::buffer::Snapshot& snapshot);
 
     Instance* instance_;
     PostFn post_;

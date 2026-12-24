@@ -2,6 +2,7 @@
 #include "connector.hpp"
 #include "latex_core.hpp"
 #include "reference_core.hpp"
+#include "stream_core.hpp"
 namespace rimes::runtime {
 // Polisher, LaTeX and Reference: one text in, one text out. They run off the
 // Fcitx event loop; the rules are in OfficialPlugins/native/shared.
@@ -23,6 +24,16 @@ std::optional<SearchAnswer> SendSearchRequest(const reference::HttpRequest& requ
 void RunReference(std::string text, RequestConfiguration configuration, std::atomic<bool>& cancelled,
                   const PluginReceive& receive, const AskConnector& ask = RunConnector,
                   const SendSearch& send = SendSearchRequest);
+
+// 意识流输入: complete readings of one line, also those that come in early.
+struct StreamAnswer {
+    std::vector<stream::Block> readings; // new since the last answer; all of them at the end
+    bool finished = false, success = false;
+    std::string message;
+};
+using StreamReceive = std::function<void(StreamAnswer)>;
+void RunStreamInput(std::string prompt, std::size_t maximum, RequestConfiguration configuration, std::atomic<bool>& cancelled,
+                    const StreamReceive& receive, const AskConnector& ask = RunConnector);
 
 // The work of these plug-ins, at most four at a time.
 class PluginWorker {

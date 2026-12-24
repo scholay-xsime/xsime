@@ -136,8 +136,9 @@ RimesIme::RimesIme(Instance* instance)
         {[] {}, [this] { claude_worker_.CancelAll(); }});
     plugins_.Register(rimes::plugins::CompiledAdapters().at("builtin.codex-cli"),
         {[] {}, [this] { codex_worker_.CancelAll(); codex_images_.Cancel(); }});
-    for (const auto* id : {"builtin.polisher", "builtin.latex", "builtin.scholay"})
+    for (const auto* id : {"builtin.polisher", "builtin.latex", "builtin.scholay", "builtin.stream-input"})
         plugins_.Register(rimes::plugins::CompiledAdapters().at(id), {[] {}, [this] { plugin_worker_.CancelAll(); }});
+    plugins_.Register(rimes::plugins::CompiledAdapters().at("builtin.morse"), {[] {}, [] {}});
     for (const auto* module : {"terminal", "chat", "inbox"}) {
         const auto id = std::string("builtin.mailbox.") + module;
         if (std::string(module) == "inbox")
@@ -184,7 +185,7 @@ RimesIme::RimesIme(Instance* instance)
     });
     buffer_->BindPluginOptions([this](const auto& plugin, const auto& field, const auto& value) {
         if (!configuration_) return;
-        const auto lease = plugins_.Authorize(plugin, "ai.generate");
+        const auto lease = plugins_.Authorize(plugin, plugin == "builtin.morse" ? "buffer.write" : "ai.generate");
         if (!lease || !acceptsPluginResult(*lease)) return;
         auto config = configuration_->Load();
         auto fields = rimes::runtime::ConfigurationStore::NormalizePlugin(plugin,
@@ -264,6 +265,19 @@ RimesIme::RimesIme(Instance* instance)
                 rimes::runtime::RunReference(text, configuration, stop, answer);
             }, std::move(cancelled), std::move(receive));
         }, false);
+    buffer_->BindMorse();
+    buffer_->BindStream([this](auto prompt, auto maximum, auto configuration, auto cancelled, auto receive) {
+        // The worker's own end covers a refused or a broken job; ours carries the readings.
+        const auto ended = std::make_shared<std::atomic<bool>>(false);
+        plugin_worker_.Run([prompt = std::move(prompt), maximum, configuration = std::move(configuration), receive, ended](auto& stop, const auto&) {
+            rimes::runtime::RunStreamInput(prompt, maximum, configuration, stop, [&](rimes::runtime::StreamAnswer answer) {
+                if (answer.finished) ended->store(true);
+                receive(std::move(answer));
+            });
+        }, std::move(cancelled), [receive, ended](rimes::runtime::PluginAnswer answer) {
+            if (answer.finished && !ended->exchange(true)) receive({{}, true, false, std::move(answer.message)});
+        });
+    });
     buffer_->BindImages([this, post](auto request, auto configuration) {
         const auto inbox = plugins_.Authorize("builtin.mailbox.inbox", "mailbox.navigate");
         if (!inbox || !acceptsPluginResult(*inbox) || !plugin_store_) return false;

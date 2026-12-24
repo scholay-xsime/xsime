@@ -295,8 +295,11 @@ bool BufferService::OnCommit(InputContext* ic, std::string_view text) {
     if (!model_.captures(TokenFor(ic))) {
         return false;
     }
-    model_.finish_direct_run();
-    model_.append(text, rimes::buffer::Origin::Rime);
+    if (Streaming()) StreamText(text);
+    else {
+        model_.finish_direct_run();
+        model_.append(text, rimes::buffer::Origin::Rime);
+    }
     model_.set_preedit({});
     raw_input_.clear();
     if (!model_.visible()) {
@@ -314,6 +317,7 @@ bool BufferService::HandleEarlyKey(KeyEvent& event, bool composing) {
     if (ic == nullptr) {
         return false;
     }
+    if (HandleMorseRelease(event)) return true;
     if (gesture_.pending() && !event.isRelease() && !IsReturnKey(event.rawKey()) && !IsReturnKey(event.key())) {
         gesture_.cancel(); CancelHoldTimer(); model_.set_hold_progress(0);
     }
@@ -381,7 +385,9 @@ bool BufferService::HandleEarlyKey(KeyEvent& event, bool composing) {
                     // Return requests generation only when there is no ready
                     // output to send. A missing target or a commit conflict is
                     // not permission to replace an existing result.
-                    if (!delivery_conflict_ && derived_.Phase() != rimes::buffer::DerivedPhase::Ready &&
+                    if (Streaming()) { StreamReturn(); Publish(); }
+                    else if (Keying()) Publish();
+                    else if (!delivery_conflict_ && derived_.Phase() != rimes::buffer::DerivedPhase::Ready &&
                         !(Translating() && translation_.Head())) Generate();
                 }
                 event.filterAndAccept(); return true;
@@ -395,6 +401,9 @@ bool BufferService::HandleEarlyKey(KeyEvent& event, bool composing) {
         event.filterAndAccept();
         return true;
     }
+
+    if (Streaming() && HandleStreamKey(event, composing)) return true;
+    if (Keying() && HandleMorseKey(event, composing)) return true;
 
     if ((IsBackspaceKey(event.rawKey()) || IsBackspaceKey(event.key())) &&
         !event.isRelease()) {
@@ -447,7 +456,8 @@ void BufferService::AfterRime(InputContext* ic, KeyEvent& event, bool rime_handl
         char printable = 0;
         if (IsPrintableAscii(event, &printable)) {
             const char text[] = {printable, '\0'};
-            model_.append_direct_fragment(text, TokenFor(ic));
+            if (Streaming()) StreamText(text);
+            else model_.append_direct_fragment(text, TokenFor(ic));
             event.filterAndAccept();
         }
     }
@@ -574,7 +584,7 @@ void BufferService::SynchronizeDerived() {
 
 void BufferService::ConfigurePluginOptions(const rimes::runtime::Json& configuration) {
     plugin_options_.clear();
-    for (const auto* id : {"builtin.codex-cli", "builtin.claude-code-cli", "builtin.polisher", "builtin.latex", "builtin.scholay"}) {
+    for (const auto* id : {"builtin.codex-cli", "builtin.claude-code-cli", "builtin.polisher", "builtin.latex", "builtin.scholay", "builtin.morse"}) {
         const auto settings = rimes::runtime::ConfigurationStore::NormalizePlugin(id,
             configuration.at("plugins").value(id, rimes::runtime::Json::object()));
         for (const auto& field : rimes::runtime::PluginFields(id)) {
@@ -596,6 +606,7 @@ bool BufferService::SelectPlugin(const std::string& id) {
 
 bool BufferService::Generate() {
     if (Translating()) return TranslationTick(true);
+    if (Streaming() || Keying()) return false; // nothing to ask for
     SynchronizeDerived();
     if (!plugins_ || !freeze_ || !validate_) return false;
     const auto adapter = derived_adapters_.find(plugins_->SelectedBuffer());
@@ -885,6 +896,7 @@ void BufferService::CloseAndPause() {
     restore_after_session_ = false;
     ++focus_epoch_;
     CancelDerived();
+    ForgetStream();
     gesture_.cancel();
     CancelHoldTimer();
     CancelFocusGraceTimer();
@@ -913,7 +925,8 @@ void BufferService::StageOpenPreedit() {
 void BufferService::DropCaptureForSwitch(std::string_view reason) {
     ++focus_epoch_;
     CancelDerived();
-    StageOpenPreedit();
+    if (Streaming()) { ForgetStream(); raw_input_.clear(); model_.set_preedit({}); }
+    else StageOpenPreedit();
     gesture_.cancel();
     CancelHoldTimer();
     CancelFocusGraceTimer();
@@ -1028,6 +1041,8 @@ void BufferService::HandleCommand(const rimes::buffer::Command& command) {
         command.op != rimes::buffer::CommandOp::Query && command.op != rimes::buffer::CommandOp::Close) {
         Publish(); return;
     }
+    if (Streaming() && HandleStreamCommand(command)) return;
+    if (Keying() && HandleMorseCommand(command)) return;
     InputContext* ic = LiveTarget();
     if (ic == nullptr) {
         instance_->inputContextManager().foreachFocused([&](InputContext* focused) {
@@ -1440,6 +1455,8 @@ void BufferService::WriteAll(const std::string& payload) {
 void BufferService::Publish() {
     SynchronizeMailbox();
     SynchronizeDerived();
+    SynchronizeStream();
+    SynchronizeMorse();
     SynchronizeAutoSend();
     if (model_.visible()) {
         EnsureUi();
@@ -1490,6 +1507,8 @@ void BufferService::Publish() {
             snapshot.selected_result = translation_result_id_;
         }
     }
+    if (Streaming()) ShowStream(snapshot);
+    if (Keying()) ShowMorse(snapshot);
     if (plugins_) for (const auto& state : plugins_->Entries()) {
         if (state.descriptor.kind == rimes::plugins::Kind::Buffer && state.installed && state.enabled &&
             derived_adapters_.count(state.descriptor.id))

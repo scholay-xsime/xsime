@@ -74,7 +74,7 @@ target_include_directories(RimesBufferCore PUBLIC
     "${RIMES_BUFFER_ROOT}/core"
 )
 set_target_properties(RimesBufferCore PROPERTIES POSITION_INDEPENDENT_CODE ON)
-target_link_libraries(RimesBufferCore PUBLIC RimesPluginCore RimesTranslationUnits)
+target_link_libraries(RimesBufferCore PUBLIC RimesPluginCore RimesSharedPlugins RimesTranslationUnits)
 rimes_harden(RimesBufferCore)
 
 pkg_check_modules(CapsuleICU REQUIRED IMPORTED_TARGET icu-i18n icu-uc)
@@ -252,6 +252,8 @@ if(RIMES_BUILD_FCITX5)
     find_package(Fcitx5Module REQUIRED COMPONENTS TestFrontend)
     include("${FCITX_INSTALL_CMAKECONFIG_DIR}/Fcitx5Utils/Fcitx5CompilerSettings.cmake")
 
+    set(RIMES_BUFFER_HOST src/buffer/buffer_service.cpp src/buffer/buffer_mailbox.cpp
+        src/buffer/buffer_translation.cpp src/buffer/buffer_delivery.cpp src/buffer/buffer_stream.cpp src/buffer/buffer_morse.cpp)
     add_library(rimes MODULE
         src/fcitx/candidate_matrix_window.cpp
         src/fcitx/rimes_candidate.cpp
@@ -264,9 +266,7 @@ if(RIMES_BUILD_FCITX5)
         src/session/session_monitor.cpp
         src/desktop/workspace_launcher.cpp
         src/desktop/desktop_shortcuts.cpp
-        src/buffer/buffer_service.cpp src/buffer/buffer_mailbox.cpp
-        src/buffer/buffer_translation.cpp
-        src/buffer/buffer_delivery.cpp
+        ${RIMES_BUFFER_HOST}
         src/capsule/capsule_service.cpp
         src/capsule/capsule_history_service.cpp
         src/capsule/capsule_capture_service.cpp
@@ -367,7 +367,7 @@ if(RIMES_BUILD_FCITX5)
             "${RIMES_BUFFER_ROOT}/ui/rimes_buffer_app.cpp"
         )
         target_include_directories(rimes-buffer PRIVATE ${GTK3_INCLUDE_DIRS})
-        target_link_libraries(rimes-buffer PRIVATE RimesBufferCore RimesDesktopUI ${GTK3_LIBRARIES})
+        target_link_libraries(rimes-buffer PRIVATE RimesBufferCore RimesAudio RimesDesktopUI ${GTK3_LIBRARIES})
         target_compile_options(rimes-buffer PRIVATE ${GTK3_CFLAGS_OTHER})
         if(GTK_LAYER_SHELL_FOUND)
             target_include_directories(rimes-buffer PRIVATE ${GTK_LAYER_SHELL_INCLUDE_DIRS})
@@ -789,29 +789,42 @@ if(RIMES_BUILD_TESTS)
         )
         rimes_harden(rimes-fcitx-e2e)
 
-        add_executable(rimes-buffer-derived-host-tests tests/buffer_derived_host_tests.cpp src/buffer/buffer_service.cpp src/buffer/buffer_mailbox.cpp src/buffer/buffer_translation.cpp src/buffer/buffer_delivery.cpp)
-        target_include_directories(rimes-buffer-derived-host-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-        target_link_libraries(rimes-buffer-derived-host-tests PRIVATE Fcitx5::Core RimesMailboxCore RimesBufferCore Threads::Threads)
+        # The Buffer service once for all of its host tests.
+        add_library(RimesBufferHost STATIC ${RIMES_BUFFER_HOST})
+        target_include_directories(RimesBufferHost PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+        target_link_libraries(RimesBufferHost PUBLIC Fcitx5::Core RimesMailboxCore RimesBufferCore RimesAIPlugins Threads::Threads)
+        rimes_harden(RimesBufferHost)
+        add_executable(rimes-buffer-derived-host-tests tests/buffer_derived_host_tests.cpp)
+        target_link_libraries(rimes-buffer-derived-host-tests PRIVATE RimesBufferHost)
         rimes_harden(rimes-buffer-derived-host-tests)
         add_test(NAME buffer-derived-host COMMAND rimes-buffer-derived-host-tests)
 
-        add_executable(rimes-buffer-translation-host-tests tests/buffer_translation_host_tests.cpp src/buffer/buffer_service.cpp src/buffer/buffer_mailbox.cpp src/buffer/buffer_translation.cpp src/buffer/buffer_delivery.cpp)
-        target_include_directories(rimes-buffer-translation-host-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-        target_link_libraries(rimes-buffer-translation-host-tests PRIVATE Fcitx5::Core RimesMailboxCore RimesBufferCore Threads::Threads)
+        add_executable(rimes-buffer-translation-host-tests tests/buffer_translation_host_tests.cpp)
+        target_link_libraries(rimes-buffer-translation-host-tests PRIVATE RimesBufferHost)
         rimes_harden(rimes-buffer-translation-host-tests)
         add_test(NAME buffer-translation-host COMMAND rimes-buffer-translation-host-tests)
 
-        add_executable(rimes-mailbox-buffer-host-tests tests/mailbox_buffer_host_tests.cpp src/buffer/buffer_service.cpp src/buffer/buffer_mailbox.cpp src/buffer/buffer_translation.cpp src/buffer/buffer_delivery.cpp)
-        target_include_directories(rimes-mailbox-buffer-host-tests PRIVATE src)
-        target_link_libraries(rimes-mailbox-buffer-host-tests PRIVATE Fcitx5::Core RimesMailboxCore Threads::Threads)
+        add_executable(rimes-mailbox-buffer-host-tests tests/mailbox_buffer_host_tests.cpp)
+        target_link_libraries(rimes-mailbox-buffer-host-tests PRIVATE RimesBufferHost)
         rimes_harden(rimes-mailbox-buffer-host-tests)
         add_test(NAME mailbox-buffer-host COMMAND rimes-mailbox-buffer-host-tests)
         set_tests_properties(mailbox-buffer-host PROPERTIES TIMEOUT 60)
-        add_executable(rimes-buffer-delivery-host-tests tests/buffer_delivery_host_tests.cpp src/buffer/buffer_service.cpp src/buffer/buffer_mailbox.cpp src/buffer/buffer_translation.cpp src/buffer/buffer_delivery.cpp)
-        target_include_directories(rimes-buffer-delivery-host-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-        target_link_libraries(rimes-buffer-delivery-host-tests PRIVATE Fcitx5::Core RimesMailboxCore RimesBufferCore Threads::Threads)
+        add_executable(rimes-buffer-delivery-host-tests tests/buffer_delivery_host_tests.cpp)
+        target_link_libraries(rimes-buffer-delivery-host-tests PRIVATE RimesBufferHost)
         rimes_harden(rimes-buffer-delivery-host-tests)
         add_test(NAME buffer-delivery-host COMMAND rimes-buffer-delivery-host-tests)
+
+        add_executable(rimes-buffer-stream-host-tests tests/buffer_stream_host_tests.cpp)
+        target_link_libraries(rimes-buffer-stream-host-tests PRIVATE RimesBufferHost)
+        rimes_harden(rimes-buffer-stream-host-tests)
+        add_test(NAME buffer-stream-host COMMAND rimes-buffer-stream-host-tests)
+        set_tests_properties(buffer-stream-host PROPERTIES TIMEOUT 60)
+
+        add_executable(rimes-buffer-morse-host-tests tests/buffer_morse_host_tests.cpp)
+        target_link_libraries(rimes-buffer-morse-host-tests PRIVATE RimesBufferHost)
+        rimes_harden(rimes-buffer-morse-host-tests)
+        add_test(NAME buffer-morse-host COMMAND rimes-buffer-morse-host-tests)
+        set_tests_properties(buffer-morse-host PROPERTIES TIMEOUT 60)
 
         add_executable(rimes-session-monitor-tests tests/session_monitor_tests.cpp src/session/session_monitor.cpp)
         target_include_directories(rimes-session-monitor-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")

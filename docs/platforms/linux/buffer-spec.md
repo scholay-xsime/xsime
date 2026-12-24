@@ -138,6 +138,19 @@ results; only a successful finish makes a result copyable. UTF-8 and bounded
 payload validation happen before output publication. Source and result budgets
 are each 256 KiB so the version-1 snapshot stays below the 1 MiB frame bound.
 
+润色, LaTeX and 文献 are explicit generators. Text written by an AI carries the
+label “AI 生成” next to it in the workbench; it is not added to delivered text.
+
+意识流输入 asks by itself after a pause. Its letters are kept apart from the
+person's own blocks, which come back when another function is chosen. Only the
+person's keys confirm a reading and send it; a late answer never does.
+
+摩斯电码 uses Space as the key while its Buffer is capturing. Pauses make
+letters and words on the Fcitx event loop; the UI only draws the tape and plays
+the tone. A key-up is taken from every field, so a tone cannot stay on. A key
+reported as release and press within 15 ms (X11 auto-repeat) is one held key.
+Protection clears what was keyed and removes the tape from the snapshot.
+
 Default delivery remains unchanged. Derived delivery and exact source consumption
 belong to task #157; the host refuses to send the source as a substitute while a
 derived plugin is selected. No production adapter is fabricated for a screenshot.
@@ -195,7 +208,8 @@ derived plugin is selected. No production adapter is fabricated for a screenshot
 | Exact `FocusToken` + PID/bundle/AX box lock | IC pointer + focused-IC recheck | No IMK client identity and no Accessibility tree |
 | `Command+Shift+B` while another IM is active | Only while RIMES is current | No LaunchAgent analogue in this step |
 | AI / translation adapters | Implemented; desktop and visual acceptance tracked separately | Tasks #155–#158 and #171–#172 |
-| Stream input adapter | Deferred by maintainer on 2026-10-18; excluded from this delivery | Task #175 |
+| Stream input shows its readings as rows | One reading at a time with a pager | Fixed-height target rail |
+| 润色 / LaTeX accept a pasted picture | Text only | No picture source in the Linux Buffer |
 | Secure Input + session lock/sleep | Password capability + snapshot scrub | No Carbon Secure Event Input; lock/sleep hide is manual-test only. **Firefox disables the IM on `<input type=password>`**, so `CapabilityFlag::Password` never reaches the addon and captured chips can stay visible. Scrub cannot run. Escape / Return / preedit must still not touch an uncaptured field. |
 | Command+C generated-result copy | Toolbar copy through host validation; key routing pending | Focus/hotkey tasks |
 | Pin to all Spaces / display recovery | Not implemented | No Spaces |

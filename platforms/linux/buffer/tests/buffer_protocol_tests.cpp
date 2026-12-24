@@ -106,6 +106,21 @@ int main() {
         Expect(rimes::buffer::ParseCommand(std::string(R"({"op":"configure_plugin","plugin":"builtin.scholay","id":")") + option + R"(","value":"x"})", &command, &error) &&
                command.id == option, "toolbar option of a plug-in");
     Expect(!rimes::buffer::ParseCommand(R"({"op":"configure_plugin","plugin":"builtin.scholay","id":"minicodAPIKey","value":"x"})", &command, &error), "renderer cannot set a plug-in's key");
+    {
+        using rimes::morse::Symbol;
+        auto keyed = snapshot;
+        keyed.morse.shown = true; keyed.morse.dash_threshold = 0.2; keyed.morse.rejected_until = 11;
+        keyed.morse.tape.now = 10; keyed.morse.tape.pressed = true; keyed.morse.tape.candidate = 'A';
+        keyed.morse.tape.pending = {Symbol::Dot, Symbol::Dash}; keyed.morse.tape.letter_ticks = {9.5};
+        keyed.morse.tape.marks = {{9, 9.1, Symbol::Dot}, {9.9, {}, {}}};
+        rimes::buffer::Snapshot read;
+        Expect(rimes::buffer::ParseSnapshot(rimes::buffer::EncodeSnapshot(keyed), &read) && read.morse.shown && read.morse.tape.marks.size() == 2 &&
+               read.morse.tape.pending == keyed.morse.tape.pending && read.morse.tape.candidate == 'A' && !read.morse.tape.marks[1].end, "Morse bar round trip");
+        Expect(!read.morse.At(10).press_is_dash && read.morse.At(10.2).press_is_dash && read.morse.At(10.5).last_rejected && !read.morse.At(11.5).last_rejected &&
+               read.morse.Moving(100), "Morse bar moves by itself");
+        keyed.secure = true;
+        Expect(rimes::buffer::EncodeSnapshot(keyed).find("morse") == std::string::npos, "protected Morse bar");
+    }
     auto dual = snapshot;
     dual.active_plugin = "builtin.fixture";
     dual.phase = rimes::buffer::DerivedPhase::Ready;

@@ -95,6 +95,32 @@ int main() {
                          [&](const auto&, auto& flag) { flag.store(true); return std::optional<SearchAnswer>({200, found}); });
             Check(!cancelled.Last().success && cancelled.Last().text.empty(), "cancelled search went on");
         }
+        {
+            std::vector<StreamAnswer> seen;
+            const StreamReceive receive = [&](StreamAnswer answer) { seen.push_back(std::move(answer)); };
+            auto api = Settings("openai-compatible"); api.provider = {{"model", "fixture"}};
+            stop.store(false);
+            RunStreamInput("PROMPT", 3, api, stop, receive, [](ConnectorRequest request, std::atomic<bool>&, const ConnectorReceive& answer) {
+                Check(request.body.find("PROMPT") != std::string::npos && request.body.find("fixture") != std::string::npos, "own request body missing");
+                answer({R"({"blocks":[{"text":"你好","title":null})", false, true, "", {}});
+                answer({R"({"blocks":[{"text":"你好","title":null},{"te)", false, true, "", {}});
+                answer({R"({"blocks":[{"text":"你好","title":null},{"text":"拟好","title":null}]})", true, true, "", {"你好", "拟好"}});
+            });
+            Check(seen.size() == 2 && seen[0].readings.size() == 1 && !seen[0].finished && seen[1].finished && seen[1].success &&
+                  seen[1].readings.size() == 2 && seen[1].readings[1].text == "拟好", "readings of the AI API differ");
+            seen.clear();
+            RunStreamInput("PROMPT", 3, Settings("codex-cli"), stop, receive, Answers({Blocks({"你好", "拟好"})}, &prompts));
+            Check(prompts.back() == "PROMPT" && seen.size() == 2 && seen[0].message == "正在思考" && seen[0].readings.empty() &&
+                  seen[1].readings.size() == 2, "readings of ChatGPT differ");
+            seen.clear();
+            RunStreamInput("PROMPT", 3, api, stop, receive, [](ConnectorRequest, std::atomic<bool>&, const ConnectorReceive& answer) {
+                answer({"no readings at all {", true, true, "", {"x"}});
+            });
+            Check(seen.size() == 1 && seen[0].finished && !seen[0].success && !seen[0].message.empty(), "broken answer accepted");
+            seen.clear(); api.provider = Json::object();
+            RunStreamInput("PROMPT", 3, api, stop, receive, never);
+            Check(seen.size() == 1 && !seen[0].success, "missing model accepted");
+        }
         std::cout << "AI plug-ins: whole answers, progress, refusals, citations, key and cancellation passed\n";
     } catch (const std::exception& error) {
         std::cerr << "FAILED: " << error.what() << '\n';

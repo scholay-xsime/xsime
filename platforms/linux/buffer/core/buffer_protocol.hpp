@@ -6,6 +6,7 @@
 #include <string_view>
 #include <vector>
 
+#include "morse_core.hpp"
 #include "buffer_model.hpp"
 #include "derived_workspace.hpp"
 
@@ -54,6 +55,15 @@ struct Command {
 bool ToolbarOption(std::string_view id);
 struct PluginChoice { std::string id, name; };
 struct PluginOption { std::string id, title, value; std::vector<PluginChoice> choices; };
+// 摩斯电码: what the window draws. Times are seconds on CLOCK_MONOTONIC, the
+// same for both processes, so the window moves the line by itself.
+struct MorseBar {
+    bool shown = false;
+    rimes::morse::TapeSnapshot tape;
+    double dash_threshold = 0, rejected_until = 0;
+    rimes::morse::TapeSnapshot At(double now) const;
+    bool Moving(double now) const;
+};
 struct Snapshot {
     int width = 760;
     std::uint64_t generation = 0;
@@ -91,6 +101,7 @@ struct Snapshot {
     std::string selected_result;
     std::vector<DerivedResult> results;
     std::vector<Block> result_blocks;
+    MorseBar morse;
 };
 
 Snapshot MakeSnapshot(const BufferModel& model);

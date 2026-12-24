@@ -58,6 +58,34 @@ void RunReference(std::string text, RequestConfiguration configuration, std::ato
     else if (job.Result()) receive({job.Result()->Combined(), true, true, ""});
     else receive({"", true, false, job.State() == reference::Phase::Failed ? job.Status(false, true) : "观点为空或过长"});
 }
+void RunStreamInput(std::string prompt, std::size_t maximum, RequestConfiguration configuration, std::atomic<bool>& cancelled,
+                    const StreamReceive& receive, const AskConnector& ask) {
+    ConnectorRequest request;
+    const bool api = configuration.connector == "openai-compatible";
+    try {
+        if (api) request.body = stream::RequestBody(configuration.provider.at("model").get<std::string>(), prompt, maximum);
+    } catch (const std::exception&) { receive({{}, true, false, AIErrorMessage(AIError::Configuration)}); return; }
+    request.prompt = std::move(prompt);
+    request.configuration = std::move(configuration);
+    std::size_t shown = 0;
+    ask(std::move(request), cancelled, [&](ConnectorUpdate update) {
+        StreamAnswer answer;
+        answer.finished = update.finished; answer.success = update.success; answer.message = std::move(update.message);
+        try {
+            if (update.finished && update.success) {
+                if (api) answer.readings = stream::DecodeReadings(update.text, maximum);
+                else for (auto& block : update.blocks) answer.readings.push_back({static_cast<int>(answer.readings.size()), std::move(block)});
+            } else if (!update.finished && api) {
+                auto partial = stream::PartialReadings(update.text, maximum);
+                for (; shown < partial.size(); ++shown) answer.readings.push_back(std::move(partial[shown]));
+            }
+        } catch (const stream::Failure& failure) {
+            if (!update.finished) return; // the end decides
+            answer = {{}, true, false, stream::ErrorText(failure.code)};
+        }
+        if (answer.finished || !answer.readings.empty() || !answer.message.empty()) receive(std::move(answer));
+    });
+}
 std::optional<SearchAnswer> SendSearchRequest(const reference::HttpRequest& request, std::atomic<bool>& cancelled) {
     struct Body { std::string bytes; std::size_t limit; bool complete = true; } body{{}, request.maximum_response};
     static const auto initialized = curl_global_init(CURL_GLOBAL_DEFAULT);
