@@ -27,6 +27,8 @@ for schema in ('rimes_pinyin','rimes_pinyin9','rimes_ziranma','rimes_wubi','ling
         assert ('enable_user_dict: false' if suffix else 'enable_user_dict: true') in text
         if schema not in ('rimes_wubi','lingxi_wubi'): assert 'dictionary: pinyin_simp' in text, 'Preserve the existing Pinyin user dictionary identity'
 assert (data/'build/pinyin_simp.table.bin').is_file()
+associations=(data/'associations.tsv').read_text(encoding='utf-8').splitlines()
+assert len(associations)>5000 and associations==sorted(associations,key=lambda line:line.split('\t',1)[0].encode()), 'Word continuations'
 syllables=json.loads((data/'nine-key-syllables.json').read_text())
 assert len(syllables)>400 and 'ni' in syllables and 'hao' in syllables
 nine_source=(ROOT/'resources/rimes_pinyin9.schema.yaml').read_text()
