@@ -1,0 +1,51 @@
+cmake_minimum_required(VERSION 3.20)
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    project(XsimeServiceCore LANGUAGES CXX)
+    include(CTest)
+endif()
+
+# Signing in, 犀术AI, the user's own devices and settings sync for Android, Windows and
+# Linux. Nothing in the core calls the operating system beyond files and threads:
+# platforms supply HTTP and a place for secrets, or take the adapters here.
+find_package(Threads REQUIRED)
+add_library(XsimeServiceCore STATIC
+    bytes.cpp
+    clock.cpp
+    device_envelope.cpp
+    device_identity.cpp
+    device_pairing.cpp
+    settings_sync.cpp
+    text.cpp
+    url.cpp)
+target_link_libraries(XsimeServiceCore PUBLIC Threads::Threads)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    find_package(OpenSSL 3.0 REQUIRED COMPONENTS Crypto)
+    target_sources(XsimeServiceCore PRIVATE adapters/crypto_openssl.cpp)
+    target_link_libraries(XsimeServiceCore PUBLIC OpenSSL::Crypto)
+endif()
+target_compile_features(XsimeServiceCore PUBLIC cxx_std_17)
+target_include_directories(XsimeServiceCore PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_include_directories(XsimeServiceCore SYSTEM PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/../../platforms/windows/native/third_party")
+set_target_properties(XsimeServiceCore PROPERTIES POSITION_INDEPENDENT_CODE ON CXX_EXTENSIONS OFF)
+
+function(xsime_service_core_warnings target)
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /W4 /WX /permissive- /utf-8)
+        target_compile_definitions(${target} PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+    else()
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    endif()
+endfunction()
+xsime_service_core_warnings(XsimeServiceCore)
+
+if(BUILD_TESTING)
+    add_executable(xsime-service-core-tests
+        tests/harness.cpp
+        tests/protocol_tests.cpp)
+    target_link_libraries(xsime-service-core-tests PRIVATE XsimeServiceCore)
+    target_compile_definitions(xsime-service-core-tests PRIVATE SERVICE_CORE_VECTORS="${CMAKE_CURRENT_SOURCE_DIR}/../../docs/protocols/vectors")
+    xsime_service_core_warnings(xsime-service-core-tests)
+    foreach(suite crypto protocol)
+        add_test(NAME service-core-${suite} COMMAND xsime-service-core-tests ${suite})
+    endforeach()
+endif()
