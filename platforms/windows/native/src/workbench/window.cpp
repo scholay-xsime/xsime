@@ -33,6 +33,7 @@
 #include "buffer_anchor.hpp"
 #include "settings_ui.hpp"
 #include "user_lexicon.hpp"
+#include "instruments.hpp"
 #include "lexicon_review.hpp"
 #include "translation_speech.hpp"
 #include "../peripherals/window.hpp"
@@ -204,6 +205,7 @@ struct Window {
   void Paste();
   void ApplyHit(ui::BufferHitKind hit);
   void PopupModeMenu();
+  bool OpenInstrument(const std::string& id, ui::ThemeId chosen);
   void PopupTranslationLanguage(bool source);
   std::uint64_t SpeechBlockAt(float x, float y);
   void PopupAIChoice(bool model);
@@ -246,6 +248,10 @@ ui::BufferPaintState Window::MakePaintState(const core::Json& state) const {
     for (const auto& choice : kClaudeModels) if (claude && state.value("claude_model", "") == choice.id) paint.ai_model = choice.title;
   }
   paint.ai_effort = Wide(state.value(claude ? "claude_effort" : "chatgpt_effort", "medium"));
+  if (plugin_id == official::kReference) {
+    paint.show_ai_effort = true;
+    paint.ai_effort = Wide(reference::StyleTitle(reference::ParseStyle(runtime.Configuration().reference_style)));
+  }
   if (const auto stream = state.find("stream"); stream != state.end()) {
     paint.stream = paint.show_ai_effort = true;
     paint.ai_effort = Wide(stream->value("pace", std::string())) + L" · " + std::to_wstring(stream->value("candidates", 5U));
@@ -456,6 +462,7 @@ void Window::EnsureSettings() {
     ShowUserLexicon(owner, runtime.user_lexicon, selected_theme, std::move(review));
   };
   cb.open_plugin = [this](const std::string& id, HWND owner, ui::ThemeId selected_theme) {
+    if (official::Instrument(id)) return OpenInstrument(id, selected_theme);
     if (id != official::kLexicon || !runtime.lexicon_review) return false;
     ShowLexiconReview(GetAncestor(owner, GA_ROOT), runtime.lexicon_review, selected_theme);
     return true;
@@ -569,12 +576,28 @@ HMENU Window::BuildOwnerMenu(const std::vector<ui::OwnerMenuItem>& items) {
   return menu;
 }
 
+bool Window::OpenInstrument(const std::string& id, ui::ThemeId chosen) {
+  InstrumentCallbacks callbacks;
+  callbacks.enabled = [&service = runtime, id] { return service.PluginEnabled(id); };
+  if (!callbacks.enabled()) return false;
+  runtime.PauseCapture();
+  // No owner: neither covers the Buffer nor closes with the settings.
+  if (id == official::kMusic) { ShowMusic(nullptr, chosen, std::move(callbacks)); return true; }
+  callbacks.stage = [&service = runtime](const std::string& text) { return service.StageExternal(text); };
+  callbacks.load_speed = [&service = runtime] { return service.Configuration().morse_speed; };
+  callbacks.save_speed = [&service = runtime](const std::string& speed) { service.SetMorseSpeed(speed); };
+  ShowMorse(nullptr, chosen, std::move(callbacks));
+  return true;
+}
 void Window::PopupModeMenu() {
-  const auto plugins = runtime.BufferPlugins();
+  const auto plugins = runtime.BufferPlugins(), instruments = runtime.Instruments();
   const auto selected = runtime.Snapshot().value("plugin", "");
   std::vector<ui::OwnerMenuItem> items;
   for (std::size_t i = 0; i < plugins.size(); ++i)
     items.push_back({static_cast<UINT>(kModeInput + i), Wide(plugins[i].name), plugins[i].id == selected});
+  if (!instruments.empty()) items.push_back({0, L"", false, true});
+  for (std::size_t i = 0; i < instruments.size(); ++i)
+    items.push_back({static_cast<UINT>(kModeInput + plugins.size() + i), Wide(instruments[i].name)});
   auto menu = BuildOwnerMenu(items);
   POINT cursor{};
   GetCursorPos(&cursor);
@@ -584,6 +607,8 @@ void Window::PopupModeMenu() {
   DestroyMenu(menu);
   if (command >= kModeInput && static_cast<std::size_t>(command - kModeInput) < plugins.size())
     runtime.SelectBufferPlugin(plugins[command - kModeInput].id);
+  else if (command >= kModeInput && static_cast<std::size_t>(command - kModeInput) < plugins.size() + instruments.size())
+    OpenInstrument(instruments[command - kModeInput - plugins.size()].id, ActiveTheme());
   InvalidateRect(window, nullptr, FALSE);
 }
 
@@ -648,6 +673,21 @@ void Window::PopupAIChoice(bool model) {
     if (picked < 3100 || picked > 3107) return;
     const auto pace = picked < 3103 ? std::string(paces[picked - 3100]) : config.stream_pace;
     if (!runtime.SetStreamChoices(picked < 3103 ? config.stream_candidates : static_cast<unsigned>(picked - 3102), pace)) MessageBeep(MB_OK);
+    return;
+  }
+  if (!model && plugin == official::kReference) {
+    const auto& styles = reference::Styles();
+    for (std::size_t i = 0; i < styles.size(); ++i)
+      items.push_back({static_cast<UINT>(3100 + i), Wide(reference::StyleTitle(styles[i])), config.reference_style == reference::StyleID(styles[i])});
+    items.push_back({0, L"", false, true});
+    items.push_back({3199, L"检索密钥…"});
+    const auto choices = BuildOwnerMenu(items);
+    POINT at{}; GetCursorPos(&at);
+    const auto picked = TrackPopupMenu(choices, TPM_RETURNCMD | TPM_NONOTIFY, at.x, at.y, 0, window, nullptr);
+    DestroyMenu(choices);
+    if (picked == 3199) { runtime.PauseCapture(); ShowReferenceKey(window, theme); return; }
+    if (picked < 3100 || static_cast<std::size_t>(picked - 3100) >= styles.size()) return;
+    if (!runtime.SetReferenceStyle(reference::StyleID(styles[picked - 3100]))) MessageBeep(MB_OK);
     return;
   }
   if (model && official::ChoosesConnector(plugin)) {

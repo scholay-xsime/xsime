@@ -25,7 +25,8 @@ std::string PluginConnector(const Settings& settings, const std::string& plugin)
   if (plugin == official::kClaude) return kClaudeKind;
   if (plugin == official::kAI) return kApiKind;
   if (plugin == official::kStream) return settings.stream_connector;
-  const auto& chosen = plugin == official::kPolisher ? settings.polisher_connector : settings.latex_connector;
+  const auto& chosen = plugin == official::kPolisher ? settings.polisher_connector
+      : plugin == official::kReference ? settings.reference_connector : settings.latex_connector;
   return official::Academic(plugin) && !chosen.empty() ? chosen : settings.ai_connector;
 }
 // The connector's own official package must be allowed as well.
@@ -1273,8 +1274,15 @@ std::string Runtime::SelectedBufferPluginLocked() const {
 std::vector<PluginView> Runtime::BufferPluginsLocked() {
   std::vector<PluginView> entries{{"", "Default", "", "", true, true, true}};
   for (const auto& entry : plugins_.Entries())
-    if (entry.kind == "buffer" && entry.installed && entry.enabled && !plugins_.Grant(entry.id).empty())
+    if (entry.kind == "buffer" && !official::Instrument(entry.id) && entry.installed && entry.enabled && !plugins_.Grant(entry.id).empty())
       entries.push_back(entry);
+  return entries;
+}
+std::vector<PluginView> Runtime::Instruments() {
+  std::lock_guard lock(mutex_);
+  std::vector<PluginView> entries;
+  for (const auto& entry : plugins_.Entries())
+    if (official::Instrument(entry.id) && entry.enabled && !plugins_.Grant(entry.id).empty()) entries.push_back(entry);
   return entries;
 }
 std::vector<PluginView> Runtime::BufferPlugins() {
@@ -1395,7 +1403,24 @@ bool Runtime::SetPluginConnector(const std::string& plugin, const std::string& k
   std::lock_guard lock(mutex_);
   if (stopping_ || !settings_valid_ || !official::ChoosesConnector(plugin) || !ConnectorKind(kind)) return false;
   auto next = settings_;
-  (plugin == official::kPolisher ? next.polisher_connector : plugin == official::kLatex ? next.latex_connector : next.stream_connector) = kind;
+  (plugin == official::kPolisher ? next.polisher_connector : plugin == official::kLatex ? next.latex_connector
+      : plugin == official::kReference ? next.reference_connector : next.stream_connector) = kind;
+  std::string error;
+  if (!SaveSettings(next, &error)) { model_.status = error; Changed(); return false; }
+  settings_ = std::move(next); Changed(); return true;
+}
+bool Runtime::SetReferenceStyle(const std::string& style) {
+  std::lock_guard lock(mutex_);
+  auto next = settings_; next.reference_style = style;
+  return SaveChoiceLocked(std::move(next));
+}
+bool Runtime::SetMorseSpeed(const std::string& speed) {
+  std::lock_guard lock(mutex_);
+  auto next = settings_; next.morse_speed = speed;
+  return SaveChoiceLocked(std::move(next));
+}
+bool Runtime::SaveChoiceLocked(Settings next) {
+  if (stopping_ || !settings_valid_ || !ValidSettings(next)) return false;
   std::string error;
   if (!SaveSettings(next, &error)) { model_.status = error; Changed(); return false; }
   settings_ = std::move(next); Changed(); return true;
@@ -1603,7 +1628,13 @@ void Runtime::RunAPI() {
       return authorized() && text.size() <= latex::kWireLimit;
     };
     std::string error;
-    bool ok = generate_(
+    const std::function<bool()> cancelled = [&] {
+      std::lock_guard l(mutex_);
+      return !authorized();
+    };
+    const bool cited = job.plugin_id == official::kReference;
+    bool ok = cited ? WriteWithReferences(generate_, reference_search, config, job, reference_key(),
+        [&](const std::string& step) { return job.progress(false, step); }, cancelled, &answer, &error) : generate_(
         config, job,
         [&](const std::string& text) {
           std::lock_guard l(mutex_);
@@ -1617,16 +1648,10 @@ void Runtime::RunAPI() {
           Changed();
           return accepted;
         },
-        [&] {
-          std::lock_guard l(mutex_);
-          return stopping_ || plugins_.Grant(job.plugin_id) != job.plugin_grant ||
-              (!job.connector_id.empty() && plugins_.Grant(job.connector_id) != job.connector_grant) ||
-              !model_.Accepts(job, settings_.revision);
-        },
-        &error);
+        cancelled, &error);
     lock.lock();
     if (ok && whole) {
-      try { ok = authorized() && model_.StreamSnapshot(identity, settings_.revision, latex::DecodeAnswer(answer)); }
+      try { ok = authorized() && model_.StreamSnapshot(identity, settings_.revision, cited ? answer : latex::DecodeAnswer(answer)); }
       catch (const latex::Failure& failure) { ok = false; error = std::string(failure.what()) + "，原文已保留。"; }
       catch (...) { ok = false; }
     }

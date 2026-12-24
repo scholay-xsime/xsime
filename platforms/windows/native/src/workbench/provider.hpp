@@ -42,7 +42,8 @@ struct Settings {
   std::string claude_path, claude_cli_model;
   std::string claude_model = "claude-opus-5-5", claude_effort = "medium";
   // Which connector polishes and writes formulas; empty is the current one.
-  std::string polisher_connector, latex_connector;
+  std::string polisher_connector, latex_connector, reference_connector;
+  std::string reference_style = "gbt7714", morse_speed = "standard";
   // 意识流输入 asks often, so it keeps its own connector like on the Mac.
   std::string stream_connector = "openai-compatible", stream_pace = "balanced";
   unsigned stream_candidates = 5;

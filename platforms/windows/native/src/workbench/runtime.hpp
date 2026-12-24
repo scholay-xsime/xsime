@@ -15,6 +15,7 @@
 #include "model.hpp"
 #include "buffer_placement.hpp"
 #include "provider.hpp"
+#include "reference_writer.hpp"
 #include "official_plugins.hpp"
 #include "metrics.hpp"
 #include "buffer_metrics.hpp"
@@ -117,11 +118,17 @@ class Runtime {
   void SelectAIMode();
   void SelectTranslationMode();
   std::vector<PluginView> BufferPlugins();
+  std::vector<PluginView> Instruments();  // buffer plug-ins with a window of their own
   bool SelectBufferPlugin(const std::string& id);
   bool SetTranslationLanguages(std::string source, std::string target);
   bool SetChatGPTInference(std::string model, std::string effort);
   bool SetClaudeInference(std::string model, std::string effort);
   bool SetPluginConnector(const std::string& plugin, const std::string& kind);
+  bool SetReferenceStyle(const std::string& style);
+  bool SetMorseSpeed(const std::string& speed);
+  // Reference: where its key comes from and who finds the papers.
+  std::function<std::string()> reference_key = LoadReferenceKey;
+  PaperSearch reference_search = SearchPapers;
   bool SetStreamChoices(unsigned candidates, const std::string& pace);
   void SetTranslationSpeech(bool enabled);
   void RequestTranslationSpeech(std::uint64_t block);
@@ -220,6 +227,7 @@ class Runtime {
   std::bitset<256> cycle_held_;
   std::string SelectedBufferPluginLocked() const;
   std::vector<PluginView> BufferPluginsLocked();
+  bool SaveChoiceLocked(Settings next);
   bool SelectBufferPluginLocked(const std::string& id);
   bool CycleBufferPluginLocked(int direction);
   unsigned clipboard_action_ = 0;

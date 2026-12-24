@@ -859,7 +859,8 @@ void TestCodexConnectorAndReturn() {
 }
 // Installing runs on its own thread, also for a package that is already here.
 void InstallAndEnable(workbench::Runtime& runtime, const char* id) {
-  Wait([&] { return runtime.ManagePlugin(id, "install", nullptr); }, "bundled package installs offline");
+  bool started = false;  // Wait asks once more at the end; a second install would find the first running
+  Wait([&] { return started = started || runtime.ManagePlugin(id, "install", nullptr); }, "bundled package installs offline");
   Wait([&] { return runtime.ManagePlugin(id, "enable", nullptr); }, "bundled package can be switched on");
 }
 // Polisher and LaTeX: any connector, one finished text, nothing half-written.
@@ -912,6 +913,71 @@ void TestAcademicPlugins() {
   Check(workbench::LoadSettings(&stored, nullptr) && stored.latex_connector == workbench::kClaudeKind &&
         stored.polisher_connector.empty() && stored.claude_model == "sonnet" && stored.claude_effort == "low", "choices survive a restart");
   for (const auto* id : {official::kPolisher, official::kLatex, official::kClaude})
+    Check(runtime.ManagePlugin(id, "uninstall", nullptr), "remove fixture plugins");
+  Check(runtime.Configure(original, {}, false, nullptr), "restore settings");
+  runtime.Stop();
+}
+// Reference: two questions to the connector, one search, one citable answer.
+void TestReference() {
+  const std::string found = R"({"success":true,"data":{"items":[{"id":"p1","source":"s","title":"Sleep and memory",)"
+      R"("abstract":"Sleep supports memory.","year":2020,"venue":"J. Sleep","doi":"10.1/x","authors":[{"name":"An Lin"}]}]}})";
+  const auto body = [](const std::string& text) { return core::Json{{"blocks", {{{"text", text}, {"title", nullptr}}}}}.dump(); };
+  std::atomic<unsigned> asked{0}, searched{0};
+  std::atomic<bool> invent{false}, hold{false}, stopped{false};
+  std::atomic<int> service{200};
+  workbench::Runtime runtime([&](const workbench::Settings& config, const workbench::Generation& job,
+      const std::function<bool(const std::string&)>& chunk, const std::function<bool()>&, std::string*) {
+    Check(config.ai_connector == workbench::kClaudeKind && job.plugin_id == official::kReference && job.connector_id == official::kClaude, "its own connector writes");
+    Check(job.source.find("sk-") == std::string::npos && job.instruction.find("sk-") == std::string::npos, "the key never reaches the AI");
+    if (asked++ % 2 == 0) {
+      Check(job.source.find("睡眠帮助记忆") != std::string::npos, "the viewpoint is in the question");
+      return chunk(body("sleep memory consolidation"));
+    }
+    Check(job.source.find("Sleep supports memory.") != std::string::npos, "the papers are in the second question");
+    return chunk(body(invent ? "没有来源[[7]]。" : "睡眠有助于记忆巩固[[1]]。"));
+  });
+  const std::string key = "sk-" + std::string(rimes::reference::kMaximumKeyBytes - 3, 'a');
+  std::atomic<bool> has_key{false};
+  runtime.reference_key = [&] { return has_key ? key : std::string(); };
+  runtime.reference_search = [&](const rimes::reference::HttpRequest& request, const std::function<bool()>& cancelled)
+      -> std::optional<workbench::PaperAnswer> {
+    ++searched;
+    Check(request.scheme == "https" && request.host == "www.minicod.com" && request.body.find("sleep memory consolidation") != std::string::npos, "the search");
+    while (hold) { if (cancelled()) { stopped = true; return {}; } Sleep(2); }
+    if (!service) return {};
+    return workbench::PaperAnswer{service, found};
+  };
+  const auto original = runtime.Configuration();
+  auto configured = original; configured.reference_style = "apa7";
+  Check(runtime.Configure(configured, {}, false, nullptr), "settings");
+  for (const auto* id : {official::kReference, official::kClaude, official::kMorse, official::kMusic}) InstallAndEnable(runtime, id);
+  Check(runtime.Instruments().size() == 2 && !runtime.SelectBufferPlugin(official::kMorse) && !runtime.SelectBufferPlugin(official::kMusic),
+        "instruments have windows, the Buffer does not write with them");
+  Check(runtime.SetMorseSpeed("fast") && !runtime.SetMorseSpeed("other"), "Morse speed is checked");
+  Check(runtime.SelectBufferPlugin(official::kReference) && runtime.SetPluginConnector(official::kReference, workbench::kClaudeKind), "Reference through Claude");
+  runtime.Paste("睡眠帮助记忆");
+  const auto finish = [&](const char* reason) { Wait([&] { return !runtime.Snapshot().value("busy", false); }, reason); return runtime.Snapshot(); };
+  runtime.Generate(false);
+  Check(finish("without a key")["result"] == "" && !asked && !searched && runtime.Snapshot().value("status", "").find("API Key") != std::string::npos, "a missing key is named first");
+  has_key = true;
+  runtime.Generate(false);
+  auto state = finish("written");
+  const auto text = state.value("result", "");
+  Check(asked == 2 && searched == 1 && text.find("睡眠有助于记忆巩固") != std::string::npos && text.find("Sleep and memory") != std::string::npos &&
+        text.find("[[1]]") == std::string::npos && state["result_blocks"].size() == 1 && state.value("ai_text", false), "one text with its reference");
+  Check(runtime.SetReferenceStyle("mla9") && !runtime.SetReferenceStyle("gbT7714"), "citation styles");
+  runtime.ReturnToEdit(); invent = true; runtime.Generate(false);
+  Check(finish("invented")["result"] == "", "an invented citation is refused");
+  runtime.ReturnToEdit(); invent = false; service = 0; asked = 0; runtime.Generate(false);
+  Check(finish("offline")["result"] == "" && runtime.Snapshot().value("status", "").find("Minicod") != std::string::npos, "the service is named when it does not answer");
+  runtime.ReturnToEdit(); service = 200; hold = true; asked = 0; runtime.Generate(false);
+  Wait([&] { return asked == 1 && searched >= 4; }, "search is waiting");
+  runtime.SelectBufferPlugin("");
+  Wait([&] { return stopped.load(); }, "choosing another plug-in ends the search");
+  workbench::Settings stored;
+  Check(workbench::LoadSettings(&stored, nullptr) && stored.reference_style == "mla9" && stored.morse_speed == "fast" &&
+        stored.reference_connector == workbench::kClaudeKind, "choices survive a restart");
+  for (const auto* id : {official::kReference, official::kClaude, official::kMorse, official::kMusic})
     Check(runtime.ManagePlugin(id, "uninstall", nullptr), "remove fixture plugins");
   Check(runtime.Configure(original, {}, false, nullptr), "restore settings");
   runtime.Stop();
@@ -1820,6 +1886,7 @@ int main() {
   run(TestCodexConnectorAndReturn);
   run(TestStreamingInferenceAndRetirement);
   run(TestAcademicPlugins);
+  run(TestReference);
   run(TestStreamInput);
   run(TestReadinessConfigurationCancellationAndWaitingClock);
   run(TestResetOnApplicationSwitchPreservesExternalDrafts);

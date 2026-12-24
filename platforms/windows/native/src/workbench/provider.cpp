@@ -1,5 +1,7 @@
 ﻿#include "ai_choices.hpp"
 #include "provider.hpp"
+#include "../plugin_core/morse_core.hpp"
+#include "../plugin_core/reference_core.hpp"
 #include "translation_languages.hpp"
 #include "scheme_import.hpp"
 
@@ -180,6 +182,9 @@ bool ValidSettings(const Settings& value) {
          ConnectorKind(value.ai_connector) &&
          (value.polisher_connector.empty() || ConnectorKind(value.polisher_connector)) &&
          (value.latex_connector.empty() || ConnectorKind(value.latex_connector)) &&
+         (value.reference_connector.empty() || ConnectorKind(value.reference_connector)) &&
+         reference::StyleID(reference::ParseStyle(value.reference_style)) == value.reference_style &&
+         morse::TimingFor(value.morse_speed).id == value.morse_speed &&
          ConnectorKind(value.stream_connector) && ValidStreamChoices(value.stream_candidates, value.stream_pace) &&
          ValidClaudeModel(value.claude_model) && ValidClaudeEffort(value.claude_effort) &&
          value.codex_path.size() <= 8192 && value.codex_path.find('\0') == std::string::npos &&
@@ -218,7 +223,10 @@ bool LoadSettings(Settings* value, std::string* error) {
     if (!ValidClaudeEffort(candidate.claude_effort)) candidate.claude_effort = "medium";
     candidate.polisher_connector = j.value("polisher_connector", "");
     candidate.latex_connector = j.value("latex_connector", "");
-    for (auto* choice : {&candidate.polisher_connector, &candidate.latex_connector})
+    candidate.reference_connector = j.value("reference_connector", "");
+    candidate.reference_style = reference::StyleID(reference::ParseStyle(j.value("reference_style", "")));
+    candidate.morse_speed = morse::TimingFor(j.value("morse_speed", "")).id;
+    for (auto* choice : {&candidate.polisher_connector, &candidate.latex_connector, &candidate.reference_connector})
       if (!ConnectorKind(*choice)) choice->clear();
     candidate.stream_connector = j.value("stream_connector", candidate.stream_connector);
     if (!ConnectorKind(candidate.stream_connector)) candidate.stream_connector = kApiKind;
@@ -383,6 +391,7 @@ bool SaveSettings(const Settings& value, std::string* error) {
               {"chatgpt_model", value.chatgpt_model}, {"chatgpt_effort", value.chatgpt_effort},
               {"claude_model", value.claude_model}, {"claude_effort", value.claude_effort},
               {"polisher_connector", value.polisher_connector}, {"latex_connector", value.latex_connector},
+              {"reference_connector", value.reference_connector}, {"reference_style", value.reference_style}, {"morse_speed", value.morse_speed},
               {"stream_connector", value.stream_connector}, {"stream_candidates", value.stream_candidates}, {"stream_pace", value.stream_pace},
               {"target_language", value.target_language}};
     j["connections"] = Json::array();

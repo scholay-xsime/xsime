@@ -149,6 +149,10 @@ add_library(RimesWorkbench STATIC
     src/plugin_core/unicode_text.cpp src/workbench/runtime_stream.cpp
     src/plugin_core/lexicon_core.cpp src/workbench/lexicon_review.cpp
     src/workbench/lexicon_review_ui.cpp src/workbench/tool_window.cpp
+    src/plugin_core/reference_core.cpp src/workbench/reference_writer.cpp
+    src/plugin_core/morse_core.cpp src/plugin_core/music_core.cpp src/plugin_core/music_synth.cpp
+    src/workbench/sound_output.cpp src/workbench/music_engine.cpp
+    src/workbench/morse_window.cpp src/workbench/music_window.cpp
     src/workbench/runtime.cpp
     src/workbench/settings_ui.cpp src/workbench/application_update.cpp
     src/workbench/user_lexicon.cpp src/workbench/user_lexicon_ui.cpp
@@ -206,7 +210,9 @@ rimes_use_unicode_console_entrypoint(RimesBroker)
 rimes_use_utf8_paths(RimesBroker)
 add_custom_command(TARGET RimesBroker POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory
-        "${CMAKE_CURRENT_SOURCE_DIR}/../translation" "$<TARGET_FILE_DIR:RimesBroker>/translation")
+        "${CMAKE_CURRENT_SOURCE_DIR}/../translation" "$<TARGET_FILE_DIR:RimesBroker>/translation"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${CMAKE_CURRENT_SOURCE_DIR}/../music" "$<TARGET_FILE_DIR:RimesBroker>/music")
 
 add_library(RimesTsf SHARED
     src/tsf/BrokerClient.cpp
@@ -495,6 +501,13 @@ if(RIMES_BUILD_TESTS)
     rimes_use_utf8_paths(RimesLexiconReviewTests)
     add_test(NAME RimesLexiconReview COMMAND RimesLexiconReviewTests)
     set_tests_properties(RimesLexiconReview PROPERTIES TIMEOUT 60)
+    add_executable(RimesInstrumentTests src/workbench/instruments_tests.cpp)
+    target_link_libraries(RimesInstrumentTests PRIVATE RimesWorkbench)
+    rimes_harden_target(RimesInstrumentTests)
+    rimes_use_unicode_console_entrypoint(RimesInstrumentTests)
+    rimes_use_utf8_paths(RimesInstrumentTests)
+    add_test(NAME RimesInstruments COMMAND RimesInstrumentTests "${CMAKE_CURRENT_SOURCE_DIR}/../music")
+    set_tests_properties(RimesInstruments PROPERTIES TIMEOUT 60)
     add_executable(RimesCloudSyncTests src/peripherals/cloud_sync_tests.cpp)
     target_link_libraries(RimesCloudSyncTests PRIVATE RimesWorkbench)
     rimes_harden_target(RimesCloudSyncTests)

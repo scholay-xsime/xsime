@@ -95,7 +95,9 @@ void ToolWindow::Enable(int id, bool enabled) {
   if ((IsWindowEnabled(child) != FALSE) == enabled) return;
   EnableWindow(child, enabled); InvalidateRect(child, nullptr, FALSE);
 }
-void ToolWindow::Mark(int id, bool marked) { marks_[id] = marked; InvalidateRect(Item(id), nullptr, FALSE); }
+void ToolWindow::Mark(int id, bool marked) {
+  if (const auto now = marks_.find(id); now != marks_.end() && now->second == marked) return;
+  marks_[id] = marked; InvalidateRect(Item(id), nullptr, FALSE); }
 void ToolWindow::Check(int id, bool checked) { checks_[id] = checked; InvalidateRect(Item(id), nullptr, FALSE); }
 unsigned ToolWindow::Menu(int below, const std::vector<ui::OwnerMenuItem>& items) {
   const auto keep = shared_from_this();
