@@ -1018,7 +1018,9 @@ bool BufferService::Deliver(bool all) {
         if (!model_.captures(token) || LiveTarget() != ic) {
             break;
         }
-        ic->commitString(block.text);
+        // A refused block stays, and auto-send waits its whole time again.
+        try { ic->commitString(block.text); }
+        catch (const std::exception&) { auto_send_clock_.Reset(); break; }
         sent.push_back(block.id);
         if (!all) {
             break;
