@@ -23,6 +23,7 @@
 #include "../plugin_core/stream_core.hpp"
 namespace rimes::windows::workbench {
 class UserLexiconService;
+class LexiconReview;
 class Runtime {
  public:
   std::function<std::vector<xsime::input::Switch>(const std::string&)> input_option_provider;
@@ -30,6 +31,8 @@ class Runtime {
   // Set before UI startup from the effective Broker engine configuration.
   std::filesystem::path log_directory, user_data_directory;
   std::shared_ptr<UserLexiconService> user_lexicon;
+  std::shared_ptr<LexiconReview> lexicon_review;  // ends before anything it asks
+  bool PluginEnabled(const std::string& id) { return !plugins_.Grant(id).empty(); }
   using APIGenerator = std::function<bool(const Settings&, const Generation&,
       const std::function<bool(const std::string&)>&, const std::function<bool()>&, std::string*)>;
   struct TranslationResources {

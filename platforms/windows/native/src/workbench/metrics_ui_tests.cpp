@@ -159,6 +159,7 @@ std::vector<workbench::PluginView> Plugins() {
            {"builtin.fly-chord-learning", "并击", "extension"},
            {"builtin.typing-speed", "打字测速", "extension"},
            {"builtin.statistics", "统计", "extension"},
+           {"builtin.lexicon-review", "词库学习", "extension"},
            {"builtin.apple-translation", "实时翻译", "buffer"},
            {"builtin.codex-cli", "Codex CLI", "buffer"},
            {"builtin.claude-code-cli", "Claude", "buffer"},

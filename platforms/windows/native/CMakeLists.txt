@@ -145,6 +145,8 @@ add_library(RimesWorkbench STATIC
     src/plugin_core/stream_core.cpp src/plugin_core/stream_session.cpp
     src/plugin_core/semantic_segments.cpp src/plugin_core/pinyin_hints.cpp
     src/plugin_core/unicode_text.cpp src/workbench/runtime_stream.cpp
+    src/plugin_core/lexicon_core.cpp src/workbench/lexicon_review.cpp
+    src/workbench/lexicon_review_ui.cpp src/workbench/tool_window.cpp
     src/workbench/runtime.cpp
     src/workbench/settings_ui.cpp src/workbench/application_update.cpp
     src/workbench/user_lexicon.cpp src/workbench/user_lexicon_ui.cpp
@@ -169,7 +171,7 @@ add_library(RimesWorkbench STATIC
     src/peripherals/mail_platform.cpp
     src/peripherals/mail_view.cpp
 )
-target_link_libraries(RimesWorkbench PUBLIC RimesMailCore secur32 dnsapi RimesProductDocuments RimesCore RimesEngine RimesSchemeImport RimesTypingMaterials comdlg32 winhttp ws2_32 bcrypt crypt32 advapi32 user32 d2d1 dwrite shell32 wtsapi32 ole32 oleaut32 uuid comctl32 gdi32 msimg32 dwmapi windowscodecs icu normaliz imm32 mfuuid runtimeobject)
+target_link_libraries(RimesWorkbench PUBLIC RimesMailCore secur32 dnsapi RimesProductDocuments RimesCore RimesEngine RimesSchemeImport RimesTypingMaterials comdlg32 winhttp ws2_32 bcrypt crypt32 advapi32 user32 d2d1 dwrite shell32 wtsapi32 ole32 oleaut32 uuid comctl32 gdi32 msimg32 dwmapi windowscodecs icu normaliz imm32 mfuuid runtimeobject uxtheme)
 target_include_directories(RimesWorkbench SYSTEM PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/third_party")
 rimes_harden_target(RimesWorkbench)
 
@@ -482,6 +484,13 @@ if(RIMES_BUILD_TESTS)
     rimes_use_utf8_paths(RimesUserLexiconTests)
     add_test(NAME RimesUserLexicon COMMAND RimesUserLexiconTests)
     set_tests_properties(RimesUserLexicon PROPERTIES TIMEOUT 30)
+    add_executable(RimesLexiconReviewTests src/workbench/lexicon_review_tests.cpp)
+    target_link_libraries(RimesLexiconReviewTests PRIVATE RimesWorkbench)
+    rimes_harden_target(RimesLexiconReviewTests)
+    rimes_use_unicode_console_entrypoint(RimesLexiconReviewTests)
+    rimes_use_utf8_paths(RimesLexiconReviewTests)
+    add_test(NAME RimesLexiconReview COMMAND RimesLexiconReviewTests)
+    set_tests_properties(RimesLexiconReview PROPERTIES TIMEOUT 60)
     add_executable(RimesBufferLayoutTests src/workbench/buffer_layout_tests.cpp)
     target_include_directories(RimesBufferLayoutTests PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/src"

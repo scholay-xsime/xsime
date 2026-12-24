@@ -32,6 +32,7 @@ struct SettingsUiCallbacks {
   std::function<std::string()> plugin_status;
   std::function<bool()> open_schemes;
   std::function<void(HWND, ui::ThemeId)> open_lexicon;
+  std::function<bool(const std::string&, HWND, ui::ThemeId)> open_plugin;
   std::function<void()> open_capsule, open_mailbox;
   std::function<void()> move_buffer_to_screen;
   std::function<bool(std::string*)> restart_broker;

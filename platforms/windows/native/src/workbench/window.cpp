@@ -33,6 +33,7 @@
 #include "buffer_anchor.hpp"
 #include "settings_ui.hpp"
 #include "user_lexicon.hpp"
+#include "lexicon_review.hpp"
 #include "translation_speech.hpp"
 #include "../peripherals/window.hpp"
 
@@ -433,8 +434,16 @@ void Window::EnsureSettings() {
                   L"\n日志：" + runtime.log_directory.wstring() + L"\n设置与历史：%LOCALAPPDATA%\\RIMES";
   cb.move_buffer_to_screen = [this] { MoveBufferToCurrentScreen(); };
   cb.restart_broker = runtime.restart_broker;
-  if (runtime.user_lexicon) cb.open_lexicon = [service = runtime.user_lexicon](HWND owner, ui::ThemeId selected_theme) {
-    ShowUserLexicon(owner, service, selected_theme);
+  if (runtime.user_lexicon) cb.open_lexicon = [this](HWND owner, ui::ThemeId selected_theme) {
+    std::function<void(HWND, ui::ThemeId)> review;
+    if (runtime.lexicon_review && runtime.lexicon_review->Enabled())
+      review = [service = runtime.lexicon_review](HWND parent, ui::ThemeId chosen) { ShowLexiconReview(parent, service, chosen); };
+    ShowUserLexicon(owner, runtime.user_lexicon, selected_theme, std::move(review));
+  };
+  cb.open_plugin = [this](const std::string& id, HWND owner, ui::ThemeId selected_theme) {
+    if (id != official::kLexicon || !runtime.lexicon_review) return false;
+    ShowLexiconReview(GetAncestor(owner, GA_ROOT), runtime.lexicon_review, selected_theme);
+    return true;
   };
   cb.open_maintenance_location = [this](unsigned action) {
     auto path = action == 0 ? runtime.log_directory : action == 1 ? runtime.user_data_directory : std::filesystem::path{};

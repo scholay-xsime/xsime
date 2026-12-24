@@ -237,7 +237,7 @@ void SettingsUiHost::Open(HWND owner, bool visible) {
   parity_->Create(hwnd_, callbacks_.load ? callbacks_.load() : Settings{}, callbacks_.connectors);
   if (callbacks_.metrics) extensions_ = std::make_unique<ExtensionPages>(hwnd_, ExtensionCallbacks{
       callbacks_.metrics, callbacks_.load, callbacks_.plugins, callbacks_.manage_plugin,
-      [this](ui::SettingsPage page) { OpenPage(owner_, page); }});
+      [this](ui::SettingsPage page) { OpenPage(owner_, page); }, callbacks_.open_plugin});
   for (const auto id : {5112, 6000, 6007, 6011, 6023, 6032})
     SetWindowSubclass(GetDlgItem(hwnd_, id), ComboProcedure, 1, reinterpret_cast<DWORD_PTR>(this));
   SetWindowSubclass(GetDlgItem(hwnd_, 6070), ConnectorScrollProcedure, 1, reinterpret_cast<DWORD_PTR>(this));

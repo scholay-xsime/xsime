@@ -2,6 +2,7 @@
 #include "runtime.hpp"
 #include "local_translation.hpp"
 #include "translation_languages.hpp"
+#include "lexicon_review.hpp"
 #include "official_features.hpp"
 #include "connector_ui.hpp"
 #include "claude_cli.hpp"
@@ -81,6 +82,7 @@ Runtime::Runtime(APIGenerator generate, TranslationResources resources,
 }
 Runtime::~Runtime() {
   Stop();
+  lexicon_review.reset();
   readiness_worker_.request_stop();
   if (readiness_worker_.joinable()) readiness_worker_.join();
   if (api_worker_.joinable()) api_worker_.join();
