@@ -239,16 +239,16 @@ jobs:
           platforms/linux/ime/build/rimes-schemes --import "$RUNNER_TEMP/wanxiang-t9-import" "$RUNNER_TEMP/wanxiang-original.zip" wanxiang_t9
           platforms/linux/ime/build/rimes-schemes --verify "$RUNNER_TEMP/wanxiang-t9-import" 64426 你好
 
-      - name: Actual GTK, Qt and XIM terminal hosts
+      - name: Actual GTK, Qt, Firefox and XIM terminal hosts
         run: |
           dbus-run-session --config-file=platforms/linux/ime/tests/portal_fixture_bus.conf -- xvfb-run -a python3 platforms/linux/ime/tests/e2e/desktop_hosts.py \
-            platforms/linux/ime/build "$RUNNER_TEMP/translation-shared" "$RUNNER_TEMP/desktop-hosts"
+            platforms/linux/ime/build "$RUNNER_TEMP/translation-shared" "$RUNNER_TEMP/desktop-hosts" --firefox "$(command -v firefox)"
 
       - name: The same hosts in Wayland windows
         run: |
           bash scripts/ci/install-ubuntu-packages.sh sway wtype foot grim qtwayland5
           dbus-run-session --config-file=platforms/linux/ime/tests/portal_fixture_bus.conf -- python3 platforms/linux/ime/tests/e2e/desktop_hosts.py --wayland \
-            platforms/linux/ime/build "$RUNNER_TEMP/translation-shared" "$RUNNER_TEMP/desktop-hosts/wayland"
+            platforms/linux/ime/build "$RUNNER_TEMP/translation-shared" "$RUNNER_TEMP/desktop-hosts/wayland" --firefox "$(command -v firefox)"
 
       - name: Upload desktop host observations
         if: always()
