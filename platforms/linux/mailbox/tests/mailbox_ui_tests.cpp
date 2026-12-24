@@ -302,7 +302,13 @@ int main(int argc, char** argv) {
             Wait([&] { return dialog() && GTK_IS_FILE_CHOOSER(dialog()); });
             gtk_file_chooser_set_current_folder(GTK_FILE_CHOOSER(dialog()), root.c_str());
             gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(dialog()), "exported.png");
-            Pump(150);
+            // The chooser reads its folder in the background and has no file name before.
+            Wait([&] {
+                auto* name = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dialog()));
+                const bool ready = name && root / "exported.png" == name;
+                g_free(name);
+                return ready;
+            });
             gtk_dialog_response(GTK_DIALOG(dialog()), GTK_RESPONSE_ACCEPT);
             Wait([&] { return std::filesystem::exists(root / "exported.png"); });
             Check(rimes::runtime::PrivateDirectory(root).Read("exported.png", 1048576) == png,
