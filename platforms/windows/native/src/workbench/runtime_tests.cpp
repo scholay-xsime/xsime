@@ -955,7 +955,9 @@ void TestReference() {
         "instruments have windows, the Buffer does not write with them");
   Check(runtime.SetMorseSpeed("fast") && !runtime.SetMorseSpeed("other"), "Morse speed is checked");
   Check(runtime.SelectBufferPlugin(official::kReference) && runtime.SetPluginConnector(official::kReference, workbench::kClaudeKind), "Reference through Claude");
-  runtime.Paste("睡眠帮助记忆");
+  const auto peer = GetCurrentProcessId() + 1; const auto target = runtime.Register(peer, 1050, 1050);
+  runtime.Focus(target); runtime.Bind(peer); runtime.Paste("睡眠帮助记忆");
+  Check(runtime.Snapshot()["source"] == "睡眠帮助记忆", "the viewpoint is in the Buffer");
   const auto finish = [&](const char* reason) { Wait([&] { return !runtime.Snapshot().value("busy", false); }, reason); return runtime.Snapshot(); };
   runtime.Generate(false);
   Check(finish("without a key")["result"] == "" && !asked && !searched && runtime.Snapshot().value("status", "").find("API Key") != std::string::npos, "a missing key is named first");
