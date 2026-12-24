@@ -210,7 +210,7 @@ enum PresetBufferPluginCatalog {
             defaultInstalled: false,
             defaultEnabled: false,
             downloadAssetName: "preset-plugin-builtin.morse-0.1.0.json",
-            sha256: "3abfd27e527867dd0542598c3edb29887b1180e643be96ac3b1716529cdda4c9"
+            sha256: "1202745091cd10b886c41ddce0fa398d3b7c60108736a7da0e7e284d93114451"
         ),
         PresetBufferPluginCatalogEntry(
             id: "builtin.music",
@@ -223,7 +223,7 @@ enum PresetBufferPluginCatalog {
             defaultInstalled: false,
             defaultEnabled: false,
             downloadAssetName: "preset-plugin-builtin.music-0.2.3.json",
-            sha256: "8b71ff759004630f0f0b16de81a77f07aa2bd807948126bee4849b9e78478d46"
+            sha256: "a2eee315b889792ed280d697f77df426dea9cd1694aee5f678b271a6f070a82a"
         ),
         PresetBufferPluginCatalogEntry(
             id: "builtin.openai-compatible",
@@ -262,7 +262,7 @@ enum PresetBufferPluginCatalog {
             defaultInstalled: false,
             defaultEnabled: false,
             downloadAssetName: "preset-plugin-builtin.scholay-0.1.0.json",
-            sha256: "557cc3925a5b5545e18f51db53f1f1331e2a520096ef74147c9e22006282bc47"
+            sha256: "e63d54a01be22bede0279113372368acc698e18e8e430c781a677f8fa4e895d7"
         ),
         PresetBufferPluginCatalogEntry(
             id: "builtin.statistics",

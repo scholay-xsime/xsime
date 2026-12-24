@@ -26,6 +26,10 @@
     "macos": {
       "distribution": "download",
       "legacyID": "builtin.morse"
+    },
+    "windows": {
+      "distribution": "bundled",
+      "legacyID": "builtin.morse"
     }
   },
   "runtime": "host-interpreted",

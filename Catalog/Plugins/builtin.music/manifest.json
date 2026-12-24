@@ -25,6 +25,10 @@
     "macos": {
       "distribution": "download",
       "legacyID": "builtin.music"
+    },
+    "windows": {
+      "distribution": "bundled",
+      "legacyID": "builtin.music"
     }
   },
   "runtime": "host-interpreted",

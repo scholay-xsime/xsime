@@ -26,6 +26,10 @@
     "macos": {
       "distribution": "download",
       "legacyID": "builtin.scholay"
+    },
+    "windows": {
+      "distribution": "bundled",
+      "legacyID": "builtin.scholay"
     }
   },
   "runtime": "host-interpreted",
