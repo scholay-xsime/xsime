@@ -159,7 +159,7 @@ class Writer {
     type->SetUINT64(MF_MT_FRAME_RATE, static_cast<UINT64>(fps) << 32 | 1U);
     type->SetUINT64(MF_MT_PIXEL_ASPECT_RATIO, 1ULL << 32 | 1U);
     type->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
-    type->SetUINT32(MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709);
+    type->SetUINT32(MF_MT_YUV_MATRIX, effects::HighDefinition(size_.cx, size_.cy) ? MFVideoTransferMatrix_BT709 : MFVideoTransferMatrix_BT601);
     type->SetUINT32(MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709);
     type->SetUINT32(MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709);
     type->SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235);

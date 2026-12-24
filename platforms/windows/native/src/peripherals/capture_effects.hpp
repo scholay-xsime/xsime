@@ -117,14 +117,18 @@ void Mirror(Image& image) {
     std::reverse(row, row + image.width);
   }
 }
-// BT.709 studio range, the layout every H.264 encoder takes. Both sizes even.
+// Players that ignore the colour mark of a file go by its size.
+inline bool HighDefinition(long width, long height) { return width >= 1280 || height > 576; }
+// Studio range, the layout every H.264 encoder takes: BT.709 for high
+// definition, BT.601 below. Both sizes even.
 inline void ToNv12(const std::uint32_t* pixels, int width, int height, std::uint8_t* out) {
+  const bool hd = HighDefinition(width, height);
   auto* chroma = out + static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
   for (int y = 0; y < height; ++y) {
     const auto* row = pixels + static_cast<std::size_t>(y) * static_cast<std::size_t>(width);
     for (int x = 0; x < width; ++x) {
       const int r = row[x] >> 16 & 255U, g = row[x] >> 8 & 255U, b = row[x] & 255U;
-      *out++ = static_cast<std::uint8_t>((47 * r + 157 * g + 16 * b + 128) / 256 + 16);
+      *out++ = static_cast<std::uint8_t>((hd ? 47 * r + 157 * g + 16 * b + 128 : 66 * r + 129 * g + 25 * b + 128) / 256 + 16);
     }
     if (y & 1) continue;
     const auto* next = row + width;
@@ -133,8 +137,8 @@ inline void ToNv12(const std::uint32_t* pixels, int width, int height, std::uint
       for (const auto pixel : {row[x], row[x + 1], next[x], next[x + 1]}) {
         r += static_cast<int>(pixel >> 16 & 255U); g += static_cast<int>(pixel >> 8 & 255U); b += static_cast<int>(pixel & 255U);
       }
-      *chroma++ = static_cast<std::uint8_t>((-26 * r - 86 * g + 112 * b + 512 + 131072) / 1024);
-      *chroma++ = static_cast<std::uint8_t>((112 * r - 102 * g - 10 * b + 512 + 131072) / 1024);
+      *chroma++ = static_cast<std::uint8_t>(((hd ? -26 * r - 86 * g : -38 * r - 74 * g) + 112 * b + 512 + 131072) / 1024);
+      *chroma++ = static_cast<std::uint8_t>((112 * r - (hd ? 102 * g + 10 * b : 94 * g + 18 * b) + 512 + 131072) / 1024);
     }
   }
 }

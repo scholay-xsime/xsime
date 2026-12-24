@@ -41,11 +41,12 @@ int main() {
   Check(four.pixels == left.pixels, "four quarter turns");
   Mirror(left);
   Check(left.pixels == std::vector<std::uint32_t>{3, 2, 1, 6, 5, 4}, "mirrored");
-  const auto nv12 = [](std::uint32_t color) {
-    const auto image = Plain(2, 2, color);
-    std::vector<std::uint8_t> out(6);
-    ToNv12(image.pixels.data(), 2, 2, out.data());
-    return out;
+  const auto nv12 = [](std::uint32_t color, int width = 1280) {
+    const auto image = Plain(width, 2, color);
+    std::vector<std::uint8_t> out(static_cast<std::size_t>(width) * 3);
+    ToNv12(image.pixels.data(), width, 2, out.data());
+    const auto chroma = static_cast<std::size_t>(width) * 2;
+    return std::vector<std::uint8_t>{out[0], out[1], out[2], out[3], out[chroma], out[chroma + 1]};
   };
   const auto close_to = [](int a, int b) { return std::abs(a - b) <= 2; };
   const auto white = nv12(0xffffffffU), black = nv12(0xff000000U), red = nv12(0xffff0000U), blue = nv12(0xff0000ffU);
@@ -53,6 +54,9 @@ int main() {
   Check(close_to(black[0], 16) && close_to(black[4], 128) && close_to(black[5], 128), "black");
   Check(close_to(red[0], 63) && close_to(red[4], 102) && close_to(red[5], 240), "red");
   Check(close_to(blue[0], 32) && close_to(blue[4], 240) && close_to(blue[5], 118), "blue");
+  const auto small_red = nv12(0xffff0000U, 2), small_blue = nv12(0xff0000ffU, 2);
+  Check(close_to(small_red[0], 82) && close_to(small_red[4], 90) && close_to(small_red[5], 240), "red below high definition");
+  Check(close_to(small_blue[0], 41) && close_to(small_blue[4], 240) && close_to(small_blue[5], 110), "blue below high definition");
   Check(JoinWords({"你", "好", "，", "XSIME", "输", "入", "法"}) == "你好，XSIME输入法", "Chinese has no spaces");
   Check(JoinWords({"Hello", "world", "2026", "年"}) == "Hello world 2026年" && JoinWords({"it’s", "…", "“ok”"}) == "it’s … “ok”", "Latin keeps them");
   Check(JoinWords({}).empty() && JoinWords({"", "a"}) == "a", "empty words");

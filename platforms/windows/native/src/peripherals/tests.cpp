@@ -2750,6 +2750,53 @@ void RealRecognition() {
   std::cout << "recognised: " << text << std::endl;
   Check(text.find("HELLO") != std::string::npos && text.find("2026") != std::string::npos, "the recogniser of Windows reads the picture");
 }
+struct DecodedVideo {
+  unsigned frames = 0;
+  std::uint32_t first = 0, last = 0;
+  LONGLONG end = 0;
+  static bool Near(std::uint32_t pixel, std::uint32_t wanted) {
+    for (const int shift : {0, 8, 16})
+      if (std::abs(static_cast<int>(pixel >> shift & 255) - static_cast<int>(wanted >> shift & 255)) >= 12) return false;
+    return true;
+  }
+  bool Starts(std::uint32_t color) const { return Near(first, color); }
+  bool Ends(std::uint32_t color) const { return Near(last, color); }
+};
+DecodedVideo DecodeVideo(const std::filesystem::path& file, int width, int height) {
+  DecodedVideo result;
+  Microsoft::WRL::ComPtr<IMFAttributes> attributes;
+  Microsoft::WRL::ComPtr<IMFSourceReader> reader;
+  Microsoft::WRL::ComPtr<IMFMediaType> type, native;
+  constexpr auto stream = static_cast<DWORD>(MF_SOURCE_READER_FIRST_VIDEO_STREAM);
+  Check(SUCCEEDED(MFCreateAttributes(&attributes, 1)) && SUCCEEDED(attributes->SetUINT32(MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, TRUE)) &&
+      SUCCEEDED(MFCreateSourceReaderFromURL(file.c_str(), attributes.Get(), &reader)) && SUCCEEDED(MFCreateMediaType(&type)), "the video opens");
+  UINT32 matrix = 0;
+  if (SUCCEEDED(reader->GetNativeMediaType(stream, 0, &native))) native->GetUINT32(MF_MT_YUV_MATRIX, &matrix);
+  type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
+  type->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_RGB32);
+  Check(SUCCEEDED(reader->SetCurrentMediaType(stream, nullptr, type.Get())), "it can be decoded");
+  for (;;) {
+    DWORD flags = 0;
+    LONGLONG time = 0;
+    Microsoft::WRL::ComPtr<IMFSample> sample;
+    Check(SUCCEEDED(reader->ReadSample(stream, 0, nullptr, &flags, &time, &sample)), "frames");
+    if (sample) {
+      Microsoft::WRL::ComPtr<IMFMediaBuffer> buffer;
+      BYTE* data = nullptr;
+      DWORD length = 0;
+      Check(SUCCEEDED(sample->ConvertToContiguousBuffer(&buffer)) && SUCCEEDED(buffer->Lock(&data, nullptr, &length)) &&
+          length >= static_cast<DWORD>(width * height * 4), "pixels");
+      memcpy(&result.last, data + (height / 2 * width + width / 2) * 4, 4);
+      if (!result.frames++) result.first = result.last;
+      buffer->Unlock();
+      result.end = time;
+    }
+    if (flags & MF_SOURCE_READERF_ENDOFSTREAM) break;
+  }
+  std::cout << "video " << width << "x" << height << ": " << result.frames << " frames, " << result.end / 10000 << " ms, matrix " << matrix
+            << ", " << std::hex << result.first << " to " << result.last << std::dec << std::endl;
+  return result;
+}
 void ScreenRecording(const std::filesystem::path& root, const std::filesystem::path& output) {
   Check(RecordingSize(1921, 1081, 1080).cy == 1080 && RecordingSize(1920, 1080, 1080).cx == 1920 &&
       RecordingSize(3840, 2160, 1080).cx == 1920 && RecordingSize(101, 77, 1080).cx == 100 && RecordingSize(20, 20, 1080).cx == 48,
@@ -2802,42 +2849,25 @@ void ScreenRecording(const std::filesystem::path& root, const std::filesystem::p
 
   // Read it back with the decoder of Windows.
   Check(SUCCEEDED(MFStartup(MF_VERSION)), "media platform");
+  const auto small = DecodeVideo(file, 400, 300);
+  Check(small.frames >= 10 && small.Starts(0xe02020U) && small.Ends(0x20c040U), "colours and order are right");
+  Check(small.end > 13000000 && small.end < 26000000, "the pause is not part of the video");
   {
-    Microsoft::WRL::ComPtr<IMFAttributes> attributes;
-    Microsoft::WRL::ComPtr<IMFSourceReader> reader;
-    Microsoft::WRL::ComPtr<IMFMediaType> type;
-    Check(SUCCEEDED(MFCreateAttributes(&attributes, 1)) && SUCCEEDED(attributes->SetUINT32(MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, TRUE)) &&
-        SUCCEEDED(MFCreateSourceReaderFromURL(file.c_str(), attributes.Get(), &reader)) && SUCCEEDED(MFCreateMediaType(&type)), "the video opens");
-    type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
-    type->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_RGB32);
-    Check(SUCCEEDED(reader->SetCurrentMediaType(static_cast<DWORD>(MF_SOURCE_READER_FIRST_VIDEO_STREAM), nullptr, type.Get())), "it can be decoded");
-    std::uint32_t first = 0, last = 0;
-    LONGLONG end = 0;
-    unsigned count = 0;
-    for (;;) {
-      DWORD flags = 0;
-      LONGLONG time = 0;
-      Microsoft::WRL::ComPtr<IMFSample> sample;
-      Check(SUCCEEDED(reader->ReadSample(static_cast<DWORD>(MF_SOURCE_READER_FIRST_VIDEO_STREAM), 0, nullptr, &flags, &time, &sample)), "frames");
-      if (sample) {
-        Microsoft::WRL::ComPtr<IMFMediaBuffer> buffer;
-        BYTE* data = nullptr;
-        DWORD length = 0;
-        Check(SUCCEEDED(sample->ConvertToContiguousBuffer(&buffer)) && SUCCEEDED(buffer->Lock(&data, nullptr, &length)) && length >= 400 * 300 * 4, "pixels");
-        memcpy(&last, data + (150 * 400 + 200) * 4, 4);
-        if (!count++) first = last;
-        buffer->Unlock();
-        end = time;
-      }
-      if (flags & MF_SOURCE_READERF_ENDOFSTREAM) break;
-    }
-    const auto near_color = [](std::uint32_t pixel, int r, int g, int b) {
-      return std::abs(static_cast<int>(pixel >> 16 & 255) - r) < 24 && std::abs(static_cast<int>(pixel >> 8 & 255) - g) < 24 &&
-          std::abs(static_cast<int>(pixel & 255) - b) < 24;
-    };
-    std::cout << "video: " << count << " frames, " << end / 10000 << " ms, " << std::hex << first << " to " << last << std::dec << std::endl;
-    Check(count >= 10 && near_color(first, 0xe0, 0x20, 0x20) && near_color(last, 0x20, 0xc0, 0x40), "colours and order are right");
-    Check(end > 13000000 && end < 26000000, "the pause is not part of the video");
+    // Large pictures are written, and read, with the other colour matrix.
+    const auto large = root / L"large.mp4";
+    Recorder recorder;
+    std::atomic<int> count = 0;
+    recorder.Start({0, 0, 1280, 720}, large, {}, [&](std::vector<std::uint32_t>& pixels) {
+      pixels.assign(1280 * 720, ++count < 8 ? 0xffe02020U : 0xff20c040U);
+      return true;
+    });
+    const auto limit = GetTickCount64() + 20000;
+    while (count < 20 && !recorder.Finished() && GetTickCount64() < limit) Sleep(5);
+    recorder.Stop();
+    while (!recorder.Finished() && GetTickCount64() < limit) Sleep(5);
+    Check(recorder.Finished() && recorder.Error().empty(), "a large recording ends");
+    const auto video = DecodeVideo(large, 1280, 720);
+    Check(video.frames >= 10 && video.Starts(0xe02020U) && video.Ends(0x20c040U), "large pictures keep their colours");
   }
   MFShutdown();
   if (!output.empty()) {
