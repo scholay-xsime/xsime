@@ -64,6 +64,8 @@ struct ManagerWindow::Impl {
     Snapshot state;
     Record draft;
     bool dirty = false, updating = false, preview = false, writing = false;
+    std::optional<Json> next_step;
+    std::string shown_modules;
     int layout_width = 0, layout_height = 0;
     std::string detail_key, theme;
     std::shared_ptr<GdkPixbuf> clipboard_picture;
@@ -651,7 +653,12 @@ struct ManagerWindow::Impl {
         if (dirty && !ConfirmCurrent("放弃未保存的修改？","当前编辑尚未保存。")) return false;
         dirty=false; return true;
     }
-    void Navigate(Json command) { if (command.at("op")=="search" || Discard()) send(command.dump()); }
+    // What is pressed during a save is done once the save has succeeded.
+    void Navigate(Json command) {
+        if (command.at("op") == "search") send(command.dump());
+        else if (writing) next_step = std::move(command);
+        else if (Discard()) send(command.dump());
+    }
     void Changed() { if (!updating) { dirty=true; gtk_label_set_text(GTK_LABEL(status),"未保存的修改"); Controls(); } }
     void ClearDraft() {
         if (read_cancel) read_cancel->store(true);
@@ -964,11 +971,15 @@ struct ManagerWindow::Impl {
             Post([this,life,result,saved=std::move(saved),removing,module,error=std::move(error)] {
                 if (!life->load()) return;
                 writing=false;
+                const auto next = std::exchange(next_step, std::nullopt);
                 if (result==StoreStatus::Ok) {
                     dirty=false; if (module == Module::Notes) suspended_draft.reset(); else suspended_resource.reset();
                     suspended_rich.reset();
                     ClearDraft();
-                    if (state.visible && state.managing && !state.password_field) SendCommand("refresh",removing?"":saved.id);
+                    if (state.visible && state.managing && !state.password_field) {
+                        SendCommand("refresh",removing?"":saved.id);
+                        if (next) Navigate(*next);
+                    }
                 } else {
                     if (suspended_draft && state.visible && state.managing && !state.password_field && state.module=="notes") {
                         draft=*suspended_draft; detail_key=suspended_key; FillDraft();
@@ -1007,6 +1018,21 @@ struct ManagerWindow::Impl {
         if(!jobs.Run(cancelled,std::move(work),[complete]{complete(StoreStatus::Invalid,{});})) complete(StoreStatus::Invalid,{});
     }
 
+    void ShowModules() {
+        Clear(modules);
+        for (auto module : state.modules) {
+            const auto& definition=ModuleDefinition(module); const bool selected=state.module==ModuleRaw(module);
+            auto* button=Button(definition.at("title"),[this,module] { Navigate({{"v",1},{"op","module"},{"text",ModuleRaw(module)}}); },"capsule-module");
+            gtk_button_set_image(GTK_BUTTON(button),Icon(definition.at("icon"),11)); gtk_button_set_always_show_image(GTK_BUTTON(button),TRUE);
+            if(selected) Class(button,"selected");
+            gtk_widget_set_halign(button,GTK_ALIGN_START); Add(modules,button);
+            if(selected) for(const auto& filter:definition.at("filters")) {
+                auto* choice=Button(filter.at("title"),[this,id=filter.at("id").get<std::string>()] { Navigate({{"v",1},{"op","filter"},{"text",id}}); },"capsule-filter");
+                if(state.filter==filter.at("id").get<std::string>()) Class(choice,"selected");
+                gtk_widget_set_halign(choice,GTK_ALIGN_START); Add(modules,choice);
+            }
+        }
+    }
     void Apply(const Snapshot& snapshot) {
         if(password_view)password_view->Apply(snapshot);
         const bool notes_enabled=std::find(snapshot.modules.begin(),snapshot.modules.end(),Module::Notes)!=snapshot.modules.end();
@@ -1059,19 +1085,10 @@ struct ManagerWindow::Impl {
         if (state.query!=gtk_entry_get_text(GTK_ENTRY(search))) gtk_entry_set_text(GTK_ENTRY(search),state.query.c_str());
         updating=false;
         gtk_label_set_text(GTK_LABEL(count),CountText(state.count).c_str()); gtk_label_set_text(GTK_LABEL(hint),state.hint.c_str());
-        Clear(modules);
-        for (auto module : state.modules) {
-            const auto& definition=ModuleDefinition(module); const bool selected=state.module==ModuleRaw(module);
-            auto* button=Button(definition.at("title"),[this,module] { Navigate({{"v",1},{"op","module"},{"text",ModuleRaw(module)}}); },"capsule-module");
-            gtk_button_set_image(GTK_BUTTON(button),Icon(definition.at("icon"),11)); gtk_button_set_always_show_image(GTK_BUTTON(button),TRUE);
-            if(selected) Class(button,"selected");
-            gtk_widget_set_halign(button,GTK_ALIGN_START); Add(modules,button);
-            if(selected) for(const auto& filter:definition.at("filters")) {
-                auto* choice=Button(filter.at("title"),[this,id=filter.at("id").get<std::string>()] { Navigate({{"v",1},{"op","filter"},{"text",id}}); },"capsule-filter");
-                if(state.filter==filter.at("id").get<std::string>()) Class(choice,"selected");
-                gtk_widget_set_halign(choice,GTK_ALIGN_START); Add(modules,choice);
-            }
-        }
+        // A new button under a pressed mouse would lose the click.
+        auto shown=state.theme+'\n'+state.module+'\n'+state.filter;
+        for (auto module : state.modules) shown+=std::string("\n")+ModuleRaw(module);
+        if (std::exchange(shown_modules,shown)!=shown) ShowModules();
         auto* focused=gtk_window_get_focus(GTK_WINDOW(window));
         const bool list_focused=focused && gtk_widget_is_ancestor(focused,list);
         Clear(list);

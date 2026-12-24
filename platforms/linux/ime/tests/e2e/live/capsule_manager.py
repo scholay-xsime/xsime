@@ -105,7 +105,6 @@ def scenario(desktop):
     window.fill("改名的技能", name="capsule-resource-title")
     window.click(name="capsule-save")
     wait(lambda: 'title: "改名的技能"' in skill.read_text(), lambda: skill.read_text())
-    window.gone(text="正在保存…")  # the modules wait for it
     lists("改名的技能")
     assert "capsule: skill\n" in skill.read_text() and 'x_public: "保留"' in skill.read_text(), skill.read_text()
     window.click(cls="capsule-module", label="捕获")
