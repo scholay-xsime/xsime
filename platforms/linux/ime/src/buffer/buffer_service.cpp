@@ -773,14 +773,17 @@ void BufferService::OnDeactivate(InputContext* ic, bool switching_im) {
 }
 
 void BufferService::OnInputContextDestroyed(InputContext* ic) {
-    InvalidateMailboxFocus();
     if (ic == nullptr) {
+        InvalidateMailboxFocus();
         return;
     }
     const auto token = TokenFor(ic);
     FCITX_LOGC(rimes_buffer_log, Info) << "ic destroyed token=" << token;
     const bool ours = model_.captures(token) || pending_unfocus_token_ == token ||
                       target_token_ == token;
+    // Every message Mailbox draws has a context of its own. One that goes away
+    // without the focus must not end the transfer that made Mailbox draw again.
+    if (ours || ic->hasFocus()) InvalidateMailboxFocus();
     if (!ours) {
         return;
     }

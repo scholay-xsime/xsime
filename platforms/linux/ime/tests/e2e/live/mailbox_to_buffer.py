@@ -41,6 +41,13 @@ def scenario(desktop):
             desktop.key("Return")
             wait(lambda: host() == before + block, lambda: f"after {before!r} and {block!r} the host holds {host()!r}")
 
+    def join():
+        """加入 Buffer, once the message is there and marked as read."""
+        mailbox.one(label="加入 Buffer", type="GtkButton")
+        mailbox.gone(cls="mailbox-unread")
+        mailbox.click(label="加入 Buffer", type="GtkButton")
+        mailbox.one(contains="已加入 Buffer")
+
     def delete():
         mailbox.click(label="删除会话")
         mailbox.click(label="删除", type="GtkButton")
@@ -76,8 +83,7 @@ def scenario(desktop):
     desktop.activate("^Mailbox$")
     mailbox.click(name="mailbox-nav-inbox")
     mailbox.click(type="GtkButton", label="公开收件")
-    mailbox.click(label="加入 Buffer", type="GtkButton")
-    mailbox.one(contains="已加入 Buffer")
+    join()
     delete()
     wait(lambda: not threads(), "deleted receipt")
     send("收件正文第一行。")
@@ -90,9 +96,8 @@ def scenario(desktop):
     mailbox.click(name="mailbox-composer-input")
     desktop.paste("公开的问题")
     mailbox.click(name="mailbox-send")
-    mailbox.click(label="加入 Buffer", type="GtkButton")
+    join()
     assert not mailbox.nameless(), mailbox.nameless()
-    mailbox.one(contains="已加入 Buffer")
     delete()
     wait(lambda: not threads(), "deleted conversation")
     send("公开🙂。", "\n", "\n", "第二句。")
