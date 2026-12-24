@@ -5,9 +5,11 @@
 #include <cstdlib>
 #include <string>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 #include <fcitx-utils/dbus/bus.h>
 #include <fcitx-utils/dbus/variant.h>
+#include <fcitx-utils/event.h>
 
 namespace fcitx {
 namespace {
@@ -17,36 +19,55 @@ constexpr auto managerInterface = "org.freedesktop.login1.Manager";
 constexpr auto sessionInterface = "org.freedesktop.login1.Session";
 constexpr auto properties = "org.freedesktop.DBus.Properties";
 constexpr uint64_t timeout = 2000000;
+constexpr uint64_t firstRetry = 500000, lastRetry = 30000000;
 using Slot = std::unique_ptr<dbus::Slot>;
+
+// A service can own a saver name only to take inhibit requests: Cinnamon's
+// csd-screensaver-proxy answers GetActive with NotSupported. Such a provider
+// has no lock state to report. Timeouts and all other errors stay unknown.
+bool HasNoSuchMethod(const std::string& error) {
+    return error == "org.freedesktop.DBus.Error.NotSupported" ||
+        error == "org.freedesktop.DBus.Error.UnknownMethod" ||
+        error == "org.freedesktop.DBus.Error.UnknownInterface";
+}
 }
 
 struct SessionMonitor::Impl {
-    enum Reason { Sleep, Locked, Inactive, Freedesktop, Gnome, Kde, Count };
+    enum Reason { Sleep, Locked, Inactive, Freedesktop, Gnome, Kde, Cinnamon, Count };
     struct Channel { bool blocked = true; uint64_t revision = 0; Slot query; };
     struct Provider {
         dbus::Bus* bus = nullptr;
         const char *name = "", *path = "", *interface = "";
         std::string owner;
         bool seen = false;
+        // The service leaves the bus when idle, so its absence keeps the last
+        // known state instead of making it unknown.
+        bool transient = false;
+        bool unsupported = false;
+        uint64_t retryDelay = firstRetry;
+        std::unique_ptr<EventSourceTime> retry;
         uint64_t epoch = 0;
         Slot ownerQuery, ownerWatch, sessionQuery;
         std::vector<Slot> signals, sessionSignals;
     };
     std::unique_ptr<dbus::Bus> system, desktop;
     std::array<Channel, Count> channels;
-    std::array<Provider, 4> providers;
+    std::array<Provider, 5> providers;
+    EventLoop& events;
     std::string sessionPath;
     bool sessionSeen = false, active = false;
     std::function<void(bool)> changed;
 
-    Impl(EventLoop& loop, std::function<void(bool)> callback) : changed(std::move(callback)) {
+    Impl(EventLoop& loop, std::function<void(bool)> callback) : events(loop), changed(std::move(callback)) {
         Publish(); // Shield while asynchronous initial state is being read.
         system = Connect(dbus::BusType::System, loop);
         desktop = Connect(dbus::BusType::Session, loop);
         providers[0].bus = system.get(); providers[0].name = login;
         providers[0].path = managerPath; providers[0].interface = managerInterface;
-        const char* names[] = {"org.freedesktop.ScreenSaver", "org.gnome.ScreenSaver", "org.kde.screensaver"};
-        const char* paths[] = {"/org/freedesktop/ScreenSaver", "/org/gnome/ScreenSaver", "/ScreenSaver"};
+        const char* names[] = {"org.freedesktop.ScreenSaver", "org.gnome.ScreenSaver", "org.kde.screensaver",
+                               "org.cinnamon.ScreenSaver"};
+        const char* paths[] = {"/org/freedesktop/ScreenSaver", "/org/gnome/ScreenSaver", "/ScreenSaver",
+                               "/org/cinnamon/ScreenSaver"};
         for (unsigned i = 1; i < providers.size(); ++i) {
             providers[i].bus = desktop.get(); providers[i].name = names[i - 1];
             providers[i].path = paths[i - 1]; providers[i].interface = names[i - 1];
@@ -54,6 +75,9 @@ struct SessionMonitor::Impl {
         // KDE exports only configure/AboutToLock on org.kde.screensaver;
         // GetActive/ActiveChanged belong to the standard adaptor on this path.
         providers[3].interface = "org.freedesktop.ScreenSaver";
+        // cinnamon-screensaver exits after 30 idle seconds and is started again
+        // to lock. Since Cinnamon 6.8 the shell itself owns the name.
+        providers[4].transient = true;
         for (unsigned i = 0; i < providers.size(); ++i) Watch(i);
         Publish();
     }
@@ -62,7 +86,7 @@ struct SessionMonitor::Impl {
         for (auto& channel : channels) channel.query.reset();
         for (auto& provider : providers) {
             provider.signals.clear(); provider.sessionSignals.clear();
-            provider.ownerQuery.reset(); provider.ownerWatch.reset(); provider.sessionQuery.reset();
+            provider.retry.reset(); provider.ownerQuery.reset(); provider.ownerWatch.reset(); provider.sessionQuery.reset();
         }
     }
     static std::unique_ptr<dbus::Bus> Connect(dbus::BusType type, EventLoop& loop) {
@@ -126,7 +150,7 @@ struct SessionMonitor::Impl {
                 [this, i](dbus::Message& msg) {
                     if (!Sender(i, msg) || msg.signature() != "b") return false;
                     bool value = true; msg >> value;
-                    if (msg) Set(i + 2, value);
+                    if (msg) SaverChanged(i, value);
                     return true;
                 }));
         }
@@ -142,29 +166,59 @@ struct SessionMonitor::Impl {
         auto& p = providers[i]; ++p.epoch;
         p.owner = owner;
         p.sessionQuery.reset(); p.sessionSignals.clear();
+        p.retry.reset(); p.retryDelay = firstRetry;
+        const bool unsupported = std::exchange(p.unsupported, false);
         if (owner.empty()) {
             // Missing on initial discovery is unsupported. Losing an observed
             // provider is unknown, never an implicit unlock.
-            SetProvider(i, p.seen); return;
+            if (unsupported) p.seen = false;
+            SetProvider(i, p.seen && (!p.transient || channels[i + 2].blocked)); return;
         }
-        p.seen = true; SetProvider(i, true);
+        p.seen = true;
         if (i == 0) {
+            SetProvider(i, true);
             sessionPath.clear();
             QueryProperty(Sleep, managerPath, managerInterface, "PreparingForSleep");
             ResolveSession(false);
-        } else QuerySaver(i);
+        } else {
+            // A transient service that comes back does not cancel typing: it
+            // reports ActiveChanged before anything it locks.
+            QuerySaver(i, !p.transient);
+        }
     }
-    void QuerySaver(unsigned i) {
-        auto& p = providers[i]; if (p.owner.empty()) return;
-        auto& c = channels[i + 2]; Set(i + 2, true);
+    void SaverChanged(unsigned i, bool blocked) {
+        providers[i].retry.reset();
+        Set(i + 2, blocked);
+        // Cinnamon follows logind's Lock signal but never sets LockedHint, so
+        // no PropertiesChanged ends that lock. Read the hint once it unlocks.
+        if (!blocked && channels[Locked].blocked && !sessionPath.empty())
+            QueryProperty(Locked, sessionPath, sessionInterface, "LockedHint");
+    }
+    void QuerySaver(unsigned i, bool shield) {
+        auto& p = providers[i]; if (p.owner.empty() || p.unsupported) return;
+        auto& c = channels[i + 2];
+        Set(i + 2, shield || c.blocked);
         const auto revision = c.revision;
         auto call = p.bus->createMethodCall(p.owner.c_str(), p.path, p.interface, "GetActive");
         c.query = call.callAsync(timeout, [this, i, revision](dbus::Message& msg) {
-            if (channels[i + 2].revision != revision || msg.isError() || msg.signature() != "b") return true;
-            bool value = true; msg >> value;
-            if (msg) Set(i + 2, value);
+            if (channels[i + 2].revision != revision) return true;
+            if (msg.isError() && HasNoSuchMethod(msg.errorName())) {
+                providers[i].unsupported = true; Set(i + 2, false); return true;
+            }
+            bool value = true;
+            if (!msg.isError() && msg.signature() == "b") msg >> value;
+            else { RetrySaver(i); return true; }
+            if (msg) { providers[i].retryDelay = firstRetry; Set(i + 2, value); }
             return true;
         });
+    }
+    // One lost answer, such as a timeout during a busy login, must not disable
+    // typing for the whole session. The state stays as it is until an answer.
+    void RetrySaver(unsigned i) {
+        auto& p = providers[i];
+        const auto delay = p.retryDelay; p.retryDelay = std::min(delay * 2, lastRetry);
+        p.retry = events.addTimeEvent(CLOCK_MONOTONIC, now(CLOCK_MONOTONIC) + delay, 0,
+            [this, i](EventSourceTime*, uint64_t) { QuerySaver(i, false); return true; });
     }
     void QueryProperty(unsigned reason, const std::string& path, const char* interface, const char* property) {
         auto& p = providers[0]; if (p.owner.empty()) return;
@@ -241,7 +295,7 @@ struct SessionMonitor::Impl {
             QueryProperty(Locked, sessionPath, sessionInterface, "LockedHint");
             QueryProperty(Inactive, sessionPath, sessionInterface, "Active");
         }
-        for (unsigned i = 1; i < providers.size(); ++i) QuerySaver(i);
+        for (unsigned i = 1; i < providers.size(); ++i) QuerySaver(i, true);
     }
 };
 SessionMonitor::SessionMonitor(EventLoop& loop, std::function<void(bool)> changed)
