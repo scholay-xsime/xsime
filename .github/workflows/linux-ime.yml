@@ -244,6 +244,12 @@ jobs:
           dbus-run-session --config-file=platforms/linux/ime/tests/portal_fixture_bus.conf -- xvfb-run -a python3 platforms/linux/ime/tests/e2e/desktop_hosts.py \
             platforms/linux/ime/build "$RUNNER_TEMP/translation-shared" "$RUNNER_TEMP/desktop-hosts"
 
+      - name: The same hosts in Wayland windows
+        run: |
+          bash scripts/ci/install-ubuntu-packages.sh sway wtype foot grim qtwayland5
+          dbus-run-session --config-file=platforms/linux/ime/tests/portal_fixture_bus.conf -- python3 platforms/linux/ime/tests/e2e/desktop_hosts.py --wayland \
+            platforms/linux/ime/build "$RUNNER_TEMP/translation-shared" "$RUNNER_TEMP/desktop-hosts/wayland"
+
       - name: Upload desktop host observations
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
