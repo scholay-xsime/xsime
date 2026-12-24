@@ -137,7 +137,7 @@ mkdir -p "$WORK"
 [[ -x /usr/bin/rimes-schemes && -x /usr/bin/rimes-buffer && -x /usr/bin/rimes-capsule ]]
 [[ -s /usr/share/licenses/rimes/plugins/Swift-Apache-2.0.txt ]]
 [[ -x /usr/bin/rimes-settings && -x /usr/bin/rimes-plugins && -x /usr/bin/rimes-mailbox ]]
-[[ -x /usr/libexec/rimes/rimes-mailbox-file ]]
+[[ -x /usr/libexec/rimes/rimes-mailbox-file && -x /usr/libexec/rimes/rimes-lexicon-worker ]]
 printf '%s\n' 'public terminal receipt' > "$WORK/terminal.txt"
 /usr/libexec/rimes/rimes-mailbox-file "$WORK/terminal.txt" | python3 -c 'import json,sys; v=json.load(sys.stdin); assert v["body"] == "public terminal receipt\n" and v["png"] == ""'
 [[ -x /usr/bin/rimes-gateway && -f /usr/share/rimes/skills/imagegen/SKILL.md ]]
@@ -167,6 +167,7 @@ from pathlib import Path
 pages = json.load(open(sys.argv[1]))
 assert {row['subpageID'] for row in pages if row['routeID'] == 'extension.fly-chord-learning'} == {'settings', 'keymap', 'lessons', 'practice', 'progress'}
 assert {row['subpageID'] for row in pages if row['routeID'] == 'extension.typing-speed'} == {'overview', 'history'}
+assert {row['subpageID'] for row in pages if row['routeID'] == 'extension.lexicon-review'} == {'lexicons'}
 assert {row['subpageID'] for row in pages if row['routeID'] == 'extension.statistics'} == {'daily', 'history'}
 data = Path('/usr/share/rimes/data')
 lock = json.loads((data / 'linux-native-chord-manifest.json').read_text())
@@ -175,7 +176,7 @@ for name, digest in lock['files'].items():
     assert hashlib.sha256((data / name).read_bytes()).hexdigest() == digest, name
 PY
 [[ -f /usr/share/rimes/data/default.yaml ]]
-for program in /usr/bin/rimes-gateway /usr/bin/rimes-mailbox /usr/bin/rimes-music /usr/bin/rimes-mail-probe /usr/bin/rimes-schemes /usr/bin/rimes-buffer /usr/bin/rimes-capsule /usr/bin/rimes-settings /usr/bin/rimes-plugins /usr/bin/rimes-translation /usr/libexec/rimes/rimes-capsule-preview /usr/libexec/rimes/rimes-capsule-capture /usr/libexec/rimes/rimes-capsule-sync /usr/libexec/rimes/rimes-mailbox-file; do
+for program in /usr/bin/rimes-gateway /usr/bin/rimes-mailbox /usr/bin/rimes-music /usr/bin/rimes-mail-probe /usr/bin/rimes-schemes /usr/bin/rimes-buffer /usr/bin/rimes-capsule /usr/bin/rimes-settings /usr/bin/rimes-plugins /usr/bin/rimes-translation /usr/libexec/rimes/rimes-capsule-preview /usr/libexec/rimes/rimes-capsule-capture /usr/libexec/rimes/rimes-capsule-sync /usr/libexec/rimes/rimes-mailbox-file /usr/libexec/rimes/rimes-lexicon-worker; do
     ldd "$program" > "$WORK/ldd.txt"
     if grep -q 'not found' "$WORK/ldd.txt"; then
         cat "$WORK/ldd.txt" >&2

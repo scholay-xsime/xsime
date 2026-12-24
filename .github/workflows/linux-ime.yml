@@ -153,6 +153,15 @@ jobs:
           dbus-run-session --config-file=platforms/linux/ime/tests/portal_fixture_bus.conf -- xvfb-run -a python3 platforms/linux/typing-practice/tests/practice_desktop_test.py \
             platforms/linux/ime/build "$RUNNER_TEMP/translation-shared"
 
+      - name: Learned words through the real engine and Fcitx
+        run: |
+          platforms/linux/ime/build/rimes-lexicon-engine-smoke "$RUNNER_TEMP/translation-shared" "$RUNNER_TEMP/lexicon-user"
+          RIMES_SHARED_DIR="$RUNNER_TEMP/translation-shared" dbus-run-session -- \
+            platforms/linux/ime/build/rimes-lexicon-fcitx-e2e "$PWD/platforms/linux/ime/build" . test-data
+          NO_AT_BRIDGE=1 G_DEBUG=fatal-warnings dbus-run-session -- \
+            xvfb-run -a -s "-screen 0 2560x2400x24" platforms/linux/ime/build/runtime/lexicon/rimes-lexicon-ui-tests \
+            "$RUNNER_TEMP/settings-render/lexicon"
+
       - name: Codex CLI text and persistent Mailbox images through real Fcitx
         run: |
           RIMES_SHARED_DIR="$RUNNER_TEMP/translation-shared" \
