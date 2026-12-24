@@ -214,7 +214,7 @@ public final class RimeSchemeArchive {
         for(String part:name.split("/",-1)) if(part.equals(".") || !identifier(part)) return false;
         return true;
     }
-    private static void safePath(String path,boolean directory) throws IOException {
+    static void safePath(String path,boolean directory) throws IOException {
         if(path.isEmpty() || path.length()>1024 || path.startsWith("/") || path.contains("\\") || path.contains(":")) throw bad("不安全的资源路径");
         String clean=directory && path.endsWith("/")?path.substring(0,path.length()-1):path;
         for(String part:clean.split("/",-1)) {
@@ -226,7 +226,7 @@ public final class RimeSchemeArchive {
         for(char ch:path.toCharArray()) if(Character.isISOControl(ch)) throw bad("资源路径包含控制字符");
     }
     private static String parent(String path) {int slash=path.lastIndexOf('/');return slash<0?"":path.substring(0,slash);}
-    private static byte[] read(ZipFile zip,ZipEntry entry,int limit) throws IOException {
+    static byte[] read(ZipFile zip,ZipEntry entry,int limit) throws IOException {
         if(entry.getSize()>limit) throw bad("配置或 Lua 文件超过读取限制："+entry.getName());
         try(InputStream in=zip.getInputStream(entry);ByteArrayOutputStream out=new ByteArrayOutputStream()) {
             byte[] block=new byte[16384];int n;CRC32 crc=new CRC32();
@@ -305,7 +305,7 @@ public final class RimeSchemeArchive {
 
     private static int u16(byte[] b,int n) {return (b[n]&255)|((b[n+1]&255)<<8);}
     private static long u32(byte[] b,int n) {return (u16(b,n)&65535L)|((long)u16(b,n+2)<<16);}
-    private static void checkCentralDirectory(File file) throws IOException {
+    static void checkCentralDirectory(File file) throws IOException {
         try(RandomAccessFile in=new RandomAccessFile(file,"r")) {
             long length=in.length();if(length<22) throw bad("ZIP 损坏");
             int tail=(int)Math.min(length,65557);byte[] bytes=new byte[tail];in.seek(length-tail);in.readFully(bytes);int end=-1;
