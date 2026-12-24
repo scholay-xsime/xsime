@@ -762,6 +762,22 @@ GtkWidget* Action(const std::string& icon, const std::string& label, std::functi
     return button;
 }
 
+// An open menu holds the keyboard, so the host loses the focus and gets it
+// back when the menu closes. Like a toolbar drag that is no change of field:
+// the capture stays. The end is told after the host had time to come back.
+void Popup(App* app, GtkWidget* menu, GtkWidget* anchor) {
+    SendCommand(app, R"({"v":1,"op":"drag_begin"})");
+    g_signal_connect(menu, "deactivate", G_CALLBACK(+[](GtkWidget*, gpointer data) {
+        g_timeout_add(300, [](gpointer owner) -> gboolean {
+            SendCommand(static_cast<App*>(owner), R"({"v":1,"op":"drag_end"})");
+            return G_SOURCE_REMOVE;
+        }, data);
+    }), app);
+    g_signal_connect(menu, "selection-done", G_CALLBACK(+[](GtkWidget* widget) { gtk_widget_destroy(widget); }), nullptr);
+    gtk_widget_show_all(menu);
+    gtk_menu_popup_at_widget(GTK_MENU(menu), anchor, GDK_GRAVITY_SOUTH_WEST, GDK_GRAVITY_NORTH_WEST, nullptr);
+}
+
 void PluginMenu(App* app, GtkWidget* anchor) {
     auto* menu = gtk_menu_new();
     auto add = [&](std::string id, const std::string& title) {
@@ -773,9 +789,7 @@ void PluginMenu(App* app, GtkWidget* anchor) {
     };
     add("", "Default");
     for (const auto& plugin : app->snapshot.plugins) add(plugin.id, plugin.name);
-    g_signal_connect(menu, "selection-done", G_CALLBACK(+[](GtkWidget* w) { gtk_widget_destroy(w); }), nullptr);
-    gtk_widget_show_all(menu);
-    gtk_menu_popup_at_widget(GTK_MENU(menu), anchor, GDK_GRAVITY_SOUTH_WEST, GDK_GRAVITY_NORTH_WEST, nullptr);
+    Popup(app, menu, anchor);
 }
 
 void PluginOptionMenu(App* app, const std::string& field) {
@@ -794,9 +808,7 @@ void PluginOptionMenu(App* app, const std::string& field) {
             +[](gpointer raw, GClosure*) { delete static_cast<std::function<void()>*>(raw); }, GConnectFlags(0));
         gtk_menu_shell_append(GTK_MENU_SHELL(menu), item);
     }
-    g_signal_connect(menu, "selection-done", G_CALLBACK(+[](GtkWidget* widget) { gtk_widget_destroy(widget); }), nullptr);
-    gtk_widget_show_all(menu);
-    gtk_menu_popup_at_widget(GTK_MENU(menu), app->plugin_options.at(field), GDK_GRAVITY_SOUTH_WEST, GDK_GRAVITY_NORTH_WEST, nullptr);
+    Popup(app, menu, app->plugin_options.at(field));
 }
 
 void FeatureMenu(App* app) {
@@ -830,9 +842,7 @@ void FeatureMenu(App* app) {
             }
         });
     });
-    g_signal_connect(menu, "selection-done", G_CALLBACK(+[](GtkWidget* widget) { gtk_widget_destroy(widget); }), nullptr);
-    gtk_widget_show_all(menu);
-    gtk_menu_popup_at_widget(GTK_MENU(menu), app->features, GDK_GRAVITY_SOUTH_WEST, GDK_GRAVITY_NORTH_WEST, nullptr);
+    Popup(app, menu, app->features);
 }
 
 void BuildUi(App* app) {
