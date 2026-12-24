@@ -22,7 +22,7 @@ python3 platforms/ios/scripts/verify-release-ipa.py --check-unsigned-app <archiv
 python3 platforms/ios/scripts/verify-release-ipa.py <ipa> <version> <build>
 ```
 
-检查同时覆盖签名、App Store profiles、版本、隐私声明、键盘内手写模型摘要及两目标的 App Group/Keychain。既有标识为 `org.scholay.rimes.ios`、`org.scholay.rimes.ios.keyboard`、`group.org.scholay.rimes.ios` 和 `585J2TL9U6.org.scholay.rimes.ios.shared`。运行时 Info.plist 与签名中的共享组必须一致，重新签名不会修复错误的运行时配置。
+检查同时覆盖签名、App Store profiles、版本、隐私声明、键盘内手写模型摘要、主 App 与键盘的 App Group/Keychain，以及手表 App 的标识、版本与签名。既有标识为 `org.scholay.rimes.ios`、`org.scholay.rimes.ios.keyboard`、`org.scholay.rimes.ios.watchkitapp`、`group.org.scholay.rimes.ios` 和 `585J2TL9U6.org.scholay.rimes.ios.shared`。运行时 Info.plist 与签名中的共享组必须一致，重新签名不会修复错误的运行时配置。
 
 ## 自动签名与 App Store 提交
 
@@ -38,6 +38,7 @@ python3 platforms/ios/scripts/verify-release-ipa.py <ipa> <version> <build>
 | `IOS_DISTRIBUTION_P12_BASE64`、`IOS_DISTRIBUTION_P12_PASSWORD` | Apple Distribution 证书及私钥 |
 | `IOS_APP_PROFILE_BASE64` | 主 App 的 App Store profile |
 | `IOS_KEYBOARD_PROFILE_BASE64` | 键盘扩展的 App Store profile |
+| `IOS_WATCH_PROFILE_BASE64` | 手表 App 的 App Store profile |
 
 Profiles 必须匹配代码中的团队、bundle 与共享组，并在有效期内。凭据只通过发布环境配置，不写入仓库或日志；本指南不声明账号当前已配齐这些凭据。
 
@@ -55,7 +56,7 @@ Profiles 必须匹配代码中的团队、bundle 与共享组，并在有效期�
 platforms/ios/scripts/upload-app-store.sh [--submit | --beta "<外部测试组>"]
 ```
 
-签名用 Xcode 里登录的 Apple ID（Settings → Accounts），这个账号要是 Admin 或 Account Holder 才能云签名分发证书；App Store Connect API key 只负责校验、上传和 TestFlight 操作，Developer 角色就够。key 可以用 `ASC_KEY_ID`、`ASC_ISSUER_ID`、`ASC_KEY_PATH` 给出，也可以放在 `ASC_CONFIG` 指向的 JSON（`key_id`、`issuer_id`、`private_key_file`，默认 `~/.config/rimes-release/notarization.json`）。不给 `--build` 时取 App Store Connect 已有最大构建号加一；正在上传、还没出现在 App Store Connect 的构建不算在内。处理完成后脚本用 [`asc-api.rb`](../../../platforms/ios/scripts/asc-api.rb) 把构建加入所有内部测试组（内部组没开自动分发），`--no-internal` 跳过。只有 Admin 角色的 key 才能用 `--sign-with key` 改由 key 签名。
+签名用 Xcode 里登录的 Apple ID（Settings → Accounts），这个账号要是 Admin 或 Account Holder 才能云签名分发证书；App Store Connect API key 只负责校验、上传和 TestFlight 操作，Developer 角色就够。key 可以用 `ASC_KEY_ID`、`ASC_ISSUER_ID`、`ASC_KEY_PATH` 给出，也可以放在 `ASC_CONFIG` 指向的 JSON（`key_id`、`issuer_id`、`private_key_file`，默认 `~/.config/rimes-release/notarization.json`）。不给 `--build` 时取 App Store Connect 已有最大构建号加一；正在上传、还没出现在 App Store Connect 的构建不算在内。处理完成后脚本用 [`asc-api.rb`](../../../platforms/ios/scripts/asc-api.rb) 先给构建附上 [`what-to-test.json`](../../../platforms/ios/AppStore/testflight/what-to-test.json) 的三语“测试内容”，再把它加入所有内部测试组（内部组没开自动分发），`--no-internal` 跳过。只有 Admin 角色的 key 才能用 `--sign-with key` 改由 key 签名。
 
 [`upload-app-store.sh`](../../../platforms/ios/scripts/upload-app-store.sh) 先检查：已跟踪文件无未提交改动、HEAD 已在 `origin/main`、iOS 版本规则与三语更新说明、分发审计、构建号格式，以及 key 位于仓库外且权限为 600。`--check-only` 只做这些检查。之后依次运行 `build.sh` 与 hosted 模拟器测试（`--skip-tests` 可跳过测试），用 key 自动签名归档，再用 Xcode 账号（或 `--sign-with key` 时用 key）云签名导出 App Store Connect IPA，经 `verify-release-ipa.py` 校验后，用 `altool --validate-app` 和 `altool --upload-package --wait` 上传同一个已校验的 IPA 并等待 Apple 处理。产物和不含凭据的 `receipt.json` 位于 `platforms/ios/build/local-release/<version>-<build>/`。
 
@@ -63,7 +64,7 @@ platforms/ios/scripts/upload-app-store.sh [--submit | --beta "<外部测试组>"
 - 构建号由维护者指定，必须是该 App 未用过的号；Apple 按数字段比较，CI 的 `(run+100).attempt.0` 高于本机常用的单段号。
 - `--submit` 在处理完成后调用 Fastlane `submit_local_upload`，与 CI 共用同一套保护：不打断审核中或待发布的版本，不替换其他版本草稿；附三语更新说明并提交审核、批准后自动发布，回执为同目录的 `submission.json`。Fastfile 锁定的 Fastlane 需要 Ruby 3.x（系统 Ruby 2.6 不可用）。
 - `--beta "组名,组名"` 在处理完成后调用 Fastlane `beta_local_upload`：把这个构建加入列出的外部 TestFlight 测试组，附上 [`AppStore/testflight/what-to-test.json`](../../../platforms/ios/AppStore/testflight/what-to-test.json) 的三语“测试内容”，提交 Beta 审核，通过后通知测试员；回执为同目录的 `testflight.json`。组名对不上会直接报错（Fastlane 本身会静默跳过）。与 `--submit` 不能同时用。外部测试组、Beta 审核联系人和审核用测试账号要先在 App Store Connect 网页里设一次，密码不进仓库。
-- 内部测试员不需要任何选项：上传处理完成即可在 TestFlight 安装（内部测试组需开启自动分发）。
+- 内部测试员不需要任何选项：上传处理完成、脚本把构建加入内部测试组后，即可在 TestFlight 安装。
 - 不带 `--submit` 时只完成上传与处理，审核提交另行进行。上传、处理、审核与上架仍是独立状态，以 Apple 读回为准。
 
 ## GitHub 社区 IPA

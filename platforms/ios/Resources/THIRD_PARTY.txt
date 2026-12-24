@@ -2278,7 +2278,7 @@ Copyright 2026 scholay
 
 Core maintainer / 核心维护者: 学术海
 Maintainer homepage: https://pm.scholay.com
-Project source: https://github.com/scholay/xsime
+Project source: https://github.com/scholay/rimes
 
 RIMES provides Chinese text input using the Rime Input Method Engine (librime).
 Rime / librime: https://github.com/rime/librime
@@ -2356,7 +2356,7 @@ Copyright 2026 scholay
 Core maintainer / 核心维护者: 学术海
 Maintainer homepage: https://pm.scholay.com
 Plugin repository: https://github.com/scholay/rimes-plugins
-Host project: https://github.com/scholay/xsime
+Host project: https://github.com/scholay/rimes
 
 This repository is maintained for official free plugins for RIMES.
 RIMES provides Chinese text input using the Rime Input Method Engine (librime).

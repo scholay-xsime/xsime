@@ -89,6 +89,22 @@ class ReleaseConfigTest < Minitest::Test
     ['', ' , ', "bad\nname", 'x' * 101].each { |value| assert_raises(RuntimeError) { RimesRelease.beta_groups(value) } }
   end
 
+  # A target added to the project without its own profile would only fail once
+  # the store build is being signed.
+  def test_every_shipped_target_is_signed_with_its_own_profile
+    require 'yaml'
+    ios = File.expand_path('../..', __dir__)
+    shipped = YAML.safe_load(File.read(File.join(ios, 'project.yml')))['targets'].select { |_, target| %w[application app-extension].include?(target['type']) }
+    bundles = shipped.transform_values { |target| target.dig('settings', 'base', 'PRODUCT_BUNDLE_IDENTIFIER') }
+    assert_equal bundles, RimesRelease::PROFILES.transform_values { |_, suffix| "org.scholay.rimes.ios#{suffix}" }
+    assert_empty RimesRelease::PROFILES.values.map(&:first) - RimesRelease::SECRETS
+    %w[ios-release.yml ios-testflight.yml].each do |name|
+      workflow = File.read(File.join(ios, '../../.github/workflows', name))
+      # Once for the check before the build, once for signing.
+      RimesRelease::SECRETS.each { |secret| assert_equal 2, workflow.scan("#{secret}: ${{ secrets.#{secret} }}").length, "#{name}: #{secret}" }
+    end
+  end
+
   def test_testflight_tags_never_parse_as_store_releases
     assert_equal '1.2.2', RimesRelease.beta_version('ios-v1.2.2-beta.1')
     assert_equal '10.0.3', RimesRelease.beta_version('ios-v10.0.3-beta.12')
