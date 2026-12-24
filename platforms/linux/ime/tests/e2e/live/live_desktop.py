@@ -109,6 +109,17 @@ class Program:
         want.pop("text", None)
         wait(lambda: self.find(text=text, **want), lambda: f"{want} did not take the text: {self.words()}")
 
+    def choices(self, **want):
+        """Open a choice box, look that its list can be read, and close it again."""
+        self.click(**want)
+        self.one(type="GtkMenuItem")
+        rows = self.find(type="GtkMenuItem")
+        x, y = rows[-1]["box"][:2]
+        assert not self.desktop.shows_color({"at": [x + 4, y + 4]}, "#ffffff"), "light words on a white list"
+        self.desktop.key("Escape")
+        self.gone(type="GtkMenuItem")
+        return [row["label"] for row in rows]
+
     def reveal(self, over, up=False, notches=1, seconds=10, **want):
         """Turn the wheel over a named widget until something in it can be seen."""
         def seen():

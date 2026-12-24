@@ -58,6 +58,7 @@ def scenario(desktop):
     window.fill("新写的笔记", name="capsule-title")
     window.fill("一句摘要", name="capsule-summary")
     window.fill("新笔记的正文", name="capsule-body")
+    assert "富文本" in window.choices(name="capsule-format")
     window.click(name="capsule-save")
     wait(lambda: any('title: "新写的笔记"' in note and 'summary: "一句摘要"' in note and note.endswith("新笔记的正文")
                      for note in notes()), lambda: f"saved: {notes()}")

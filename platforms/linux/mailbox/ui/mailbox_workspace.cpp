@@ -215,11 +215,6 @@ void ApplyTheme(const std::string& requested, GtkWidget* root) {
         "; min-width: 0; min-height: 0; padding: 0 9px; border: 1px solid " +
         alpha("separator", 0.3) +
         "; border-radius: 6px; }"
-        // The list of a choice box is a menu of the desktop theme, light or dark.
-        ".mailbox menu { background: " +
-        c("sidebar") + "; color: " + c("label") +
-        "; } .mailbox menuitem:hover { background: " + c("selection") +
-        "; }"
         ".mailbox button label { color: inherit; font-size: 12px; } .mailbox button:hover { "
         "background: " +
         c("selection") +

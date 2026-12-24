@@ -48,6 +48,11 @@ void Theme(const std::string &name, GdkScreen *screen) {
       "label { color: " +
       c("textPrimary") +
       "; }"
+      // Menus and the lists of choice boxes would keep the colour of the desktop
+      // theme under the words above.
+      "menu { background: " + c("settingsBackground") +
+      "; } menuitem:hover { background: " + c("surfaceTertiary") +
+      "; }"
       "button { background-image: none; background-color: #626366; color: "
       "white; border: 0; border-radius: 5px; box-shadow: none; padding: 2px "
       "8px; min-height: 14px; min-width: 0; }"

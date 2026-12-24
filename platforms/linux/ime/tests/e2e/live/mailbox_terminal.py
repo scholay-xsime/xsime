@@ -31,12 +31,7 @@ def scenario(desktop):
         window.click(type="GtkButton", label="启动会话")
         window.gone(type="GtkButton", label="启动会话")
 
-    window.click(name="terminal-kind")
-    choices = [window.one(type="GtkMenuItem", label=kind) for kind in ("Codex", "Claude Code", "Shell")]
-    x, y = choices[2]["box"][:2]
-    assert not desktop.shows_color({"at": [x + 5, y + 5]}, "#ffffff"), "white words on a white list"
-    desktop.key("Escape")
-    window.gone(type="GtkMenuItem")
+    assert window.choices(name="terminal-kind") == ["Codex", "Claude Code", "Shell"]
 
     new("Shell")
     wait(lambda: notes() == [f"{shell} -l in {work}"], lambda: f"started: {notes()}")
