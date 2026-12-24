@@ -402,6 +402,26 @@ int main(int argc, char** argv) {
             gtk_window_get_size(GTK_WINDOW(restored.Window()), &width, &height);
             Check(width == 680 && height == 500, "restart lost window dimensions");
             Check(!store.Get(inbox).at("messages").empty(), "restart lost messages");
+            gtk_window_resize(GTK_WINDOW(restored.Window()), 1000, 700);
+            Wait([&] { return restored.Inspect().at("narrow") == false; });
+            Pump(500);
+            restored.Hide();
+        }
+        {
+            stage = "list after a start on 终端";
+            Workspace host;
+            host.Protect(false);
+            Wait([&] { return host.Inspect().at("ready") == true; });
+            Check(host.Open("terminal"), "could not open 终端");
+            Wait([&] { return gtk_widget_get_mapped(host.Terminal().Widget()); });
+            Pump(150);
+            Check(host.Open("inbox"), "could not change to 收件");
+            Check(host.Inspect().at("sidebarVisible") == true,
+                  "the list was hidden because its space was not measured yet");
+            auto* index = Find(host.Content(), "mailbox-index");
+            Wait([&] {
+                return gtk_widget_get_mapped(index) && gtk_widget_get_allocated_width(index) > 100;
+            });
         }
         std::filesystem::remove_all(root);
         std::cout << "Mailbox GTK: startup shield, read marker, modules/drafts, responsive drawer, "

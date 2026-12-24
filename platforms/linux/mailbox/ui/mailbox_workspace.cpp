@@ -679,9 +679,16 @@ struct Workspace::Impl {
         gtk_widget_set_no_show_all(scrim, TRUE);
         gtk_widget_hide(scrim);
         atk_object_set_name(gtk_widget_get_accessible(scrim), "收起侧栏");
-        g_signal_connect(overlay, "size-allocate",
+        // GTK may forget a widget that is shown while sizes are being handed out,
+        // so the list comes and goes right after that.
+        g_signal_connect(content, "size-allocate",
                          G_CALLBACK(+[](GtkWidget*, GdkRectangle* area, gpointer p) {
-                             static_cast<Impl*>(p)->Layout(area->width);
+                             auto* self = static_cast<Impl*>(p);
+                             if ((area->width < Metric("sidebarBreakpoint")) != self->narrow)
+                                 Post([self, life = self->alive] {
+                                     if (life->load())
+                                         self->Layout();
+                                 });
                          }),
                          this);
     }
@@ -844,7 +851,7 @@ struct Workspace::Impl {
         RenderIndex();
         RenderDetail();
         UpdateNavigation();
-        Layout(gtk_widget_get_allocated_width(overlay));
+        Layout();
         SaveGeometrySoon();
         if (mark_read)
             MarkRead();
@@ -1787,8 +1794,10 @@ struct Workspace::Impl {
         Mutate([](Store& store, const Json& row) { store.MarkRead(row.at("id"), Revision(row)); },
                {}, {}, true);
     }
-    void Layout(int available) {
-        narrow = available < Metric("sidebarBreakpoint");
+    void Layout() {
+        // 对话 and 收件 have no size of their own while 邮箱 or 终端 is shown.
+        if (const auto width = gtk_widget_get_allocated_width(content); width > 1)
+            narrow = width < Metric("sidebarBreakpoint");
         const bool show = sidebar_preferences[module].value_or(!narrow);
         const bool over = show && narrow;
         if (overlay_sidebar != over) {
@@ -1817,12 +1826,12 @@ struct Workspace::Impl {
         sidebar_preferences[module] =
             sidebar_visible ? (overlay_sidebar ? std::optional<bool>{} : std::optional<bool>{false})
                             : std::optional<bool>{true};
-        Layout(gtk_widget_get_allocated_width(overlay));
+        Layout();
     }
     void Dismiss() {
         if (overlay_sidebar) {
             sidebar_preferences[module].reset();
-            Layout(gtk_widget_get_allocated_width(overlay));
+            Layout();
         }
     }
     void Watch(const std::filesystem::path& path) {
@@ -2085,7 +2094,7 @@ struct Workspace::Impl {
             SelectModule(requested);
         }
         gtk_widget_show_all(root_view);
-        Layout(gtk_widget_get_allocated_width(overlay));
+        Layout();
         UpdateNavigation();
         gtk_widget_set_visible(Find(side, "mailbox-new-chat"), module == "chat");
         gtk_widget_set_visible(feedback, *gtk_label_get_text(GTK_LABEL(feedback)) != '\0');
@@ -2154,7 +2163,7 @@ void Workspace::Fixture(Snapshot state, const std::string& theme, const std::str
     gtk_widget_set_visible(impl_->overlay, !Standalone(module));
     gtk_widget_set_visible(impl_->terminal->Widget(), module == "terminal");
     gtk_widget_set_visible(impl_->mail->Widget(), module == "mail");
-    impl_->Layout(gtk_widget_get_allocated_width(impl_->overlay));
+    impl_->Layout();
     impl_->UpdateNavigation();
 }
 TerminalWorkspace& Workspace::Terminal() { return *impl_->terminal; }
