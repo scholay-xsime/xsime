@@ -5,6 +5,7 @@
 #include "official_catalog.hpp"
 #include "reference_core.hpp"
 #include "shortcuts.hpp"
+#include "cloud_settings.hpp"
 #include "launcher_client.hpp"
 #include "gateway_access.hpp"
 #include "codex_channel.hpp"
@@ -77,6 +78,7 @@ struct Settings {
   bool recording_ready = false;
   uint64_t page_revision = 0;
   guint shortcut_poll = 0;
+  std::unique_ptr<rimes::capsule::cloud::SettingsSection> capsule_sync;
   bool rendering = false, busy = false;
   bool application_window = false;
   GSubprocess *operation = nullptr;
@@ -85,6 +87,7 @@ struct Settings {
       std::make_shared<std::atomic<bool>>(true);
   ~Settings() {
     alive->store(false);
+    capsule_sync.reset();
     chord_pane.reset();
     statistics_pane.reset();
     practice_pane.reset();
@@ -166,6 +169,7 @@ struct Settings {
                      G_CALLBACK(+[](GtkWidget *, gpointer p) {
                        auto *self = static_cast<Settings *>(p);
                        self->alive->store(false);
+                       self->capsule_sync.reset();
                        self->chord_pane.reset();
                        self->statistics_pane.reset();
                        self->practice_pane.reset();
@@ -240,6 +244,7 @@ struct Settings {
     if (!offscreen) shortcut_poll = g_timeout_add_seconds(2, +[](gpointer data) -> gboolean {
       auto* self = static_cast<Settings*>(data);
       if (self->alive->load() && self->route == "core.buffer") self->ShortcutStatus();
+      if (self->alive->load() && self->capsule_sync) self->capsule_sync->Refresh();
       return G_SOURCE_CONTINUE;
     }, this);
   }
@@ -255,6 +260,7 @@ struct Settings {
     chord_pane.reset();
     statistics_pane.reset();
     practice_pane.reset();
+    capsule_sync.reset();
     StopShortcutRecording();
 #ifdef RIMES_GATEWAY_CLIPBOARD
     if (gateway_clipboard) gateway_clipboard->CancelWrites();
@@ -1266,6 +1272,9 @@ struct Settings {
       Add(body,
           Label("X11 使用剪贴板所有权事件；Wayland 需要桌面开放 data-control 接口。", "caption"));
       Add(body, Button("管理 Capsule 插件…", [this] { Select("core.plugins"); }));
+      capsule_sync = std::make_unique<rimes::capsule::cloud::SettingsSection>(GTK_WINDOW(window),
+          [this](const std::string& text) { Message(text); }, rendering);
+      Add(body, capsule_sync->Widget());
   }
   void Buffer(GtkWidget *body) {
     auto form = std::make_shared<Form>(
@@ -1824,7 +1833,7 @@ int SettingsSmoke() {
 int main(int argc, char **argv) {
     ConfigurePracticeInput();
   if (argc == 2 && std::string_view(argv[1]) == "--help") {
-    std::cout << "Usage: rimes-settings [--render DIRECTORY | --render-gateway DIRECTORY | --render-codex DIRECTORY | --render-claude DIRECTORY | --smoke]\n";
+    std::cout << "Usage: rimes-settings [--render DIRECTORY | --render-gateway DIRECTORY | --render-codex DIRECTORY | --render-claude DIRECTORY | --render-capsule-sync DIRECTORY | --smoke]\n";
     return 0;
   }
   try {
@@ -1834,7 +1843,8 @@ int main(int argc, char **argv) {
     const bool gateway_render = argc == 3 && std::string_view(argv[1]) == "--render-gateway";
     const bool claude_render = argc == 3 && std::string_view(argv[1]) == "--render-claude";
     const bool codex_render = argc == 3 && std::string_view(argv[1]) == "--render-codex";
-    const bool render = gateway_render || codex_render || claude_render || (argc == 3 && std::string_view(argv[1]) == "--render");
+    const bool sync_render = argc == 3 && std::string_view(argv[1]) == "--render-capsule-sync";
+    const bool render = sync_render || gateway_render || codex_render || claude_render || (argc == 3 && std::string_view(argv[1]) == "--render");
     if (argc != 1 && !render && !smoke && !codex_smoke && !claude_smoke)
       return 2;
     const std::filesystem::path output = render ? argv[2] : "";
@@ -1884,6 +1894,23 @@ int main(int argc, char **argv) {
       std::filesystem::create_directories(output);
       gtk_widget_show_all(app.window);
       Json manifest = Json::array();
+      if (sync_render) {
+        using namespace rimes::capsule::cloud;
+        app.Select("core.capsule");
+        const auto show = [&](const char* name, const SyncStatus& status) {
+          app.capsule_sync->Show(status);
+          gtk_window_resize(GTK_WINDOW(app.window), 980, 680); SettleLayout();
+          return Render(app.root, (output / name).string());
+        };
+        SyncStatus status;
+        if (!show("sync-unconfigured.png", status)) return 1;
+        status.configured = true; status.folder = "Capsule"; status.phase = Phase::Synced;
+        status.message = "已同步，保留 1 个冲突"; status.conflicts = 1; status.synced_at = 1767225600;
+        if (!show("sync-synced.png", status)) return 1;
+        status.phase = Phase::Unavailable; status.conflicts = 0;
+        status.message = "云端文件夹不可用：已设置的文件夹目前不在本机，本机内容没有改动";
+        return show("sync-unavailable.png", status) ? 0 : 1;
+      }
       if (claude_render) {
         for (const auto& state : ClaudeContract().at("settings").at("states")) {
           app.saved["activeConnector"] = "claude-code-cli";

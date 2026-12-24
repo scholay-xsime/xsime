@@ -27,7 +27,7 @@ using PortalBindings = std::vector<dbus::DBusStruct<std::string, Properties>>;
 }
 struct DesktopShortcuts::Impl {
     EventLoop& loop;
-    Open open;
+    Open open, capsuleSync;
     std::function<Json()> lastResult;
     Json bindings = Json::object(), states = Json::object();
     bool enabled = false, configured = false, destroying = false;
@@ -70,6 +70,9 @@ struct DesktopShortcuts::Impl {
                 if (msg.member() == "Open" && msg.signature() == "s") {
                     std::string action; msg >> action;
                     response = action.size() <= 32 ? open(action) : Json{{"ok", false}, {"status", "invalid-action"}};
+                } else if (msg.member() == "CapsuleSync" && msg.signature() == "s" && capsuleSync) {
+                    std::string request; msg >> request;
+                    response = capsuleSync(request);
                 } else if (msg.member() == "GetStatus" && msg.signature().empty()) response = Status();
                 else if (msg.member() == "Retry" && msg.signature().empty()) {
                     const auto saved = bindings; const bool active = enabled;
@@ -469,5 +472,6 @@ DesktopShortcuts::~DesktopShortcuts() = default;
 void DesktopShortcuts::Configure(const Json& bindings, bool enabled) {
     rimes::runtime::ValidateShortcuts(bindings); impl_->Configure(bindings, enabled);
 }
+void DesktopShortcuts::SetCapsuleSync(Open request) { impl_->capsuleSync = std::move(request); }
 DesktopShortcuts::Json DesktopShortcuts::Status() const { return impl_->Status(); }
 } // namespace fcitx

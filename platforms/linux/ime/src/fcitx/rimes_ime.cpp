@@ -118,6 +118,7 @@ RimesIme::RimesIme(Instance* instance)
     desktop_shortcuts_ = std::make_unique<DesktopShortcuts>(instance_->eventLoop(),
         [this](const std::string& action) { return launcher_->Open(action); },
         [this] { return launcher_->LastResult(); });
+    desktop_shortcuts_->SetCapsuleSync([this](const std::string& request) { return capsule_->CloudSync(request); });
     launcher_->SetDesktopStatus([this] { return desktop_shortcuts_ ? desktop_shortcuts_->Status() : rimes::runtime::Json::object(); });
     // Register only adapters which exist in this host. Catalog entries for
     // future Linux ports never become executable just by being downloaded.
