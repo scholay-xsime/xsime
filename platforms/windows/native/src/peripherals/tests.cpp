@@ -2849,9 +2849,9 @@ void ScreenRecording(const std::filesystem::path& root, const std::filesystem::p
 
   // Read it back with the decoder of Windows.
   Check(SUCCEEDED(MFStartup(MF_VERSION)), "media platform");
-  const auto small = DecodeVideo(file, 400, 300);
-  Check(small.frames >= 10 && small.Starts(0xe02020U) && small.Ends(0x20c040U), "colours and order are right");
-  Check(small.end > 13000000 && small.end < 26000000, "the pause is not part of the video");
+  const auto little = DecodeVideo(file, 400, 300);
+  Check(little.frames >= 10 && little.Starts(0xe02020U) && little.Ends(0x20c040U), "colours and order are right");
+  Check(little.end > 13000000 && little.end < 26000000, "the pause is not part of the video");
   {
     // Large pictures are written, and read, with the other colour matrix.
     const auto large = root / L"large.mp4";
