@@ -108,7 +108,8 @@ class Session(Desktop):
         self.wait(lambda: not self.windows("^RIMES GTK host$"), "the old host stays")
 
     def text(self):
-        return self.state.read_text().rstrip("\n").split("\t", 1)[1]
+        # The host may be writing it just now: then there is no text yet.
+        return self.state.read_text().rstrip("\n").partition("\t")[2]
 
     def field(self, name):
         path = Path(f"{self.state}.{name}")

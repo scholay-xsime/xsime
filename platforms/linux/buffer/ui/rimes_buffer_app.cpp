@@ -1136,12 +1136,16 @@ int RenderFixtures(App* app, const std::filesystem::path& output) {
                 std::strlen(gtk_label_get_text(GTK_LABEL(app->result_text))) || std::strlen(gtk_label_get_text(GTK_LABEL(app->target))))) {
                 g_printerr("Protected Buffer must retain geometry and scrub content\n"); return 1;
             }
-            auto* loop = g_main_loop_new(nullptr, FALSE);
-            g_timeout_add(80, +[](gpointer p) -> gboolean { g_main_loop_quit(static_cast<GMainLoop*>(p)); return G_SOURCE_REMOVE; }, loop);
-            g_main_loop_run(loop);
-            g_main_loop_unref(loop);
+            int width = 0, height = 0;
+            // A busy display takes longer to answer with the size.
+            for (int turn = 0; turn < 60 && (width != s.width || height != app->height); ++turn) {
+                auto* loop = g_main_loop_new(nullptr, FALSE);
+                g_timeout_add(80, +[](gpointer p) -> gboolean { g_main_loop_quit(static_cast<GMainLoop*>(p)); return G_SOURCE_REMOVE; }, loop);
+                g_main_loop_run(loop);
+                g_main_loop_unref(loop);
+                width = gtk_widget_get_allocated_width(app->root); height = gtk_widget_get_allocated_height(app->root);
+            }
             const auto filename = theme + "--" + state + ".png";
-            const int width = gtk_widget_get_allocated_width(app->root), height = gtk_widget_get_allocated_height(app->root);
             if (width != s.width || height != app->height ||
                 !rimes::desktop::Render(app->root, (output / filename).string())) {
                 g_printerr("Buffer render dimensions: %dx%d expected %dx%d\n", width, height, s.width, app->height);
