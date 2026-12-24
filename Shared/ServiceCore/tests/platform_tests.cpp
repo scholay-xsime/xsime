@@ -155,7 +155,7 @@ TEST(platform, WhatEndsBadlyIsAFailure) {
             client.Request();
             client.Say(answer);
         });
-        CHECK_EQ_MSG(Ending([&] { transport->Send(Get(server.Address())); }), "network", answer);
+        CHECK_EQ_MSG(Ending([&] { transport->Send(Get(server.Address())); }), "network", Json(answer).dump());
     }
     CHECK_EQ_MSG(Ending([&] { transport->Send(Get("file:///etc/passwd")); }), "network", "HTTP alone");
 }

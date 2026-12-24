@@ -107,15 +107,25 @@ class WinHttpTransport final : public Transport {
         DWORD code = 0, size = sizeof code;
         if (!WinHttpQueryHeaders(exchange.handle(), WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &code, &size, WINHTTP_NO_HEADER_INDEX))
             Fail("WinHttpQueryHeaders", GetLastError());
+        // The system takes a connection that breaks off for the end of the answer.
+        std::uint64_t left = 0;
+        size = sizeof left;
+        const bool has_length = WinHttpQueryHeaders(exchange.handle(), WINHTTP_QUERY_CONTENT_LENGTH | WINHTTP_QUERY_FLAG_NUMBER64, WINHTTP_HEADER_NAME_BY_INDEX, &left, &size,
+                                                    WINHTTP_NO_HEADER_INDEX)
+                                && request.method != "HEAD";
+        const auto finish = [&] {
+            if (has_length && left > 0) throw NetworkError("the answer is not whole");
+        };
         if (!status(static_cast<int>(code))) return;
         for (;;) {
             exchange.Start("WinHttpQueryDataAvailable", WinHttpQueryDataAvailable(exchange.handle(), nullptr));
             const DWORD available = exchange.Wait(WINHTTP_CALLBACK_STATUS_DATA_AVAILABLE);
-            if (available == 0) return;
+            if (available == 0) return finish();
             const DWORD wanted = std::min<DWORD>(available, static_cast<DWORD>(exchange.buffer.size()));
             exchange.Start("WinHttpReadData", WinHttpReadData(exchange.handle(), exchange.buffer.data(), wanted, nullptr));
             const DWORD count = exchange.Wait(WINHTTP_CALLBACK_STATUS_READ_COMPLETE);
-            if (count == 0) return;
+            if (count == 0) return finish();
+            left -= std::min<std::uint64_t>(left, count);
             if (!data(std::string_view(exchange.buffer.data(), count))) return;
         }
     }
