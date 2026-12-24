@@ -40,6 +40,11 @@ on:
         description: Package version matching native/VERSION, with optional -preview.N
         type: string
         default: ''
+      scope:
+        description: full = everything; host-keys = only typing into real windows, for a quick answer
+        type: choice
+        options: [full, host-keys]
+        default: full
 
 permissions:
   contents: read
@@ -49,8 +54,50 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  host-keys:
+    name: Real windows ${{ matrix.architecture }}
+    if: inputs.scope == 'host-keys'
+    runs-on: windows-2022
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        architecture: [x64, x86]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+      - name: Prepare pinned official plugin sources
+        run: python scripts/prepare-official-plugins.py
+      - name: Build only what the host test needs
+        shell: pwsh
+        working-directory: platforms/windows/native
+        run: |
+          cmake --preset windows-${{ matrix.architecture }}
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build --preset windows-${{ matrix.architecture }}-release --parallel --target RimesHostKeysTsf RimesHostKeysProbe RimesRecoveryRegistrar RimesE2EBroker
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Type into real windows
+        shell: powershell
+        run: |
+          ./platforms/windows/tests/Test-RimesHostKeys.ps1 -Architecture '${{ matrix.architecture }}' `
+            -ArtifactDirectory platforms/windows/native/out/build/windows-${{ matrix.architecture }}/Release `
+            -ReportDirectory "$env:RUNNER_TEMP/rimes-host-keys" -Observe `
+            -Java $(if ('${{ matrix.architecture }}' -eq 'x64') { "$env:JAVA_HOME_17_X64\bin\java.exe" } else { '' })
+      - name: Upload key reports
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: RIMES-Windows-host-keys-${{ matrix.architecture }}-${{ github.sha }}
+          path: ${{ runner.temp }}/rimes-host-keys
+          if-no-files-found: warn
+          retention-days: 14
+
   build-and-test:
     name: Release ${{ matrix.architecture }}
+    if: inputs.scope != 'host-keys'
     runs-on: windows-2022
     timeout-minutes: 30
     strategy:

@@ -321,6 +321,20 @@ if(RIMES_BUILD_TESTS)
     rimes_harden_target(RimesRecoveryTsf)
     rimes_use_static_runtime(RimesRecoveryTsf)
 
+    # The real text service under the test COM identity, talking only to the
+    # isolated Broker, for typing into real windows (Test-RimesHostKeys.ps1).
+    add_library(RimesHostKeysTsf SHARED ${recovery_tsf_sources})
+    target_include_directories(RimesHostKeysTsf PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tsf")
+    target_compile_definitions(RimesHostKeysTsf PRIVATE RIMES_RECOVERY_TEST_IDENTITY=1 RIMES_E2E_TEST_IDENTITY=1)
+    target_link_libraries(RimesHostKeysTsf PRIVATE RimesTsfCore advapi32 gdi32 msimg32 ole32 oleaut32 user32 uuid)
+    rimes_harden_target(RimesHostKeysTsf)
+    rimes_use_static_runtime(RimesHostKeysTsf)
+    add_executable(RimesHostKeysProbe src/e2e/host_keys_probe.cpp)
+    target_include_directories(RimesHostKeysProbe PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_compile_definitions(RimesHostKeysProbe PRIVATE RIMES_RECOVERY_TEST_IDENTITY=1)
+    target_link_libraries(RimesHostKeysProbe PRIVATE imm32 ole32 oleaut32 user32 uuid)
+    rimes_harden_target(RimesHostKeysProbe)
+
     # A fresh, static-CRT host checks the actual DLL's imports before loading it,
     # then exercises the COM destruction path which crashed with QQ's old CRT.
     add_executable(RimesTsfRuntimeTests src/tsf/runtime_compatibility_tests.cpp)

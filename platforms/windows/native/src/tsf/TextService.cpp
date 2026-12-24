@@ -1161,34 +1161,57 @@ bool TextService::IsBrokerConnected() const noexcept {
   return broker_client_ != nullptr && broker_client_->IsConnected();
 }
 
+#if defined(RIMES_E2E_TEST_IDENTITY) && defined(RIMES_RECOVERY_TEST_IDENTITY)
+// Host-key tests only: which callbacks Windows really makes, in what order.
+static void TraceKey(BrokerKeyPhase phase, WPARAM key, LPARAM data, BOOL eaten) {
+  wchar_t path[MAX_PATH]{};
+  if (!GetEnvironmentVariableW(L"RIMES_HOST_KEY_TRACE", path, MAX_PATH)) return;
+  const HANDLE file = CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                  nullptr, OPEN_ALWAYS, 0, nullptr);
+  if (file == INVALID_HANDLE_VALUE) return;
+  char line[96]{};
+  const int size = wsprintfA(line, "phase=%d vk=%u data=%08x eaten=%d\r\n", static_cast<int>(phase),
+                             static_cast<unsigned>(key), static_cast<unsigned>(data), eaten);
+  DWORD written = 0;
+  WriteFile(file, line, static_cast<DWORD>(size), &written, nullptr);
+  CloseHandle(file);
+}
+#else
+static void TraceKey(BrokerKeyPhase, WPARAM, LPARAM, BOOL) {}
+#endif
+
 HRESULT STDMETHODCALLTYPE TextService::OnTestKeyDown(ITfContext* context,
                                                      WPARAM virtual_key,
                                                      LPARAM key_data,
                                                      BOOL* eaten) {
-  return HandleKey(BrokerKeyPhase::kTestKeyDown, context, virtual_key, key_data,
-                   eaten);
+  const auto result = HandleKey(BrokerKeyPhase::kTestKeyDown, context, virtual_key, key_data, eaten);
+  TraceKey(BrokerKeyPhase::kTestKeyDown, virtual_key, key_data, eaten ? *eaten : FALSE);
+  return result;
 }
 
 HRESULT STDMETHODCALLTYPE TextService::OnKeyDown(ITfContext* context,
                                                  WPARAM virtual_key,
                                                  LPARAM key_data, BOOL* eaten) {
-  return HandleKey(BrokerKeyPhase::kKeyDown, context, virtual_key, key_data,
-                   eaten);
+  const auto result = HandleKey(BrokerKeyPhase::kKeyDown, context, virtual_key, key_data, eaten);
+  TraceKey(BrokerKeyPhase::kKeyDown, virtual_key, key_data, eaten ? *eaten : FALSE);
+  return result;
 }
 
 HRESULT STDMETHODCALLTYPE TextService::OnTestKeyUp(ITfContext* context,
                                                    WPARAM virtual_key,
                                                    LPARAM key_data,
                                                    BOOL* eaten) {
-  return HandleKey(BrokerKeyPhase::kTestKeyUp, context, virtual_key, key_data,
-                   eaten);
+  const auto result = HandleKey(BrokerKeyPhase::kTestKeyUp, context, virtual_key, key_data, eaten);
+  TraceKey(BrokerKeyPhase::kTestKeyUp, virtual_key, key_data, eaten ? *eaten : FALSE);
+  return result;
 }
 
 HRESULT STDMETHODCALLTYPE TextService::OnKeyUp(ITfContext* context,
                                                WPARAM virtual_key,
                                                LPARAM key_data, BOOL* eaten) {
-  return HandleKey(BrokerKeyPhase::kKeyUp, context, virtual_key, key_data,
-                   eaten);
+  const auto result = HandleKey(BrokerKeyPhase::kKeyUp, context, virtual_key, key_data, eaten);
+  TraceKey(BrokerKeyPhase::kKeyUp, virtual_key, key_data, eaten ? *eaten : FALSE);
+  return result;
 }
 
 HRESULT STDMETHODCALLTYPE TextService::OnPreservedKey(ITfContext*, REFGUID,
