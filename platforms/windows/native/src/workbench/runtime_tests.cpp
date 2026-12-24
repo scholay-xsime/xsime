@@ -1161,7 +1161,10 @@ void TestBufferFocusFoldAndResume() {
   Check(proof["request"] == 0 && !runtime.Snapshot().value("visible", true), "closed Buffer stays closed on next focus");
   runtime.Bind(peer); proof = focus(first); runtime.Protect();
   Check(runtime.Control(proof, peer)["kind"] == "stale", "protection revokes pending focus");
-  runtime.DiscardBuffer(); Check(runtime.StageExternal("Reviewed note."), "stage peripheral review");
+  runtime.DiscardBuffer(); Check(runtime.StageExternal("Answer.", true) && runtime.Snapshot().value("ai_text", false),
+      "an answer from a conversation is labelled in Buffer");
+  runtime.DiscardBuffer(); Check(runtime.StageExternal("Reviewed note.") && !runtime.Snapshot().value("ai_text", true),
+      "stage peripheral review");
   proof = focus(second);
   Check(proof["request"] == 0 && !runtime.Capturing(second), "external review cannot silently opt into following input");
   Check(runtime.Configure(original, {}, false, nullptr), "restore focus fixture configuration");

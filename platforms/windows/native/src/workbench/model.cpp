@@ -136,7 +136,9 @@ bool Model::Append(std::string text, InputKind kind) {
   auto insert = [&](std::string value) {
     const auto id = next_id_++;
     source.insert(source.begin() + static_cast<std::ptrdiff_t>(insertion),
-                  {id, std::move(value), {}, kind == InputKind::kExternal});
+                  {id, std::move(value), {},
+                   kind == InputKind::kExternal || kind == InputKind::kExternalAI,
+                   kind == InputKind::kExternalAI});
     ++insertion;
     return id;
   };
@@ -254,6 +256,14 @@ void Model::SourceEdited() {
   }
   translated_source_ = std::move(prefix);
 }
+bool Model::ShowsAIText() const {
+  const auto by_ai = [](const Block& block) { return block.by_ai; };
+  // The public summary of the thinking comes from the model as well.
+  return !reasoning_summary.empty() ||
+      std::any_of(source.begin(), source.end(), by_ai) ||
+      std::any_of(result.begin(), result.end(), by_ai) ||
+      std::any_of(streaming.begin(), streaming.end(), by_ai);
+}
 Generation Model::Generate(std::uint64_t settings_revision, bool translation,
                             bool complete_sentence_only) {
   Cancel();
@@ -303,7 +313,7 @@ bool Model::StreamSnapshot(const Generation& job, std::uint64_t settings_revisio
   for (const auto& part : parts) {
     auto [found, inserted] = stream_ids_.try_emplace(part.index, next_id_);
     if (inserted) ++next_id_;
-    streaming.push_back({found->second, part.text, job.target_language});
+    streaming.push_back({found->second, part.text, job.target_language, false, job.by_ai});
   }
   status = "Receiving...";
   return true;

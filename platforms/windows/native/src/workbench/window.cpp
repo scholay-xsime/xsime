@@ -290,6 +290,7 @@ ui::BufferPaintState Window::MakePaintState(const core::Json& state) const {
   paint.paste_enabled = status != "Sending...";
   paint.preedit = Wide(state.value("preedit", std::string()));
   paint.preview = Wide(state.value("preview", std::string()));
+  paint.ai_text = state.value("ai_text", false);
   paint.reasoning_summary = Wide(state.value("reasoning_summary", std::string()));
   if (paint.mode == ui::BufferMode::kTranslate && !has_result) {
     paint.result_hint = (status == "Buffer" || status == "Ready" || status == "Delivered")

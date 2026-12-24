@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "../core/ai_label.hpp"
 #include "buffer_layout.hpp"
 #include "fluent_d2d.hpp"
 #include "theme.hpp"
@@ -202,6 +203,14 @@ inline void DrawBufferWorkbench(const BufferPaintContext& ctx,
     };
     choice(layout.ai_model, BufferHitKind::kAIModel, state.ai_model);
     choice(layout.ai_effort, BufferHitKind::kAIEffort, state.ai_effort);
+  }
+  if (layout.show_ai_label) {
+    const auto box = layout.ai_label;
+    brush->SetColor(ColorF(p.text_muted));
+    // Same line as the titles of the menus beside it.
+    target->DrawTextW(core::kAIGeneratedLabel,
+        static_cast<UINT32>(std::size(core::kAIGeneratedLabel) - 1), label,
+        D2D1::RectF(box.left, box.top, box.right, box.bottom), brush, D2D1_DRAW_TEXT_OPTIONS_CLIP);
   }
   if (layout.show_auto_send) {
     draw_control_bg(layout.auto_send, BufferHitKind::kAutoSend, true, state.auto_send_seconds ? p.accent : p.buffer);

@@ -56,7 +56,7 @@ int wmain(int argc, wchar_t** argv) {
         state.live_metrics=L"124 字/分  ·  码长 2.34  ·  击键 4.8/秒  ·  回删 2";
       } else if (mode==2) {
         state.mode=ui::BufferMode::kGenerate; state.translate=false; state.plugin_name=L"ChatGPT";
-        state.show_ai_choices=true; state.ai_model=L"GPT-6 Astra"; state.ai_effort=L"High";
+        state.show_ai_choices=state.ai_text=true; state.ai_model=L"GPT-6 Astra"; state.ai_effort=L"High";
         state.busy=true; state.send_enabled=false; state.copy_enabled=false;
         state.result_blocks={{L"第一块回复。",true},{L"第二块正在生成…",true}};
         state.reasoning_summary=L"整理已提供的信息，并检查回答的关键步骤";

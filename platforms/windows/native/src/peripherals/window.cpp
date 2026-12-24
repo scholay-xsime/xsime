@@ -416,7 +416,7 @@ struct Windows::Impl::Pane {
   void ModulesMenu();
   void StoreDraft();
   Session* CurrentTerminal();
-  std::string CopyText();
+  std::string CopyText(bool* by_ai = nullptr);
   void CopySelection(bool paste_image = false);
   static LRESULT CALLBACK Proc(HWND, UINT, WPARAM, LPARAM);
   static LRESULT CALLBACK EditProc(HWND, UINT, WPARAM, LPARAM, UINT_PTR,
@@ -1600,7 +1600,7 @@ void Windows::Impl::Pane::MessageAct(const MessageItem& item,
                   .c_str(),
               L"检查收件内容", MB_OKCANCEL | MB_ICONQUESTION) != IDOK)
         return;
-      if (!host.runtime.StageExternal(item.body))
+      if (!host.runtime.StageExternal(item.body, module == Module::Chat && item.role == "assistant"))
         throw std::runtime_error("Buffer 正在投递或容量不足，内容未改变。");
       if (module == Module::Inbox) {
         selected["review"] = "accepted";
@@ -1971,7 +1971,7 @@ void Windows::Impl::Pane::SaveRecord() {
   if (mail) Set(Heading, selected.value("title", ""));
   Layout();
 }
-std::string Windows::Impl::Pane::CopyText() {
+std::string Windows::Impl::Pane::CopyText(bool* by_ai) {
   if (!mail && detail &&
       (module == Module::Notes || module == Module::Passwords)) {
     if (module == Module::Passwords &&
@@ -1993,8 +1993,10 @@ std::string Windows::Impl::Pane::CopyText() {
   if (mail && !selected.empty()) {
     const auto messages = selected.value("messages", Json::array());
     for (auto it = messages.rbegin(); it != messages.rend(); ++it)
-      if ((*it).value("role", "") == "assistant")
+      if ((*it).value("role", "") == "assistant") {
+        if (by_ai) *by_ai = module == Module::Chat;
         return (*it).value("body", "");
+      }
     return selected.value("body", "");
   }
   return Get(Body);
@@ -2276,7 +2278,8 @@ void Windows::Impl::Pane::Act(int id) {
     }
     case Stage: {
       if (module == Module::Passwords || module == Module::Resources) break;
-      auto text = CopyText();
+      bool by_ai = false;
+      auto text = CopyText(&by_ai);
       if (text.empty()) throw std::runtime_error("没有可暂存的文本。");
       if (mail && module == Module::Inbox) {
         const auto preview = Wide(text.substr(0, 2000));
@@ -2285,7 +2288,7 @@ void Windows::Impl::Pane::Act(int id) {
                         L"检查收件内容", MB_OKCANCEL | MB_ICONQUESTION) != IDOK)
           break;
       }
-      if (!host.runtime.StageExternal(text))
+      if (!host.runtime.StageExternal(text, by_ai))
         throw std::runtime_error("Buffer 正在投递或容量不足，内容未改变。");
       if (!mail) {
         host.runtime.ReleasePeripheral();

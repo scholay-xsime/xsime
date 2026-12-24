@@ -622,6 +622,7 @@ Json Runtime::Snapshot() {
   return {{"generation_ready", readiness.ready}, {"generation_unavailable", readiness.message},
           {"waiting_seconds", model_.busy ? (clock_() - generation_started_) / 1000 : 0},
           {"stream_blocks", streaming}, {"reasoning_summary", model_.reasoning_summary},
+          {"ai_text", model_.ShowsAIText()},
           {"source_blocks", source},
           {"result_blocks", result},
           {"visible", model_.visible},
@@ -979,14 +980,14 @@ void Runtime::Paste(std::string text) {
     Changed();
   }
 }
-bool Runtime::StageExternal(std::string text) {
+bool Runtime::StageExternal(std::string text, bool by_ai) {
   std::lock_guard lock(mutex_);
   if (text.empty() || model_.Pending() || !model_.preedit.empty() || model_.uncertain ||
       model_.SourceText().size() + text.size() > Model::kLimit) return false;
   RevokePeripheral();
   model_.selected = false;
   model_.SetInsertion(model_.source.size());
-  if (!model_.Append(std::move(text), InputKind::kExternal)) return false;
+  if (!model_.Append(std::move(text), by_ai ? InputKind::kExternalAI : InputKind::kExternal)) return false;
   model_.capture = false;
   model_.bound = {};
   model_.visible = true;
@@ -1191,6 +1192,7 @@ void Runtime::StartGeneration(bool translation, bool complete_sentence_only) {
   if (!model_.busy) return;
   generation_started_ = clock_(); generation_elapsed_second_ = 0;
   if (local) model_.status = "正在本机翻译…";
+  job.by_ai = !local;
   job.plugin_id = plugin; job.plugin_grant = grant; job.instruction = instruction;
   if (plugin == official::kCodex) { job.model = settings_.chatgpt_model; job.effort = settings_.chatgpt_effort; }
   job.connector_id = connector; job.connector_grant = connector_grant;

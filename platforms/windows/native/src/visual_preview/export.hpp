@@ -91,7 +91,7 @@ inline int Export(const std::filesystem::path& directory) {
           state.insertion = 1; state.status = L"已关联输入框";
           if (scenario == 0) { state.preedit = L"nihao"; state.preedit_caret = 5; }
           if (scenario == 1 || scenario == 2) {
-            state.mode = ui::BufferMode::kGenerate; state.busy = scenario == 1;
+            state.mode = ui::BufferMode::kGenerate; state.busy = scenario == 1; state.ai_text = true;
             if (state.busy) { state.preview = L"正在整理你的想法…"; state.status = L"生成中…"; }
             else { state.result_blocks = {{L"这是生成的结果。", false}, {L"按快捷键逐块发送。", false}}; state.status = L"结果就绪"; }
           }
@@ -117,6 +117,7 @@ inline int Export(const std::filesystem::path& directory) {
           state.mode = ui::BufferMode::kTranslate; state.translate = true;
           state.bound = state.capturing = state.translation_speech = true;
           state.source_blocks = {{L"我们下午去公园散步。", false}};
+          state.ai_text = true;
           state.result_blocks = {{L"Let's take a walk ", false}, {L"in the park this ", false}, {L"afternoon. ", false}};
           state.status = L"结果就绪";
           ui::DrawBufferWorkbench({target.Get(), write.Get(), body.Get(), label.Get(), brush.Get(), static_cast<float>(dpi)},

@@ -9,6 +9,7 @@
 #include <array>
 #include <sstream>
 
+#include "../core/ai_label.hpp"
 #include "media.hpp"
 
 namespace rimes::windows::peripherals {
@@ -349,6 +350,11 @@ void MessageView::Impl::Draw(Panel& p, HDC dc) {
   paint.Text(role, paint.R(16, 12, 100, 22), 12, c.text, FW_SEMIBOLD);
   auto meta =
       workbench::Wide(p.item.time + (p.item.streaming ? " · 生成中" : ""));
+  // Only a connector's answer has this role: neither own text, notes, receipts
+  // nor mail do.
+  if (p.item.role == "assistant")
+    meta = core::kAIGeneratedLabel +
+           (p.item.time.empty() ? meta : L" · " + meta);
   auto right = r;
   right.left = S(110);
   right.right -= S(16);

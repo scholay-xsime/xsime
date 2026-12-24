@@ -48,6 +48,7 @@ struct BufferPaintState {
   std::wstring live_metrics = L"— 字/分  ·  码长 —  ·  击键 —/秒";
   bool show_ai_choices = false, ai_choices_enabled = true;
   std::wstring ai_model, ai_effort;
+  bool ai_text = false; // An AI wrote something of what the rails show.
   bool bound = false;
   bool capturing = false;
   bool busy = false;
@@ -115,6 +116,8 @@ struct BufferLayout {
   DipRect source_language{}, swap_languages{}, target_language{}, speech{};
   DipRect ai_model{}, ai_effort{}, live_metrics{}, reasoning{};
   bool show_reasoning = false;
+  DipRect ai_label{};
+  bool show_ai_label = false;
   bool show_ai_choices = false, show_live_metrics = false;
   bool show_languages = false, show_auto_send = false;
   bool show_source = true, show_edit = false;
@@ -247,6 +250,10 @@ struct BufferLayout {
                        (std::max)(controls_right + 8.0f, trailing_left - 8.0f),
                        layout.toolbar.bottom - 8.0f};
   layout.status_label = layout.bind_label;
+  layout.show_ai_label = state.ai_text && !state.folded;
+  if (layout.show_ai_label)
+    layout.ai_label = {layout.status_label.left, layout.toolbar.top + 6.0f,
+                       layout.status_label.left + 78.0f, layout.toolbar.bottom - 6.0f};
 
   if (layout.toolbar_only) {
     // No rail hit targets while folded.
@@ -326,6 +333,8 @@ struct BufferLayout {
     if (!RectInside(control, layout.toolbar)) return false;
   if (layout.close_after.right > layout.association.left) return false;
   if (layout.show_ai_choices && layout.ai_effort.right > layout.association.left) return false;
+  if (layout.show_ai_label && (!RectInside(layout.ai_label, layout.toolbar) ||
+      layout.ai_label.right > layout.status_label.right)) return false;
   if (layout.show_live_metrics && !RectInside(layout.live_metrics, layout.chrome)) return false;
   if (layout.show_reasoning && !RectInside(layout.reasoning, layout.chrome)) return false;
   if (layout.toolbar_only) {

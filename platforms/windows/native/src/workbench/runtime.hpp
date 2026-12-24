@@ -96,7 +96,7 @@ class Runtime {
   void Paste(std::string text);
   // Explicit peripheral review only stages text with no target or capture
   // authority. A later user bind must acquire a fresh TSF focus lease.
-  bool StageExternal(std::string text);
+  bool StageExternal(std::string text, bool by_ai = false);
   void Send(bool all);
   bool ShortcutDown(std::uint32_t foreground_process);
   void ShortcutUp();

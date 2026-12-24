@@ -20,8 +20,9 @@ struct Block {
   std::string text;
   std::string language;
   bool external = false;
+  bool by_ai = false;  // An AI wrote it: shown with the AI label.
 };
-enum class InputKind { kCommit, kDirect, kExternal };
+enum class InputKind { kCommit, kDirect, kExternal, kExternalAI };
 struct Delivery {
   std::uint64_t request = 0;
   Target target;
@@ -32,6 +33,7 @@ struct Generation {
   std::uint64_t id = 0, revision = 0, settings_revision = 0;
   std::string source;
   bool translation = false;
+  bool by_ai = true;  // Only a local translator says it is not.
   std::size_t source_offset = 0;
   std::string prefix;
   std::string plugin_id, plugin_grant, instruction;
@@ -71,6 +73,7 @@ class Model {
   std::string SourceText() const;
   std::string ResultText() const;
   bool CompleteResult() const;
+  bool ShowsAIText() const;
   bool NeedsTranslation() const;
   // Language/owner changes retire only mutable output. Children whose source
   // has already been delivered remain immutable until sent or discarded.

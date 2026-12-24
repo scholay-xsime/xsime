@@ -210,6 +210,17 @@ int main() {
     auto layout=LayoutBuffer(state,width);
     Check(layout.show_live_metrics && layout.auto_send.left > width-140 &&
         layout.close_after.width()==26 && layout.close_after.right < layout.association.left, "Default metrics and compact controls align right");
+    for (const auto mode : {BufferMode::kInput, BufferMode::kGenerate, BufferMode::kTranslate}) {
+      auto labelled=BaseState(); labelled.mode=mode; labelled.ai_text=true;
+      labelled.show_ai_choices=mode==BufferMode::kGenerate; labelled.result_blocks={{L"结果",false}};
+      const auto shown=LayoutBuffer(labelled,width);
+      Check(shown.show_ai_label && BufferLayoutFullyContained(shown) && shown.ai_label.width() == 78,
+          "the AI label fits whole beside every toolbar, also in the narrowest window");
+      labelled.folded=true;
+      Check(!LayoutBuffer(labelled,width).show_ai_label, "a folded Buffer shows no text and no label");
+      labelled.folded=labelled.ai_text=false;
+      Check(!LayoutBuffer(labelled,width).show_ai_label, "text no AI wrote has no label");
+    }
     state.mode=BufferMode::kGenerate; state.show_ai_choices=true; state.busy=true;
     state.reasoning_summary=L"正在整理公开信息"; state.result_blocks={{L"第一块",true},{L"第二块",true}};
     layout=LayoutBuffer(state,width);
