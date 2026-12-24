@@ -107,3 +107,81 @@ import RimesCore
         XCTAssertTrue(try XCTUnwrap(mask.path).boundingBox.width.isFinite)
     }
 }
+
+/// iOS ends a process that it suspends with the user dictionary open (`0xdead10cc`).
+@MainActor final class KeyboardUserDictionaryTests: XCTestCase {
+    /// Leaves it to the test when the keyboard shows.
+    private final class Host: UIViewController {
+        override var shouldAutomaticallyForwardAppearanceMethods: Bool { false }
+    }
+    private var open: [String] { RimeMobile.openDatabases().map { ($0 as NSString).lastPathComponent } }
+
+    override func setUpWithError() throws {
+        // An earlier test's keyboard may still have it open. Checking schemes closes everything.
+        let empty = FileManager.default.temporaryDirectory.appendingPathComponent("no-schemes-\(UUID())")
+        try FileManager.default.createDirectory(at: empty, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: empty) }
+        _ = RimeMobile.validateResources(empty.path, schemaIDs: [])
+        XCTAssertEqual(open, [])
+    }
+
+    func testItIsOpenOnlyWhileTheKeyboardShows() {
+        let controller = KeyboardViewController(); controller.layoutNeedsInputModeSwitchKey = false
+        controller.loadViewIfNeeded(); controller.developmentResetPreferences()
+        XCTAssertEqual(open, [], "iOS also loads the keyboard where another one is in use.")
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 852)), parent = Host()
+        window.rootViewController = parent; window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        parent.addChild(controller); parent.view.addSubview(controller.view); controller.didMove(toParent: parent)
+        controller.developmentResume()
+        XCTAssertEqual(open, [], "An app becomes active with the keyboard hidden.")
+
+        controller.beginAppearanceTransition(true, animated: false); controller.endAppearanceTransition()
+        XCTAssertEqual(open, ["pinyin_simp.userdb"])
+        controller.developmentType("nihao")
+        XCTAssertEqual(controller.developmentRaw, "nihao")
+        controller.developmentHostResigned()
+        XCTAssertEqual(open, [], "A system alert or Notification Center covers the app.")
+        controller.developmentResume()
+        XCTAssertEqual(open, ["pinyin_simp.userdb"])
+        controller.beginAppearanceTransition(false, animated: false); controller.endAppearanceTransition()
+        XCTAssertEqual(open, [])
+        controller.developmentResume()
+        XCTAssertEqual(open, [])
+        controller.developmentType("n")
+        XCTAssertEqual(controller.developmentRaw, "n", "A key means that the keyboard shows after all.")
+        controller.developmentHostResigned()
+        XCTAssertEqual(open, [])
+    }
+
+    func testItClosesWhenTheTimeIsUpAndTypingGoesOn() throws {
+        var activities: [(Bool) -> Void] = []
+        RimeMobile.developmentTime = { activities.append($0) }
+        defer { RimeMobile.developmentTime = nil }
+        let engine = MobileEngine(asleep: true)
+        XCTAssertTrue(engine.select(schema: "rimes_pinyin"))
+        XCTAssertEqual(activities.count, 0)
+        XCTAssertTrue(engine.wake())
+        XCTAssertEqual(activities.count, 1)
+        activities[0](true)
+        XCTAssertEqual(open, ["pinyin_simp.userdb"], "No time to be had: the keyboard closes it when it goes away.")
+
+        let first = expectation(description: "The time is given back when it is up.")
+        DispatchQueue.global().async { [activity = activities[0]] in activity(false); first.fulfill() }
+        for _ in 0..<300 where !open.isEmpty { activities[0](true); usleep(10_000) }
+        XCTAssertEqual(open, [])
+        wait(for: [first], timeout: 5)
+
+        for key in "nihao".unicodeScalars { _ = engine.process(key: Int32(key.value)) }
+        XCTAssertTrue(engine.currentSnapshot.candidates.contains("你好"))
+        XCTAssertEqual(open, ["pinyin_simp.userdb"])
+        XCTAssertEqual(activities.count, 2)
+        activities[0](true)
+        XCTAssertEqual(open, ["pinyin_simp.userdb"], "That time is long over.")
+        let second = expectation(description: "The time is given back when it closes.")
+        DispatchQueue.global().async { [activity = activities[1]] in activity(false); second.fulfill() }
+        engine.suspend()
+        XCTAssertEqual(open, [])
+        wait(for: [second], timeout: 5)
+    }
+}

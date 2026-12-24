@@ -1,7 +1,13 @@
 #import "RimeMobile.h"
 #include <rime_api.h>
-#include <string>
+#include <algorithm>
+#include <atomic>
+#include <fcntl.h>
+#include <memory>
 #include <mutex>
+#include <string>
+#include <sys/param.h>
+#include <unistd.h>
 #include "../../../Shared/InputHabits/rime_options.hpp"
 extern "C" const char *rimes_lua_last_error(void);
 extern "C" void rimes_lua_clear_error(void);
@@ -14,9 +20,63 @@ bool engineInitialized = false;
 const char *runtimeModules[] = {"default", "lua", nullptr};
 const char *deploymentModules[] = {"default", "lua", "deployer", nullptr};
 
+// Sessions of the running engine that belong to an instance. The first of them opens the user dictionary, and with
+// it takes a lock on a file.
+NSUInteger openSessions = 0;
+dispatch_semaphore_t heldTime = nil;
+
+void giveTimeBack() {
+    if (heldTime) dispatch_semaphore_signal(heldTime);
+    heldTime = nil;
+}
 void shutdownEngine() {
     if (engineInitialized) rime_get_api()->finalize();
     engineInitialized = false; activeResources.clear(); activeUser.clear(); ++engineGeneration;
+    openSessions = 0; giveTimeBack();
+}
+#if DEBUG
+void (^developmentTime)(void (^)(BOOL expired)) = nil;
+#endif
+// iOS ends a process that it suspends with a locked file (0xdead10cc). The keyboard closes the user dictionary when it
+// goes away, but it is not always told, for one when the app around it ends. So the system is asked for time as long
+// as the dictionary is open. It counts from when the process would otherwise be suspended, and when it is up the engine
+// closes everything.
+void askForTime() {
+#if TARGET_OS_IPHONE
+    dispatch_semaphore_t closed = dispatch_semaphore_create(0);
+    heldTime = closed;
+    auto granted = std::make_shared<std::atomic_bool>(false);
+    void (^activity)(BOOL) = ^(BOOL expired) {
+        if (!expired) { *granted = true; dispatch_semaphore_wait(closed, DISPATCH_TIME_FOREVER); return; }
+        // Without any time to have, the dictionary stays open for the keyboard to close, as it does when it goes away.
+        if (!*granted) return;
+        std::lock_guard<std::recursive_mutex> lock(engineMutex);
+        if (heldTime == closed) shutdownEngine();
+    };
+#if DEBUG
+    if (developmentTime) { developmentTime(activity); return; }
+#endif
+    [NSProcessInfo.processInfo performExpiringActivityWithReason:@"User dictionary" usingBlock:activity];
+#endif
+}
+NSArray<NSString *> *databasesInUse() {
+    NSMutableArray<NSString *> *directories = [NSMutableArray array];
+    char path[MAXPATHLEN];
+    // A file gets the lowest free number, so this looks far enough even where the system allows many more.
+    for (int file = 0, end = std::min(getdtablesize(), 1024); file < end; ++file) {
+        if (fcntl(file, F_GETPATH, path) != 0) continue;
+        NSString *name = @(path);
+        if ([name.lastPathComponent isEqualToString:@"LOCK"]) [directories addObject:name.stringByDeletingLastPathComponent];
+    }
+    return directories;
+}
+void sessionOpened() {
+    if (openSessions++ == 0) askForTime();
+}
+void sessionClosed() {
+    if (openSessions == 0 || --openSessions > 0) return;
+    // A script may leave its own database open. Only the end of the engine closes that.
+    if (databasesInUse().count) shutdownEngine(); else giveTimeBack();
 }
 void activateEngine(NSString *resources, NSString *directory, bool deployment = false) {
     if (engineInitialized && activeResources == resources.UTF8String && activeUser == directory.UTF8String && !deployment) return;
@@ -60,23 +120,24 @@ void activateEngine(NSString *resources, NSString *directory, bool deployment = 
     if (_session && _generation == engineGeneration) return YES;
     rimes_lua_clear_error();
     _session = rime_get_api()->create_session(); _generation = engineGeneration;
-    if (_session && rimes_lua_last_error() && rimes_lua_last_error()[0]) {
-        rime_get_api()->destroy_session(_session); _session = 0; return NO;
-    }
+    if (_session) sessionOpened();
+    if (_session && rimes_lua_last_error() && rimes_lua_last_error()[0]) { [self closeSession]; return NO; }
     if (_session && _schema) {
         BOOL valid = rime_get_api()->select_schema(_session, _schema.UTF8String);
-        if (!valid || (rimes_lua_last_error() && rimes_lua_last_error()[0])) {
-            rime_get_api()->destroy_session(_session); _session = 0;
-            return NO;
-        }
+        if (!valid || (rimes_lua_last_error() && rimes_lua_last_error()[0])) { [self closeSession]; return NO; }
     }
     _inputBaseline.clear(); _inputApplied.clear(); _inputPending = YES;
     [self applyInputOptions];
     return _session != 0;
 }
+- (void)closeSession {
+    // A stale instance must never destroy a new generation's reused session ID.
+    if (_session && _generation == engineGeneration) { rime_get_api()->destroy_session(_session); sessionClosed(); }
+    _session = 0;
+}
 - (void)dealloc {
     std::lock_guard<std::recursive_mutex> lock(engineMutex);
-    if (_session && _generation == engineGeneration) rime_get_api()->destroy_session(_session);
+    [self closeSession];
 }
 - (BOOL)selectSchema:(NSString *)schema {
     std::lock_guard<std::recursive_mutex> lock(engineMutex);
@@ -284,10 +345,22 @@ void activateEngine(NSString *resources, NSString *directory, bool deployment = 
     std::lock_guard<std::recursive_mutex> lock(engineMutex);
     // Clearing composition leaves the user database open with its POSIX file
     // lock held. Retire this session before the host can suspend the extension.
-    // A stale instance must never destroy a new generation's reused session ID.
-    if (_session && _generation == engineGeneration) rime_get_api()->destroy_session(_session);
-    _session = 0;
+    [self closeSession];
 }
++ (NSArray<NSString *> *)openDatabases {
+    std::lock_guard<std::recursive_mutex> lock(engineMutex);
+    return databasesInUse();
+}
+#if DEBUG
++ (void (^)(void (^)(BOOL)))developmentTime {
+    std::lock_guard<std::recursive_mutex> lock(engineMutex);
+    return developmentTime;
+}
++ (void)setDevelopmentTime:(void (^)(void (^)(BOOL)))time {
+    std::lock_guard<std::recursive_mutex> lock(engineMutex);
+    developmentTime = [time copy];
+}
+#endif
 - (NSString *)rawInput {
     std::lock_guard<std::recursive_mutex> lock(engineMutex);
     if (!_session || _generation != engineGeneration) return @"";
