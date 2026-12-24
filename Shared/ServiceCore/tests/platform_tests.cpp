@@ -1,0 +1,290 @@
+// The adapters of this system: its HTTP client against a server on this machine, and the real
+// place for secrets.
+#include "loopback_server.hpp"
+#include "../adapters/platform.hpp"
+#include "../private_file.hpp"
+#include "service_fakes.hpp"
+
+namespace xsime::service::testing {
+namespace {
+using Client = LoopbackServer::Client;
+
+const CancelToken kNever;
+
+HttpRequest Get(const std::string& url) {
+    HttpRequest request;
+    request.url = url;
+    request.headers = {{"Accept", "application/json"}};
+    return request;
+}
+std::string Whole(const std::string& head, const std::string& body) { return "HTTP/1.1 " + head + "\r\nContent-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body; }
+/// How `work` ended: "done", "network" or "cancelled".
+std::string Ending(const std::function<void()>& work) {
+    try {
+        work();
+    } catch (const NetworkError&) {
+        return "network";
+    } catch (const CancelledError&) {
+        return "cancelled";
+    }
+    return "done";
+}
+double Took(const std::function<void()>& work) {
+    const auto start = std::chrono::steady_clock::now();
+    work();
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+}
+} // namespace
+
+TEST(platform, RequestsAndAnswers) {
+    std::mutex mutex;
+    std::vector<std::string> seen;
+    LoopbackServer server([&](Client& client) {
+        for (std::string request; !(request = client.Request()).empty();) {
+            {
+                const std::lock_guard<std::mutex> lock(mutex);
+                seen.push_back(request);
+            }
+            const bool is_post = request.rfind("POST", 0) == 0;
+            if (!client.Say(is_post ? Whole("403 Forbidden", "{\"no\":\"不行\"}") : Whole("200 OK\r\nSet-Cookie: a=b", "{}"))) return;
+        }
+    });
+    const auto transport = platform::MakeTransport();
+    const auto good = transport->Send(Get(server.Address("/api/x?after=1%2B2&b")));
+    CHECK_EQ(good.status, 200);
+    CHECK_EQ(good.body, "{}");
+    auto post = Get(server.Address("/api/y"));
+    post.method = "POST";
+    post.headers.push_back({"Content-Type", "application/json"});
+    post.headers.push_back({"Authorization", "Bearer at-1"});
+    post.body = std::string(200'000, 'x') + "字";
+    const auto refused = transport->Send(post);
+    CHECK_EQ(refused.status, 403);
+    CHECK_EQ(refused.body, "{\"no\":\"不行\"}");
+    // With no body at all, as for signing out.
+    post.body.clear();
+    CHECK_EQ(transport->Send(post).status, 403);
+
+    const std::lock_guard<std::mutex> lock(mutex);
+    REQUIRE(seen.size() == 3);
+    const auto has = [&](std::size_t index, const char* text) { return seen[index].find(text) != std::string::npos; };
+    CHECK(seen[0].rfind("GET /api/x?after=1%2B2&b HTTP/1.1\r\n", 0) == 0);
+    CHECK(has(0, "\r\nAccept: application/json\r\n"));
+    CHECK(seen[1].rfind("POST /api/y HTTP/1.1\r\n", 0) == 0);
+    CHECK(has(1, "\r\nAuthorization: Bearer at-1\r\n") && has(1, "\r\nContent-Type: application/json\r\n") && has(1, "xxx字"));
+    CHECK(has(2, "\r\nContent-Length: 0\r\n"));
+    for (std::size_t index = 0; index < 3; ++index) CHECK_MSG(!has(index, "Cookie") && !has(index, "Expect"), "nothing of its own");
+    CHECK_EQ_MSG(server.clients(), 1, "the connection is used again");
+}
+
+/// A token must not follow to wherever a server points.
+TEST(platform, ARedirectIsNotFollowed) {
+    LoopbackServer other([](Client& client) { client.Request(); });
+    LoopbackServer server([&](Client& client) {
+        client.Request();
+        client.Say(Whole("302 Found\r\nLocation: " + other.Address(), ""));
+    });
+    CHECK_EQ(platform::MakeTransport()->Send(Get(server.Address())).status, 302);
+    CHECK_EQ(other.clients(), 0);
+}
+
+/// The pieces of a stream come as they are sent, the status before the first of them.
+TEST(platform, AStreamComesInPieces) {
+    std::atomic<int> heard{-1};
+    LoopbackServer server([&](Client& client) {
+        client.Request();
+        client.Say("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n");
+        CHECK(Eventually([&] { return heard == 0; }));
+        for (int count = 1; count <= 3; ++count) {
+            client.Say("6\r\ndata" + std::to_string(count) + "\n\r\n");
+            CHECK(Eventually([&] { return heard == count; }));
+        }
+        client.Say("0\r\n\r\n");
+    });
+    std::string text;
+    platform::MakeTransport()->Stream(
+        Get(server.Address()),
+        [&](int status) {
+            CHECK_EQ(status, 200);
+            heard = 0;
+            return true;
+        },
+        [&](std::string_view data) {
+            text.append(data);
+            heard = static_cast<int>(text.size() / 6);
+            return true;
+        },
+        kNever);
+    CHECK_EQ(text, "data1\ndata2\ndata3\n");
+}
+
+/// Whoever receives may have enough at any point, and that is no failure.
+TEST(platform, AnAnswerCanBeEnded) {
+    LoopbackServer server([](Client& client) {
+        client.Request();
+        client.Say("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nfirst\r\n");
+        client.AwaitEnd();
+    });
+    const auto transport = platform::MakeTransport();
+    for (const bool at_once : {true, false}) {
+        int pieces = 0;
+        const auto end = Ending([&] {
+            transport->Stream(
+                Get(server.Address()), [&](int) { return !at_once; },
+                [&](std::string_view) {
+                    ++pieces;
+                    return false;
+                },
+                kNever);
+        });
+        CHECK_EQ(end, "done");
+        CHECK_EQ(pieces, at_once ? 0 : 1);
+    }
+}
+
+TEST(platform, WhatEndsBadlyIsAFailure) {
+    const auto transport = platform::MakeTransport();
+    std::string nobody;
+    {
+        LoopbackServer gone([](Client&) {});
+        nobody = gone.Address();
+    }
+    CHECK_EQ(Ending([&] { transport->Send(Get(nobody)); }), "network");
+    for (const char* answer : {"", "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nhalf", "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nfirst\r\n", "nonsense\r\n\r\n"}) {
+        LoopbackServer server([&](Client& client) {
+            client.Request();
+            client.Say(answer);
+        });
+        CHECK_EQ_MSG(Ending([&] { transport->Send(Get(server.Address())); }), "network", answer);
+    }
+    CHECK_EQ_MSG(Ending([&] { transport->Send(Get("file:///etc/passwd")); }), "network", "HTTP alone");
+}
+
+TEST(platform, SilenceEndsARequest) {
+    LoopbackServer silent([](Client& client) {
+        client.Request();
+        client.Say("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n");
+        // For longer than the time without a byte, but never silent that long.
+        for (int count = 0; count < 6; ++count) {
+            client.Say("1\r\n.\r\n");
+            Sleep(0.4);
+        }
+        client.AwaitEnd();
+    });
+    auto request = Get(silent.Address());
+    request.idle_timeout = 1.5;
+    std::string text;
+    const auto receive = [&](std::string_view data) {
+        text.append(data);
+        return true;
+    };
+    const auto transport = platform::MakeTransport();
+    const double time = Took([&] { CHECK_EQ(Ending([&] { transport->Stream(request, [](int) { return true; }, receive, kNever); }), "network"); });
+    CHECK_EQ(text, "......");
+    CHECK_MSG(time > 3 && time < 3 + 5 * Patience(), std::to_string(time));
+
+    // And all of it together where there is a limit.
+    request.total_timeout = 1;
+    const double shorter = Took([&] { CHECK_EQ(Ending([&] { transport->Stream(request, [](int) { return true; }, receive, kNever); }), "network"); });
+    CHECK_MSG(shorter > 0.9 && shorter < 2 + 5 * Patience(), std::to_string(shorter));
+}
+
+TEST(platform, CallingOffEndsARequestAtOnce) {
+    std::atomic<int> requests{0};
+    LoopbackServer server([&](Client& client) {
+        client.Request();
+        // Before the answer, and in the middle of it.
+        if (++requests > 1) client.Say("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nfirst\r\n");
+        client.AwaitEnd();
+    });
+    const auto transport = platform::MakeTransport();
+    for (int round = 1; round <= 3; ++round) {
+        CancelSource source;
+        auto work = std::async(std::launch::async, [&] { return Ending([&] { transport->Send(Get(server.Address()), source.token()); }); });
+        EVENTUALLY(requests == round);
+        Sleep(0.1);
+        const double time = Took([&] {
+            source.Cancel();
+            CHECK_EQ(work.get(), "cancelled");
+        });
+        CHECK_MSG(time < 0.4 * Patience(), std::to_string(time));
+    }
+    CancelSource before;
+    before.Cancel();
+    CHECK_EQ(Ending([&] { transport->Send(Get(server.Address()), before.token()); }), "cancelled");
+    CHECK_EQ_MSG(requests.load(), 3, "nothing was sent");
+}
+
+TEST(platform, ManyRequestsAtOnce) {
+    LoopbackServer server([](Client& client) {
+        for (std::string request; !(request = client.Request()).empty();) {
+            const auto path = request.substr(4, request.find(' ', 4) - 4);
+            if (!client.Say(Whole("200 OK", path))) return;
+        }
+    });
+    const auto transport = platform::MakeTransport();
+    std::vector<std::future<void>> all;
+    for (int thread = 0; thread < 8; ++thread)
+        all.push_back(std::async(std::launch::async, [&, thread] {
+            for (int round = 0; round < 20; ++round) {
+                const auto path = "/" + std::to_string(thread) + "-" + std::to_string(round);
+                CHECK_EQ(transport->Send(Get(server.Address(path))).body, path);
+            }
+        }));
+    for (auto& one : all) one.get();
+}
+
+TEST(platform, Secrets) {
+#ifndef _WIN32
+    // It would be the keyring of whoever builds this. The test's own session says so.
+    if (std::getenv("XSIME_TEST_SECRET_SERVICE") == nullptr) throw Skipped{"no Secret Service of its own"};
+#endif
+    const TemporaryFolder folder;
+    const auto store = platform::MakeSecretStore(folder / "secrets"), other = platform::MakeSecretStore(folder / "secrets");
+    CHECK(!store->Read("one"));
+    store->Delete("one");
+    // Longer than an item of the Windows Credential Manager may be.
+    const Bytes large = "{\"名字\":\"" + Bytes(40'000, 'x') + "\"}";
+    store->Write("one", large);
+    store->Write("two", "{}");
+    CHECK(other->Read("one") == large);
+    store->Write("one", "{\"a\":1}");
+    CHECK(other->Read("one") == Bytes("{\"a\":1}"));
+    const auto device = platform::MakeDeviceSecretStore(store);
+    CHECK(!device->Read());
+    device->Write("keys");
+    CHECK(platform::MakeDeviceSecretStore(other)->Read() == Bytes("keys"));
+    for (const char* key : {"one", "two"}) {
+        other->Delete(key);
+        CHECK(!store->Read(key));
+    }
+    CHECK(device->Read() == Bytes("keys"));
+    device->Delete();
+    CHECK(!device->Read());
+#ifdef _WIN32
+    store->Write("one", "a secret");
+    for (const auto& file : std::filesystem::directory_iterator(folder / "secrets")) {
+        CHECK(ReadPrivateFile(file.path()).value_or("a secret").find("a secret") == Bytes::npos);
+        WritePrivateFile(file.path(), "damaged");
+    }
+    bool is_refused = false;
+    try {
+        store->Read("one");
+    } catch (const SystemError&) {
+        is_refused = true;
+    }
+    CHECK_MSG(is_refused, "what cannot be opened is not the same as nothing");
+#endif
+}
+
+TEST(platform, TheMachineHasOneName) {
+    const auto id = platform::MachineId();
+    CHECK(id == platform::MachineId());
+#ifdef _WIN32
+    CHECK_EQ(id.size(), 32u);
+#else
+    CHECK(id.empty() || id.size() == 32);
+#endif
+}
+
+} // namespace xsime::service::testing
