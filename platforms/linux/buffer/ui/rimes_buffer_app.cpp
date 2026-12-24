@@ -131,6 +131,8 @@ struct App {
     double drag_x = 0, drag_y = 0;
     double drag_root_x = 0, drag_root_y = 0;
     rimes::runtime::WindowRect drag_origin;
+    std::string notice; // a refusal which the next snapshots must not wipe at once
+    guint notice_id = 0;
     guint drag_poll_id = 0;
     guint drag_cap_id = 0;
 };
@@ -392,6 +394,7 @@ void Refresh(App* app) {
 
     std::string status;
     if (s.secure) status = "内容已隐藏";
+    else if (!app->notice.empty()) status = app->notice;
     else if (!s.message.empty() && !s.mailbox_image) status = s.message;
     else if (s.phase == rimes::buffer::DerivedPhase::Running) status = "正在生成…";
     else if (s.phase == rimes::buffer::DerivedPhase::Failed) status = "生成失败，可重试";
@@ -440,6 +443,18 @@ void Refresh(App* app) {
     }
 }
 
+void Notice(App* app, const std::string& text) {
+    if (app->notice_id) g_source_remove(app->notice_id);
+    app->notice = text;
+    app->notice_id = g_timeout_add_seconds(6, [](gpointer data) -> gboolean {
+        auto* owner = static_cast<App*>(data);
+        owner->notice.clear(); owner->notice_id = 0;
+        Refresh(owner);
+        return G_SOURCE_REMOVE;
+    }, app);
+    Refresh(app);
+}
+
 void ApplySnapshotJson(App* app, const std::string& json) {
     rimes::buffer::Snapshot snapshot;
     if (rimes::buffer::ParseSnapshot(json, &snapshot)) {
@@ -450,6 +465,7 @@ void ApplySnapshotJson(App* app, const std::string& json) {
     try {
         const auto message = rimes::runtime::Json::parse(json);
         if (message.value("type", "") == "request_clipboard") Paste(app);
+        else if (message.value("type", "") == "error" && message.value("code", "") == "settings") Notice(app, message.at("message").get<std::string>());
         else if (message.value("type", "") == "sound") {
             if (!app->side_tone) app->side_tone = std::make_unique<SideTone>();
             app->side_tone->Play(message.at("name").get<std::string>());
@@ -836,10 +852,7 @@ void FeatureMenu(App* app) {
     }
     add(menu, "设置…", [app] {
         rimes::desktop::LauncherCall("Open", "settings", nullptr, [app](const auto& result) {
-            if (!result.value("ok", false)) {
-                gtk_label_set_text(GTK_LABEL(app->status), "无法打开设置，请从应用菜单重试");
-                gtk_widget_show(app->status);
-            }
+            if (!result.value("ok", false)) Notice(app, "无法打开设置，请从应用菜单重试");
         });
     });
     Popup(app, menu, app->features);
