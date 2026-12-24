@@ -107,7 +107,7 @@ std::string IsolateDirs() {
         config.Save(settings, settings.at("revision"), {{id, "fixture-credential"}});
         const auto packages = rimes::plugins::BundledPackages();
         rimes::plugins::PackageStore store(root / "user/plugins", rimes::plugins::OfficialCatalog(), packages,
-                                           rimes::plugins::CompiledAdapters(), "1.1.0");
+                                           rimes::plugins::CompiledAdapters(), RIMES_PRODUCT_VERSION);
         const auto plugin = "builtin.openai-compatible";
         store.Install(plugin, packages.at(plugin), store.Inspect(plugin).grant);
         store.Enable(plugin, true, store.Inspect(plugin).grant);

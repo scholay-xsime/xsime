@@ -913,6 +913,7 @@ if(RIMES_BUILD_TESTS)
         endif()
 
         add_executable(rimes-buffer-fcitx-e2e tests/buffer_fcitx_e2e.cpp)
+        target_compile_definitions(rimes-buffer-fcitx-e2e PRIVATE RIMES_PRODUCT_VERSION="${RIMES_PRODUCT_VERSION}")
         target_link_libraries(rimes-buffer-fcitx-e2e PRIVATE
             RimesPluginCore
             Fcitx5::Core
