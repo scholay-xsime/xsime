@@ -119,7 +119,7 @@
     "plugins/mailbox.mail/plugin.json": "74305777ebdd11971595f43f860beb586c82fec5d1dc58ed0ff3c45b4bfe9675",
     "plugins/mailbox.terminal/plugin.json": "21bd7f24002fde11d19972abe74c88fc2f7946a05ac5f22ed7e9f4db3a909088",
     "plugins/morse/plugin.json": "67183a0633e73fde6388efd9e59d1e631e0ed28e92c4f026b3d181dcf4028459",
-    "plugins/music/plugin.json": "a9e722f63a54261976494547edb0a570290c4ec2963f7d13dfddfcc82fc51071",
+    "plugins/music/plugin.json": "e8b1ee3a540c49e7469f7db053212c7fca2723a5cd1fa77daeb60e49553d20a9",
     "plugins/openai-compatible/plugin.json": "b4183669078331c7894bd69c589f75ca564a36e10822a1fa7af8d9a4f50cced9",
     "plugins/poem/plugin.json": "8c5537a5647b2b788eaadafb2c6353fd5c733eae7d666301788448d5471a66d1",
     "plugins/polisher/plugin.json": "393f269227c8b96eee45cad6dab28010a028b9e40983add337cc3ccadee3352f",
@@ -130,6 +130,6 @@
     "source-map.json": "6dcf116604f17b3aa689f23a05ea504f8df09b435a7775ed0a2671d97bd7b2dc"
   },
   "repository": "https://github.com/scholay-xsime/xsime-plugins",
-  "revision": "bed435ac9d744aec2a42ce818f4bb193e4bb6018",
+  "revision": "1fbd3f6e42b817e37ecf92429b6a4a7591614e3d",
   "schemaVersion": 1
 }
