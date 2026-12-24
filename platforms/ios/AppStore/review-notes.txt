@@ -1,4 +1,4 @@
-XSIME 1.2.2 updates the existing iPhone keyboard app (formerly RIMES / Lingxi IME). New: an optional account, XSIME AI, an Apple Watch app, sending text between your own devices, and settings sync. No ads, no in-app purchases. It works the same in every region.
+XSIME 1.2.2 updates the existing iPhone keyboard app (formerly RIMES / Lingxi IME). New: an optional account, XSIME AI, sending text between your own devices, and settings sync. No ads, no in-app purchases. It works the same in every region.
 
 TYPING NEEDS NO ACCOUNT
 Settings > General > Keyboard > Keyboards > Add New Keyboard > XSIME. In the app open Home > Try typing, focus the field and choose XSIME with the globe key. Typing and Buffer (layers icon; Return inserts) work signed out, offline and with Full Access off.
@@ -13,9 +13,6 @@ We give some accounts membership for free. It has no price and cannot be bought 
 XSIME AI
 Consent is given once, on the sign-in page: to register or sign in, the user has to tick a box that says: "I have read and agree to the Terms of Service and the Privacy Notice, and what I send to XSIME AI will be passed to Alibaba Cloud for processing." XSIME AI does not work without signing in.
 To try it: turn on Full Access, open Buffer in the keyboard, choose Quick Q&A or Polisher with the sliders icon, type, and tap the play icon. Only text the user submits is sent. It goes through xsime.com to Alibaba Cloud Model Studio, which runs the model and refuses unsafe text. Answers stay marked "AI-generated" and are inserted only by a tap. On the app's account page the user can turn off Help improve XSIME AI, delete conversations (safety-review copies go within 30 days) and report an answer. Users can also add their own HTTPS AI provider and key, with its own consent.
-
-APPLE WATCH
-Ask XSIME AI a question and read the answer. Sign in on the iPhone first; keep it unlocked and nearby.
 
 YOUR OWN DEVICES
 Text goes only between an iPhone and a Mac signed in to the same account. There are no contacts and no way to reach other people. The Mac app shows a QR code, the iPhone scans it under Me > My devices, the Mac confirms. The code only pairs the devices; it unlocks nothing. To send, write in Buffer and tap the paper plane. Received text is under Plugins > Inbox and in the keyboard; it stays until deleted. Text is end-to-end encrypted. Settings sync (Settings > Settings sync) is off by default and stores a few settings, encrypted on the device.

@@ -13,9 +13,6 @@ Sign in with an XSIME account to use it, with no model or key to set up: polish,
 
 Or use your own HTTPS AI service with your model and API key. Your provider's data policy applies, and it may require a separate account or payment.
 
-APPLE WATCH
-Ask XSIME AI by dictation or Scribble and read the answer on your wrist. Sign in on your iPhone first.
-
 MEMBERS
 Membership is granted by the operator and is not for sale. Members have more XSIME AI requests and can also:
 • Send text between their iPhone and a Mac with XSIME. Pair them once by scanning a QR code, then tap the paper plane in Buffer to send. Text is end-to-end encrypted, and you decide what to do with it when it arrives.
@@ -35,4 +32,4 @@ Typing and Buffer work offline, without an account and without Full Access. No a
 
 Enable XSIME in Settings > General > Keyboard > Keyboards, then choose it with the globe key. Secure fields and apps that prohibit third-party keyboards use the system keyboard.
 
-Requires an iPhone with iOS 17 or later; the watch app requires watchOS 10 or later. Apple translation requires iOS 26 or later and supported language models.
+Requires an iPhone with iOS 17 or later. Apple translation requires iOS 26 or later and supported language models.
