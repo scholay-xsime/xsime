@@ -580,7 +580,9 @@ bool CapsuleService::HandleEarlyKey(KeyEvent& event) {
         event.filterAndAccept();
         return true;
     }
-    if (key.check(FcitxKey_Tab)) {
+    // With Shift, X11 and Wayland send another name for the same key.
+    if (key.check(FcitxKey_Tab) || (key.states() == KeyState::Shift &&
+                                    (key.sym() == FcitxKey_ISO_Left_Tab || key.sym() == FcitxKey_Tab))) {
         const int offset = key.states().test(KeyState::Shift) ? -1 : 1;
         model_.CycleModule(offset);
         ReloadNotes();
