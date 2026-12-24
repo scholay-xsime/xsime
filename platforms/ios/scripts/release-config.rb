@@ -1,6 +1,13 @@
 # No credentials or network access: shared by CI, Fastlane and unit tests.
 module RimesRelease
-  SECRETS = %w[ASC_KEY_ID ASC_ISSUER_ID ASC_PRIVATE_KEY_BASE64 IOS_DISTRIBUTION_P12_BASE64 IOS_DISTRIBUTION_P12_PASSWORD IOS_APP_PROFILE_BASE64 IOS_KEYBOARD_PROFILE_BASE64].freeze
+  SECRETS = %w[ASC_KEY_ID ASC_ISSUER_ID ASC_PRIVATE_KEY_BASE64 IOS_DISTRIBUTION_P12_BASE64 IOS_DISTRIBUTION_P12_PASSWORD IOS_APP_PROFILE_BASE64 IOS_KEYBOARD_PROFILE_BASE64 IOS_WATCH_PROFILE_BASE64].freeze
+  # Every target the store build signs: the Secret with its App Store profile
+  # and what follows the app's bundle identifier.
+  PROFILES = {
+    'RIMES' => ['IOS_APP_PROFILE_BASE64', ''],
+    'RIMESKeyboard' => ['IOS_KEYBOARD_PROFILE_BASE64', '.keyboard'],
+    'XSIMEWatch' => ['IOS_WATCH_PROFILE_BASE64', '.watchkitapp']
+  }.freeze
   def self.version(tag)
     match = /\Aios-v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)\z/.match(tag.to_s)
     raise 'Expected release tag ios-vMAJOR.MINOR.PATCH' unless match
@@ -52,7 +59,7 @@ module RimesRelease
     end
   end
 
-  # What external TestFlight testers are asked to try, in the three store languages.
+  # What TestFlight testers are asked to try, in the three store languages.
   def self.beta_notes(root)
     require 'json'
     notes = JSON.parse(File.read(File.join(root, 'AppStore', 'testflight', 'what-to-test.json'), encoding: 'UTF-8'))

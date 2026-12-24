@@ -29,18 +29,25 @@ import UIKit
     /// Where a text can go, the one used last first.
     private(set) var computers: [Computer] = []
     private(set) var isSending = false
+    /// Whether a text could be sent to a computer when that was last known: what the plane key does
+    /// has to be clear before the devices have been read.
+    private(set) var couldSend: Bool
+
+    /// How a text fared. The user has to keep it only after `refused`.
+    enum Outcome { case sent, waiting, refused }
 
     private let defaults: UserDefaults
     private let makeLink: @MainActor (DeviceInboxStore) -> DeviceLink
     private var model: DeviceLinkModel?
     private var modelChanges: AnyCancellable?, inboxChanges: AnyCancellable?
-    private static let lastComputerKey = "devices.lastComputer", seenKey = "devices.inboxSeenUntil"
+    private static let lastComputerKey = "devices.lastComputer", seenKey = "devices.inboxSeenUntil", couldSendKey = "devices.couldSend"
 
     init(inbox: DeviceInboxStore = .init(), defaults: UserDefaults = .standard,
          makeLink: @escaping @MainActor (DeviceInboxStore) -> DeviceLink = { .onThisPhone(inbox: $0, backgroundTime: .keyboard) }) {
         self.inbox = inbox
         self.defaults = defaults
         self.makeLink = makeLink
+        couldSend = defaults.bool(forKey: Self.couldSendKey)
         DeviceInboxSignal.listen
         inboxChanges = NotificationCenter.default.publisher(for: .deviceInboxChanged).receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.reload() }
@@ -94,6 +101,10 @@ import UIKit
         guard next != state else { return }
         state = next
         orderComputers()
+        if next.isLoaded {
+            couldSend = next.isSignedIn && next.canSend && !computers.isEmpty
+            defaults.set(couldSend, forKey: Self.couldSendKey)
+        }
         onChange?()
     }
 
@@ -134,25 +145,25 @@ import UIKit
         computers = all.filter { $0.id == lastComputer } + all.filter { $0.id != lastComputer }
     }
 
-    /// Hands a text over for one of the user's computers, then calls `completion`. `isPassedOn`: it
-    /// is there, on its way, or kept to be sent later. Otherwise it went nowhere, and the user still
-    /// needs it. `isSending` is true from this call to that one: with it set only once the task ran,
-    /// two taps in a row sent the text twice.
+    /// Hands a text over for one of the user's computers, then calls `completion`. `sent`: it is
+    /// there or on its way. `waiting`: it is kept, to be sent later. `refused`: it went nowhere.
+    /// `isSending` is true from this call to that one: with it set only once the task ran, two taps
+    /// in a row sent the text twice.
     func send(_ text: String, title: String, to computer: Computer,
-              completion: @escaping @MainActor (_ isPassedOn: Bool, _ message: String) -> Void) {
+              completion: @escaping @MainActor (_ outcome: Outcome, _ message: String) -> Void) {
         isSending = true
         onChange?()
         Task {
-            let outcome = await passOn(text, title: title, to: computer)
+            let (outcome, message) = await passOn(text, title: title, to: computer)
             isSending = false
             onChange?()
-            completion(outcome.isPassedOn, outcome.message)
+            completion(outcome, message)
         }
     }
 
-    private func passOn(_ text: String, title: String, to computer: Computer) async -> (isPassedOn: Bool, message: String) {
+    private func passOn(_ text: String, title: String, to computer: Computer) async -> (Outcome, String) {
         let chinese = L("zh", "en") == "zh"
-        guard let link = model?.link else { return (false, DeviceLinkText.sending(.signedOut, chinese: chinese)) }
+        guard let link = model?.link else { return (.refused, DeviceLinkText.sending(.signedOut, chinese: chinese)) }
         do {
             let transfer = try await Self.keepingAwake { try await link.send(text, title: title, to: computer.id) }
             let message = DeviceLinkText.transfer(transfer, chinese: chinese)
@@ -160,11 +171,11 @@ import UIKit
             case .waiting, .sent, .delivered:
                 defaults.set(computer.id.text, forKey: Self.lastComputerKey)
                 orderComputers()
-                return (true, message)
-            default: return (false, message)
+                return (transfer.state == .waiting ? .waiting : .sent, message)
+            default: return (.refused, message)
             }
         } catch {
-            return (false, DeviceLinkText.sending(error as? DeviceSendError ?? .storage, chinese: chinese))
+            return (.refused, DeviceLinkText.sending(error as? DeviceSendError ?? .storage, chinese: chinese))
         }
     }
 

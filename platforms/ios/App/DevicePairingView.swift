@@ -34,7 +34,7 @@ struct DevicePairingView: View {
         switch devices.state.pairing {
         case .paired(let name):
             PairingNote(symbol: "checkmark.circle.fill", color: .teal, title: L("已和“\(name)”配对", "Paired with “\(name)”"),
-                        text: L("现在可以互相传文字了。收到的文字在“插件 → 信箱”里，键盘上也能取用。", "You can now send text both ways. What arrives is under Plugins → Inbox, and in the keyboard.")) {
+                        text: L("在键盘的缓冲区里写好字，点纸飞机就发到电脑。电脑发来的文字在“插件 → 信箱”里，键盘上也能取用。", "Write in the keyboard's Buffer and tap the paper plane to send it to the computer. What the computer sends is under Plugins → Inbox, and in the keyboard.")) {
                 Button(L("好", "Done")) { dismiss() }.buttonStyle(.borderedProminent)
             }
         case .failed(let failure):
