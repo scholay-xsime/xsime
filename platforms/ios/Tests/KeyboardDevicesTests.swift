@@ -151,7 +151,7 @@ import XCTest
         controller.developmentInboxPanel?.onSelect?(first.id)
         XCTAssertEqual(controller.developmentBufferSource.text, "App 收下的")
         controller.developmentOpenSettings(); window.layoutIfNeeded()
-        XCTAssertFalse(chips(controller).contains { $0.hasPrefix("computer") })
+        XCTAssertTrue(controller.developmentSendKey.isHidden, "Without Full Access nothing can be sent, so the key inserts")
         // Once there is Full Access, what was shown without it no longer counts as new in the app.
         later.reload()
         XCTAssertEqual(later.markSeen(isAllowed: true).count, 1)
@@ -161,7 +161,8 @@ import XCTest
     func testNothingIsOfferedToSomebodyWhoIsNotSignedIn() throws {
         let (window, controller) = host(local(), signedIn: false); defer { window.isHidden = true }
         controller.developmentBuffer("草稿"); controller.developmentOpenSettings(); window.layoutIfNeeded()
-        XCTAssertFalse(chips(controller).contains { $0 == "inbox" || $0.hasPrefix("computer") })
+        XCTAssertFalse(chips(controller).contains("inbox"))
+        XCTAssertTrue(controller.developmentSendKey.isHidden)
         controller.developmentClosePanel()
         // What came in before the user signed out can still be read.
         try receive("a", "旧的"); controller.developmentDevices(local(), signedIn: false)
@@ -176,12 +177,16 @@ import XCTest
         let devices = KeyboardDevices(inbox: store, defaults: defaults) { _ in demo.phone.link }
         await demo.pair()
         let (window, controller) = host(devices); defer { window.isHidden = true }
+        let plane = controller.developmentSendKey, insert = controller.layoutViews.insert
         try await waitUntil { devices.computers.count == 1 }
-        controller.developmentBuffer("第一句。第二句。"); controller.developmentOpenSettings(); window.layoutIfNeeded()
-        XCTAssertTrue(chips(controller).contains("computer0"))
+        controller.developmentBuffer(""); window.layoutIfNeeded()
+        XCTAssertFalse(plane.isHidden); XCTAssertFalse(plane.isEnabled, "There is nothing to send yet")
+        controller.developmentBuffer("第一句。第二句。"); window.layoutIfNeeded()
+        XCTAssertTrue(plane.isEnabled); XCTAssertTrue(insert.isHidden)
+        XCTAssertEqual(plane.convert(plane.bounds, to: controller.view), insert.convert(insert.bounds, to: controller.view))
+        XCTAssertEqual(plane.accessibilityLabel?.contains("书房的 Mac"), true)
         // Twice in a row is once.
-        controller.developmentSendToComputer(devices.computers[0]); controller.developmentSendToComputer(devices.computers[0])
-        XCTAssertNil(controller.developmentPanel)
+        plane.sendActions(for: .touchUpInside); plane.sendActions(for: .touchUpInside)
         try await waitUntil { controller.developmentBufferSource.text.isEmpty }
         for _ in 0..<100 where await theirs.texts.isEmpty { try await Task.sleep(nanoseconds: 50_000_000) }
         try await Task.sleep(nanoseconds: 200_000_000)
@@ -189,6 +194,72 @@ import XCTest
         XCTAssertEqual(texts.map(\.text), ["第一句。第二句。"]); XCTAssertEqual(texts.map(\.title), [""])
         XCTAssertTrue(controller.layoutProxy.native.text.isEmpty, "It goes to the computer, not into the app")
         XCTAssertEqual(devices.lastComputer, devices.computers[0].id)
+        // The key says so itself. No words lie over the keys, and the Buffer is there for the next sentence.
+        XCTAssertEqual(plane.image(for: .normal), UIImage(systemName: "checkmark")); XCTAssertTrue(controller.developmentStatus.isEmpty)
+        controller.developmentType("第三句。")
+        XCTAssertEqual(controller.developmentBufferSource.text, "第三句。")
+        try await waitUntil { plane.image(for: .normal) == UIImage(systemName: "paperplane") }
+        plane.sendActions(for: .touchUpInside)
+        try await waitUntil { controller.developmentBufferSource.text.isEmpty }
+        for _ in 0..<100 where await theirs.texts.count < 2 { try await Task.sleep(nanoseconds: 50_000_000) }
+        let all = await theirs.texts
+        XCTAssertEqual(all.map(\.text), ["第一句。第二句。", "第三句。"])
+    }
+
+    func testThePlaneKeyInsertsUntilAComputerIsPairedAndReturnAlwaysDoes() async throws {
+        let theirs = Received(), demo = DeviceLinkDemo(computerInbox: theirs)
+        let devices = KeyboardDevices(inbox: store, defaults: defaults) { _ in demo.phone.link }
+        let (window, controller) = host(devices); defer { window.isHidden = true }
+        let plane = controller.developmentSendKey, insert = controller.layoutViews.insert
+        try await waitUntil { devices.state.isLoaded }
+        controller.developmentBuffer("给这里。"); window.layoutIfNeeded()
+        XCTAssertTrue(plane.isHidden); XCTAssertFalse(insert.isHidden); XCTAssertTrue(insert.isEnabled)
+        controller.developmentHoldInsertButton(); await controller.developmentWaitForDelivery()
+        XCTAssertEqual(controller.layoutProxy.native.text, "给这里。")
+
+        await demo.pair(); devices.open(isAllowed: true)
+        try await waitUntil { !devices.computers.isEmpty }
+        controller.developmentBuffer("也给这里。"); window.layoutIfNeeded()
+        XCTAssertFalse(plane.isHidden); XCTAssertTrue(insert.isHidden)
+        controller.developmentReturnHeld(); await controller.developmentWaitForDelivery()
+        XCTAssertEqual(controller.layoutProxy.native.text, "给这里。也给这里。")
+        let texts = await theirs.texts
+        XCTAssertTrue(texts.isEmpty)
+    }
+
+    /// What is stored is read a moment after the keyboard comes up. A tap in that moment must not put
+    /// into the app what was meant for the computer.
+    func testThePlaneKeyIsNotTheOtherOneWhileTheDevicesAreRead() async throws {
+        let demo = DeviceLinkDemo(); await demo.pair()
+        let before = KeyboardDevices(inbox: store, defaults: defaults) { _ in demo.phone.link }
+        XCTAssertFalse(before.couldSend)
+        before.open(isAllowed: true)
+        try await waitUntil { before.couldSend }
+
+        let devices = KeyboardDevices(inbox: store, defaults: defaults) { .inMemory(MemoryDeviceCloud(), platform: .ios, name: "iPhone", inbox: $0) }
+        XCTAssertTrue(devices.couldSend); XCTAssertFalse(devices.state.isLoaded)
+        let (window, controller) = host(devices, opened: false); defer { window.isHidden = true }
+        controller.developmentBuffer("给电脑的。"); window.layoutIfNeeded()
+        let plane = controller.developmentSendKey, insert = controller.layoutViews.insert
+        XCTAssertFalse(plane.isHidden); XCTAssertFalse(plane.isEnabled); XCTAssertTrue(insert.isHidden)
+        // This one has none, as it turns out: from then on the key inserts.
+        devices.open(isAllowed: true)
+        try await waitUntil { devices.state.isLoaded }
+        XCTAssertFalse(devices.couldSend); XCTAssertTrue(plane.isHidden); XCTAssertFalse(insert.isHidden)
+    }
+
+    func testATextThatCannotLeaveYetSaysSoInWords() async throws {
+        let demo = DeviceLinkDemo(), devices = KeyboardDevices(inbox: store, defaults: defaults) { _ in demo.phone.link }
+        await demo.pair()
+        let (window, controller) = host(devices); defer { window.isHidden = true }
+        try await waitUntil { devices.computers.count == 1 }
+        await demo.cloud.setOffline(true)
+        controller.developmentBuffer("没有网络。")
+        controller.developmentSendKey.sendActions(for: .touchUpInside)
+        try await waitUntil { !controller.developmentStatus.isEmpty && !devices.isSending }
+        // It is kept and goes out by itself, so the Buffer lets go of it.
+        XCTAssertTrue(controller.developmentBufferSource.text.isEmpty)
+        XCTAssertEqual(controller.developmentSendKey.image(for: .normal), UIImage(systemName: "paperplane"))
     }
 
     func testAnAnswerIsSentWithItsLabelAndWhatWasAskedIsNot() async throws {
@@ -197,8 +268,10 @@ import XCTest
         await demo.pair()
         let (window, controller) = host(devices); defer { window.isHidden = true }
         try await waitUntil { devices.computers.count == 1 }
+        controller.developmentPlugin(.ask, source: "雨是怎么来的"); window.layoutIfNeeded()
+        XCTAssertFalse(controller.developmentSendKey.isHidden); XCTAssertFalse(controller.developmentSendKey.isEnabled, "What is asked goes to the AI, with its own key")
         controller.developmentPlugin(.ask, source: "雨是怎么来的", output: "云里的水滴变重后落下来。")
-        controller.developmentSendToComputer(devices.computers[0])
+        controller.developmentSendKey.sendActions(for: .touchUpInside)
         try await waitUntil { controller.developmentBufferSource.text.isEmpty }
         for _ in 0..<100 where await theirs.texts.isEmpty { try await Task.sleep(nanoseconds: 50_000_000) }
         let texts = await theirs.texts
@@ -216,11 +289,11 @@ import XCTest
         try await waitUntil { !devices.isSending && !controller.developmentStatus.isEmpty }
         XCTAssertEqual(controller.developmentBufferSource.text, "留着")
         XCTAssertNil(devices.lastComputer)
-        // The next look finds out, and the menu says why instead of offering it.
+        // The next look finds out. Then the key is there for the app again.
         devices.refresh()
         try await waitUntil { !devices.state.canSend }
-        controller.developmentOpenSettings(); window.layoutIfNeeded()
-        XCTAssertFalse(chips(controller).contains("computer0"))
+        XCTAssertTrue(controller.developmentSendKey.isHidden); XCTAssertFalse(controller.layoutViews.insert.isHidden)
+        XCTAssertFalse(devices.couldSend)
     }
 
     /// The service takes nothing from a clock that is a week behind, and trying again would not help.
@@ -273,16 +346,24 @@ import XCTest
             try await Task.sleep(nanoseconds: 50_000_000)
         }
         await office.closePairing(); await demo.phone.link.closePairing()
-        devices.open(isAllowed: true)
+        let (window, controller) = host(devices); defer { window.isHidden = true }
         try await waitUntil { devices.computers.count == 2 }
         XCTAssertNil(devices.lastComputer)
-        let second = devices.computers[1]
+        let second = devices.computers[1], plane = controller.developmentSendKey
+        controller.developmentBuffer("一段文字"); window.layoutIfNeeded()
+        XCTAssertTrue(plane.showsMenuAsPrimaryAction, "The first tap asks which computer")
+        XCTAssertEqual(plane.menu?.children.map(\.title), devices.computers.map(\.name))
+        plane.sendActions(for: .touchUpInside)
+        XCTAssertFalse(devices.isSending)
         let sent = await withCheckedContinuation { done in
             devices.send("一段文字", title: "", to: second) { done.resume(returning: ($0, $1)) }
             XCTAssertTrue(devices.isSending, "From the call on, not only once its task runs")
         }
-        XCTAssertTrue(sent.0, sent.1); XCTAssertFalse(devices.isSending)
+        XCTAssertEqual(sent.0, .sent, sent.1); XCTAssertFalse(devices.isSending)
         XCTAssertEqual(devices.computers.first, second)
+        XCTAssertFalse(plane.showsMenuAsPrimaryAction, "From then on a tap goes to the one used last")
+        XCTAssertEqual(plane.menu?.children.compactMap { ($0 as? UIAction)?.state }, [.on, .off])
+        XCTAssertEqual(plane.accessibilityLabel?.contains(second.name), true)
         // It is remembered beyond this process.
         let later = KeyboardDevices(inbox: store, defaults: defaults) { _ in demo.phone.link }
         later.open(isAllowed: true)
@@ -314,7 +395,7 @@ import XCTest
         for _ in 0..<100 where !condition() { try await Task.sleep(nanoseconds: 50_000_000) }
         XCTAssertTrue(condition(), file: file, line: line)
     }
-    private func host(_ devices: KeyboardDevices, signedIn: Bool = true, access: Bool = true) -> (UIWindow, KeyboardViewController) {
+    private func host(_ devices: KeyboardDevices, signedIn: Bool = true, access: Bool = true, opened: Bool = true) -> (UIWindow, KeyboardViewController) {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 900))
         let parent = UIViewController(); window.rootViewController = parent; window.makeKeyAndVisible()
         let controller = KeyboardViewController(); controller.layoutNeedsInputModeSwitchKey = false
@@ -323,7 +404,7 @@ import XCTest
         NSLayoutConstraint.activate([controller.view.leadingAnchor.constraint(equalTo: parent.view.leadingAnchor), controller.view.trailingAnchor.constraint(equalTo: parent.view.trailingAnchor), controller.view.bottomAnchor.constraint(equalTo: parent.view.bottomAnchor)])
         controller.viewWillAppear(false); controller.developmentChoose(.english); controller.developmentBuffer(nil)
         controller.layoutProxy.onProxyWrite = { [weak controller] in controller?.textDidChange(nil); controller?.selectionDidChange(nil) }
-        controller.developmentDeviceAccess = access; controller.developmentDevices(devices, signedIn: signedIn)
+        controller.developmentDeviceAccess = access; controller.developmentDevices(devices, signedIn: signedIn, opened: opened)
         window.layoutIfNeeded(); return (window, controller)
     }
 }
