@@ -10,6 +10,7 @@
 #include "candidate_matrix_window.hpp"
 #include "chord/chord_session.hpp"
 #include <map>
+#include <optional>
 #include <set>
 
 namespace fcitx {
@@ -23,6 +24,10 @@ public:
     bool prepareChord(KeyEvent& event);
     void cancelChord(bool fallback);
     void retireSession();
+    // Closes the session for a moment. The next one gets the scheme and the
+    // switches the person had, so 中/英 does not change under their hands.
+    void suspendSession();
+    void resumeSession() { if (resume_) (void)EnsureSession(); }
     void activate();
     void reset();
     void deactivate(const InputContextEvent& event);
@@ -45,6 +50,12 @@ private:
     void FlushChord();
     void ApplyInputHabits();
     std::string input_habit_schema_, input_habit_revision_;
+    struct Resume {
+        std::string schema;
+        std::map<std::string, bool> own, applied; // without and with 输入习惯
+    };
+    void SetOptions(const std::map<std::string, bool>& options);
+    std::optional<Resume> resume_;
     void PublishChord(const rimes::linuxime::EngineSnapshot& snapshot);
     void ObserveNativeRelease(bool handled, bool last);
     bool ChordAuthority(std::uint64_t epoch, std::uint64_t revision,

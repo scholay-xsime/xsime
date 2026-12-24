@@ -56,11 +56,40 @@ rimes::linuxime::RimeEngine::SessionId RimesState::EnsureSession() {
         const auto schema = ime_->chord()->SelectedSchema();
         if (!schema.empty()) (void)ime_->engine().SelectSchema(session_, schema, &error);
     }
+    if (session_ != 0 && resume_) {
+        if (ime_->engine().SelectSchema(session_, resume_->schema, &error)) SetOptions(resume_->own);
+        else resume_.reset();
+    }
     if (session_ != 0) {
         (void)ime_->engine().Refresh(session_, &snapshot_);
         schema_id_ = snapshot_.schema_id;
     }
     return session_;
+}
+
+void RimesState::SetOptions(const std::map<std::string, bool>& options) {
+    for (const auto& [name, value] : options)
+        if (ime_->engine().Option(session_, name) != value) (void)ime_->engine().SetOption(session_, name, value);
+}
+
+void RimesState::suspendSession() {
+    if (session_ == 0) return;
+    Resume resume;
+    reset();
+    resume.schema = schema_id_;
+    const auto read = [&] {
+        auto values = ime_->engine().InputOptions(session_, resume.schema);
+        for (const auto* name : {"ascii_mode", "simplification", "traditional", "traditionalization"})
+            values[name] = ime_->engine().Option(session_, name);
+        return values;
+    };
+    resume.applied = read();
+    (void)ime_->engine().ApplyInputOptions(session_, resume.schema, {});
+    resume.own = read();
+    auto pending = std::move(pending_schema_);
+    retireSession();
+    pending_schema_ = std::move(pending);
+    if (!resume.schema.empty()) resume_ = std::move(resume);
 }
 
 std::int32_t RimesState::ModifierMask(const KeyEvent& event) const {
@@ -100,6 +129,8 @@ void RimesState::ApplyInputHabits() {
     std::map<std::string, bool> overrides;
     for (const auto& [name, value] : values.items()) if (value.is_boolean()) overrides[name] = value.get<bool>();
     if (!ime_->engine().ApplyInputOptions(session_, input_habit_schema_, overrides)) return;
+    if (const auto resume = std::exchange(resume_, std::nullopt); resume && resume->schema == input_habit_schema_)
+        SetOptions(resume->applied);
     input_habit_revision_ = ime_->inputOptionsRevision();
     ime_->engine().Refresh(session_, &snapshot_);
 }
@@ -167,6 +198,7 @@ void RimesState::activate() {
 }
 
 void RimesState::retireSession() {
+    resume_.reset();
     reset();
     if (session_) {
         ime_->engine().DestroySession(session_);
