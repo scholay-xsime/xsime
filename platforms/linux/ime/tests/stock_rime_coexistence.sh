@@ -44,8 +44,9 @@ EOF
     printf 'PreeditMode="Composing text"\n' > "$XDG_CONFIG_HOME/fcitx5/conf/rime.conf"
     own_files() {
         sha256sum "$STOCK_RIME/default.custom.yaml" "$STOCK_RIME/custom_phrase.txt" \
-            "$STOCK_PINYIN/dictionaries/own.txt" "$XDG_CONFIG_HOME/fcitx5/conf/pinyin.conf" \
-            "$XDG_CONFIG_HOME/fcitx5/conf/rime.conf"
+            "$STOCK_PINYIN/dictionaries/own.txt" "$XDG_CONFIG_HOME/fcitx5/conf/rime.conf"
+        # Pinyin itself writes all its settings down when it is first used.
+        grep '^PageSize=' "$XDG_CONFIG_HOME/fcitx5/conf/pinyin.conf" || true
     }
     own_files > "$WORK/own-before"
     start_fcitx() {
