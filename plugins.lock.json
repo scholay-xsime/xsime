@@ -16,7 +16,7 @@
     "native/android/ChordSurface.java": "ff2a460cd844c54167c0b80163a168c77f4083a6da73916077c5494e21bb23cc",
     "native/android/OfflineDictionary.java": "f1f5fd399243f22bd78fef82e023161bb3f97484521c4dbbba38914d664a8d87",
     "native/android/OpenAiChatCodec.java": "0ea916e2b42477130c57d246e2fd1c7811a331cf791e97655088a479aba08bae",
-    "native/ios/Support/BufferPlugins.swift": "c65f0abe73de210e6c8f119f46efec6afcc4fc9f69cdda1d0f3da795bfa38239",
+    "native/ios/Support/BufferPlugins.swift": "9ca4b4f88614bb704845853642c9ddd39e6e92b310314ec867a381a95e1ab067",
     "native/linux/translation/NOTICE.md": "5eee3f64af272a595085cccef7d09a507a4051aa9d63e659c52c68b95f184fff",
     "native/linux/translation/resources.lock.json": "cbe9daee8bfc20e885ec409d4049e61450f7af2dfc0388d8fa5dc31951bfd8d7",
     "native/linux/translation/runtime.py": "f78157614941ac99f3433939ba4d1790bad7e828fd86fb647672cb6fb658878e",
@@ -130,6 +130,6 @@
     "source-map.json": "6dcf116604f17b3aa689f23a05ea504f8df09b435a7775ed0a2671d97bd7b2dc"
   },
   "repository": "https://github.com/scholay-xsime/xsime-plugins",
-  "revision": "5f8ba54395ba5510fbcf403937db14832b35d8f0",
+  "revision": "0d4b17e9d46ea03a34d4d9e703e0c65c4a28faf6",
   "schemaVersion": 1
 }
