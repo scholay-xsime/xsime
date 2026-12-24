@@ -1160,11 +1160,11 @@ public final class RimesInputMethodService extends InputMethodService {
             return () -> { if(connection==target && epoch.current(ticket) && ownsTarget() && buffer.isCurrent(captured) && pending==0 && !snapshot.composing()) insert(true); };
         });
         LinearLayout details=new LinearLayout(this); bufferBottom=details; bufferRow.addView(details,new LinearLayout.LayoutParams(-1,dp(railHeight)));
-        bufferSettings=button(details,"设置",() -> openPluginSettings(activePlugin),0); fixedWidth(bufferSettings,32); gapRight(bufferSettings,4); bufferSettings.icon(KeyboardIcon.SLIDERS); bufferSettings.setContentDescription("Buffer 设置");
+        bufferSettings=button(details,"设置",() -> openPluginSettings(activePlugin),0); fixedWidth(bufferSettings,32); gapRight(bufferSettings,4); bufferSettings.icon(KeyboardIcon.SLIDERS); bufferSettings.setContentDescription("缓冲区设置");
         metrics=new TextView(this); metrics.setGravity(Gravity.CENTER); metrics.setSingleLine(true); metrics.setAutoSizeTextTypeUniformWithConfiguration(9,landscape()?13:14,1,android.util.TypedValue.COMPLEX_UNIT_SP); metrics.setPadding(dp(6),0,dp(6),0); metrics.setOnClickListener(v -> openStats());
         metrics.setTypeface(android.graphics.Typeface.create("sans-serif-medium",android.graphics.Typeface.NORMAL)); details.addView(metrics,new LinearLayout.LayoutParams(0,-1,1));
         pluginRunButton=button(details,"执行",this::runOrCancelPlugin,0); fixedWidth(pluginRunButton,32); gapLeft(pluginRunButton,4); pluginRunButton.icon(KeyboardIcon.PLAY);
-        pluginButton=button(details,"插件",() -> openPluginSettings(activePlugin),0); fixedWidth(pluginButton,32); gapLeft(pluginButton,4); pluginButton.icon(KeyboardIcon.GRID_9); pluginButton.setContentDescription("Buffer 插件设置");
+        pluginButton=button(details,"插件",() -> openPluginSettings(activePlugin),0); fixedWidth(pluginButton,32); gapLeft(pluginButton,4); pluginButton.icon(KeyboardIcon.GRID_9); pluginButton.setContentDescription("缓冲区插件设置");
         candidateRow=row(keyboard,32);
         layoutButton=button(candidateRow,theme.glyph,this::cycleTheme,0); fixedWidth(layoutButton,32); gapRight(layoutButton,4);
         layoutButton.setTag("keyboard.pet.candidate"); KeyboardPetButton.configure(layoutButton,this::cycleTheme,this::toggleAppearance);
@@ -1223,7 +1223,7 @@ public final class RimesInputMethodService extends InputMethodService {
         });
         appearancePanel.schemes(schema,this::chooseSchema);
         appearancePanel.action("全部插入",getString(R.string.insert_all),() -> insert(true));
-        appearancePanel.action("清空 Buffer",getString(R.string.clear),this::clearBuffer);
+        appearancePanel.action("清空缓冲区",getString(R.string.clear),this::clearBuffer);
         appearancePanel.action("粘贴剪贴板文字",getString(R.string.clipboard_paste),this::pasteClipboard);
         appearancePanel.action("本地剪贴板",getString(R.string.clipboard_history),this::openClipboard);
         appearancePanel.action("系统键盘",getString(R.string.switch_keyboard),() -> { endTarget(); getSystemService(InputMethodManager.class).showInputMethodPicker(); });

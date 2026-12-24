@@ -34,7 +34,7 @@ import java.util.concurrent.atomic.AtomicReference;
 /** Attached native settings UI and actual preference writes; synthetic text never leaves this test. */
 final class AppSettingsContract {
     private static final String SENTINEL="RIMES_APP_UI_SYNTHETIC_NEVER_SAVE_927";
-    private static final String[] KEYS={"schema","layout","theme","translation_direction","learning","ai_mock_enabled",OpenAiSettings.KEY};
+    private static final String[] KEYS={"custom_layout_v1","schema","layout","theme","translation_direction","learning","ai_mock_enabled",OpenAiSettings.KEY};
     private final Instrumentation instrumentation;
     private final Context context;
     private final SharedPreferences preferences;
