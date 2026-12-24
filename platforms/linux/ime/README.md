@@ -73,7 +73,7 @@ statistics files, alongside user dictionaries and learning records.
   See [Capsule usage](../capsule/README.md).
 
 macOS-only behaviour that is **not** reproduced here: custom candidate chrome,
-Capsule iCloud, advanced capture editing and audio,
+iCloud as a Capsule folder (other cloud folders sync), advanced capture editing and audio,
 Buffer stream/music plugins,
 IMK `Delivery.insert`. See [`docs/platforms/linux/buffer-spec.md`](../../../docs/platforms/linux/buffer-spec.md) and
 [`docs/platforms/linux/capsule-spec.md`](../../../docs/platforms/linux/capsule-spec.md) for the explicit gap lists.
