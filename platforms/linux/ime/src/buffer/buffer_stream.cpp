@@ -41,6 +41,11 @@ void BufferService::BindStream(AskStream ask) {
     derived_adapters_[kPlugin] = {"ai.generate", {}, true};
 }
 bool BufferService::Streaming() const { return stream_ && plugins_ && plugins_->SelectedBuffer() == kPlugin; }
+bool BufferService::StreamTakesSpace(InputContext* ic, const KeyEvent& event, bool composing) const {
+    const auto& key = event.rawKey();
+    return !event.isRelease() && !composing && key.sym() == FcitxKey_space &&
+        !key.states().testAny(KeyStates{KeyState::Ctrl, KeyState::Alt, KeyState::Super}) && Streaming() && model_.captures(TokenFor(ic));
+}
 bool BufferService::StreamGranted() const {
     try { return stream_->lease && validate_ && validate_(*stream_->lease); }
     catch (const std::exception&) { return false; }

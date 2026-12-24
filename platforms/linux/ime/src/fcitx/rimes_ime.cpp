@@ -647,8 +647,10 @@ void RimesIme::keyEvent(const InputMethodEntry& entry, KeyEvent& keyEvent) {
     }
     if (lexicon_ && !keyEvent.isRelease()) lexicon_->KeyPressed();
     if (practice_) practice_->Key(keyEvent, state->composing());
-    // Space is the Morse key: 并击 must not take it as part of a chord.
-    if (!(buffer_ && buffer_->MorseTakesKeys(keyEvent.inputContext(), state->composing())) && state->prepareChord(keyEvent)) return;
+    // Space is the Morse key and the pause of 意识流输入: 并击 must not take it as part of a chord.
+    const bool buffer_first = buffer_ && (buffer_->MorseTakesKeys(keyEvent.inputContext(), state->composing()) ||
+        buffer_->StreamTakesSpace(keyEvent.inputContext(), keyEvent, state->composing()));
+    if (!buffer_first && state->prepareChord(keyEvent)) return;
     if (buffer_ && buffer_->HandleEarlyKey(keyEvent, state->composing())) {
         return;
     }

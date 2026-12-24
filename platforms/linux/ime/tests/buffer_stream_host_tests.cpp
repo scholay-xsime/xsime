@@ -144,6 +144,13 @@ int main() {
             press("BackSpace"); press("BackSpace");
             Check(shown().blocks.empty() && shown().empty && shown().message.empty(), "empty line not empty");
 
+            {
+                const fcitx::KeyEvent pause(client.get(), fcitx::Key("space")), letter(client.get(), fcitx::Key("n")),
+                    shortcut(client.get(), fcitx::Key("Control+space")), up(client.get(), fcitx::Key("space"), true);
+                Check(host->StreamTakesSpace(client.get(), pause, false), "Space left to a chord");
+                Check(!host->StreamTakesSpace(client.get(), pause, true) && !host->StreamTakesSpace(client.get(), letter, false) &&
+                    !host->StreamTakesSpace(client.get(), shortcut, false) && !host->StreamTakesSpace(client.get(), up, false), "chord key taken");
+            }
             type("nihao");
             Check(shown().blocks.size() == 1 && shown().blocks[0].text == "nihao" && !shown().can_deliver, "line not shown");
             Check(host->model().staged_text() == "旧块", "line reached the person's own blocks");

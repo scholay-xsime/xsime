@@ -96,6 +96,8 @@ public:
     void BindMorse(std::function<double()> clock = {}); // seconds; tests bring their own
     void MorseTick();
     bool MorseTakesKeys(InputContext* ic, bool composing) const;
+    // Without a composition Space is the pause of 意识流输入.
+    bool StreamTakesSpace(InputContext* ic, const KeyEvent& event, bool composing) const;
     using StartImage = std::function<bool(rimes::buffer::DerivedRequest, rimes::runtime::RequestConfiguration)>;
     void BindImages(StartImage start, std::function<rimes::mailbox::ImageState()> state,
                     std::function<void()> cancel, std::function<void(const std::string&)> open);
