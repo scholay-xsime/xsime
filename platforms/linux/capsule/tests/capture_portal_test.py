@@ -29,6 +29,8 @@ portal_path = '/org/freedesktop/portal/desktop'
 bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
 bus.call_sync('org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus',
               'RequestName', GLib.Variant('(su)', ('org.freedesktop.portal.Desktop', 0)), None, 0, -1, None)
+bus.call_sync('org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus',
+              'RequestName', GLib.Variant('(su)', ('org.freedesktop.ScreenSaver', 0)), None, 0, -1, None)
 context = GLib.MainContext.default()
 mode = 'success'
 closed = []
@@ -68,7 +70,7 @@ def method(connection, sender, object_path, interface, name, parameters, invocat
     elif name == 'Start':
         if mode == 'pending-video':
             invocation.return_value(GLib.Variant('(o)', (handle,))); return
-        code = 1; result = {}
+        code = 2 if mode == 'deny' else 1; result = {}
     else:
         raise AssertionError(name)
     # Also covers a Response arriving before the method's handle reply.
@@ -114,6 +116,27 @@ with tempfile.TemporaryDirectory(prefix='xsime-portal-capture-') as raw:
     # The capture helper closes its pending request and its ScreenCast session.
     spin(lambda: any(item == ('org.freedesktop.portal.Session', session_path) for item in closed))
     assert not (root / 'pending.webm').exists()
+    # A refused recording is reported and leaves nothing behind.
+    for mode in ('cancel', 'deny'):
+        proc = start('video', mode + '.webm'); spin(lambda: proc.poll() is not None)
+        events = [json.loads(line) for line in proc.stdout.read().splitlines()]
+        assert proc.returncode != 0 and '未获授权' in events[-1]['message'], events
+        assert not (root / (mode + '.webm')).exists()
+    # A locked session ends what still waits for the portal.
+    for mode, kind, name, asks in (('pending', 'image', 'locked.png', 'Screenshot'), ('pending-video', 'video', 'locked.webm', 'Start')):
+        count = len(requests); proc = start(kind, name)
+        spin(lambda: len(requests) > count and requests[-1] == asks)
+        bus.emit_signal(None, '/org/freedesktop/ScreenSaver', 'org.freedesktop.ScreenSaver', 'ActiveChanged', GLib.Variant('(b)', (True,)))
+        spin(lambda: proc.poll() is not None)
+        events = [json.loads(line) for line in proc.stdout.read().splitlines()]
+        assert proc.returncode != 0 and events[-1]['event'] == 'cancelled' and not (root / name).exists(), events
+    # Without the word that a person asked for it, nothing is even requested.
+    count = len(requests)
+    for arguments in (['image', str(root / 'silent.png'), 'portal'], ['--quiet', 'image', str(root / 'silent.png'), 'portal']):
+        assert subprocess.run([sys.argv[1], *arguments], stdin=subprocess.DEVNULL, timeout=5).returncode == 2
+    context.iteration(False)
+    assert len(requests) == count and not (root / 'silent.png').exists(), requests
+    mode = 'pending-video'
     # A compositor may revoke permission while its selection dialog is open.
     proc = start('video', 'revoked.webm'); count = len(requests)
     spin(lambda: len(requests) > count and requests[-1] == 'Start')
@@ -121,5 +144,5 @@ with tempfile.TemporaryDirectory(prefix='xsime-portal-capture-') as raw:
     bus.emit_signal(owner, session_path, 'org.freedesktop.portal.Session', 'Closed', GLib.Variant('(a{sv})', ({},)))
     spin(lambda: proc.poll() is not None)
     assert not (root / 'revoked.webm').exists()
-    print('PNG success/denial/cancel, early Response, ScreenCast without RemoteDesktop, pending Request.Close, Session.Close and session revocation passed')
+    print('PNG success/denial/cancel, refused recording, lock while the portal asks, --explicit, early Response, ScreenCast without RemoteDesktop, pending Request.Close, Session.Close and session revocation passed')
 for registration in registrations: bus.unregister_object(registration)
