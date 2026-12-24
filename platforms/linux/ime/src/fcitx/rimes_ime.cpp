@@ -2,6 +2,7 @@
 #include "chord/chord_service.hpp"
 #include "statistics/metrics_service.hpp"
 #include "typing-practice/practice_service.hpp"
+#include "lexicon/lexicon_service.hpp"
 #include "capsule_text.hpp"
 #include "rimes_ime.hpp"
 #include <glib.h>
@@ -93,6 +94,11 @@ RimesIme::RimesIme(Instance* instance)
     }
     gateway_ = std::make_unique<rimes::mailbox::GatewayServer>();
     practice_ = std::make_unique<PracticeService>(*this);
+    try {
+        lexicon_ = std::make_unique<LexiconService>(*this, options);
+    } catch (const std::exception&) {
+        FCITX_LOGC(rimes_log, Error) << "Learned words unavailable; ordinary input remains enabled";
+    }
     buffer_ = std::make_unique<BufferService>(instance_, post);
     capsule_ = std::make_unique<CapsuleService>(instance_, post);
     launcher_ = std::make_unique<WorkspaceLauncher>(*instance_, *buffer_, *capsule_, [] {
@@ -169,6 +175,9 @@ RimesIme::RimesIme(Instance* instance)
     plugins_.Register(rimes::plugins::CompiledAdapters().at("builtin.typing-speed"),
         {[this] { if (practice_) practice_->Enable(true); },
          [this] { if (practice_) practice_->Enable(false); }});
+    plugins_.Register(rimes::plugins::CompiledAdapters().at("builtin.lexicon-review"),
+        {[this] { if (lexicon_) lexicon_->Enable(true); },
+         [this] { if (lexicon_) lexicon_->Enable(false); }});
     // An adapter that is offered but not registered is refused without a word.
     for (const auto& adapter : rimes::plugins::CompiledAdapters())
         if (!plugins_.Find(adapter.first)) FCITX_LOGC(rimes_log, Error) << "Plugin adapter not registered: " << adapter.first;
@@ -372,6 +381,7 @@ RimesIme::RimesIme(Instance* instance)
     session_monitor_ = std::make_unique<SessionMonitor>(instance_->eventLoop(), [this](bool protected_session) {
         if (protected_session && metrics_) metrics_->EndSession();
         if (protected_session && practice_) practice_->Boundary();
+        if (protected_session && lexicon_) lexicon_->SessionProtected();
         if (protected_session && launcher_) launcher_->Revoke();
         gateway_->SetSessionProtected(protected_session);
         buffer_->OnSessionProtection(protected_session);
@@ -418,6 +428,7 @@ RimesIme::~RimesIme() {
     plugins_.Shutdown();
     metrics_.reset();
     practice_.reset();
+    lexicon_.reset();
     gateway_.reset();
     if (alive_) {
         alive_->store(false);
@@ -533,6 +544,7 @@ void RimesIme::ApplyConfiguration() {
         for (const auto& state : plugins_.Entries()) plugins_.Invalidate(state.descriptor.id);
         if (chord_) chord_->Configure(config);
         if (metrics_) metrics_->Configure(config);
+        if (lexicon_) lexicon_->Configure(config);
         buffer_->ConfigurePluginOptions(config);
         buffer_->ConfigureImageSkill(rimes::runtime::ConfigurationStore::NormalizePlugin("builtin.codex-cli",
             config.at("plugins").value("builtin.codex-cli", rimes::runtime::Json::object())).at("skill") == "imagegen");
@@ -633,6 +645,7 @@ void RimesIme::keyEvent(const InputMethodEntry& entry, KeyEvent& keyEvent) {
     if (state == nullptr) {
         return;
     }
+    if (lexicon_ && !keyEvent.isRelease()) lexicon_->KeyPressed();
     if (practice_) practice_->Key(keyEvent, state->composing());
     // Space is the Morse key: 并击 must not take it as part of a chord.
     if (!(buffer_ && buffer_->MorseTakesKeys(keyEvent.inputContext(), state->composing())) && state->prepareChord(keyEvent)) return;

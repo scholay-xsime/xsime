@@ -485,6 +485,8 @@ if(RIMES_BUILD_FCITX5)
     install(TARGETS rimes-capsule-ctl DESTINATION "${CMAKE_INSTALL_BINDIR}")
 endif()
 
+include("${CMAKE_CURRENT_SOURCE_DIR}/../lexicon/engine.cmake")
+
 if(RIMES_BUILD_TESTS)
     if(TARGET PkgConfig::GTK3)
         add_executable(rimes-gtk-window-retirement-tests tests/gtk_window_retirement_tests.cpp)

@@ -34,6 +34,7 @@
 
 namespace fcitx {
 class ChordService;
+class LexiconService;
 class MetricsService;
 class PracticeService;
 
@@ -104,6 +105,7 @@ private:
     std::unique_ptr<ChordService> chord_;
     std::unique_ptr<MetricsService> metrics_;
     std::unique_ptr<PracticeService> practice_;
+    std::unique_ptr<LexiconService> lexicon_;
     std::unique_ptr<rimes::mailbox::GatewayServer> gateway_;
     std::unique_ptr<HandlerTableEntry<EventHandler>> destroy_watch_;
     std::unique_ptr<HandlerTableEntry<EventHandler>> capability_watch_;

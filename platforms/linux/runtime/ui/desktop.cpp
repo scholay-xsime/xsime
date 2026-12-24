@@ -538,6 +538,10 @@ GtkWidget *Icon(const std::string &name, int size) {
           line(11, 7, 16, 7);
           line(11, 11, 16, 11);
           line(11, 15, 16, 15);
+        } else if (icon == "book.closed") {
+          line(20, 17, 20, 3); cairo_line_to(cr, 6, 3); cairo_curve_to(cr, 4.5, 3, 4, 4, 4, 5);
+          cairo_line_to(cr, 4, 19); cairo_curve_to(cr, 4, 20, 4.5, 21, 6, 21); cairo_line_to(cr, 20, 21);
+          line(20, 17, 6, 17); cairo_curve_to(cr, 4.5, 17, 4, 18, 4, 19);
         } else if (icon == "rimes.brand.scholay") {
           for (int i = 0; i < 12; ++i) {
             const auto a = i * M_PI / 6 - M_PI / 2, r = (i % 2 ? 6.1 : 11.3);
