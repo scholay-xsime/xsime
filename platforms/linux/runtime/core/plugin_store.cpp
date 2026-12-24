@@ -44,7 +44,8 @@ void ValidateContribution(const Json& value) {
         {"music.keyboard.v1", {"buffer", {"audio.play"}}},
         {"input.chord.v1", {"extension", {"input.chord"}}},
         {"metrics.v1", {"extension", {"metrics.aggregate"}}},
-        {"typing.practice.v1", {"extension", {"metrics.aggregate"}}}
+        {"typing.practice.v1", {"extension", {"metrics.aggregate"}}},
+        {"lexicon.review.v1", {"extension", {"lexicon.learning"}}}
     };
     const auto caps = value.at("capabilities").get<std::set<std::string>>();
     if (type == "host.module.v1") {

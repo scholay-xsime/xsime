@@ -78,6 +78,22 @@ int main() {
       Check(store.Load() == original, "invalid gateway settings changed durable data");
     }
     Check(store.Load().at("inputOptions").empty(), "legacy scheme options migration");
+    // Preferences from before 词库学习: nothing is recorded or sent until asked for.
+    Check(!store.Load().at("plugins").contains("builtin.lexicon-review"), "learned words fixture");
+    auto learned = ConfigurationStore::NormalizePlugin("builtin.lexicon-review", Json::object());
+    Check(learned.at("recordsDaily") == false && learned.at("scoringEnabled") == false && learned.at("scoringConnector") == "codex-cli" &&
+          learned.at("scoringExcludesDigits") == true && learned.at("scoringExcludesLatin") == true && learned.at("scoringExcludesLong") == true,
+          "learned words are private at first");
+    auto recording = store.Load();
+    learned["recordsDaily"] = true;
+    recording["plugins"]["builtin.lexicon-review"] = learned;
+    store.Save(recording, recording.at("revision"));
+    Check(store.Load().at("plugins").at("builtin.lexicon-review").at("recordsDaily") == true, "daily record was not saved");
+    for (const auto& invalid : std::vector<Json>{Json{{"scoringConnector", "elsewhere"}}, Json{{"scoringBatchSize", 5000}}, Json{{"recordsDaily", "yes"}}}) {
+      auto candidate = store.Load();
+      candidate["plugins"]["builtin.lexicon-review"].update(invalid);
+      Reject([&] { store.Save(candidate, candidate.at("revision")); });
+    }
     auto habits = store.Load();
     habits["inputOptions"]["builtin:wubi86"] = {{"rimes_wubi_manual_commit", true}};
     habits["inputOptions"]["fixture:wubi86"] = {{"rimes_wubi_fifth_code", false}};

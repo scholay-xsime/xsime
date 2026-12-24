@@ -118,10 +118,10 @@ GNOME/KDE 的 GTK、Qt、Wayland、XWayland 路径分别记录。需要 `GTK_IM_
 dbus-run-session --config-file=platforms/linux/ime/tests/portal_fixture_bus.conf -- \
   xvfb-run -a python3 platforms/linux/ime/tests/e2e/desktop_hosts.py \
   platforms/linux/ime/build /path/to/staged-data /tmp/xsime-desktop-results \
-  --firefox /path/to/firefox
+  --firefox /path/to/firefox --electron /path/to/electron
 ```
 
-需要 `xdotool`、`xfwm4`、GTK/Qt Fcitx IM module 和 `xterm`；未提供 Firefox 时记为 `not_run`。该测试会话不自动启动 portal；真正的剪贴板和捕获 portal 测试另行执行。任何 `not_run`、warning 或降级都要单列，Xvfb/headless 成功不能替代实际桌面验收。
+需要 `xdotool`、`xfwm4`、GTK/Qt Fcitx IM module 和 `xterm`；未提供 Firefox 或 Electron 时记为 `not_run`。加 `--wayland`（不再经 `xvfb-run`）时，测试自行启动无显示器的 sway，另需 `sway`、`wtype`、`foot`、`grim` 和 Qt Wayland 平台插件，并额外检查不经输入法模块、由合成器传递文字的路径。该测试会话不自动启动 portal；真正的剪贴板和捕获 portal 测试另行执行。任何 `not_run`、warning 或降级都要单列，Xvfb/headless 成功不能替代实际桌面验收。
 
 按 [视觉合同](visual-parity.md) 使用同一主题、样例、尺寸、缩放和状态对照两端。截图与日志保存在本地，清单中的历史状态不代表当前构建或当前附件已经验证。
 

@@ -6,6 +6,7 @@ std::map<std::string, Descriptor> CompiledAdapters() {
     // An entry is added only with its native implementation and acceptance
     // tests. Platform declarations are a separate required gate in PackageStore.
     return {{"builtin.typing-speed", {"builtin.typing-speed", "打字测速", "2.1.0", Kind::Extension, {"metrics.aggregate"}}},
+            {"builtin.lexicon-review", {"builtin.lexicon-review", "词库学习", "1.1.0", Kind::Extension, {"lexicon.learning"}}},
         {"builtin.statistics", {"builtin.statistics", "统计", "2.1.0", Kind::Extension, {"metrics.aggregate"}}},
         {"builtin.fly-chord-learning", {"builtin.fly-chord-learning", "并击", "2.1.0", Kind::Extension, {"input.chord"}}},
         {"builtin.claude-code-cli", {"builtin.claude-code-cli", "Claude", "1.2.0", Kind::Buffer, {"buffer.read", "ai.generate"}}},

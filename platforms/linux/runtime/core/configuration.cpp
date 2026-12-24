@@ -115,6 +115,33 @@ std::vector<Field> PluginFields(std::string_view id) {
   if (id == "builtin.morse")
     return {Choice("timing", "速度", "standard",
                    {{"slow", "慢"}, {"standard", "标准"}, {"fast", "快"}})};
+  if (id == "builtin.lexicon-review") {
+    const Field off{"", "", "", FieldKind::Toggle, false, {}};
+    const auto toggle = [&](const char *name, const char *title, bool initial) {
+      auto field = off;
+      field.id = name;
+      field.title = title;
+      field.default_value = initial;
+      return field;
+    };
+    return {toggle("recordsDaily", "每天自动记录", false),
+            toggle("scoringEnabled", "评分初筛", false),
+            Choice("scoringConnector", "AI 连接器", "codex-cli",
+                   {{"codex-cli", "ChatGPT"},
+                    {"claude-code-cli", "Claude"},
+                    {"openai-compatible", "AI API"}}),
+            Choice("scoringModel", "模型", "gpt-6-luna",
+                   {{"gpt-6-luna", "GPT-6 Luna"},
+                    {"gpt-5.6-luna", "GPT-5.6 Luna"},
+                    {"gpt-6-sol", "GPT-6 Sol"}}),
+            Choice("scoringClaudeModel", "模型", "haiku",
+                   {{"haiku", "Haiku"}, {"sonnet", "Sonnet"}, {"opus", "Opus"}}),
+            {"scoringBatchSize", "每批", "", FieldKind::Number, 200, {}, 100, 300},
+            {"scoringRoundLimit", "每轮最多", "", FieldKind::Number, 600, {}, 200, 2000},
+            toggle("scoringExcludesDigits", "含数字的词留在本机", true),
+            toggle("scoringExcludesLatin", "含英文字母的词留在本机", true),
+            toggle("scoringExcludesLong", "超过 8 个字的词留在本机", true)};
+  }
   if (id == "builtin.stream-input")
     return {
         connector("openai-compatible"),
