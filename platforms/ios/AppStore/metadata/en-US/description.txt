@@ -18,7 +18,7 @@ Ask XSIME AI by dictation or Scribble and read the answer on your wrist. Sign in
 
 MEMBERS
 Membership is granted by the operator and is not for sale. Members have more XSIME AI requests and can also:
-• Send text between their iPhone and a Mac with XSIME. Pair them once by scanning a QR code. Text is end-to-end encrypted, and you decide what to do with it when it arrives.
+• Send text between their iPhone and a Mac with XSIME. Pair them once by scanning a QR code, then tap the paper plane in Buffer to send. Text is end-to-end encrypted, and you decide what to do with it when it arrives.
 • Sync a few settings, such as Wubi typing habits and translation languages. They are encrypted on the device before upload.
 
 APPLE TRANSLATION
