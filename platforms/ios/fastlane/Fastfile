@@ -58,7 +58,8 @@ def sign_and_upload(api:, version:, build:)
       File.chmod(0600, cert)
       import_certificate(certificate_path: cert, certificate_password: ENV.fetch('IOS_DISTRIBUTION_P12_PASSWORD'), keychain_path: keychain, keychain_password: password)
       profiles = {}
-      { 'RIMES' => ['IOS_APP_PROFILE_BASE64', BUNDLE], 'RIMESKeyboard' => ['IOS_KEYBOARD_PROFILE_BASE64', "#{BUNDLE}.keyboard"] }.each do |target, (secret, bundle)|
+      RimesRelease::PROFILES.each do |target, (secret, suffix)|
+        bundle = BUNDLE + suffix
         path = File.join(dir, "#{target}.mobileprovision")
         File.binwrite(path, Base64.strict_decode64(ENV.fetch(secret)))
         decoded = FastlaneCore::ProvisioningProfile.parse(path)

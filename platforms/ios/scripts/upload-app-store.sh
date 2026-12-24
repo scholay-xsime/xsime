@@ -129,8 +129,12 @@ fi
 
 [ "$SUBMIT" -eq 1 ] && [ -n "$BETA" ] && fail "Use --submit or --beta, not both: a build goes to App Review or to beta review"
 if [ -n "$BETA" ]; then
-  ruby -r "$IOS/scripts/release-config.rb" -e 'RimesRelease.beta_groups(ARGV.fetch(0)); RimesRelease.beta_notes(ARGV.fetch(1))' "$BETA" "$IOS" \
-    || fail "--beta needs group names and valid AppStore/testflight/what-to-test.json"
+  ruby -r "$IOS/scripts/release-config.rb" -e 'RimesRelease.beta_groups(ARGV.fetch(0))' "$BETA" \
+    || fail "--beta needs the names of external TestFlight groups"
+fi
+if [ -n "$BETA" ] || [ "$INTERNAL" -eq 1 ]; then
+  ruby -r "$IOS/scripts/release-config.rb" -e 'RimesRelease.beta_notes(ARGV.fetch(0))' "$IOS" \
+    || fail "Testers need valid AppStore/testflight/what-to-test.json"
 fi
 
 # Tools.
