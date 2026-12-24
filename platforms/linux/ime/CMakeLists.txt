@@ -797,6 +797,14 @@ if(RIMES_BUILD_TESTS)
         target_include_directories(rimes-gtk-host PRIVATE ${GTK3_INCLUDE_DIRS})
         target_link_libraries(rimes-gtk-host PRIVATE ${GTK3_LIBRARIES})
         target_compile_options(rimes-gtk-host PRIVATE ${GTK3_CFLAGS_OTHER})
+        # What the tests of the real windows load into the unchanged programs.
+        add_library(rimes-window-probe MODULE tests/e2e/live/window_probe.cpp)
+        target_include_directories(rimes-window-probe PRIVATE ${GTK3_INCLUDE_DIRS} $<TARGET_PROPERTY:RimesPluginCore,INTERFACE_INCLUDE_DIRECTORIES>)
+        target_link_libraries(rimes-window-probe PRIVATE ${GTK3_LIBRARIES} -Wl,-z,nodelete)
+        add_library(rimes-clock-shift MODULE tests/e2e/live/clock_shift.c)
+        target_link_libraries(rimes-clock-shift PRIVATE ${CMAKE_DL_LIBS})
+        add_executable(rimes-mail-fixture tests/e2e/live/mail_fixture.cpp)
+        target_link_libraries(rimes-mail-fixture PRIVATE RimesMailPlatform)
     endif()
 
     if(RIMES_BUILD_QT_HOST)
@@ -1000,5 +1008,16 @@ if(RIMES_BUILD_TESTS)
                 "${CMAKE_BINARY_DIR}/rimes.conf"
                 "${CMAKE_BINARY_DIR}/test-data/inputmethod/rimes.conf"
         )
+
+        # A person's whole way through the real programs: live Fcitx5, real
+        # windows and mouse presses, invented data. See tests/e2e/live.
+        function(rimes_live_test name)
+            add_test(NAME ${name} COMMAND ${DBUS_RUN_SESSION} --config-file=${CMAKE_CURRENT_SOURCE_DIR}/tests/portal_fixture_bus.conf
+                -- xvfb-run -a -s "-screen 0 1280x900x24" "${RIMES_DESKTOP_TEST_PYTHON}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/e2e/live/${name}.py" "${CMAKE_BINARY_DIR}")
+            set_tests_properties(${name} PROPERTIES TIMEOUT 90 LABELS live)
+        endfunction()
+        if(TARGET rimes-window-probe AND TARGET rimes-capsule AND TARGET rimes-mailbox)
+            rimes_live_test(mailbox_to_buffer)
+        endif()
     endif()
 endif()
