@@ -28,6 +28,7 @@ add_library(XsimeServiceCore STATIC
     service_account.cpp
     service_account_model.cpp
     service_ai.cpp
+    service_bridge.cpp
     service_client.cpp
     service_text.cpp
     settings_sync.cpp
@@ -82,8 +83,22 @@ if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
     endif()
 endif()
 
+# The library for Java. Android always has it; elsewhere it is there to be tested with any JDK.
+option(XSIME_SERVICE_JNI "Build libxsime_service for Java" "${ANDROID}")
+if(XSIME_SERVICE_JNI)
+    add_library(XsimeServiceJni SHARED adapters/android/java.cpp adapters/android/jni.cpp adapters/device_secrets.cpp)
+    if(NOT ANDROID)
+        find_package(JNI REQUIRED COMPONENTS JVM)
+        target_include_directories(XsimeServiceJni SYSTEM PUBLIC ${JNI_INCLUDE_DIRS})
+    endif()
+    target_link_libraries(XsimeServiceJni PRIVATE XsimeServiceCore)
+    set_target_properties(XsimeServiceJni PROPERTIES OUTPUT_NAME xsime_service CXX_EXTENSIONS OFF CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
+    xsime_service_core_warnings(XsimeServiceJni)
+endif()
+
 if(BUILD_TESTING)
-    add_executable(xsime-service-core-tests
+    set(XSIME_SERVICE_TESTS
+        tests/bridge_tests.cpp
         tests/delivery_tests.cpp
         tests/harness.cpp
         tests/link_tests.cpp
@@ -92,14 +107,30 @@ if(BUILD_TESTING)
         tests/site_cloud_tests.cpp
         tests/sync_tests.cpp
         tests/user_service_tests.cpp)
+    set(XSIME_SERVICE_VECTORS "${CMAKE_CURRENT_SOURCE_DIR}/../../docs/protocols/vectors")
+    add_executable(xsime-service-core-tests ${XSIME_SERVICE_TESTS})
     target_link_libraries(xsime-service-core-tests PRIVATE XsimeServiceCore)
     if(TARGET XsimeServicePlatform)
         target_sources(xsime-service-core-tests PRIVATE tests/center_tests.cpp tests/platform_tests.cpp)
         target_link_libraries(xsime-service-core-tests PRIVATE XsimeServicePlatform $<$<BOOL:${WIN32}>:ws2_32>)
     endif()
-    target_compile_definitions(xsime-service-core-tests PRIVATE SERVICE_CORE_VECTORS="${CMAKE_CURRENT_SOURCE_DIR}/../../docs/protocols/vectors")
+    target_compile_definitions(xsime-service-core-tests PRIVATE SERVICE_CORE_VECTORS="${XSIME_SERVICE_VECTORS}")
     xsime_service_core_warnings(xsime-service-core-tests)
-    foreach(suite account center crypto delivery link model platform protocol service site_cloud sync user_service)
+    foreach(suite account bridge center crypto delivery link model platform protocol service site_cloud sync user_service)
         add_test(NAME service-core-${suite} COMMAND xsime-service-core-tests ${suite})
     endforeach()
+
+    # All of them once more from Java, over the HTTP and the secrets of `adapters/android/java`.
+    # `tests/android/run.sh` starts them, and `tests/android/device.sh` does on a device.
+    if(XSIME_SERVICE_JNI)
+        add_library(xsime-service-java-tests SHARED ${XSIME_SERVICE_TESTS} tests/center_tests.cpp tests/platform_tests.cpp tests/android/java_tests.cpp
+                    adapters/android/java.cpp adapters/device_secrets.cpp)
+        target_link_libraries(xsime-service-java-tests PRIVATE XsimeServiceCore)
+        if(NOT ANDROID)
+            target_include_directories(xsime-service-java-tests SYSTEM PRIVATE ${JNI_INCLUDE_DIRS})
+        endif()
+        target_compile_definitions(xsime-service-java-tests PRIVATE XSIME_TEST_JAVA SERVICE_CORE_VECTORS="${XSIME_SERVICE_VECTORS}")
+        set_target_properties(xsime-service-java-tests PROPERTIES OUTPUT_NAME xsime_service_tests CXX_EXTENSIONS OFF CXX_VISIBILITY_PRESET hidden)
+        xsime_service_core_warnings(xsime-service-java-tests)
+    endif()
 endif()

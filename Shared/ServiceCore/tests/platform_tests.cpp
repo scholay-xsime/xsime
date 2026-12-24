@@ -198,7 +198,13 @@ TEST(platform, CallingOffEndsARequestAtOnce) {
         client.AwaitEnd();
     });
     const auto transport = platform::MakeTransport();
-    for (int round = 1; round <= 3; ++round) {
+#if defined(XSIME_TEST_JAVA) && !defined(__ANDROID__)
+    // The Java of a computer waits for the next piece before it closes a connection.
+    constexpr int kRounds = 1;
+#else
+    constexpr int kRounds = 3;
+#endif
+    for (int round = 1; round <= kRounds; ++round) {
         CancelSource source;
         auto work = std::async(std::launch::async, [&] { return Ending([&] { transport->Send(Get(server.Address()), source.token()); }); });
         EVENTUALLY(requests == round);
@@ -212,7 +218,7 @@ TEST(platform, CallingOffEndsARequestAtOnce) {
     CancelSource before;
     before.Cancel();
     CHECK_EQ(Ending([&] { transport->Send(Get(server.Address()), before.token()); }), "cancelled");
-    CHECK_EQ_MSG(requests.load(), 3, "nothing was sent");
+    CHECK_EQ_MSG(requests.load(), kRounds, "nothing was sent");
 }
 
 TEST(platform, ManyRequestsAtOnce) {
@@ -235,7 +241,7 @@ TEST(platform, ManyRequestsAtOnce) {
 }
 
 TEST(platform, Secrets) {
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(XSIME_TEST_JAVA)
     // It would be the keyring of whoever builds this. The test's own session says so.
     if (std::getenv("XSIME_TEST_SECRET_SERVICE") == nullptr) throw Skipped{"no Secret Service of its own"};
 #endif
@@ -261,7 +267,7 @@ TEST(platform, Secrets) {
     CHECK(device->Read() == Bytes("keys"));
     device->Delete();
     CHECK(!device->Read());
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__ANDROID__)
     store->Write("one", "a secret");
     for (const auto& file : std::filesystem::directory_iterator(folder / "secrets")) {
         CHECK(ReadPrivateFile(file.path()).value_or("a secret").find("a secret") == Bytes::npos);
