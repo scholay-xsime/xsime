@@ -59,6 +59,8 @@ function(rimes_harden target)
     endif()
 endfunction()
 
+add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../audio" "audio")
+
 add_library(RimesBufferCore STATIC
     "${RIMES_BUFFER_ROOT}/core/buffer_ids.cpp"
     "${RIMES_BUFFER_ROOT}/core/buffer_model.cpp"
