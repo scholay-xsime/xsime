@@ -107,7 +107,7 @@ public struct DeviceTransfer: Identifiable, Equatable, Sendable {
         case waiting
         /// At the service, until the other device fetches it.
         case sent
-        /// The other device has it, to be confirmed there.
+        /// The other device has it. It does not say what became of the text there.
         case delivered
         case tooLong
         case blocked
@@ -1135,8 +1135,11 @@ public actor DeviceLink {
 
     /// Seals a text for a paired device and sends it, now or as soon as the service can be
     /// reached. Only call this for something the user chose to send.
+    ///
+    /// `whenSealed` is called once the text is in the outbox: it cannot get lost any more, and one
+    /// that is sealed after it leaves after it.
     @discardableResult
-    public func send(_ text: String, title: String = "", to device: DeviceID) async throws -> DeviceTransfer {
+    public func send(_ text: String, title: String = "", to device: DeviceID, whenSealed: @Sendable () -> Void = {}) async throws -> DeviceTransfer {
         guard text.contains(where: { !$0.isWhitespace }) else { throw DeviceSendError.empty }
         guard text.count <= Self.maximumCharacters, text.utf8.count <= DeviceMessage.maximumTextBytes else { throw DeviceSendError.tooLong }
         entitlements = await cloud.entitlements()
@@ -1158,6 +1161,7 @@ public actor DeviceLink {
         } catch {
             throw DeviceSendError.storage
         }
+        whenSealed()
         await flush()
         guard let entry = (try? storage.outbox())?.entries.first(where: { $0.id == id }) else { throw DeviceSendError.storage }
         return transfer(entry, to: shownName(of: device))
