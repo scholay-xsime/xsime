@@ -29,6 +29,7 @@ add_library(XsimeServiceCore STATIC
     service_client.cpp
     service_text.cpp
     settings_sync.cpp
+    site_cloud.cpp
     text.cpp
     url.cpp)
 target_link_libraries(XsimeServiceCore PUBLIC Threads::Threads)
@@ -59,11 +60,12 @@ if(BUILD_TESTING)
         tests/link_tests.cpp
         tests/protocol_tests.cpp
         tests/service_tests.cpp
+        tests/site_cloud_tests.cpp
         tests/sync_tests.cpp)
     target_link_libraries(xsime-service-core-tests PRIVATE XsimeServiceCore)
     target_compile_definitions(xsime-service-core-tests PRIVATE SERVICE_CORE_VECTORS="${CMAKE_CURRENT_SOURCE_DIR}/../../docs/protocols/vectors")
     xsime_service_core_warnings(xsime-service-core-tests)
-    foreach(suite account crypto delivery link model protocol service sync)
+    foreach(suite account crypto delivery link model protocol service site_cloud sync)
         add_test(NAME service-core-${suite} COMMAND xsime-service-core-tests ${suite})
     endforeach()
 endif()

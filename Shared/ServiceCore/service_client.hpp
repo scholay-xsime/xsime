@@ -186,8 +186,13 @@ class ServiceClient {
     /// is, and so does what the site keeps for the safety review.
     void ForgetConversations(const std::string& token, const CancelToken& cancel = {}) const;
 
-    /// One call. Returns the body of a good answer; throws `ServiceError` for a refusal.
-    /// `body` is JSON, or empty for none.
+    /// A request with the headers every call has, `Accept` first. `body` is JSON, or empty for none.
+    HttpRequest Request(const char* method, std::string_view path, const std::string& token, const std::string& body) const;
+    /// One call, with whatever the service answers.
+    HttpResponse Ask(const char* method, std::string_view path, const std::string& token, const std::string& body, const CancelToken& cancel) const {
+        return transport_->Send(Request(method, path, token, body), cancel);
+    }
+    /// The same. Returns the body of a good answer; throws `ServiceError` for a refusal.
     std::string Call(const char* method, std::string_view path, const std::string& token, const std::string& body, const CancelToken& cancel) const;
 
     // Reading answers, given as JSON text. Here for the tests.

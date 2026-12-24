@@ -142,7 +142,7 @@ std::string ServiceClient::Normalize(std::string_view address) {
     return url->Origin();
 }
 
-std::string ServiceClient::Call(const char* method, std::string_view path, const std::string& token, const std::string& body, const CancelToken& cancel) const {
+HttpRequest ServiceClient::Request(const char* method, std::string_view path, const std::string& token, const std::string& body) const {
     HttpRequest request;
     request.method = method;
     request.url = origin_ + "/" + std::string(path);
@@ -152,7 +152,11 @@ std::string ServiceClient::Call(const char* method, std::string_view path, const
         request.headers.emplace_back("Content-Type", "application/json");
         request.body = body;
     }
-    HttpResponse response = transport_->Send(request, cancel);
+    return request;
+}
+
+std::string ServiceClient::Call(const char* method, std::string_view path, const std::string& token, const std::string& body, const CancelToken& cancel) const {
+    HttpResponse response = Ask(method, path, token, body, cancel);
     if (response.status < 200 || response.status >= 300) throw ServiceError::FromBody(response.status, response.body);
     return std::move(response.body);
 }
