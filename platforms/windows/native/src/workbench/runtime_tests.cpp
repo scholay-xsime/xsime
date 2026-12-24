@@ -857,6 +857,11 @@ void TestCodexConnectorAndReturn() {
   Check(runtime.Snapshot()["result"] == "" && runtime.Snapshot()["source"] == "Another request.", "connector revocation rejects completed results from another plugin owner");
   runtime.Stop();
 }
+// Installing runs on its own thread, also for a package that is already here.
+void InstallAndEnable(workbench::Runtime& runtime, const char* id) {
+  Wait([&] { return runtime.ManagePlugin(id, "install", nullptr); }, "bundled package installs offline");
+  Wait([&] { return runtime.ManagePlugin(id, "enable", nullptr); }, "bundled package can be switched on");
+}
 // Polisher and LaTeX: any connector, one finished text, nothing half-written.
 void TestAcademicPlugins() {
   std::atomic<bool> release{false};
@@ -881,7 +886,7 @@ void TestAcademicPlugins() {
   Check(!runtime.SelectBufferPlugin(official::kPolisher) && !runtime.SelectBufferPlugin(official::kLatex) &&
         !runtime.SelectBufferPlugin(official::kClaude), "an update switches none of them on");
   for (const auto* id : {official::kPolisher, official::kLatex, official::kClaude})
-    Check(runtime.ManagePlugin(id, "install", nullptr) && runtime.ManagePlugin(id, "enable", nullptr), "bundled packages install offline");
+    InstallAndEnable(runtime, id);
   Check(runtime.SelectBufferPlugin(official::kPolisher) && runtime.Snapshot()["connector"] == workbench::kCodexKind, "Polisher follows the current connector");
   runtime.Generate(false);
   Wait([&] { return runtime.Snapshot().value("busy", false); }, "polishing started");
@@ -934,7 +939,7 @@ void TestStreamInput() {
   }, {}, [&] { return now.load(); });
   const auto original = runtime.Configuration();
   Check(!runtime.SelectBufferPlugin(official::kStream), "an update does not switch it on");
-  Check(runtime.ManagePlugin(official::kStream, "install", nullptr) && runtime.ManagePlugin(official::kStream, "enable", nullptr), "bundled package installs offline");
+  InstallAndEnable(runtime, official::kStream);
   const auto peer = GetCurrentProcessId() + 1; const auto target = runtime.Register(peer, 1040, 1041);
   runtime.Focus(target); runtime.Bind(peer); runtime.Paste("An ordinary draft.");
   Check(runtime.SelectBufferPlugin(official::kStream) && runtime.Snapshot()["connector"] == workbench::kApiKind, "starts with its own connector");
