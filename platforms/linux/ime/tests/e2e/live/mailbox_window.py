@@ -1,4 +1,5 @@
 """The Mailbox window on an old library: badge, filters, a long message, rename, archive, find, theme and size."""
+import fcntl
 import json
 import os
 import uuid
@@ -25,11 +26,14 @@ def scenario(desktop):
         store.parent.mkdir(mode=0o700, exist_ok=True)
         for number, item in enumerate(threads, 1):
             item["sequence"] = number
-        fresh = store.with_name(".live.json")
+        fresh, lock = store.with_name(".live.json"), store.with_name(".lock")
         fresh.touch(mode=0o600)
         fresh.write_text(json.dumps({"schemaVersion": 1, "nextSequence": len(threads) + 1, "threads": threads,
                                      "x_public": ["keep"]}, ensure_ascii=False))
-        os.replace(fresh, store)
+        lock.touch(mode=0o600)
+        with lock.open("r+") as held:  # as every writer: the window marks messages as read meanwhile
+            fcntl.flock(held, fcntl.LOCK_EX)
+            os.replace(fresh, store)
 
     def saved(title):
         return next(item for item in json.loads(store.read_text())["threads"] if item["title"] == title)
