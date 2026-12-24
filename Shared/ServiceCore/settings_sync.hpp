@@ -225,4 +225,32 @@ struct SettingsSyncMark {
     friend bool operator!=(const SettingsSyncMark& a, const SettingsSyncMark& b) { return !(a == b); }
 };
 
+/// What this device had when it last synced: the whole document, and its own values then. The
+/// two differ where the document holds something this version cannot apply; that must not look
+/// like a change made here.
+struct SettingsSyncBase {
+    SettingsSyncDocument document;
+    SettingValues values;
+
+    static SettingsSyncBase Decode(std::string_view data);
+    Bytes Encode(const DeviceId& device) const;
+    /// What the others have by now, together with what was changed here since. A setting that is
+    /// new to this version was not changed: there the others go first, as when joining.
+    SettingsSyncDocument Merged(const SettingsSyncDocument& current, const SettingValues& now_here, const DeviceId& device, std::uint64_t now) const;
+};
+
+/// Where a platform keeps the settings that sync. Implemented by each app; called from any
+/// thread, one call at a time.
+class SyncedSettingsSource {
+  public:
+    virtual ~SyncedSettingsSource() = default;
+    /// The current value of every setting in `synced_settings::Names` this device has.
+    /// `Standard` is only for input preferences: the scheme decides.
+    virtual SettingValues Values() = 0;
+    /// Applies values that came from another device. Called only with names from `Values`
+    /// and values that passed `synced_settings::Accepts`. When it throws, it is called once
+    /// more with the values from before.
+    virtual void Apply(const SettingValues& values) = 0;
+};
+
 } // namespace xsime::service

@@ -322,4 +322,36 @@ void SettingsSyncMark::Check(const SettingsSyncMark& next) const {
     if (mine == theirs && digest && digest != next.digest) throw ProtocolError(Fault::Inconsistent);
 }
 
+SettingsSyncBase SettingsSyncBase::Decode(std::string_view data) {
+    ByteReader reader{Bytes(data)};
+    const auto part = [&] { return SettingsSyncDocument::Decode(reader.Raw(reader.Integer<std::uint32_t>())); };
+    SettingsSyncBase base{part(), {}};
+    const auto own = part();
+    reader.Finish();
+    for (const auto& item : own.items())
+        if (auto setting = item.Setting()) base.values.emplace(item.name(), *std::move(setting));
+    return base;
+}
+
+Bytes SettingsSyncBase::Encode(const DeviceId& device) const {
+    std::vector<SettingsSyncItem> own;
+    for (const auto& [name, value] : values) own.emplace_back(name, value, 0, device);
+    ByteWriter writer;
+    for (const Bytes& part : {document.Encode(), SettingsSyncDocument(std::move(own)).Encode()}) {
+        writer.Integer(static_cast<std::uint32_t>(part.size()));
+        writer.Raw(part);
+    }
+    return writer.data();
+}
+
+SettingsSyncDocument SettingsSyncBase::Merged(const SettingsSyncDocument& current, const SettingValues& now_here, const DeviceId& device, std::uint64_t now) const {
+    SettingValues changes, added;
+    for (const auto& [name, value] : now_here) {
+        const auto before = values.find(name);
+        if (before == values.end()) added.emplace(name, value);
+        else if (before->second != value) changes.emplace(name, value);
+    }
+    return current.Merged(document.Recording(changes, device, now)).Joined(added, device, now);
+}
+
 } // namespace xsime::service

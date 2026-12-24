@@ -14,9 +14,15 @@ add_library(XsimeServiceCore STATIC
     clock.cpp
     device_envelope.cpp
     device_identity.cpp
+    device_link.cpp
+    device_link_sync.cpp
+    device_link_text.cpp
     device_pairing.cpp
+    device_storage.cpp
     file_lock.cpp
     http.cpp
+    memory_cloud.cpp
+    private_file.cpp
     service_account.cpp
     service_account_model.cpp
     service_ai.cpp
@@ -48,13 +54,16 @@ xsime_service_core_warnings(XsimeServiceCore)
 
 if(BUILD_TESTING)
     add_executable(xsime-service-core-tests
+        tests/delivery_tests.cpp
         tests/harness.cpp
+        tests/link_tests.cpp
         tests/protocol_tests.cpp
-        tests/service_tests.cpp)
+        tests/service_tests.cpp
+        tests/sync_tests.cpp)
     target_link_libraries(xsime-service-core-tests PRIVATE XsimeServiceCore)
     target_compile_definitions(xsime-service-core-tests PRIVATE SERVICE_CORE_VECTORS="${CMAKE_CURRENT_SOURCE_DIR}/../../docs/protocols/vectors")
     xsime_service_core_warnings(xsime-service-core-tests)
-    foreach(suite account crypto model protocol service)
+    foreach(suite account crypto delivery link model protocol service sync)
         add_test(NAME service-core-${suite} COMMAND xsime-service-core-tests ${suite})
     endforeach()
 endif()
