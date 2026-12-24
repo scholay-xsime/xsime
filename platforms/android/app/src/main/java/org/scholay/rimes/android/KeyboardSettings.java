@@ -25,6 +25,8 @@ public final class KeyboardSettings {
     public static final String KEY_LANDSCAPE_HEIGHT="landscape_height";
     /** Revision of the own layout in use; absent while a standard layout is chosen. */
     public static final String KEY_CUSTOM_LAYOUT="custom_layout_v1";
+    /** Id of the own chord map in use, a space and its revision; absent for the built-in map. */
+    public static final String KEY_CHORD_PROFILE="chord_profile_v1";
     public static final String KEY_ASSOCIATIONS="associations";
     public static final String KEY_ASSOCIATION_RESET="association_reset";
     public static final String KEY_INPUT_HABITS="input_habits_v1";
@@ -133,6 +135,11 @@ public final class KeyboardSettings {
     /** An own layout replaces the letter page of the 26-key keyboard and nothing else. */
     void useCustomLayout(String revision) { preferences.edit().putString(KEY_LAYOUT,"qwerty").putString(KEY_CUSTOM_LAYOUT,revision).apply(); }
     String customLayoutRevision() { Object value=preferences.getAll().get(KEY_CUSTOM_LAYOUT); return value instanceof String && "qwerty".equals(getLayout())?(String)value:null; }
+    void useChordProfile(String id) {
+        SharedPreferences.Editor edit=preferences.edit(); if(id==null) edit.remove(KEY_CHORD_PROFILE); else edit.putString(KEY_CHORD_PROFILE,id+" "+java.util.UUID.randomUUID()); edit.apply();
+    }
+    String chordRevision() { Object value=preferences.getAll().get(KEY_CHORD_PROFILE); return value instanceof String?(String)value:null; }
+    String chordProfile() { String value=chordRevision(); return value==null?null:value.split(" ")[0]; }
     public void setTheme(String value) {
         preferences.edit().putString(KEY_THEME,normalized(value,THEME_VALUES,DEFAULT_THEME)).apply();
     }

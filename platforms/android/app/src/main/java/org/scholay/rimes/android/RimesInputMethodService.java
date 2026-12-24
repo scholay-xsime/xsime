@@ -246,7 +246,7 @@ public final class RimesInputMethodService extends InputMethodService {
     }
     private String effectiveSchema() {
         if(importedScheme!=null) return importedScheme.layouts==null?importedScheme.schemaID:importedScheme.layouts.schema(layout);
-        return ("isaac2026".equals(schema)?"rimes_ziranma":nineKeyEngine()?"rimes_pinyin9":schema)+(privateField || !learningEnabled ? "_private" : "");
+        return ("isaac2026".equals(schema)?chordProfile.fullPinyin && chordsResolve()?"rimes_pinyin":"rimes_ziranma":nineKeyEngine()?"rimes_pinyin9":schema)+(privateField || !learningEnabled ? "_private" : "");
     }
     // Called on the serial engine worker. Publish the loaded layout before queued keys run.
     private void selectRuntimeSchema(RimeSchemeStore.Selection imported,String selected,InputEpoch.Ticket ticket) {
@@ -321,6 +321,7 @@ public final class RimesInputMethodService extends InputMethodService {
         cometProfile=cometSettings.snapshot();
         schema=saved.schema; layout=saved.layout; theme=KeyboardTheme.named(saved.theme);
         translationDirection=saved.translationDirection; aiMockEnabled=saved.aiMockEnabled; learningEnabled=saved.learning; associationsEnabled=settings.associations();
+        String chords=settings.chordRevision(); if(!java.util.Objects.equals(chords,chordRevision)) { chordRevision=chords; chordProfile=new ChordProfileStore(this).profile(settings.chordProfile()); attachChordProfile(); }
     }
     private void changeSettingsPair(Runnable write) {
         changingSettingsPair=true;
@@ -342,6 +343,19 @@ public final class RimesInputMethodService extends InputMethodService {
     private boolean chordLayout() { return layout.equals("orthogonal") || layout.equals("splitOrthogonal"); }
     private boolean chordsResolve() { return importedScheme==null && "isaac2026".equals(schema) && officialPlugins!=null && officialPlugins.enabled("chord"); }
     private boolean chordVisible() { return ready && chordLayout() && !directOnly && !numeric && !emoji; }
+    private org.scholay.rimes.core.ChordProfile chordProfile=org.scholay.rimes.core.ChordProfile.builtIn();
+    private String chordRevision;
+    private void loadChordProfile() {
+        String revision=settings.chordRevision(); if(java.util.Objects.equals(revision,chordRevision)) return;
+        Runnable change=() -> { chordRevision=revision; chordProfile=new ChordProfileStore(this).profile(settings.chordProfile()); attachChordProfile(); };
+        // The encoding may change the engine scheme, so unfinished code settles first.
+        if(ownsTarget() && ready) settleAndSwitch(change); else { change.run(); render(); }
+    }
+    private void attachChordProfile() {
+        if(chords==null) return; chords.profile(chordProfile);
+        DeleteRepeatTouch chordDelete=new DeleteRepeatTouch(chords.utilityButton(ChordLayout.Action.DELETE),chords::canRepeatDelete,heldClear);
+        chords.setUtilityRetirementListener(chordDelete::cancel);
+    }
     private void cancelChord() {
         deferredSpaceIndex=-1; deferredSpaceTicket=null; deferredSpaceTarget=null;
         if(footerSpaceTouch!=null) footerSpaceTouch.cancel();
@@ -379,6 +393,7 @@ public final class RimesInputMethodService extends InputMethodService {
             associationHistory=new org.scholay.rimes.core.Associations.History(); associationRevision=settings.associationRevision(); associationChanges=0; breakAssociations(); render(); return;
         }
         if(KeyboardSettings.KEY_KEY_STYLE.equals(key)) { if(keys!=null) keys.applyPreferences(settings); render(); return; }
+        if(KeyboardSettings.KEY_CHORD_PROFILE.equals(key)) { loadChordProfile(); return; }
         if(KeyboardSettings.KEY_CUSTOM_LAYOUT.equals(key)) { loadCustomLayout(); render(); return; }
         if(KeyboardSettings.KEY_THEME.equals(key)) { theme=KeyboardTheme.named(saved.theme); render(); return; }
         if(KeyboardSettings.KEY_SCHEMA.equals(key) || KeyboardSettings.KEY_LAYOUT.equals(key)) {
@@ -1193,8 +1208,7 @@ public final class RimesInputMethodService extends InputMethodService {
             public String description(ChordLayout.Action action) { return action==ChordLayout.Action.DELETE?getString(R.string.backspace):"表情"; }
             public boolean canRepeatDelete() { return RimesInputMethodService.this.canRepeatDelete(); }
         }); surfaceContainer.addView(chords,new FrameLayout.LayoutParams(-1,-1));
-        DeleteRepeatTouch chordDelete=new DeleteRepeatTouch(chords.utilityButton(ChordLayout.Action.DELETE),chords::canRepeatDelete,heldClear);
-        chords.setUtilityRetirementListener(chordDelete::cancel);
+        attachChordProfile();
         appearancePanel=new KeyboardAppearancePanel(this,this::chooseLayout,settings::setTheme,this::toggleAppearance);
         appearancePanel.action("表情", "表情", () -> {
             appearanceOpen=false;
@@ -1519,7 +1533,7 @@ public final class RimesInputMethodService extends InputMethodService {
         retryButton.setVisibility(failed || !retained.isEmpty()?View.VISIBLE:View.GONE);
         boolean chord=chordVisible();
         float width=(keyboard.getWidth()>0?keyboard.getWidth():getResources().getDisplayMetrics().widthPixels)-keyboard.getPaddingLeft()-keyboard.getPaddingRight();
-        float surfaceHeight=chord?ChordLayout.height(Math.max(1,width/getResources().getDisplayMetrics().density),"splitOrthogonal".equals(layout)):keys.desiredHeight();
+        float surfaceHeight=chord?chords.height(Math.max(1,width/getResources().getDisplayMetrics().density),"splitOrthogonal".equals(layout)):keys.desiredHeight();
         if(statsOpen && !countsTyping()) closeStats();
         boolean panelOpen=appearanceOpen || pluginSettingsOpen || clipboardOpen || statsOpen;
         if(chord && panelOpen) surfaceHeight+=landscape()?35:41;

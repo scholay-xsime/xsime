@@ -3,9 +3,6 @@ package org.scholay.rimes.android;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
-import android.provider.OpenableColumns;
-import android.text.Editable;
-import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.EditText;
@@ -13,11 +10,7 @@ import android.widget.LinearLayout;
 import android.widget.SeekBar;
 import android.widget.TextView;
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
@@ -36,7 +29,7 @@ public final class KeyboardLayoutsActivity extends SettingsActivity {
     private KeyboardLayoutStore store; private LayoutEditor editor; private LayoutImport review; private boolean functions,busy; private String saved,exported;
     @Override public void onCreate(Bundle state) {
         super.onCreate(state); getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-        if(android.os.Build.VERSION.SDK_INT>=33) getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,this::goBack);
+        onBack(this::goBack);
         store=new KeyboardLayoutStore(this);
         if(state!=null && state.getString("draft")!=null) {
             editor=new LayoutEditor(CustomKeyboardLayout.decode(Json.parse(state.getString("original")))); editor.draft=CustomKeyboardLayout.decode(Json.parse(state.getString("draft")));
@@ -49,7 +42,7 @@ public final class KeyboardLayoutsActivity extends SettingsActivity {
         state.putString("original",Json.write(editor.original.encode())); state.putString("draft",Json.write(editor.draft.encode())); state.putString("selected",editor.selected); state.putString("saved",saved); state.putBoolean("functions",functions);
     }
     @Override protected void onDestroy() { files.shutdown(); super.onDestroy(); }
-    // API 33+ uses the native dispatcher registered in onCreate; this hook serves API 26–32.
+    // API 33+ uses the native dispatcher registered by onBack; this hook serves API 26–32.
     @android.annotation.SuppressLint("GestureBackNavigation") @Override public void onBackPressed() { goBack(); }
     private void goBack() {
         if(review!=null) { review=null; render(0); }
@@ -64,9 +57,6 @@ public final class KeyboardLayoutsActivity extends SettingsActivity {
         if(review!=null) review(); else if(editor!=null) edit(); else list();
         showPage(null,scroll);
     }
-    private interface Work { void run() throws Exception; }
-    private void attempt(Work work) { try { work.run(); } catch(Exception error) { new android.app.AlertDialog.Builder(this).setMessage(error.getMessage()==null?t("操作未完成","The action did not finish"):error.getMessage()).setPositiveButton(t("好","OK"),null).show(); } }
-
     private void list() {
         heading(t("自由排列","Own layouts"),false); KeyboardLayoutStore.Library library=store.load(); CustomKeyboardLayout active=store.active();
         LinearLayout current=group(t("正在使用","In use"));
@@ -83,8 +73,7 @@ public final class KeyboardLayoutsActivity extends SettingsActivity {
         LinearLayout templates=group(t("从模板开始","Start from a template")); String[] details={t("熟悉的错行排列","The familiar staggered rows"),t("上下对齐","Aligned columns"),t("左右分开","Two halves")};
         List<CustomKeyboardLayout> all=CustomKeyboardLayout.templates();
         for(int i=0;i<all.size();i++) { CustomKeyboardLayout template=all.get(i); row(templates,null,template.name,details[i],null,"layouts.template."+i,() -> { CustomKeyboardLayout copy=template.copy(); copy.id=UUID.randomUUID().toString(); copy.name=template.name+" · 我的布局"; open(copy,false); }); }
-        LinearLayout imported=group(); row(imported,KeyboardIcon.PLUS,busy?t("正在检查文件…","Checking the file…"):t("从文件导入","Import a file"),t("iPhone 导出的布局，或仓鼠的键盘配置","A layout from the iPhone, or a Hamster keyboard"),null,"layouts.import",busy?null:() ->
-            startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),IMPORT));
+        LinearLayout imported=group(); row(imported,KeyboardIcon.PLUS,busy?t("正在检查文件…","Checking the file…"):t("从文件导入","Import a file"),t("iPhone 导出的布局，或仓鼠的键盘配置","A layout from the iPhone, or a Hamster keyboard"),null,"layouts.import",busy?null:() -> chooseDocument(IMPORT));
     }
     private void delete(CustomKeyboardLayout layout,boolean used) {
         confirm(t("删除“","Delete “")+layout.name+t("”？","”?"),used?t("它正在使用，删除后恢复标准 26 键。","It is in use. The standard 26 keys come back."):t("删除后无法恢复。","This cannot be undone."),t("删除","Delete"),() -> attempt(() -> { store.remove(layout.id); editor=null; render(0); }));
@@ -94,10 +83,7 @@ public final class KeyboardLayoutsActivity extends SettingsActivity {
     private void edit() {
         heading(t("编辑布局","Edit layout"),false); CustomKeyboardLayout draft=editor.draft;
         LinearLayout name=group(); EditText field=aiField(name,t("名称","Name"),draft.name,"layout.name",false);
-        field.addTextChangedListener(new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s,int start,int count,int after) {} @Override public void onTextChanged(CharSequence s,int start,int before,int count) {}
-            @Override public void afterTextChanged(Editable value) { editor.draft.name=value.toString(); }
-        });
+        watch(field,value -> editor.draft.name=value);
         content.addView(space(12)); addPreview();
         LinearLayout tools=new LinearLayout(this); content.addView(tools);
         tool(tools,t("撤销","Undo"),"layout.undo",editor.canUndo(),() -> { editor.undo(); render(); }); tool(tools,t("重做","Redo"),"layout.redo",editor.canRedo(),() -> { editor.redo(); render(); });
@@ -106,9 +92,7 @@ public final class KeyboardLayoutsActivity extends SettingsActivity {
         selectedKey(); keys(); rows(); sizes();
         button(content,t("应用到键盘","Use on the keyboard"),"layout.apply",true,() -> attempt(() -> { draft.validated(); keep(); store.apply(draft); message(t("已应用，下次弹出键盘就能用","In use the next time the keyboard opens")); render(); }));
         button(content,t("只保存草稿","Save the draft only"),"layout.save",false,() -> attempt(() -> { keep(); message(t("草稿已保存，正在用的键盘没有变","Draft saved. The keyboard in use has not changed")); }));
-        button(content,t("导出文件","Export a file"),"layout.export",false,() -> attempt(() -> {
-            exported=draft.export(); startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,draft.name.replaceAll("[\\\\/:*?\"<>|]","-")+".json"),EXPORT);
-        }));
+        button(content,t("导出文件","Export a file"),"layout.export",false,() -> attempt(() -> { exported=draft.export(); createDocument(EXPORT,draft.name); }));
         for(CustomKeyboardLayout layout:store.load().layouts) if(layout.id.equals(draft.id)) { CustomKeyboardLayout active=store.active(); button(content,t("删除这套布局","Delete this layout"),"layout.delete",false,() -> delete(layout,active!=null && active.id.equals(layout.id))); break; }
     }
     private void keep() throws IOException { store.save(editor.draft); saved=Json.write(editor.save()); }
@@ -118,11 +102,6 @@ public final class KeyboardLayoutsActivity extends SettingsActivity {
             @Override public void swap(String from,String to) { editor.swap(from,to); render(); }
         });
         preview.setTag("layout.preview"); content.addView(preview,new LinearLayout.LayoutParams(-1,-2));
-    }
-    private View space(int height) { View view=new View(this); view.setLayoutParams(new LinearLayout.LayoutParams(1,dp(height))); return view; }
-    private TextView tool(LinearLayout line,String label,String tag,boolean enabled,Runnable action) {
-        TextView view=text(label,15,enabled?accent:secondary,false); view.setTag(tag); view.setGravity(Gravity.CENTER); view.setMinHeight(dp(48)); clickable(view,action); view.setEnabled(enabled); view.setAlpha(enabled?1:0.5f);
-        line.addView(view,new LinearLayout.LayoutParams(0,-2,1)); return view;
     }
     private void selectedKey() {
         CustomKeyboardLayout.Key key=editor.key(editor.selected); LinearLayout group=group(t("选中的键","Selected key"));
@@ -185,21 +164,12 @@ public final class KeyboardLayoutsActivity extends SettingsActivity {
 
     @Override protected void onActivityResult(int request,int result,Intent data) {
         super.onActivityResult(request,result,data); if(result!=RESULT_OK || data==null || data.getData()==null) return; Uri uri=data.getData();
-        if(request==EXPORT) { String value=exported; exported=null; if(value!=null) files.execute(() -> {
-            try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")) { if(out==null) throw new IOException(); out.write(value.getBytes(StandardCharsets.UTF_8)); runOnUiThread(() -> message(t("已导出","Exported"))); }
-            catch(Exception error) { runOnUiThread(() -> message(t("没有写成，请换个位置再试","Could not write the file. Try another place"))); }
-        }); return; }
+        if(request==EXPORT) { String value=exported; exported=null; if(value!=null) files.execute(() -> writeDocument(uri,value)); return; }
         if(request!=IMPORT) return; busy=true; render();
         files.execute(() -> {
             File copy=null; LayoutImport found=null; Exception failure=null;
             try {
-                String name=null; try(android.database.Cursor cursor=getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)) { if(cursor!=null && cursor.moveToFirst()) name=cursor.getString(0); }
-                copy=File.createTempFile("layout-",".import",getCacheDir());
-                try(InputStream in=getContentResolver().openInputStream(uri);OutputStream out=new FileOutputStream(copy)) {
-                    if(in==null) throw new IOException(t("打不开这个文件","This file cannot be opened")); byte[] block=new byte[32768]; long size=0; int n;
-                    while((n=in.read(block))!=-1) { if((size+=n)>LayoutImport.MAX_ARCHIVE) throw new IOException("ZIP 超过 64 MB。"); out.write(block,0,n); }
-                }
-                found=LayoutImport.inspect(copy,name==null?"":name);
+                copy=copyDocument(uri,LayoutImport.MAX_ARCHIVE); found=LayoutImport.inspect(copy,documentName(uri));
             } catch(Exception error) { failure=error; } finally { if(copy!=null) copy.delete(); }
             LayoutImport ready=found; Exception error=failure;
             runOnUiThread(() -> { if(isDestroyed()) return; busy=false; review=ready; render(0); if(error!=null) attempt(() -> { throw error; }); });

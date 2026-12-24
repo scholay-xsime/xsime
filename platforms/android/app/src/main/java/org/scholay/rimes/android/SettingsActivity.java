@@ -94,6 +94,48 @@ abstract class SettingsActivity extends Activity {
         new android.app.AlertDialog.Builder(this).setTitle(title).setMessage(detail)
             .setNegativeButton(t("取消","Cancel"),null).setPositiveButton(action,(dialog,which) -> perform.run()).show();
     }
+    interface Work { void run() throws Exception; }
+    /** Runs what may refuse, and shows the reason. */
+    void attempt(Work work) {
+        try { work.run(); }
+        catch(Exception error) { new android.app.AlertDialog.Builder(this).setMessage(error.getMessage()==null?t("操作未完成","The action did not finish"):error.getMessage()).setPositiveButton(t("好","OK"),null).show(); }
+    }
+    View space(int height) { View view=new View(this); view.setLayoutParams(new LinearLayout.LayoutParams(1,dp(height))); return view; }
+    /** One of several short actions beside each other. */
+    TextView tool(LinearLayout line,String label,String tag,boolean enabled,Runnable action) {
+        TextView view=text(label,15,enabled?accent:secondary,false); view.setTag(tag); view.setGravity(Gravity.CENTER); view.setMinHeight(dp(48)); clickable(view,action); view.setEnabled(enabled); view.setAlpha(enabled?1:0.5f);
+        line.addView(view,new LinearLayout.LayoutParams(0,-2,1)); return view;
+    }
+    void watch(EditText field,java.util.function.Consumer<String> changed) {
+        field.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s,int start,int count,int after) {} @Override public void onTextChanged(CharSequence s,int start,int before,int count) {}
+            @Override public void afterTextChanged(android.text.Editable value) { changed.accept(value.toString()); }
+        });
+    }
+    /** Back for pages with steps of their own, on every Android version. */
+    @SuppressWarnings("NewApi") void onBack(Runnable action) {
+        if(Build.VERSION.SDK_INT>=33) getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,action::run);
+    }
+    void chooseDocument(int request) { startActivityForResult(new android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(android.content.Intent.CATEGORY_OPENABLE),request); }
+    void createDocument(int request,String name) {
+        startActivityForResult(new android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT).setType("application/json").addCategory(android.content.Intent.CATEGORY_OPENABLE).putExtra(android.content.Intent.EXTRA_TITLE,name.replaceAll("[\\\\/:*?\"<>|]","-")+".json"),request);
+    }
+    String documentName(android.net.Uri uri) {
+        try(android.database.Cursor cursor=getContentResolver().query(uri,new String[]{android.provider.OpenableColumns.DISPLAY_NAME},null,null,null)) { String name=cursor!=null && cursor.moveToFirst()?cursor.getString(0):null; return name==null?"":name; }
+    }
+    /** A private copy the caller deletes. Call it away from the main thread. */
+    java.io.File copyDocument(android.net.Uri uri,long limit) throws java.io.IOException {
+        java.io.File copy=java.io.File.createTempFile("document-",".import",getCacheDir());
+        try(java.io.InputStream in=getContentResolver().openInputStream(uri);java.io.OutputStream out=new java.io.FileOutputStream(copy)) {
+            if(in==null) throw new java.io.IOException(t("打不开这个文件","This file cannot be opened")); byte[] block=new byte[32768]; long size=0; int n;
+            while((n=in.read(block))!=-1) { if((size+=n)>limit) throw new java.io.IOException(t("文件太大，不能超过 ","The file is larger than ")+(limit>>20)+" MB。"); out.write(block,0,n); }
+            return copy;
+        } catch(java.io.IOException | RuntimeException error) { copy.delete(); throw error; }
+    }
+    void writeDocument(android.net.Uri uri,String value) {
+        try(java.io.OutputStream out=getContentResolver().openOutputStream(uri,"wt")) { if(out==null) throw new java.io.IOException(); out.write(value.getBytes(java.nio.charset.StandardCharsets.UTF_8)); runOnUiThread(() -> message(t("已导出","Exported"))); }
+        catch(Exception error) { runOnUiThread(() -> message(t("没有写成，请换个位置再试","Could not write the file. Try another place"))); }
+    }
     int dp(float value) { return Math.round(value*getResources().getDisplayMetrics().density); }
     LinearLayout column() {
         LinearLayout view=new LinearLayout(this); view.setOrientation(LinearLayout.VERTICAL); return view;

@@ -341,7 +341,7 @@ public final class SetupActivity extends SettingsActivity {
     }
     private void inputHabits() {
         java.util.List<HabitScheme> schemes=habitSchemes(); RimeSchemeStore.Selection imported=new RimeSchemeStore(this).active();
-        String current=imported==null?"builtin:"+settings.builtInRuntimeSchema(officialPlugins.enabled("chord"))
+        String current=imported==null?"builtin:"+("isaac2026".equals(settings.getSchema()) && officialPlugins.enabled("chord") && new ChordProfileStore(this).profile(settings.chordProfile()).fullPinyin?"rimes_pinyin":settings.builtInRuntimeSchema(officialPlugins.enabled("chord")))
                 :imported.packageID+":"+(imported.layouts==null?imported.schemaID:imported.layouts.schema(settings.getLayout()));
         HabitScheme found=null;
         for(String wanted:new String[]{habitScheme,current}) if(found==null) for(HabitScheme item:schemes) if(item.id().equals(wanted)) found=item;
@@ -491,16 +491,17 @@ public final class SetupActivity extends SettingsActivity {
         LinearLayout layouts=group(t("键位布局","Keyboard layout"));
         segments(layouts,new String[]{"orthogonal","splitOrthogonal"},new String[]{t("并击矩阵","Chord grid"),t("分离并击","Split chords")},settings.getLayout(),"settings.layout.",id -> { settings.setLayout(id); render(); }); preview(layouts);
         row(layouts,KeyboardIcon.KEYBOARD,t("返回标准键盘","Use standard keyboard"),null,null,"settings.chords.standard",() -> { settings.setLayout("qwerty"); render(); });
-        LinearLayout profile=group(t("当前映射","Current mappings")); paragraph(profile,t("内置方案 · 自然码编码 · 427 项","Built-in profile · Natural Code · 427 mappings"));
-        row(profile,KeyboardIcon.BOOK,t("查看全部映射","View all mappings"),null,null,"settings.chords.mappings",() -> navigate("mappings"));
-        for(String keys:new String[]{"wz","lu","mt","kp"}) {
-            ChordProfile.Resolution value=ChordProfile.builtIn().resolve(ChordProfile.builtIn().mask(keys));
-            if(value!=null) row(profile,null,keys.toUpperCase(java.util.Locale.ROOT),value.preview+" → "+value.input,null,"settings.chords.example."+keys,null);
-        }
+        ChordProfile current=new ChordProfileStore(this).profile(settings.chordProfile());
+        LinearLayout profile=group(t("并击方案","Chord map"));
+        row(profile,KeyboardIcon.SLIDERS,current.id.equals(ChordProfile.BUILT_IN)?t("默认并击","Default chords"):current.name,t("更换、修改或导入","Change, edit or import"),null,"settings.open.chordProfiles",() -> startActivity(new android.content.Intent(this,ChordProfilesActivity.class)));
+        row(profile,KeyboardIcon.BOOK,t("查看全部 "+current.entries.size()+" 条映射","View all "+current.entries.size()+" mappings"),null,null,"settings.chords.mappings",() -> navigate("mappings"));
+        for(ChordProfile.Entry entry:current.entries.subList(0,Math.min(3,current.entries.size())))
+            row(profile,null,entry.keys.toUpperCase(java.util.Locale.ROOT)+"  →  "+entry.output,null,null,"settings.chords.example."+entry.keys,null);
     }
     private void mappings() {
-        LinearLayout group=group(t("427 项内置映射","427 built-in mappings")); StringBuilder table=new StringBuilder();
-        for(ChordProfile.Entry entry:ChordProfile.builtIn().entries) table.append(entry.keys).append("  →  ").append(entry.output).append("  ·  ").append(entry.input).append('\n');
+        ChordProfile current=new ChordProfileStore(this).profile(settings.chordProfile());
+        LinearLayout group=group(t(current.entries.size()+" 条映射",current.entries.size()+" mappings")); StringBuilder table=new StringBuilder();
+        for(ChordProfile.Entry entry:current.entries) table.append(entry.keys).append("  →  ").append(entry.output).append("  ·  ").append(entry.input).append('\n');
         TextView view=text(table.toString(),16,ink,false); view.setTypeface(Typeface.MONOSPACE); view.setTextIsSelectable(true); view.setPadding(dp(16),dp(16),dp(16),dp(16)); group.addView(view);
     }
     private void translation() {

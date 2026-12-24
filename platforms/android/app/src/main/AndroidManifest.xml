@@ -14,6 +14,7 @@
         </activity>
         <activity android:name=".AppUpdateActivity" android:exported="false" android:launchMode="singleTop" />
         <activity android:name=".KeyboardLayoutsActivity" android:exported="false" />
+        <activity android:name=".ChordProfilesActivity" android:exported="false" />
         <activity android:name=".RimeSchemesActivity" android:exported="false" android:process=":scheme_import"
             android:configChanges="orientation|screenSize" />
         <provider android:name=".TypingCard$Provider" android:authorities="${applicationId}.typingcard"

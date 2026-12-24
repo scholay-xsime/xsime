@@ -84,6 +84,7 @@ final class ServiceDeliveryContract {
                 contract.ordinaryShiftDelivery();
                 contract.ownLayout();
                 contract.privateFieldsLeaveNoTrace();
+                contract.ownChordMap();
             } catch(Throwable error) { failure.set(error); }
         });
         if(failure.get()!=null) throw new AssertionError("Service delivery contract failed",failure.get());
@@ -517,6 +518,19 @@ final class ServiceDeliveryContract {
             fixture.settings.useCustomLayout("second"); invoke(fixture.service,"rebuildKeys",new Class<?>[0]); check(labels(keys).get(0).equals("p"),"it can be applied again");
             store.remove("mine"); check(store.load().layouts.isEmpty() && store.load().active==null && store.active()==null,"deleting the layout in use leaves nothing behind");
         }
+    }
+    private void ownChordMap() throws Exception {
+        org.scholay.rimes.core.ChordDraft draft=new org.scholay.rimes.core.ChordDraft(); draft.name="小方案"; draft.left="asd"; draft.right="jkl"; draft.mappings.add(new org.scholay.rimes.core.ChordDraft.Mapping("dl","zhuang",false));
+        ChordProfileStore store=new ChordProfileStore(context); String mine=draft.id;
+        try(Fixture fixture=new Fixture(false)) {
+            store.save(draft); fixture.settings.setSchema("isaac2026"); set(fixture.service,"schema","isaac2026"); set(fixture.service,"layout","orthogonal"); fixture.service.onCreateInputView();
+            ChordSurface surface=(ChordSurface)get(fixture.service,"chords"); check(surface.getChildCount()==30 && "rimes_ziranma".equals(invoke(fixture.service,"effectiveSchema",new Class<?>[0])),"the built-in chords use Natural Code");
+            KeyButton erase=surface.utilityButton(ChordLayout.Action.DELETE);
+            fixture.settings.useChordProfile(mine); check(surface.getChildCount()==8 && surface.profile().id.equals(mine),"choosing an own map changes the keys at once");
+            check(surface.utilityButton(ChordLayout.Action.DELETE)!=erase,"the new delete key replaces the old one");
+            check(((OfficialPluginStore)get(fixture.service,"officialPlugins")).enabled("chord")=="rimes_pinyin".equals(invoke(fixture.service,"effectiveSchema",new Class<?>[0])),"a full Pinyin map uses the Pinyin engine");
+            store.remove(mine); fixture.settings.useChordProfile(mine); check(surface.profile()==org.scholay.rimes.core.ChordProfile.builtIn() && surface.getChildCount()==30,"a deleted map falls back to the built-in one");
+        } finally { store.remove(mine); }
     }
     private void privateFieldsLeaveNoTrace() throws Exception {
         try(Fixture fixture=new Fixture(false)) {
