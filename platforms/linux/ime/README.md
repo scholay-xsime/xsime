@@ -155,7 +155,10 @@ This lock does not coordinate stock fcitx5-rime, IBus, or external deploy tools.
 Stock `fcitx5-rime` can be installed alongside the deb and loads in the same
 Fcitx5 process. The deb ships its Rime, glog and gflags libraries under private
 SONAMEs (`librimes-*`), so neither engine shares the other's logging state; a
-shared glog aborts Fcitx5 with "You called InitGoogleLogging() twice!". A
+shared glog aborts Fcitx5 with "You called InitGoogleLogging() twice!". The
+stock add-on also exports its engine to the whole process, so `rimes.so` is only
+a loader: it opens `rimes-addon.so` with `RTLD_DEEPBIND`, and XSIME finds its own
+engine first whichever of the two was loaded before. A
 source install links the distro's glog and still has that conflict: disable or
 remove `fcitx5-rime` there, or use the deb.
 

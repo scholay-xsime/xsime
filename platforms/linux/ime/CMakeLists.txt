@@ -296,10 +296,21 @@ if(RIMES_BUILD_FCITX5)
     )
     set_target_properties(rimes PROPERTIES
         PREFIX ""
-        OUTPUT_NAME "rimes"
+        OUTPUT_NAME "rimes-addon"
         LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
     )
     rimes_harden(rimes)
+    # Fcitx5 loads this one, and it loads the input method beside it.
+    add_library(rimes-loader MODULE src/fcitx/addon_loader.cpp)
+    target_link_libraries(rimes-loader PRIVATE Fcitx5::Core ${CMAKE_DL_LIBS})
+    target_compile_definitions(rimes-loader PRIVATE RIMES_ADDON_FILE="$<TARGET_FILE_NAME:rimes>")
+    set_target_properties(rimes-loader PROPERTIES
+        PREFIX ""
+        OUTPUT_NAME "rimes"
+        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
+    )
+    rimes_harden(rimes-loader)
+    add_dependencies(rimes rimes-loader)
 
     configure_file(
         data/rimes-addon.conf.in
@@ -317,7 +328,7 @@ if(RIMES_BUILD_FCITX5)
         @ONLY
     )
 
-    install(TARGETS rimes DESTINATION "${FCITX_INSTALL_ADDONDIR}")
+    install(TARGETS rimes rimes-loader DESTINATION "${FCITX_INSTALL_ADDONDIR}")
     install(FILES "${CMAKE_BINARY_DIR}/rimes-addon.conf"
             RENAME rimes.conf
             DESTINATION "${FCITX_INSTALL_PKGDATADIR}/addon")
@@ -800,6 +811,8 @@ if(RIMES_BUILD_TESTS)
     endif()
 
     if(RIMES_BUILD_FCITX5)
+        add_library(rimes-foreign-engine MODULE tests/foreign_engine.cpp)
+        set_target_properties(rimes-foreign-engine PROPERTIES PREFIX "")
         add_executable(rimes-fcitx-e2e tests/fcitx_e2e.cpp)
         target_link_libraries(rimes-fcitx-e2e PRIVATE
             Fcitx5::Core

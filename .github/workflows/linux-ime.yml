@@ -275,6 +275,7 @@ jobs:
           name: RIMES-Linux-IME-UNSIGNED-${{ github.sha }}
           path: |
             platforms/linux/ime/build/rimes.so
+            platforms/linux/ime/build/rimes-addon.so
             platforms/linux/ime/build/rimes.conf
             platforms/linux/ime/build/rimes-addon.conf
             platforms/linux/ime/build/rimes-buffer
