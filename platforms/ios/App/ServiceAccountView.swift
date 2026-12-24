@@ -117,7 +117,7 @@ struct ServiceAccountView: View {
                 BesideIcon(symbol: "sparkles") {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(L("犀术AI", "XSIME AI")).font(.headline)
-                        Text(L("登录后，键盘和手表里直接能用，不用填 API Key。", "Once signed in, it works in the keyboard and on the watch. No API key needed.")).font(.subheadline).foregroundStyle(.secondary)
+                        Text(L("登录后，键盘里直接能用，不用填 API Key。", "Once signed in, it works in the keyboard. No API key needed.")).font(.subheadline).foregroundStyle(.secondary)
                     }
                 }
                 Button {
