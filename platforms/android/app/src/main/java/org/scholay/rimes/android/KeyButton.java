@@ -67,6 +67,9 @@ final class KeyButton extends Button {
     void plain(boolean value) { if(plain!=value) { plain=value; updateTextColors(); invalidate(); } }
     /** Flat plugin entry: rounded system fill, with neither a keycap shadow nor a border. */
     void shortcut(boolean value) { if(shortcut!=value) { shortcut=value; updateTextColors(); invalidate(); } }
+    /** A short word painted over the key while a gesture waits for its release; null removes it. */
+    void notice(String value) { if(!java.util.Objects.equals(notice,value)) { notice=value; if(value!=null) announceForAccessibility(value); invalidate(); } }
+    private String notice;
     void icon(KeyboardIcon value) { icon(value,20,false); }
     void icon(KeyboardIcon value,float sizeDp) { icon(value,sizeDp,false); }
     /** Preserve native text/AX labels while painting either a glyph or a glyph-and-label tile. */
@@ -144,6 +147,12 @@ final class KeyButton extends Button {
         float density=getResources().getDisplayMetrics().density;
         float x=frameX*density,y=frameY*density;
         float width=frameWidth<0?getWidth():frameWidth*density,height=frameHeight<0?getHeight():frameHeight*density;
+        if(notice!=null) {
+            cap.set(x,y+0.5f*density,x+width,y+height-0.5f*density); paint.setColor(palette.accent); canvas.drawRoundRect(cap,7.15f*density,7.15f*density,paint);
+            Paint label=getPaint(); float size=label.getTextSize(); label.setTextSize(Math.min(16*density,width/2.4f)); label.setColor(palette.accentInk);
+            Paint.FontMetrics lines=label.getFontMetrics(); canvas.drawText(notice,x+(width-label.measureText(notice))/2,y+height/2-(lines.ascent+lines.descent)/2,label);
+            label.setTextSize(size); canvas.restoreToCount(saved); return;
+        }
         boolean pressed=isPressed(),selected=isSelected(); int alpha=isEnabled()?255:102;
         float radius=(compact?3:7.15f)*density;
         if(shortcut) {

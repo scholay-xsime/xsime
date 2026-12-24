@@ -23,6 +23,8 @@ public final class KeyboardSettings {
     public static final String KEY_WIDE_SPACE="wide_space";
     public static final String KEY_PORTRAIT_HEIGHT="portrait_height";
     public static final String KEY_LANDSCAPE_HEIGHT="landscape_height";
+    public static final String KEY_ASSOCIATIONS="associations";
+    public static final String KEY_ASSOCIATION_RESET="association_reset";
     public static final String KEY_INPUT_HABITS="input_habits_v1";
     public static final String KEY_AI_MOCK_ENABLED="ai_mock_enabled";
     public static final String DEFAULT_SCHEMA="rimes_pinyin";
@@ -139,6 +141,11 @@ public final class KeyboardSettings {
     public void setSymbolGesture(String mode) { preferences.edit().putString(KEY_SYMBOL_GESTURE,normalized(mode,values("off","hold","swipe"),"hold")).apply(); }
     public boolean numericGrid() { return flag(preferences.getAll(),KEY_NUMERIC_GRID,false); }
     public boolean wideSpace() { return flag(preferences.getAll(),KEY_WIDE_SPACE,true); }
+    /** Words offered after a committed word. */
+    public boolean associations() { return flag(preferences.getAll(),KEY_ASSOCIATIONS,true); }
+    public void setAssociations(boolean value) { preferences.edit().putBoolean(KEY_ASSOCIATIONS,value).apply(); }
+    String associationRevision() { Object value=preferences.getAll().get(KEY_ASSOCIATION_RESET); return value instanceof String?(String)value:""; }
+    void resetAssociations() { preferences.edit().putString(KEY_ASSOCIATION_RESET,java.util.UUID.randomUUID().toString()).apply(); }
     public void setNumericGrid(boolean value) { preferences.edit().putBoolean(KEY_NUMERIC_GRID,value).apply(); }
     public void setWideSpace(boolean value) { preferences.edit().putBoolean(KEY_WIDE_SPACE,value).apply(); }
     public int heightPercent(boolean landscape) {

@@ -36,4 +36,6 @@
     <string name="engine_failed">中文暂不可用，点重试；仍可输入英文</string>
     <string name="delivery_pending">文字已保留，请腾出 Buffer 空间或重试插入</string>
     <string name="retry">重试</string>
+    <string name="typing_stats_empty">先在缓冲区打几个字，再点这里</string>
+    <string name="typing_stats_failed">图片生成失败，请重试</string>
 </resources>

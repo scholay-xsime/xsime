@@ -29,18 +29,21 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.scholay.rimes.core.ChordProfile;
 
-/** The launcher and Android's IME settings entry share the same native settings home. */
-public final class SetupActivity extends Activity {
+/**
+ * The launcher and Android's IME settings entry share the same native app: four pages at the bottom
+ * (首页 / 插件 / 设置 / 我的), each with its own way back.
+ */
+public final class SetupActivity extends SettingsActivity {
+    private static final String[] TABS={"home","hub","settings","me"};
+    private static final KeyboardIcon[] TAB_ICONS={KeyboardIcon.HOME,KeyboardIcon.PUZZLE,KeyboardIcon.SETTINGS,KeyboardIcon.PERSON};
     private KeyboardSettings settings;
     private OfficialPluginStore officialPlugins;
     private String installingPlugin;
-    private LinearLayout content;
-    private String page="home", license;
+    private String tab="home",page="home",segment="buffer",license,habitScheme;
     private String renderedPage;
-    private ScrollView currentScroll;
-    private final java.util.ArrayList<String> navigation=new java.util.ArrayList<>();
+    /** Pages opened inside each tab, without the tab's own first page. */
+    private final java.util.HashMap<String,java.util.ArrayList<String>> stacks=new java.util.HashMap<>();
     private final java.util.HashMap<String,Integer> scrollPositions=new java.util.HashMap<>();
-    private int background,card,ink,secondary,accent,separator;
     private final ExecutorService documents=Executors.newSingleThreadExecutor();
     private long documentGeneration;
     private boolean destroyed,resumed;
@@ -49,8 +52,13 @@ public final class SetupActivity extends Activity {
         super.onCreate(state);
         officialPlugins=new OfficialPluginStore(this);
         settings=new KeyboardSettings(this);
-        if(state!=null) { page=state.getString("settings.page","home"); license=state.getString("settings.license");
-            java.util.ArrayList<String> saved=state.getStringArrayList("settings.navigation"); if(saved!=null) navigation.addAll(saved); }
+        for(String name:TABS) stacks.put(name,new java.util.ArrayList<>());
+        if(state!=null) {
+            String saved=state.getString("settings.tab","home"); tab=stacks.containsKey(saved)?saved:"home";
+            for(String name:TABS) { java.util.ArrayList<String> stack=state.getStringArrayList("settings.stack."+name); if(stack!=null) stacks.get(name).addAll(stack); }
+            segment=state.getString("settings.segment","buffer"); license=state.getString("settings.license"); habitScheme=state.getString("settings.habitScheme");
+        }
+        page=top();
         getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         if(Build.VERSION.SDK_INT>=33) getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                 android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,this::goBack);
@@ -64,8 +72,9 @@ public final class SetupActivity extends Activity {
     }
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
-        state.putString("settings.page",page); state.putString("settings.license",license);
-        state.putStringArrayList("settings.navigation",new java.util.ArrayList<>(navigation));
+        state.putString("settings.tab",tab); state.putString("settings.segment",segment);
+        state.putString("settings.license",license); state.putString("settings.habitScheme",habitScheme);
+        for(String name:TABS) state.putStringArrayList("settings.stack."+name,new java.util.ArrayList<>(stacks.get(name)));
         // Typing fields deliberately have no saved state or preference entry.
     }
     // API 33+ uses the native dispatcher registered above; retain this hook for API 26–32.
@@ -74,136 +83,79 @@ public final class SetupActivity extends Activity {
     @Override protected void onDestroy() {
         destroyed=true; documentGeneration++; documents.shutdownNow(); super.onDestroy();
     }
+    private String top() { java.util.ArrayList<String> stack=stacks.get(tab); return stack.isEmpty()?tab:stack.get(stack.size()-1); }
+    /** One page back; from a tab's first page to 首页, and from there out of the app. */
     private void goBack() {
-        if(page.equals("home")) { finish(); return; }
-        String destination=navigation.isEmpty()?"home":navigation.remove(navigation.size()-1);
-        show(destination);
+        java.util.ArrayList<String> stack=stacks.get(tab);
+        if(!stack.isEmpty()) stack.remove(stack.size()-1);
+        else if(!tab.equals("home")) tab="home";
+        else { finish(); return; }
+        show(top());
     }
-    private void navigate(String destination) {
-        navigation.add(page); show(destination);
+    private void navigate(String destination) { stacks.get(tab).add(destination); show(destination); }
+    /** Tapping the tab one is on returns to its first page, as people know it from other apps. */
+    private void openTab(String destination) {
+        if(tab.equals(destination)) stacks.get(tab).clear();
+        tab=destination; show(top());
     }
     private void show(String destination) {
         getSystemService(InputMethodManager.class).hideSoftInputFromWindow(getWindow().getDecorView().getWindowToken(),0);
         if(currentScroll!=null) scrollPositions.put(page,currentScroll.getScrollY());
         page=destination; render();
     }
-    private String t(String chinese,String english) {
-        return (getResources().getConfiguration().getLocales().get(0).getLanguage().equals("zh")?chinese:english).replace("RIMES", getString(R.string.app_name));
-    }
-    private int dp(float value) { return Math.round(value*getResources().getDisplayMetrics().density); }
-    private LinearLayout column() {
-        LinearLayout view=new LinearLayout(this); view.setOrientation(LinearLayout.VERTICAL); return view;
-    }
-    private GradientDrawable shape(int color,float radius) {
-        GradientDrawable value=new GradientDrawable(); value.setColor(color); value.setCornerRadius(dp(radius)); return value;
-    }
-    private TextView text(String value,float size,int color,boolean bold) {
-        TextView view=new TextView(this); view.setText(value); view.setTextSize(size); view.setTextColor(color);
-        if(bold) view.setTypeface(Typeface.create("sans-serif",Typeface.BOLD)); return view;
-    }
+    private boolean root() { return stacks.containsKey(page); }
     private void render() {
         documentGeneration++;
         int previousScroll=page.equals(renderedPage) && currentScroll!=null?currentScroll.getScrollY():scrollPositions.getOrDefault(page,0);
-        renderedPage=page;
-        boolean dark=(getResources().getConfiguration().uiMode&Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;
-        background=dark?0xFF000000:0xFFF2F2F7; card=dark?0xFF1C1C1E:0xFFFFFFFF;
-        ink=dark?0xFFF5F5F7:0xFF111113; secondary=dark?0xFF9C9CA3:0xFF76767D;
-        accent=dark?0xFF5AD3CE:0xFF008D89; separator=dark?0xFF38383A:0xFFE5E5EA;
-        int systemStyle=dark?0:View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-        if(!dark && Build.VERSION.SDK_INT>=27) systemStyle|=View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
-        getWindow().getDecorView().setSystemUiVisibility(systemStyle);
-        content=column(); content.setTag("settings.page."+page);
-        content.setPadding(dp(16),dp(8),dp(16),dp(24)); content.setFocusableInTouchMode(true);
-        if(!page.equals("home")) {
-            LinearLayout back=new LinearLayout(this); back.setOrientation(LinearLayout.HORIZONTAL); back.setGravity(Gravity.CENTER_VERTICAL);
-            back.addView(icon(KeyboardIcon.CHEVRON_LEFT,accent,20));
-            TextView name=text(titleFor(navigation.isEmpty()?"home":navigation.get(navigation.size()-1)),17,accent,false); name.setPadding(dp(4),0,0,0); back.addView(name);
-            back.setContentDescription(t("返回：","Back: ")+name.getText()); back.setTag("settings.back"); back.setMinimumHeight(dp(44));
-            clickable(back,this::goBack); content.addView(back);
+        renderedPage=page; beginPage("settings.page."+page);
+        if(!root()) {
+            java.util.ArrayList<String> stack=stacks.get(tab);
+            backRow(titleFor(stack.size()<2?tab:stack.get(stack.size()-2)),this::goBack);
         }
-        TextView title=text(title(),page.equals("home")?34:22,ink,true); title.setPadding(0,dp(12),0,dp(16)); content.addView(title);
+        heading(page.equals("home")?t("欢迎","Welcome"):titleFor(page),root());
         switch(page) {
-            case "home":home();break;case "setup":setup();break;case "playground":playground();break;
-            case "schema":schemas();break;case "chords":chords();break;case "appearance":appearance();break;
-            case "resources":resources();break;case "translation":translation();break;case "ai":ai();break;
-            case "mappings":mappings();break;case "plugins":plugins();break;case "assistant":assistant();break;
-            case "data":data();break;case "privacy":privacy();break;case "licenses":licenses();break;
-            case "license":document();break;case "differences":differences();break;
-            default:page="home";render();return;
+            case "home":home();break;case "hub":hub();break;case "settings":settingsPage();break;case "me":me();break;
+            case "setup":setup();break;case "stats":stats();break;case "playground":playground();break;
+            case "schema":schemas();break;case "habits":inputHabits();break;case "appearance":appearance();break;
+            case "chords":chords();break;case "mappings":mappings();break;
+            case "translation":translation();break;case "ai":ai();break;case "assistant":assistant();break;
+            case "plugins.buffer":plugins("buffer");break;case "plugins.extension":plugins("extension");break;
+            case "data":data();break;case "privacy":privacy();break;case "licenses":licenses();break;case "license":document();break;
+            // A page saved by an older version of the app may no longer exist.
+            default:stacks.get(tab).clear();page=tab;render();return;
         }
-        ScrollView scroll=new ScrollView(this); currentScroll=scroll; scroll.setFillViewport(true); scroll.setVerticalScrollBarEnabled(false);
-        scroll.addView(content,new ScrollView.LayoutParams(-1,-2));
-        FrameLayout frame=new FrameLayout(this); frame.setBackgroundColor(background); frame.addView(scroll,new FrameLayout.LayoutParams(-1,-1));
-        frame.setOnApplyWindowInsetsListener((view,insets) -> {
-            if(Build.VERSION.SDK_INT>=30) {
-                android.graphics.Insets safe=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());
-                view.setPadding(safe.left,safe.top,safe.right,safe.bottom);
-            } else view.setPadding(insets.getSystemWindowInsetLeft(),insets.getSystemWindowInsetTop(),insets.getSystemWindowInsetRight(),insets.getSystemWindowInsetBottom());
-            return insets;
-        });
-        setContentView(frame); content.requestFocus();
-        if(previousScroll>0) scroll.post(() -> scroll.scrollTo(0,previousScroll));
+        showPage(tabBar(),previousScroll);
     }
-    private String title() {
-        return titleFor(page);
+    private LinearLayout tabBar() {
+        LinearLayout shell=column(); View line=new View(this); line.setBackgroundColor(separator); shell.addView(line,new LinearLayout.LayoutParams(-1,Math.max(1,dp(0.5f))));
+        LinearLayout bar=new LinearLayout(this); bar.setOrientation(LinearLayout.HORIZONTAL); bar.setBackgroundColor(background); bar.setTag("settings.tabs");
+        for(int i=0;i<TABS.length;i++) {
+            String name=TABS[i]; boolean selected=name.equals(tab); int color=selected?accent:secondary;
+            LinearLayout item=column(); item.setGravity(Gravity.CENTER); item.setMinimumHeight(dp(56)); item.setPadding(0,dp(6),0,dp(6));
+            item.addView(icon(TAB_ICONS[i],color,24)); TextView label=text(titleFor(name),12,color,selected); label.setGravity(Gravity.CENTER); label.setPadding(0,dp(2),0,0); label.setSingleLine(true); item.addView(label);
+            item.setTag("settings.tab."+name); item.setSelected(selected); item.setContentDescription(titleFor(name)+(selected?t("，已选择",", selected"):""));
+            clickable(item,() -> openTab(name)); bar.addView(item,new LinearLayout.LayoutParams(0,-2,1));
+        }
+        shell.addView(bar,new LinearLayout.LayoutParams(-1,-2)); return shell;
     }
     private String titleFor(String destination) {
         switch(destination) {
-            case "setup":return t("启用 RIMES 键盘","Enable RIMES");case "playground":return t("输入体验","Try typing");
-            case "schema":return t("默认方案","Default scheme");case "chords":return t("滑动并击与键位","Slide chords & mappings");
-            case "plugins":return t("官方插件","Official plugins");
-            case "mappings":return t("内置并击映射","Built-in chord mappings");
-            case "appearance":return t("键盘布局与换肤","Keyboard layout & skins");case "resources":return t("Rime 方案与词典","Rime schemes & dictionaries");
+            case "home":return t("首页","Home");case "hub":return t("插件","Plugins");case "settings":return t("设置","Settings");case "me":return t("我的","Me");
+            case "setup":return t("启用键盘","Enable keyboard");case "playground":return t("输入体验","Try typing");case "stats":return t("打字统计","Typing stats");
+            case "schema":return t("默认方案","Default scheme");case "habits":return t("输入习惯","Input preferences");
+            case "chords":return t("滑动并击与键位","Slide chords & mappings");case "mappings":return t("内置并击映射","Built-in chord mappings");
+            case "plugins.buffer":case "plugins.extension":return t("官方插件","Official plugins");
+            case "appearance":return t("键盘布局与换肤","Keyboard layout & skins");
             case "assistant":return t("AI 助手与快捷入口","AI assistants & shortcuts");
-            case "translation":return t("本机翻译词典","Local translation dictionary");case "ai":return t("AI 服务","AI services");
+            case "translation":return t("本机翻译词典","On-device dictionary");case "ai":return t("AI 服务","AI services");
             case "data":return t("数据管理","Data management");case "privacy":return t("隐私与第三方许可","Privacy & licenses");
             case "licenses":return t("第三方许可","Third-party licenses");case "license":return license==null?t("许可","License"):license;
-            case "differences":return t("Android 功能进度","Android feature status");default:return t("欢迎","Welcome");
+            default:return "";
         }
     }
-    private LinearLayout group(String heading) {
-        TextView label=text(heading,13,secondary,false); label.setPadding(dp(16),dp(24),dp(16),dp(8)); content.addView(label);
-        LinearLayout group=column(); group.setBackground(shape(card,24)); group.setClipToOutline(true);
-        content.addView(group,new LinearLayout.LayoutParams(-1,-2)); return group;
-    }
-    private void divider(LinearLayout group) {
-        if(group.getChildCount()==0) return;
-        View line=new View(this); line.setBackgroundColor(separator);
-        LinearLayout.LayoutParams frame=new LinearLayout.LayoutParams(-1,Math.max(1,dp(0.5f)));
-        frame.setMarginStart(dp(56)); frame.setMarginEnd(dp(16)); group.addView(line,frame);
-    }
-    private void clickable(View view,Runnable action) {
-        view.setFocusable(true); view.setClickable(true);
-        view.setForeground(new RippleDrawable(ColorStateList.valueOf(0x22888888),null,shape(0xFFFFFFFF,0)));
-        view.setOnClickListener(v -> action.run());
-        view.setAccessibilityDelegate(new View.AccessibilityDelegate() {
-            @Override public void onInitializeAccessibilityNodeInfo(View host,android.view.accessibility.AccessibilityNodeInfo info) {
-                super.onInitializeAccessibilityNodeInfo(host,info); info.setClassName(android.widget.Button.class.getName());
-            }
-        });
-    }
-    private ImageView icon(KeyboardIcon value,int tint,int size) {
-        ImageView view=new ImageView(this); view.setImageDrawable(value.drawable(this)); view.setImageTintList(ColorStateList.valueOf(tint));
-        if((value==KeyboardIcon.CHEVRON_LEFT || value==KeyboardIcon.CHEVRON_RIGHT) && getResources().getConfiguration().getLayoutDirection()==View.LAYOUT_DIRECTION_RTL) view.setScaleX(-1);
-        view.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO); view.setLayoutParams(new LinearLayout.LayoutParams(dp(size),dp(size))); return view;
-    }
-    private LinearLayout row(LinearLayout group,KeyboardIcon image,String label,String detail,String value,String tag,Runnable action) {
-        divider(group); LinearLayout row=new LinearLayout(this); row.setOrientation(LinearLayout.HORIZONTAL); row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setMinimumHeight(dp(52)); row.setPadding(dp(16),dp(12),dp(16),dp(12)); row.setTag(tag);
-        if(image!=null) { ImageView symbol=icon(image,accent,24); ((LinearLayout.LayoutParams)symbol.getLayoutParams()).setMarginEnd(dp(16)); row.addView(symbol); }
-        LinearLayout labels=column(); labels.addView(text(label,17,ink,false));
-        if(detail!=null) { TextView caption=text(detail,13,secondary,false); caption.setPadding(0,dp(4),0,0); labels.addView(caption); }
-        row.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
-        if(value!=null) { TextView trailing=text(value,15,accent,false); trailing.setPadding(dp(8),0,dp(6),0); trailing.setMaxWidth(dp(130)); row.addView(trailing); }
-        if(action!=null) { row.addView(icon(KeyboardIcon.CHEVRON_RIGHT,secondary,16)); clickable(row,action); }
-        row.setContentDescription(label+(detail==null?"":", "+detail)+(value==null?"":", "+value));
-        group.addView(row,new LinearLayout.LayoutParams(-1,-2)); return row;
-    }
-    private void note(String value) {
-        TextView view=text(value,13,secondary,false); view.setLineSpacing(dp(3),1); view.setPadding(dp(16),dp(8),dp(16),0); content.addView(view);
-    }
-    private void paragraph(LinearLayout group,String value) {
-        TextView view=text(value,16,ink,false); view.setLineSpacing(dp(4),1); view.setPadding(dp(16),dp(16),dp(16),dp(16)); group.addView(view);
+    /** A row that opens a page of this tab. */
+    private LinearLayout link(LinearLayout group,KeyboardIcon image,String destination,String value) {
+        return row(group,image,titleFor(destination),null,value,"settings.open."+destination,() -> navigate(destination));
     }
     private String schemeName(String id) {
         if(id.equals("isaac2026")) return "isaac2026";
@@ -222,40 +174,89 @@ public final class SetupActivity extends Activity {
         logo.setBackground(shape(0xFFFFFFFF,16)); logo.setClipToOutline(true); logo.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         LinearLayout.LayoutParams logoParams=new LinearLayout.LayoutParams(dp(72),dp(72)); logoParams.setMarginEnd(dp(16)); hero.addView(logo,logoParams);
         LinearLayout identity=column();
-        TextView brand=text(getString(R.string.app_name),32,ink,true); brand.setTypeface(Typeface.create("sans-serif-rounded",Typeface.BOLD)); identity.addView(brand);
+        TextView brand=text(getString(R.string.app_name),30,ink,true); brand.setTypeface(Typeface.create("sans-serif-rounded",Typeface.BOLD)); identity.addView(brand);
         String[] lines={t("世界对智者太过挑剔","The world is too hard on the wise."),t("好奇的人需要朋友","Curious minds need friends.")};
         for(int i=0;i<lines.length;i++) {
             TextView line=text(lines[i],13,secondary,false); line.setSingleLine(true);
             line.setAutoSizeTextTypeUniformWithConfiguration(10,13,1,android.util.TypedValue.COMPLEX_UNIT_SP);
             line.setPadding(0,dp(i==0?6:4),0,0); identity.addView(line,new LinearLayout.LayoutParams(-1,-2));
         }
+        // The account row joins this card once signing in works here (as on the iPhone); nothing is shown until then.
         hero.addView(identity,new LinearLayout.LayoutParams(0,-2,1)); content.addView(hero);
+        // A card already kept is what people come back for; before that, getting started comes first.
+        org.scholay.rimes.core.TypingStats.Figures figures=TypingCard.figures(this);
+        if(figures!=null) typingStats(figures);
         LinearLayout start=group(t("开始使用","Get started"));
-        row(start,KeyboardIcon.KEYBOARD,t("启用 RIMES 键盘","Enable RIMES keyboard"),null,null,"settings.home.enable",() -> navigate("setup"));
-        row(start,KeyboardIcon.WRITE,t("输入体验","Try typing"),null,null,"settings.home.playground",() -> navigate("playground"));
-        LinearLayout typing=group(t("你的输入方式","Your typing"));
-        row(typing,null,t("默认方案","Default scheme"),null,schemeName(settings.getSchema()),"settings.home.schema",() -> navigate("schema"));
-        row(typing,KeyboardIcon.SLIDERS,t("滑动并击与键位","Slide chords & mappings"),null,null,"settings.home.chords",() -> navigate("chords"));
-        row(typing,KeyboardIcon.KEYBOARD,t("键盘布局与换肤","Keyboard layout & skins"),null,null,"settings.home.appearance",() -> navigate("appearance"));
-        row(typing,KeyboardIcon.STACK_LAYERS,t("Rime 方案与词典","Rime schemes & dictionaries"),null,null,"settings.home.resources",() -> navigate("resources"));
-        row(typing,KeyboardIcon.TRANSLATE,t("本机翻译词典","Local translation dictionary"),null,null,"settings.home.translation",() -> navigate("translation"));
-        row(typing,KeyboardIcon.MAGIC_WAND,t("AI 服务","AI services"),null,new OpenAiSettings(this).snapshot().enabled?t("联网 AI","Online AI"):"Mock","settings.home.ai",() -> navigate("ai"));
-        row(typing,KeyboardIcon.GRID_9,t("官方插件","Official plugins"),null,null,"settings.home.plugins",() -> navigate("plugins"));
-        LinearLayout more=group(t("数据与隐私","Data & privacy"));
-        row(more,KeyboardIcon.STACK_LAYERS,t("数据管理","Data management"),null,null,"settings.home.data",() -> navigate("data"));
-        row(more,KeyboardIcon.BOOK,t("隐私与第三方许可","Privacy & third-party licenses"),null,null,"settings.home.privacy",() -> navigate("privacy"));
-        row(more,KeyboardIcon.SETTINGS,t("Android 功能进度","Android feature status"),null,null,"settings.home.differences",() -> navigate("differences"));
-        row(more,KeyboardIcon.SETTINGS,t("检查更新","Software update"),null,null,"settings.home.update",() -> startActivity(new Intent(this, AppUpdateActivity.class)));
+        row(start,KeyboardIcon.KEYBOARD,t("启用 犀术IME 键盘","Enable XSIME keyboard"),null,null,"settings.open.setup",() -> navigate("setup"));
+        link(start,KeyboardIcon.WRITE,"playground",null);
+        if(figures==null) typingStats(null);
+    }
+    /** 打字统计 sits on the page itself: five tiles, two over three. */
+    private void typingStats(org.scholay.rimes.core.TypingStats.Figures figures) {
+        TextView label=text(t("打字统计","Typing stats"),13,secondary,false); label.setPadding(dp(16),dp(24),dp(16),dp(8));
+        if(Build.VERSION.SDK_INT>=28) label.setAccessibilityHeading(true); content.addView(label);
+        TypingMosaic mosaic=new TypingMosaic(this,figures,chinese(),dark(),card,ink); mosaic.setTag("settings.open.stats"); clickable(mosaic,() -> navigate("stats"));
+        mosaic.setContentDescription(t("打字统计卡片","Typing stats card")+(figures==null?t("，暂无",", none yet"):"，"+mosaic.spoken())); content.addView(mosaic,new LinearLayout.LayoutParams(-1,-2));
+    }
+    private void stats() {
+        byte[] png=null; try { png=TypingCard.load(this); } catch(java.io.IOException error) { message(error); }
+        final byte[] picture=png;
+        if(picture==null) {
+            LinearLayout empty=group(); paragraph(empty,t("还没有统计卡片。在缓冲区打几个字，点中间的统计数字，就能看到这次的成绩，并保存到这里。","No stats card yet. Type a little in Buffer, then tap the figures in the middle to see this session and keep it here.")); return;
+        }
+        ImageView image=new ImageView(this); image.setImageBitmap(android.graphics.BitmapFactory.decodeByteArray(picture,0,picture.length)); image.setAdjustViewBounds(true); image.setTag("settings.stats.card");
+        image.setContentDescription(t("最新打字统计卡片","Latest typing stats card")); image.setMaxHeight(dp(360)); LinearLayout.LayoutParams frame=new LinearLayout.LayoutParams(-1,-2); frame.topMargin=dp(12); content.addView(image,frame);
+        LinearLayout actions=group();
+        if(TypingCard.gallery()) row(actions,KeyboardIcon.SAVE,t("保存到相册","Save to gallery"),null,null,"settings.stats.gallery",() -> {
+            try { TypingCard.saveToGallery(this,picture); message(t("已保存到相册","Saved to the gallery")); } catch(java.io.IOException | RuntimeException error) { message(error); } });
+        row(actions,KeyboardIcon.SHARE,t("分享图片","Share image"),null,null,"settings.stats.share",() -> {
+            Intent send=new Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM,TypingCard.uri(this)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            send.setClipData(android.content.ClipData.newRawUri(null,TypingCard.uri(this))); startActivity(Intent.createChooser(send,t("分享图片","Share image")).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)); });
+        row(actions,KeyboardIcon.STACK_LAYERS,t("复制图片","Copy image"),null,null,"settings.stats.copy",() -> { TypingCard.copyPicture(this); message(t("图片已复制","Image copied")); });
+        LinearLayout remove=group(); row(remove,KeyboardIcon.TRASH,t("删除这张卡片","Delete this card"),null,null,"settings.stats.delete",() -> confirm(t("删除这张卡片？","Delete this card?"),t("首页上的数字也会一起清除，无法恢复。","The figures on Home are removed too. This cannot be undone."),t("删除","Delete"),() -> { TypingCard.remove(this); render(); }));
+        note(t("这里只有你保存的最新一张图片和上面的数字，不含你打的字。","Only the latest picture you kept and its figures are here, never the text you typed."));
+    }
+    /** 插件: one page for every host, and only the hosts that hold something on Android. */
+    private void hub() {
+        String[] ids={"buffer","extensions"},labels={t("缓冲区","Buffer"),t("内置扩展","Extensions")};
+        java.util.function.Consumer<String> choose=id -> { segment=id; render(); };
+        LinearLayout bar=column(); content.addView(bar); segments(bar,ids,labels,segment,"settings.segment.",choose);
+        ((LinearLayout.LayoutParams)bar.getChildAt(0).getLayoutParams()).setMargins(0,0,0,0);
+        sideSwipe=direction -> { int at=java.util.Arrays.asList(ids).indexOf(segment)+direction; if(at>=0 && at<ids.length) choose.accept(ids[at]); };
+        if(segment.equals("extensions")) {
+            link(group(),KeyboardIcon.PUZZLE,"plugins.extension",null);
+            link(group(t("并击","Slide chords")),KeyboardIcon.SLIDERS,"chords",null);
+        } else {
+            link(group(t("AI 助手","AI assistants")),KeyboardIcon.MAGIC_WAND,"assistant",null);
+            LinearLayout buffer=group(t("缓冲插件","Buffer plugins")); link(buffer,KeyboardIcon.PUZZLE,"plugins.buffer",null);
+            link(buffer,KeyboardIcon.TRANSLATE,"translation",directionName(settings.getTranslationDirection()));
+        }
+    }
+    private void settingsPage() {
+        LinearLayout schemes=group(t("输入方案","Input schemes"));
+        RimeSchemeStore.Selection imported=new RimeSchemeStore(this).active();
+        link(schemes,KeyboardIcon.BOOK,"schema",imported==null?schemeName(settings.getSchema()):imported.name);
+        row(schemes,KeyboardIcon.STACK_LAYERS,t("Rime 方案包与导入","Rime schemes & import"),null,null,"settings.open.schemes",() -> startActivity(new Intent(this,RimeSchemesActivity.class)));
+        LinearLayout keyboard=group(t("键盘与外观","Keyboard & appearance"));
+        link(keyboard,KeyboardIcon.SLIDERS,"habits",null); link(keyboard,KeyboardIcon.KEYBOARD,"appearance",null);
+        LinearLayout more=group();
+        link(more,KeyboardIcon.MAGIC_WAND,"ai",null); link(more,KeyboardIcon.STACK_LAYERS,"data",null);
+    }
+    private void me() {
+        // 账号 and 我的设备 come first here once they work on Android.
+        LinearLayout app=group();
+        row(app,KeyboardIcon.SAVE,t("检查更新","Software update"),null,null,"settings.open.update",() -> startActivity(new Intent(this,AppUpdateActivity.class)));
+        link(app,KeyboardIcon.BOOK,"privacy",null);
         String version;
         try { version=getPackageManager().getPackageInfo(getPackageName(),0).versionName; }
         catch(android.content.pm.PackageManager.NameNotFoundException error) { version=t("开发版","Development"); }
-        note(getString(R.string.app_name)+"  "+version);
+        TextView line=text(getString(R.string.app_name)+"  "+version,13,secondary,false); line.setGravity(Gravity.CENTER); line.setPadding(0,dp(24),0,0); content.addView(line,new LinearLayout.LayoutParams(-1,-2));
         contactLink("xsime.com","https://xsime.com",false);
         contactLink("pm@scholay.com","mailto:pm@scholay.com",true);
     }
     private void contactLink(String label,String destination,boolean email) {
         TextView link=text(label,13,accent,false); link.setGravity(Gravity.CENTER); link.setMinHeight(dp(44));
-        link.setTag(email?"settings.home.email":"settings.home.website");
+        link.setTag(email?"settings.me.email":"settings.me.website");
         link.setContentDescription((email?t("联系邮箱，","Email, "):t("官网，","Website, "))+label);
         clickable(link,() -> {
             try { startActivity(new Intent(email?Intent.ACTION_SENDTO:Intent.ACTION_VIEW,android.net.Uri.parse(destination))); }
@@ -270,16 +271,14 @@ public final class SetupActivity extends Activity {
         LinearLayout status=group(t("键盘状态","Keyboard status")); InputMethodManager manager=getSystemService(InputMethodManager.class);
         boolean enabled=manager.getEnabledInputMethodList().stream().anyMatch(method -> method.getPackageName().equals(getPackageName()));
         String chosen=Settings.Secure.getString(getContentResolver(),Settings.Secure.DEFAULT_INPUT_METHOD);
-        row(status,KeyboardIcon.KEYBOARD,t("RIMES 键盘","RIMES keyboard"),null,enabled?t("已启用","Enabled"):t("待启用","Not enabled"),"settings.setup.status",null);
+        row(status,KeyboardIcon.KEYBOARD,t("犀术IME 键盘","XSIME keyboard"),null,enabled?t("已启用","Enabled"):t("待启用","Not enabled"),"settings.setup.status",null);
         row(status,KeyboardIcon.CHECK,t("当前输入法","Current input method"),null,chosen!=null && chosen.startsWith(getPackageName()+"/")?getString(R.string.app_name):t("其他键盘","Another keyboard"),"settings.setup.selected",null);
         LinearLayout steps=group(t("开始使用","Get started"));
-        row(steps,KeyboardIcon.SETTINGS,t("1. 启用键盘","1. Enable keyboard"),t("打开系统输入法设置，启用 RIMES。","Open system input settings and enable RIMES."),null,"settings.setup.enable",() -> startActivity(new Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)));
-        row(steps,KeyboardIcon.GLOBE,t("2. 选择键盘","2. Choose keyboard"),t("在输入法列表中选择 RIMES。","Choose RIMES in the keyboard picker."),null,"settings.setup.choose",manager::showInputMethodPicker);
+        row(steps,KeyboardIcon.SETTINGS,t("1. 启用键盘","1. Enable keyboard"),t("打开系统输入法设置，启用 犀术IME。","Open system input settings and enable XSIME."),null,"settings.setup.enable",() -> startActivity(new Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)));
+        row(steps,KeyboardIcon.GLOBE,t("2. 选择键盘","2. Choose keyboard"),t("在输入法列表中选择 犀术IME。","Choose XSIME in the keyboard picker."),null,"settings.setup.choose",manager::showInputMethodPicker);
         row(steps,KeyboardIcon.KEYBOARD,t("3. 试打","3. Try typing"),null,null,"settings.setup.try",() -> navigate("playground"));
-        note(t("中文词典已随应用安装。首次使用无需联网下载，英文在中文引擎准备时也可输入。","Chinese dictionaries are bundled. No download is needed; English remains available while Chinese prepares."));
     }
     private void playground() {
-        note(t("试打、切换输入框，或打开 Buffer 体验确认后发送。这里的内容不会保存。","Try typing, switch fields, or open Buffer to send confirmed blocks. Text on this page is not saved."));
         int[] hints={R.string.try_typing,R.string.second_field,R.string.password_field,R.string.private_field}; String[] ids={"primary","secondary","password","private"};
         String[] headings={t("试打","Typing"),t("第二个输入框","Another field"),t("密码输入","Password"),t("私密输入","Private input")};
         for(int i=0;i<hints.length;i++) {
@@ -291,112 +290,109 @@ public final class SetupActivity extends Activity {
             input.setPadding(dp(16),dp(16),dp(16),dp(16)); input.setMinHeight(dp(i==0?170:64)); input.setBackgroundColor(android.graphics.Color.TRANSPARENT);
             group.addView(input,new LinearLayout.LayoutParams(-1,-2));
         }
-        note(getString(R.string.privacy));
-    }
-    private void choice(LinearLayout group,String label,String detail,String tag,boolean selected,Runnable action) {
-        LinearLayout row=row(group,null,label,detail,null,tag,null); clickable(row,action); row.setSelected(selected);
-        row.setContentDescription(label+(selected?t("，已选择",", selected"):"")+(detail==null?"":", "+detail));
-        if(selected) row.addView(icon(KeyboardIcon.CHECK,accent,20));
-    }
-    private void galleryCard(LinearLayout line,KeyboardIcon image,String label,String detail,String tag,boolean selected,Runnable action) {
-        LinearLayout tile=column(); tile.setTag(tag); tile.setMinimumHeight(dp(154)); tile.setPadding(dp(16),dp(16),dp(16),dp(16));
-        GradientDrawable background=shape(card,20); background.setStroke(dp(selected?2:1),selected?accent:separator);
-        tile.setBackground(background); tile.setClipToOutline(true); tile.setSelected(selected);
-        LinearLayout top=new LinearLayout(this); top.setGravity(Gravity.CENTER_VERTICAL);
-        top.addView(icon(image,selected?accent:secondary,28));
-        View spacer=new View(this); top.addView(spacer,new LinearLayout.LayoutParams(0,1,1));
-        top.addView(icon(selected?KeyboardIcon.CHECK:KeyboardIcon.CHEVRON_RIGHT,selected?accent:secondary,18));
-        tile.addView(top); TextView title=text(label,17,ink,true); title.setPadding(0,dp(12),0,dp(5)); tile.addView(title);
-        tile.addView(text(detail,12,secondary,false));
-        tile.setContentDescription(label+(selected?t("，已选择",", selected"):"")+", "+detail); clickable(tile,action);
-        LinearLayout.LayoutParams frame=new LinearLayout.LayoutParams(0,-1,1); frame.setMarginStart(line.getChildCount()==0?0:dp(10)); line.addView(tile,frame);
     }
     private void schemas() {
-        LinearLayout imports=group(t("第三方输入方案","Imported input schemes"));
-        row(imports,KeyboardIcon.STACK_LAYERS,t("导入和管理 Rime 方案","Import and manage Rime schemes"),
-            t("ZIP · 方案、词典、Lua 与 OpenCC","ZIP · schemas, dictionaries, Lua and OpenCC"),null,"settings.schema.import",
-            () -> startActivity(new Intent(this,RimeSchemesActivity.class)));
-        LinearLayout choices=group(t("中文输入方案","Chinese input scheme")); String[] ids={"rimes_pinyin","rimes_ziranma","rimes_wubi","lingxi_wubi","isaac2026"}; String[] samples={"nihao → 你好","nihk → 你好","wq → 你 · zni → 你 (wq)","wq / ni → 你",t("正交布局中的自然码并击","Natural Code chords on the orthogonal grid")};
-        choices.setBackgroundColor(android.graphics.Color.TRANSPARENT); choices.setClipToOutline(false);
+        String[] ids={"rimes_pinyin","rimes_ziranma","rimes_wubi","lingxi_wubi","isaac2026"}; String[] samples={"nihao → 你好","nihk → 你好","wq → 你 · zni → 你 (wq)","wq / ni → 你",t("正交布局中的自然码并击","Natural Code chords on the orthogonal grid")};
+        RimeSchemeStore store=new RimeSchemeStore(this); RimeSchemeStore.Selection imported=store.active();
+        LinearLayout choices=column(); LinearLayout.LayoutParams top=new LinearLayout.LayoutParams(-1,-2); top.topMargin=dp(12); content.addView(choices,top);
         LinearLayout line=null;
         for(int i=0;i<ids.length;i++) {
             if(i%2==0) { line=new LinearLayout(this); line.setOrientation(LinearLayout.HORIZONTAL); LinearLayout.LayoutParams frame=new LinearLayout.LayoutParams(-1,-2);frame.topMargin=i==0?0:dp(10);choices.addView(line,frame); }
-            String id=ids[i]; galleryCard(line,KeyboardIcon.STACK_LAYERS,schemeName(id),samples[i],"settings.schema."+id,settings.getSchema().equals(id),() -> {
-            try { new RimeSchemeStore(this).activate(null,null); settings.setSchema(id); render(); }
-            catch(Exception e) { android.widget.Toast.makeText(this,e.getMessage(),android.widget.Toast.LENGTH_LONG).show(); }
-        }); }
-        note(t("正交矩阵可用于所有方案，普通方案逐键输入；选择 isaac2026 并启用并击插件后使用自然码并击。九键使用全拼。","The orthogonal grid works with every scheme using ordinary taps. Choose isaac2026 and enable the chord plugin for Natural Code chords. Nine-key uses Pinyin."));
-        inputHabits();
+            String id=ids[i]; galleryCard(line,KeyboardIcon.BOOK,schemeName(id),samples[i],"settings.schema."+id,imported==null && settings.getSchema().equals(id),() -> {
+                try { store.activate(null,null); settings.setSchema(id); render(); } catch(Exception e) { message(e); }
+            });
+        }
+        if(ids.length%2==1) { View empty=new View(this); LinearLayout.LayoutParams frame=new LinearLayout.LayoutParams(0,1,1); frame.setMarginStart(dp(10)); line.addView(empty,frame); }
+        // Imported schemes are chosen in the same place as the built-in ones.
+        LinearLayout packages=null;
+        for(org.json.JSONObject item:store.packages()) {
+            org.json.JSONArray schemas=item.optJSONArray("schemas"); if(schemas==null) continue;
+            for(int i=0;i<schemas.length();i++) {
+                org.json.JSONObject schema=schemas.optJSONObject(i); if(schema==null) continue;
+                if(packages==null) packages=group(t("导入的方案","Imported schemes"));
+                String packageID=item.optString("id"),schemaID=schema.optString("id");
+                choice(packages,schema.optString("name"),item.optString("name"),"settings.schema.imported."+schemaID,
+                    imported!=null && imported.packageID.equals(packageID) && imported.schemaID.equals(schemaID),() -> {
+                    try { store.activate(packageID,schemaID); render(); } catch(Exception e) { message(e); }
+                });
+            }
+        }
+    }
+    private static final class HabitScheme {
+        final String scope,schema,title; final java.io.File file;
+        HabitScheme(String scope,String schema,String title,java.io.File file) { this.scope=scope; this.schema=schema; this.title=title; this.file=file; }
+        String id() { return scope+":"+schema; }
+    }
+    /** Every scheme whose switches can be set: the built-in ones, nine-key, and each imported one. */
+    private java.util.List<HabitScheme> habitSchemes() {
+        java.util.ArrayList<HabitScheme> result=new java.util.ArrayList<>();
+        for(String id:new String[]{"rimes_pinyin","rimes_pinyin9","rimes_ziranma","rimes_wubi","lingxi_wubi"})
+            result.add(new HabitScheme("builtin",id,id.equals("rimes_pinyin9")?t("九键全拼","9-key Pinyin"):schemeName(id),null));
+        RimeSchemeStore store=new RimeSchemeStore(this);
+        for(org.json.JSONObject item:store.packages()) {
+            org.json.JSONArray schemas=item.optJSONArray("schemas"); String packageID=item.optString("id"); if(schemas==null) continue;
+            java.io.File resources=store.resources(packageID); if(resources==null) continue;
+            for(int i=0;i<schemas.length();i++) {
+                String id=schemas.optJSONObject(i)==null?"":schemas.optJSONObject(i).optString("id"); if(!id.matches("[A-Za-z0-9_.-]{1,128}")) continue;
+                result.add(new HabitScheme(packageID,id,item.optString("name")+" · "+schemas.optJSONObject(i).optString("name"),new java.io.File(resources,"build/"+id+".schema.yaml")));
+            }
+        }
+        return result;
     }
     private void inputHabits() {
-        LinearLayout group=group(t("当前方案的输入习惯","Current scheme input preferences"));
-        paragraph(group,t("跟随方案保留原配置。修改在下一次打开键盘时生效。","Use scheme default to preserve the original configuration. Changes apply when the keyboard next opens."));
-        RimeSchemeStore.Selection imported=new RimeSchemeStore(this).active();
-        String schema=imported==null?settings.builtInRuntimeSchema(officialPlugins.enabled("chord"))
-                :imported.layouts==null?imported.schemaID:imported.layouts.schema(settings.getLayout());
-        String scope=(imported==null?"builtin":imported.packageID)+":"+schema;
+        java.util.List<HabitScheme> schemes=habitSchemes(); RimeSchemeStore.Selection imported=new RimeSchemeStore(this).active();
+        String current=imported==null?"builtin:"+settings.builtInRuntimeSchema(officialPlugins.enabled("chord"))
+                :imported.packageID+":"+(imported.layouts==null?imported.schemaID:imported.layouts.schema(settings.getLayout()));
+        HabitScheme found=null;
+        for(String wanted:new String[]{habitScheme,current}) if(found==null) for(HabitScheme item:schemes) if(item.id().equals(wanted)) found=item;
+        HabitScheme selected=found==null?schemes.get(0):found; habitScheme=selected.id();
+        row(group(),null,t("输入方案","Input scheme"),null,selected.title,"settings.habits.scheme",() -> {
+            String[] titles=new String[schemes.size()]; for(int i=0;i<titles.length;i++) titles[i]=schemes.get(i).title;
+            new android.app.AlertDialog.Builder(this).setTitle(t("输入方案","Input scheme")).setSingleChoiceItems(titles,schemes.indexOf(selected),(dialog,index) -> {
+                habitScheme=schemes.get(index).id(); dialog.dismiss(); render();
+            }).setNegativeButton(t("取消","Cancel"),null).show();
+        });
+        LinearLayout group=group(t("方案开关","Scheme switches")); long generation=documentGeneration;
+        // Reading a schema uses the native parser, which belongs to the engine's own thread.
         EngineWorker.QUEUE.execute(() -> {
             org.json.JSONArray options;
-            try {
-                byte[] data;
-                if(imported!=null) {
-                    java.io.File file=new java.io.File(imported.resources,"build/"+schema+".schema.yaml");
-                    if(file.length()>1024*1024) throw new java.io.IOException("Schema too large");
-                    data=java.nio.file.Files.readAllBytes(file.toPath());
-                } else try(java.io.InputStream stream=getAssets().open("rime/build/"+schema+".schema.yaml")) {
-                    java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream(); byte[] block=new byte[8192]; int count;
-                    while((count=stream.read(block))!=-1) { out.write(block,0,count); if(out.size()>1024*1024) throw new java.io.IOException("Schema too large"); }
-                    data=out.toByteArray();
-                }
-                options=new org.json.JSONArray(NativeRimeEngine.inputOptionsNative(new String(data,java.nio.charset.StandardCharsets.UTF_8)));
-            } catch(Exception e) { options=new org.json.JSONArray(); }
-            final org.json.JSONArray found=options;
+            try(InputStream stream=selected.file==null?getAssets().open("rime/build/"+selected.schema+".schema.yaml"):new java.io.FileInputStream(selected.file)) {
+                java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream(); byte[] block=new byte[8192]; int count;
+                while((count=stream.read(block))!=-1) { out.write(block,0,count); if(out.size()>1024*1024) throw new java.io.IOException("Schema too large"); }
+                options=new org.json.JSONArray(NativeRimeEngine.inputOptionsNative(new String(out.toByteArray(),StandardCharsets.UTF_8)));
+            } catch(Exception | LinkageError e) { options=new org.json.JSONArray(); }
+            final org.json.JSONArray values=options;
             runOnUiThread(() -> {
-                if(destroyed || !group.isAttachedToWindow()) return;
-                if(found.length()==0) paragraph(group,t("此方案没有可配置的双状态开关。","This scheme exposes no configurable two-state switches."));
-                for(int i=0;i<found.length();i++) {
-                    org.json.JSONObject option=found.optJSONObject(i); if(option==null) continue;
+                if(destroyed || generation!=documentGeneration) return;
+                if(values.length()==0) paragraph(group,t("此方案没有可以设置的开关。","This scheme has no switches to set."));
+                for(int i=0;i<values.length();i++) {
+                    org.json.JSONObject option=values.optJSONObject(i); if(option==null) continue;
                     String name=option.optString("name"),off=option.optString("off"),on=option.optString("on");
-                    org.json.JSONObject saved=settings.inputOptions(scope);
-                    int selected=saved.has(name)?(saved.optBoolean(name)?2:1):0;
+                    org.json.JSONObject saved=settings.inputOptions(selected.id());
+                    int choice=saved.has(name)?(saved.optBoolean(name)?2:1):0;
                     String[] labels={t("跟随方案","Use scheme default"),off,on};
-                    row(group,null,off+" / "+on,null,labels[selected],"settings.inputHabit."+name,() ->
-                        new android.app.AlertDialog.Builder(this).setTitle(off+" / "+on).setSingleChoiceItems(labels,selected,(dialog,index) -> {
-                            try { settings.setInputOption(scope,name,index==0?null:index==2); dialog.dismiss(); render(); }
-                            catch(Exception e) { android.widget.Toast.makeText(this,t("保存失败，原设置保留","Save failed; previous settings preserved"),android.widget.Toast.LENGTH_LONG).show(); }
+                    row(group,null,off+" / "+on,null,labels[choice],"settings.inputHabit."+name,() ->
+                        new android.app.AlertDialog.Builder(this).setTitle(off+" / "+on).setSingleChoiceItems(labels,choice,(dialog,index) -> {
+                            try { settings.setInputOption(selected.id(),name,index==0?null:index==2); dialog.dismiss(); render(); }
+                            catch(Exception e) { message(t("未能保存，原设置保持不变。","Could not save. Your previous settings are preserved.")); }
                         }).setNegativeButton(t("取消","Cancel"),null).show());
                 }
             });
         });
-    }
-    private void segments(LinearLayout parent,String[] ids,String[] labels,String selected,String prefix,java.util.function.Consumer<String> action) {
-        LinearLayout bar=new LinearLayout(this); bar.setOrientation(LinearLayout.HORIZONTAL); bar.setPadding(dp(3),dp(3),dp(3),dp(3)); bar.setBackground(shape(separator,9));
-        for(int i=0;i<ids.length;i++) {
-            String id=ids[i]; boolean active=id.equals(selected); TextView button=text(labels[i],14,active?ink:secondary,active);
-            button.setTag(prefix+id); button.setGravity(Gravity.CENTER); button.setMinHeight(dp(44)); button.setPadding(dp(4),dp(4),dp(4),dp(4));
-            button.setBackground(shape(active?card:android.graphics.Color.TRANSPARENT,7)); button.setSelected(active);
-            button.setContentDescription(labels[i]+(active?t("，已选择",", selected"):"")); clickable(button,() -> action.accept(id));
-            bar.addView(button,new LinearLayout.LayoutParams(0,-2,1));
-        }
-        LinearLayout.LayoutParams frame=new LinearLayout.LayoutParams(-1,-2); frame.setMargins(dp(16),dp(12),dp(16),dp(12)); parent.addView(bar,frame);
     }
     private void preview(LinearLayout group) {
         SettingsKeyboardPreview preview=new SettingsKeyboardPreview(this,settings.getLayout(),KeyboardTheme.named(settings.getTheme())); preview.setTag("settings.preview");
         LinearLayout.LayoutParams frame=new LinearLayout.LayoutParams(-1,-2); frame.setMargins(dp(12),dp(4),dp(12),dp(12)); group.addView(preview,frame);
     }
     private void appearance() {
-        LinearLayout keyStyle=group(t("按键样式","Key style"));
-        segments(keyStyle,new String[]{"auto","flat","legacy"},new String[]{t("跟随主题","Automatic"),t("平面","Flat"),t("经典","Classic")},settings.keyStyle(),"settings.keyStyle.",value -> { settings.setKeyStyle(value); render(); });
-        content.addView(text(t("熟悉的键位，喜欢的外观","Familiar keys. Your favorite look."),20,ink,true));
-        note(t("标准键盘和并击共用配色，按下反馈也跟随主题。","Standard keys and chords share a palette, including press feedback."));
         LinearLayout standard=group(t("标准键盘","Standard keyboard"));
-        segments(standard,new String[]{"qwerty","nineKey","orthogonal"},new String[]{t("QWERTY · 26 键","QWERTY · 26 keys"),t("九键全拼","9-key Pinyin"),t("正交矩阵","Orthogonal grid")},settings.getLayout(),"settings.layout.",id -> { settings.setLayout(id); render(); }); preview(standard);
-        note(settings.getLayout().equals("nineKey")?t("九键仅用于全拼；英文和数字沿用标准键位。","9-key is for Pinyin; English and numbers use the standard keys."):t("当前布局：","Current layout: ")+layoutName(settings.getLayout()));
+        segments(standard,new String[]{"qwerty","nineKey","orthogonal"},new String[]{t("26 键","26 keys"),t("9 键","9 keys"),t("正交","Orthogonal")},settings.getLayout(),"settings.layout.",id -> { settings.setLayout(id); render(); }); preview(standard);
         LinearLayout behavior=group(t("普通键盘输入","Standard keyboard input"));
         String[] gestures={"off","hold","swipe"}, labels={t("关闭","Off"),t("长按后上滑","Hold then swipe"),t("直接上滑","Swipe directly")};
         segments(behavior,gestures,labels,settings.symbolGesture(),"settings.gesture.",id -> { settings.setSymbolGesture(id); render(); });
         toggle(behavior,t("数字九宫格","Numeric keypad"),"settings.numericGrid",settings.numericGrid(),settings::setNumericGrid);
         toggle(behavior,t("加宽空格（将逗号和句号收进符号页）","Wide space (comma and period on symbol page)"),"settings.wideSpace",settings.wideSpace(),settings::setWideSpace);
+        toggle(behavior,t("联想：选字后显示常接的词","Suggest the next word after a choice"),"settings.associations",settings.associations(),settings::setAssociations);
         for(boolean landscape:new boolean[]{false,true}) {
             String title=landscape?t("横屏高度","Landscape height"):t("竖屏高度","Portrait height");
             int percent=settings.heightPercent(landscape); String[] heights={"100%","105%","110%","115%","120%","125%","130%"};
@@ -405,8 +401,10 @@ public final class SetupActivity extends Activity {
                     settings.setHeightPercent(landscape,100+index*5); dialog.dismiss(); render();
                 }).setNegativeButton(t("取消","Cancel"),null).show());
         }
-        paragraph(behavior,t("下次打开键盘时应用。数字九宫格只改变数字页，并击布局保持原尺寸。","Applied when the keyboard opens. The numeric keypad changes only the number page; chord layouts retain their dimensions."));
-        LinearLayout themes=group(t("宠物与键盘配色","Pets & keyboard colors")); paragraph(themes,t("当前配色：","Current color: ")+KeyboardTheme.named(settings.getTheme()).title);
+        LinearLayout keyStyle=group(t("按键样式","Key style"));
+        segments(keyStyle,new String[]{"auto","flat","legacy"},new String[]{t("自动","Auto"),t("扁平","Flat"),t("经典","Classic")},settings.keyStyle(),"settings.keyStyle.",value -> { settings.setKeyStyle(value); render(); });
+        LinearLayout themes=group(t("宠物与键盘配色","Pets & keyboard colors"));
+        themes.addView(new View(this),new LinearLayout.LayoutParams(-1,dp(12)));
         for(int start=0;start<KeyboardTheme.ALL.length;start+=3) {
             LinearLayout line=new LinearLayout(this); line.setOrientation(LinearLayout.HORIZONTAL);
             for(int i=start;i<Math.min(start+3,KeyboardTheme.ALL.length);i++) {
@@ -423,40 +421,68 @@ public final class SetupActivity extends Activity {
             }
             LinearLayout.LayoutParams frame=new LinearLayout.LayoutParams(-1,-2); frame.setMargins(dp(12),0,dp(12),dp(10)); themes.addView(line,frame);
         }
-        note(t("轻点键盘左上角的宠物轮换 18 套皮肤与配色，长按选择宠物或键位方案。Android 当前使用静态宠物图示。","Tap the top-left pet to cycle through 18 skins and keyboard colors. Hold to choose a pet or keyboard layout. Android currently uses static pet symbols."));
     }
-    private void plugins() {
-        if(officialPlugins.entries().isEmpty()) { note(t("插件目录不可用，请重新安装应用。","Plugin catalog unavailable. Please reinstall the app.")); return; }
-        for(OfficialPluginStore.Entry entry:officialPlugins.entries()) {
-            LinearLayout group=group(entry.name+" · "+entry.version);
-            OfficialPluginStore.State state=officialPlugins.state(entry);
-            if(state.installed) {
-                toggle(group,t("启用","Enabled"),"settings.plugin."+entry.legacyID+".enabled",state.enabled,enabled -> {
-                    try { officialPlugins.setEnabled(entry,enabled); } catch(Exception error) { pluginError(error); }
-                    render();
-                });
-                row(group,null,t("卸载","Uninstall"),null,null,"settings.plugin."+entry.legacyID+".uninstall",() -> {
-                    try { officialPlugins.uninstall(entry); } catch(Exception error) { pluginError(error); }
-                    render();
-                });
-            } else {
-                row(group,KeyboardIcon.STACK_LAYERS,entry.id.equals(installingPlugin)?t("正在安装…","Installing…"):
-                    entry.bundled?t("恢复安装","Restore"):t("下载安装","Download"),null,null,"settings.plugin."+entry.legacyID+".install",() -> {
-                    if(installingPlugin!=null) return;
-                    installingPlugin=entry.id; render();
-                    documents.execute(() -> {
-                        Exception failure=null;
-                        try { officialPlugins.install(entry); } catch(Exception error) { failure=error; }
-                        final Exception result=failure;
-                        runOnUiThread(() -> { if(destroyed) return; installingPlugin=null; if(result!=null) pluginError(result); render(); });
-                    });
-                });
-            }
+    private String[] pluginInfo(OfficialPluginStore.Entry entry) {
+        switch(entry.id) {
+            case "builtin.apple-translation":return new String[]{t("实时翻译","Live translation"),t("边打边译，在手机上完成","Translate as you type, on the phone")};
+            case "builtin.ask":return new String[]{t("快问快答","Quick answers"),t("写下问题，得到简短的回答","Write a question, get a short answer")};
+            case "builtin.polisher":return new String[]{t("润色","Polish"),t("润色文字，保持原意","Polish writing, keep the meaning")};
+            case "builtin.poem":return new String[]{t("作诗","Poetry"),t("藏头、律绝与现代诗","Acrostics, classical and modern verse")};
+            case "builtin.art":return new String[]{t("字符画","Text art"),t("用方块或字符画出图案","Draw pictures with blocks or characters")};
+            case "builtin.fly-chord-learning":return new String[]{t("并击","Chords"),t("双手同时滑动，一次打出一个音节","Slide both thumbs to type a syllable")};
+            default:return new String[]{entry.name,t("XSIME官方","Official")};
         }
-        note(t("下载后默认停用。启用不会自动选择插件或发送原文；卸载保留配置、词库和用户文档。","Downloads start disabled. Enabling does not select a plugin or send text. Uninstalling keeps settings, dictionaries and user documents."));
     }
-    private void pluginError(Exception error) {
-        android.widget.Toast.makeText(this,error.getMessage()==null?t("插件操作未完成","Plugin operation failed"):error.getMessage(),android.widget.Toast.LENGTH_LONG).show();
+    private KeyboardIcon pluginIcon(OfficialPluginStore.Entry entry) {
+        switch(entry.legacyID) { case "translate":return KeyboardIcon.TRANSLATE;case "ask":return KeyboardIcon.CHAT_QUESTION;case "polish":return KeyboardIcon.MAGIC_WAND;
+            case "poem":return KeyboardIcon.BOOK;case "art":return KeyboardIcon.GRID_9;case "chord":return KeyboardIcon.SLIDERS;default:return KeyboardIcon.PUZZLE; }
+    }
+    /** What is on comes first; every card says where it stands and offers the one next step. */
+    private void plugins(String kind) {
+        java.util.ArrayList<OfficialPluginStore.Entry> on=new java.util.ArrayList<>(),rest=new java.util.ArrayList<>();
+        for(OfficialPluginStore.Entry entry:officialPlugins.entries()) if(kind.equals(entry.catalog.optString("kind"))) (officialPlugins.state(entry).enabled?on:rest).add(entry);
+        if(on.isEmpty() && rest.isEmpty()) { note(t("插件目录不可用，请重新安装应用。","Plugin catalog unavailable. Please reinstall the app.")); return; }
+        pluginCards(t("已启用","On"),on); pluginCards(on.isEmpty()?t("全部插件","All plugins"):t("更多插件","More plugins"),rest);
+    }
+    private void pluginCards(String title,java.util.List<OfficialPluginStore.Entry> entries) {
+        if(entries.isEmpty()) return;
+        TextView label=text(title,13,secondary,false); label.setPadding(dp(16),dp(20),dp(16),dp(8)); content.addView(label);
+        int columns=getResources().getConfiguration().fontScale>1.3f?1:2; LinearLayout line=null;
+        for(int i=0;i<entries.size();i++) {
+            if(i%columns==0) { line=new LinearLayout(this); LinearLayout.LayoutParams frame=new LinearLayout.LayoutParams(-1,-2); frame.topMargin=i==0?0:dp(12); content.addView(line,frame); }
+            LinearLayout.LayoutParams frame=new LinearLayout.LayoutParams(0,-1,1); frame.setMarginStart(i%columns==0?0:dp(12)); line.addView(pluginCard(entries.get(i)),frame);
+        }
+        if(entries.size()%columns!=0) { LinearLayout.LayoutParams frame=new LinearLayout.LayoutParams(0,1,1); frame.setMarginStart(dp(12)); line.addView(new View(this),frame); }
+    }
+    private View pluginCard(OfficialPluginStore.Entry entry) {
+        OfficialPluginStore.State state=officialPlugins.state(entry); String[] info=pluginInfo(entry); boolean busy=entry.id.equals(installingPlugin); String tag="settings.plugin."+entry.legacyID;
+        LinearLayout tile=column(); tile.setTag(tag); tile.setPadding(dp(14),dp(14),dp(14),dp(14)); tile.setBackground(shape(card,18));
+        LinearLayout top=new LinearLayout(this); top.setGravity(Gravity.CENTER_VERTICAL); FrameLayout symbol=new FrameLayout(this); symbol.setBackground(shape((accent&0x00FFFFFF)|0x21000000,11));
+        symbol.addView(icon(pluginIcon(entry),accent,22),new FrameLayout.LayoutParams(dp(22),dp(22),Gravity.CENTER)); top.addView(symbol,new LinearLayout.LayoutParams(dp(40),dp(40)));
+        top.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
+        if(state.installed) {
+            TextView menu=text("⋯",22,secondary,true); menu.setGravity(Gravity.CENTER); menu.setMinWidth(dp(48)); menu.setMinHeight(dp(48)); menu.setTag(tag+".menu"); menu.setContentDescription(info[0]+t("：更多",": more"));
+            clickable(menu,() -> confirm(t("卸载“","Remove “")+info[0]+"”？",t("你的配置、词库和文档都会保留，可以随时恢复。","Your settings, dictionaries and documents are kept. You can restore it at any time."),t("卸载","Remove"),() -> {
+                try { officialPlugins.uninstall(entry); } catch(Exception error) { message(error); } render(); }));
+            top.addView(menu);
+        }
+        tile.addView(top); TextView name=text(info[0],17,ink,true); name.setPadding(0,dp(10),0,dp(3)); tile.addView(name);
+        TextView tagline=text(info[1],12,secondary,false); tagline.setMinLines(2); tile.addView(tagline);
+        LinearLayout where=new LinearLayout(this); where.setGravity(Gravity.CENTER_VERTICAL); where.setPadding(0,dp(8),0,0); View dot=new View(this); dot.setBackground(shape(state.enabled?0xFF34C759:state.installed?0xFFFF9F0A:secondary,4)); where.addView(dot,new LinearLayout.LayoutParams(dp(7),dp(7)));
+        TextView status=text(state.enabled?t("已启用","On"):state.installed?t("未启用","Off"):entry.bundled?t("已卸载","Removed"):t("未下载","Not downloaded"),12,secondary,false); status.setPadding(dp(6),0,0,0); where.addView(status); tile.addView(where);
+        String action=busy?t("正在安装…","Installing…"):!state.installed?(entry.bundled?t("恢复","Restore"):t("下载","Download")):state.enabled?t("停用","Turn off"):t("启用","Turn on");
+        button(tile,action,tag+(state.installed?".enabled":".install"),false,() -> {
+            if(state.installed) { try { officialPlugins.setEnabled(entry,!state.enabled); } catch(Exception error) { message(error); } render(); return; }
+            if(installingPlugin!=null) return;
+            installingPlugin=entry.id; render();
+            documents.execute(() -> {
+                Exception failure=null;
+                try { officialPlugins.install(entry); } catch(Exception error) { failure=error; }
+                final Exception result=failure;
+                runOnUiThread(() -> { if(destroyed) return; installingPlugin=null; if(result!=null) message(result); render(); });
+            });
+        }).setSelected(state.enabled);
+        return tile;
     }
     private void chords() {
         LinearLayout instructions=group(t("双手滑动并击","Two-thumb slide chords"));
@@ -464,40 +490,23 @@ public final class SetupActivity extends Activity {
         LinearLayout layouts=group(t("键位布局","Keyboard layout"));
         segments(layouts,new String[]{"orthogonal","splitOrthogonal"},new String[]{t("并击矩阵","Chord grid"),t("分离并击","Split chords")},settings.getLayout(),"settings.layout.",id -> { settings.setLayout(id); render(); }); preview(layouts);
         row(layouts,KeyboardIcon.KEYBOARD,t("返回标准键盘","Use standard keyboard"),null,null,"settings.chords.standard",() -> { settings.setLayout("qwerty"); render(); });
-        LinearLayout profile=group(t("当前映射","Current mappings")); paragraph(profile,t("内置方案 · 自然码编码\n427 项映射，与 iOS 内置方案一致。","Built-in profile · Natural Code\n427 mappings shared with the iOS built-in profile."));
+        LinearLayout profile=group(t("当前映射","Current mappings")); paragraph(profile,t("内置方案 · 自然码编码 · 427 项","Built-in profile · Natural Code · 427 mappings"));
         row(profile,KeyboardIcon.BOOK,t("查看全部映射","View all mappings"),null,null,"settings.chords.mappings",() -> navigate("mappings"));
         for(String keys:new String[]{"wz","lu","mt","kp"}) {
             ChordProfile.Resolution value=ChordProfile.builtIn().resolve(ChordProfile.builtIn().mask(keys));
             if(value!=null) row(profile,null,keys.toUpperCase(java.util.Locale.ROOT),value.preview+" → "+value.input,null,"settings.chords.example."+keys,null);
         }
-        note(t("Android 暂不支持导入或编辑并击映射。","Importing and editing chord profiles is not available on Android yet."));
     }
     private void mappings() {
-        note(t("键组合 → 拼音／声韵母 · 自然码输入。内置映射仅供查阅。","Key combination → Pinyin / fragment · Natural Code. Built-in mappings are read-only."));
         LinearLayout group=group(t("427 项内置映射","427 built-in mappings")); StringBuilder table=new StringBuilder();
         for(ChordProfile.Entry entry:ChordProfile.builtIn().entries) table.append(entry.keys).append("  →  ").append(entry.output).append("  ·  ").append(entry.input).append('\n');
         TextView view=text(table.toString(),16,ink,false); view.setTypeface(Typeface.MONOSPACE); view.setTextIsSelectable(true); view.setPadding(dp(16),dp(16),dp(16),dp(16)); group.addView(view);
-    }
-    private void resources() {
-        LinearLayout bundled=group(t("随应用安装","Bundled with the app")); row(bundled,KeyboardIcon.STACK_LAYERS,"librime",t("离线引擎","Offline engine"),"1.17.0","settings.resources.engine",null);
-        for(String id:new String[]{"rimes_pinyin","rimes_ziranma","rimes_wubi","lingxi_wubi"}) row(bundled,KeyboardIcon.BOOK,schemeName(id),t("已预编译，无需下载","Precompiled; no download needed"),null,"settings.resources."+id,null);
-        note(t("系统词典与用户词库分别保存，更新应用保留用户词库。在默认方案中可以导入 Rime ZIP。","System dictionaries and learned words are stored separately. App updates preserve learned words. Import Rime ZIPs from Default scheme."));
-        LinearLayout actions=group(t("管理","Manage")); row(actions,KeyboardIcon.STACK_LAYERS,t("本机词库学习","Local word learning"),null,null,"settings.resources.data",() -> navigate("data"));
-        row(actions,KeyboardIcon.BOOK,t("第三方许可","Third-party licenses"),null,null,"settings.resources.licenses",() -> navigate("licenses"));
     }
     private void translation() {
         LinearLayout directions=group(t("翻译方向","Translation direction"));
         for(String id:new String[]{"auto","zh-en","en-zh"}) choice(directions,directionName(id),null,"settings.translation."+id,settings.getTranslationDirection().equals(id),() -> { settings.setTranslationDirection(id); render(); });
         LinearLayout dictionary=group(t("本机词典","On-device dictionary")); row(dictionary,KeyboardIcon.BOOK,"CC-CEDICT",t("随应用安装 · 125,166 条原始词条","Bundled · 125,166 source entries"),t("已准备好","Ready"),"settings.translation.dictionary",null);
-        paragraph(dictionary,t("在键盘的 Buffer 快捷入口选择“翻译”，输入并确认文字后自动查译。结果可检查后再发送。","Choose Translate from the keyboard’s Buffer shortcuts. Confirmed input is translated automatically. Review the result before inserting it."));
-        note(t("支持中英词与词组查译。未覆盖的词保留原文；逐词查译不保证句子语法。","Looks up Chinese–English words and phrases. Unknown words remain unchanged; word lookup does not ensure sentence grammar."));
         LinearLayout legal=group(t("词典许可","Dictionary license")); row(legal,KeyboardIcon.BOOK,"CC BY-SA 4.0",null,null,"settings.translation.license",() -> openLicense("CC-CEDICT-CC-BY-SA-4.0.txt"));
-    }
-    private void toggle(LinearLayout group,String label,String tag,boolean checked,java.util.function.Consumer<Boolean> save) {
-        divider(group); Switch toggle=new Switch(this); toggle.setText(label); toggle.setTextSize(17); toggle.setTextColor(ink); toggle.setPadding(dp(16),dp(12),dp(16),dp(12));
-        toggle.setMinHeight(dp(52)); toggle.setTag(tag); toggle.setChecked(checked);
-        toggle.setThumbTintList(new ColorStateList(new int[][]{{android.R.attr.state_checked},{}},new int[]{accent,secondary}));
-        toggle.setOnCheckedChangeListener((button,value) -> save.accept(value)); group.addView(toggle,new LinearLayout.LayoutParams(-1,-2));
     }
     private void ai() {
         LinearLayout assistants=group(t("个性化助手","Personal assistants"));
@@ -505,11 +514,10 @@ public final class SetupActivity extends Activity {
         OpenAiSettings comet=new OpenAiSettings(this); OpenAiSettings.Snapshot profile=comet.snapshot();
         LinearLayout remote=group(t("联网 AI","Online AI"));
         row(remote,KeyboardIcon.MAGIC_WAND,t("联网 AI","Online AI"),profile.baseURL,profile.enabled?t("已启用","Enabled"):t("未启用","Off"),"settings.ai.comet",null);
-        note(t("启用并点执行后，仅将本次 Buffer 原文发送给你配置的 AI 服务。普通打字不联网；密码和隐私输入框禁用 AI。结果须手动发送。","After enabling, Run sends only the current Buffer source to your configured AI service. Ordinary typing stays offline; AI is disabled in password and private fields. Insert results manually."));
+        note(t("点执行时，这一次缓冲区里的文字会发给你填写的 AI 服务。平时打字不联网，密码框里不能用 AI。","Run sends the text now in the Buffer to the AI service you enter here. Ordinary typing stays offline, and AI is off in password fields."));
         LinearLayout configuration=group(t("连接设置","Connection settings"));
-        EditText address=aiField(configuration,t("API 地址","API URL"),profile.baseURL,"settings.ai.base_url",false);
+        EditText address=aiField(configuration,t("API 地址","API URL"),profile.baseURL,"settings.ai.base_url",false); address.setHint("https://api.deepseek.com");
         EditText model=aiField(configuration,t("模型","Model"),profile.model,"settings.ai.comet.model",false);
-        note(t("可填写服务根地址或完整的 /chat/completions 地址。例如 DeepSeek：https://api.deepseek.com。更换服务时请同时填写对应密钥。","Use a base URL or a full /chat/completions URL. For DeepSeek: https://api.deepseek.com. Enter that provider’s key when switching services."));
         EditText key=aiField(configuration,"API Key","","settings.ai.comet.key",true);
         key.setHint(profile.hasKey()?t("已安全保存；留空保留现有密钥","Saved securely; leave blank to keep"):t("输入 API Key","Enter API key"));
         boolean[] enabled={profile.enabled},translation={profile.translation};
@@ -527,15 +535,12 @@ public final class SetupActivity extends Activity {
             try { comet.clear(); key.setText(""); show("ai"); }
             catch(OpenAiChatCodec.Failure error) { status.setText(error.getMessage()); }
         });
-        note(t("密钥由 Android Keystore 加密，不参与备份。不保存请求或回复正文。未启用 AI 翻译时，翻译仍使用本机词典。","Keys are encrypted with Android Keystore and excluded from backup. Request and reply text is not saved. Translation uses the local dictionary unless AI translation is enabled."));
+        note(t("密钥加密保存在这台手机上，不进备份。","The key is stored encrypted on this phone and is not backed up."));
         LinearLayout service=group(t("本机演示","Local demo")); row(service,KeyboardIcon.MAGIC_WAND,t("本机演示服务","On-device demo service"),"OpenAI Chat Completions · Mock",null,"settings.ai.service",null);
         toggle(service,t("启用 AI Mock","Enable AI Mock"),"settings.ai_mock_enabled",settings.isAiMockEnabled(),settings::setAiMockEnabled);
         row(service,null,t("模型","Model"),OpenAiChatCodec.MOCK_MODEL,null,"settings.ai.model",null);
         row(service,null,t("接口格式","Interface format"),"/v1/chat/completions",null,"settings.ai.format",null);
         row(service,null,t("回复方式","Reply format"),null,t("流式 SSE","Streaming SSE"),"settings.ai.stream",null);
-        note(t("快问、润色、作诗和画画提示词使用本机模拟回复。无需 API Key，也不会向外发送输入。","Quick questions, polish, poems and art prompts use simulated local replies. No API key is needed and input is not sent off-device."));
-        LinearLayout flow=group(t("在键盘中使用","Use from the keyboard")); paragraph(flow,t("候选栏没有候选字时显示 Buffer 插件快捷入口。选择插件，在 Buffer 确认原文后点执行；检查结果，再点发送。","When there are no candidates, the candidate bar shows Buffer plugin shortcuts. Choose a plugin, confirm text in Buffer, then run; review the result and insert it."));
-        note(t("启用时优先使用联网 AI。联网失败会保留原文，不切换到模拟回复。画画目前只生成文字提示词。","Online AI takes priority when enabled. Network failures preserve the source without falling back to mock replies. Art currently produces text prompts only."));
     }
 
     private void assistant() {
@@ -583,7 +588,6 @@ public final class SetupActivity extends Activity {
                 new android.app.AlertDialog.Builder(this).setItems(new String[]{t("向前移动","Move earlier"),t("向后移动","Move later")},(dialog,index) -> { store.move(id,index==0?-1:1); render(); }).show();
             });
         }
-        note(t("助手由快问插件执行，使用你已有的 AI 地址、模型和密钥。只有主动执行时才发送当前 Buffer 原文；编辑、删除或停用会撤销旧结果。","Assistants use the Ask plugin and your existing AI provider. Only Run sends the current Buffer source. Editing, removing or disabling revokes old results."));
     }
     private void editAssistant(AssistantSettings.Preset preset) {
         LinearLayout fields=column();
@@ -594,7 +598,7 @@ public final class SetupActivity extends Activity {
         EditText hint=aiField(fields,t("输入提示（可选）","Placeholder (optional)"),preset==null?"":preset.placeholder,"settings.assistant.placeholder",false);
         ScrollView scroll=new ScrollView(this); scroll.addView(fields);
         android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(this).setTitle(t("AI 助手","AI assistant")).setView(scroll)
-            .setNegativeButton(android.R.string.cancel,null).setPositiveButton(android.R.string.ok,null).create();
+            .setNegativeButton(t("取消","Cancel"),null).setPositiveButton(t("保存","Save"),null).create();
         dialog.setOnShowListener(d -> dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             try {
                 AssistantSettings.Preset edited=preset==null?AssistantSettings.create(name.getText().toString(),instruction.getText().toString(),hint.getText().toString())
@@ -605,17 +609,11 @@ public final class SetupActivity extends Activity {
         dialog.show();
     }
 
-    private EditText aiField(LinearLayout group,String label,String value,String tag,boolean secret) {
-        TextView title=text(label,14,secondary,false); title.setPadding(dp(16),dp(12),dp(16),0); group.addView(title);
-        EditText field=new EditText(this); field.setTag(tag); field.setContentDescription(label); field.setTextSize(16); field.setTextColor(ink); field.setHintTextColor(secondary);
-        field.setSingleLine(true); field.setSaveEnabled(false); field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
-        field.setInputType(InputType.TYPE_CLASS_TEXT|(secret?InputType.TYPE_TEXT_VARIATION_PASSWORD:InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS));
-        field.setImeOptions(EditorInfo.IME_ACTION_DONE|EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
-        if(secret) field.setTransformationMethod(android.text.method.PasswordTransformationMethod.getInstance());
-        field.setText(value); LinearLayout.LayoutParams frame=new LinearLayout.LayoutParams(-1,dp(52)); frame.setMargins(dp(16),0,dp(16),dp(4)); group.addView(field,frame); return field;
-    }
     private void data() {
         LinearLayout learning=group(t("用户词库","Learned words")); toggle(learning,getString(R.string.learning),"settings.learning",settings.isLearningEnabled(),settings::setLearningEnabled); note(getString(R.string.learning_detail));
+        LinearLayout next=group(t("联想学习","Learned associations"));
+        row(next,KeyboardIcon.TRASH,t("清除联想学习记录","Clear learned associations"),null,null,"settings.associations.clear",() -> confirm(t("清除联想学习记录？","Clear learned associations?"),
+                t("只清除记住的词语搭配，用户词库和设置保持不变。此操作无法撤销。","Only learned word pairs are removed; learned words and settings stay. This cannot be undone."),t("清除","Clear"),() -> AssociationStore.clear(this,() -> { if(!isDestroyed()) message(t("联想学习记录已清除","Learned associations cleared")); })));
         LinearLayout local=group(t("本机数据","Local data")); paragraph(local,t("用户词库位于应用私有目录，排除系统备份。覆盖升级会保留词库、方案偏好和设置。\n\nBuffer 只保留本次草稿，换框或关闭键盘后清空。这里不保存完整输入历史，也不保存 AI 请求或试打文字。","Learned words stay in the app’s private directory, excluded from system backup. Updating preserves words, scheme preferences and settings.\n\nBuffer holds the current draft and clears when the field changes or the keyboard closes. Full typing history, AI requests and playground text are not saved."));
     }
     private void privacy() {
@@ -623,19 +621,6 @@ public final class SetupActivity extends Activity {
         LinearLayout clipboard=group(t("本地剪贴板","Local clipboard")); paragraph(clipboard,t("键盘设置里的“本地剪贴板”只在主动点“收录当前文字”后保存文字，不自动监听。最多 40 条、总共 128 KiB、单条 16 KiB，保存在本机私有且不参与备份的目录。可逐条删除或清空；点条目加入 Buffer，结果确认后再插入；当前若启用实时 AI 翻译，会自动翻译已确认的原文。密码和私密输入框禁用。长按左上宠物，在面板中打开“本地剪贴板”。","Hold the top-left pet and open Local clipboard in its panel. Only Collect current text saves a record; there is no monitoring. Up to 40 entries, 128 KiB total and 16 KiB each stay in private device-only storage, excluded from backup. Delete entries or clear history. Tapping an entry adds it to Buffer; enabled live AI translation automatically translates confirmed source. Insert the result explicitly when ready. Password and private fields disable this feature."));
         LinearLayout plugins=group(t("翻译与 AI","Translation & AI")); paragraph(plugins,t("翻译默认查阅本机 CC-CEDICT 词典。联网 AI 需在 AI 服务中配置并启用。实时翻译自动处理已确认的 Buffer 原文；若开启 AI 翻译，会自动发送本次原文给已配置的服务，其他 AI 插件需点执行。未启用时可用本机 Mock。只有主动点“粘贴剪贴板文字”才读取当前文字到 Buffer，不监听剪贴板，不读取联系人或完整输入历史。结果只有点发送后进入当前输入框。","Translation defaults to bundled CC-CEDICT lookup. Online AI requires explicit configuration and enabling. Live translation runs on confirmed Buffer input; enabling AI translation sends that source automatically to the configured provider. Other AI plugins require Run. A local mock is available when online AI is off. An explicit Paste clipboard text tap reads the current text into Buffer; there is no clipboard monitoring, contacts or full typing-history access. Results enter the current field only after you insert them."));
         LinearLayout legal=group(t("开源软件与资源","Open-source software & resources")); row(legal,KeyboardIcon.BOOK,t("第三方许可","Third-party licenses"),null,null,"settings.privacy.licenses",() -> navigate("licenses"));
-    }
-    private void differences() {
-        LinearLayout available=group(t("已可配置","Available settings")); paragraph(available,t("全拼、自然码、五笔；26 键、九键、两种并击布局；18 套配色；本机中英查译方向；AI 地址、密钥、模型、AI 翻译与 Mock 开关；本机词库学习。","Pinyin, Natural Code and Wubi; QWERTY, 9-key and two chord layouts; 18 colors; local Chinese–English lookup direction; AI URL, key, model, AI translation and mock toggles; local word learning."));
-        LinearLayout later=group(t("与 iOS 的功能差异","Features still different from iOS"));
-        String[][] entries={
-            {t("更多 AI 服务","More AI providers"),t("支持 DeepSeek 与兼容 OpenAI 的文字服务，可自行填写地址、模型和密钥；图像生成尚未接通。","DeepSeek and OpenAI-compatible text services accept a custom URL, model and key. Image generation is not connected yet.")},
-            {t("翻译语言包","Translation language packs"),t("Android 使用本机中英词典，不使用苹果翻译语言包。","Android uses a local Chinese–English dictionary rather than Apple Translation packs.")},
-            {t("并击与 Rime 方案导入","Chord & Rime profile import"),t("当前仅内置方案，尚未接通自定义导入与编辑。","Built-in profiles only; custom import and editing are not connected.")},
-            {t("宠物轮换与动画","Pet rotation & animation"),t("轻点可轮换 18 套宠物与皮肤，当前是静态图示，无自选轮换池。","Tap to cycle through 18 pets and skins; symbols are static, with no custom rotation pool.")},
-            {t("作诗句式与词卡","Poem forms & word cards"),t("作诗支持联网 AI；尚无句式与词卡库配置。","Poems support online AI; forms and word-card configuration are not available.")},
-            {t("打字统计卡片","Typing stats cards"),t("尚未实现。","Not implemented yet.")}
-        };
-        for(String[] entry:entries) row(later,null,entry[0],entry[1],null,null,null);
     }
     private void licenses() {
         LinearLayout list=group(t("随应用提供的许可证","Licenses bundled with the app"));

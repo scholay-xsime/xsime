@@ -426,7 +426,7 @@ final class ServiceDeliveryContract {
             check(!((String)get(fixture.service,"retained")).isEmpty() && !fixture.retained().isEmpty(),"capacity failure retains an actual service result before clear");
             PluginSession.Request old=fixture.prepare("translate",OUTPUT);
             set(fixture.service,"snapshot",new RimeEngine.Snapshot(true,"ni","ni",2,"",new String[]{"你"},new String[]{"ni"},0,0,true));
-            set(fixture.service,"pending",3); set(fixture.service,"spellingOpen",true); set(fixture.service,"punctuationOpen",true);
+            set(fixture.service,"pending",3); set(fixture.service,"punctuationOpen",true);
             InputEpoch.Ticket ticket=fixture.epoch().issue(); List<Integer> expected=fixture.expectations();
             fixture.clear();
             check(fixture.buffer.isEnabled() && fixture.buffer.isPermitted(),"clear preserves enabled and permitted Buffer mode");
@@ -434,7 +434,7 @@ final class ServiceDeliveryContract {
             check(fixture.buffer.text().isEmpty() && fixture.buffer.blockCount()==0,"clear removes every confirmed source block");
             check(get(fixture.service,"snapshot")==RimeEngine.Snapshot.EMPTY && (Integer)get(fixture.service,"pending")==0,"clear removes composition and outstanding pending count");
             check(fixture.retained().isEmpty() && ((String)get(fixture.service,"retained")).isEmpty(),"clear discards retained results rather than retrying freed capacity");
-            check(!(Boolean)get(fixture.service,"spellingOpen") && !(Boolean)get(fixture.service,"punctuationOpen"),"clear dismisses composition-only choices");
+            check(!(Boolean)get(fixture.service,"punctuationOpen"),"clear dismisses composition-only choices");
             check(!fixture.epoch().current(ticket),"clear revokes pre-clear engine and plugin tickets");
             check(fixture.plugins.snapshot(fixture.buffer).status==PluginSession.Status.IDLE && fixture.plugins.prepare(fixture.buffer)==null
                     && get(fixture.service,"pluginResultAuthorization")==null,"clear revokes ready output and its delivery grant");

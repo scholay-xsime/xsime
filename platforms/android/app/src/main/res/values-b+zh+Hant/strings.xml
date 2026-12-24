@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">犀術IME</string>
+    <string name="typing_stats_empty">先在緩衝區打幾個字，再點這裡</string>
+    <string name="typing_stats_failed">圖片產生失敗，請重試</string>
 </resources>

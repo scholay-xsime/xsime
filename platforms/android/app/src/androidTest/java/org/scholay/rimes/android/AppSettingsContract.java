@@ -166,8 +166,23 @@ final class AppSettingsContract {
     }
     private void page(String name) { check(waitView("settings.page."+name)!=null,"page "+name+" visible"); }
     private void back(String name) { tap("settings.back"); page(name); }
-    private void home() { back("home"); }
-    private void open(String name) { tap("settings.home."+name); page(name.equals("enable")?"setup":name); }
+    private String tab="home";
+    private static String tabOf(String name) {
+        switch(name) {
+            case "setup":case "playground":return "home";
+            case "chords":case "translation":case "assistant":case "plugins.buffer":case "plugins.extension":return "hub";
+            case "privacy":return "me";
+            default:return "settings";
+        }
+    }
+    private void tab(String name) { tap("settings.tab."+name); tab=name; page(name); }
+    /** Back to the first page of the tab in use, then to 首页. */
+    private void home() { back(tab); if(!tab.equals("home")) tab("home"); }
+    private void open(String name) {
+        tab(tabOf(name));
+        if(tab.equals("hub")) tap("settings.segment."+(name.equals("chords") || name.equals("plugins.extension")?"extensions":"buffer"));
+        tap("settings.open."+name); page(name);
+    }
     private void launch() {
         String component=context.getPackageName()+"/"+SetupActivity.class.getName();
         SetupActivity previous=activity;
@@ -179,7 +194,7 @@ final class AppSettingsContract {
             while((count=command.read(block))!=-1) bytes.write(block,0,count);
             shellOutput=new String(bytes.toByteArray(),StandardCharsets.UTF_8);
         } catch(java.io.IOException error) { throw new AssertionError("Settings activity launch failed",error); }
-        activity=freshActivity(previous,"home",0,"launch; shell output:\n"+shellOutput);
+        tab="home"; activity=freshActivity(previous,"home",0,"launch; shell output:\n"+shellOutput);
         main(() -> { activity.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN); return null; });
         page("home");
     }
@@ -206,9 +221,27 @@ final class AppSettingsContract {
     }
     private void navigation() {
         check(main(() -> editableCount(activity.getWindow().getDecorView()))==0,"home has no trial text fields");
-        for(String name:new String[]{"enable","playground","schema","chords","appearance","resources","translation","ai","data","privacy","differences"}) {
+        for(String name:new String[]{"setup","playground","schema","habits","appearance","ai","data","assistant","plugins.buffer","translation","plugins.extension","chords","privacy"}) {
             open(name); home();
         }
+        // Every tab keeps its own place; tapping the tab in use returns to its first page.
+        open("schema"); tab="home"; tap("settings.tab.home"); page("home");
+        tap("settings.tab.settings"); page("schema"); tap("settings.tab.settings"); page("settings");
+        // Back leaves a tab for 首页 before it leaves the app.
+        main(() -> { activity.onBackPressed(); return null; }); page("home"); tab="home";
+        check(waitView("settings.tab.home").isSelected() && !waitView("settings.tab.settings").isSelected(),"the tab bar marks 首页");
+        // Nothing that does not work on Android yet is offered.
+        for(String name:new String[]{"hub","settings","me"}) {
+            tab(name); String shown=main(() -> allText(activity.getWindow().getDecorView()));
+            for(String absent:new String[]{"登录","我的设备","同步","信箱","胶囊","RIMES"}) check(!shown.contains(absent),"page "+name+" does not offer "+absent);
+        }
+        tab("home");
+    }
+    private static String allText(View root) {
+        StringBuilder text=new StringBuilder();
+        if(root instanceof TextView) text.append(((TextView)root).getText()).append('\n');
+        if(root instanceof ViewGroup) for(int i=0;i<((ViewGroup)root).getChildCount();i++) text.append(allText(((ViewGroup)root).getChildAt(i)));
+        return text.toString();
     }
     private String selectableText(View root) {
         if(root instanceof TextView && ((TextView)root).isTextSelectable()) return ((TextView)root).getText().toString();
@@ -247,7 +280,6 @@ final class AppSettingsContract {
         tap("settings.license.RIMES-Apache-2.0.txt"); page("license"); licenseText("RIMES-Apache-2.0.txt");
         recreate("license"); licenseText("RIMES-Apache-2.0.txt"); back("licenses"); back("privacy"); home();
 
-        open("resources"); tap("settings.resources.licenses"); page("licenses"); back("resources"); home();
         open("translation"); tap("settings.translation.license"); page("license");
         licenseText("CC-CEDICT-CC-BY-SA-4.0.txt"); back("translation"); home();
     }
@@ -274,10 +306,10 @@ final class AppSettingsContract {
         selected("settings.layout.",KeyboardSettings.layoutValues(),"orthogonal");
         tap("settings.layout.splitOrthogonal"); preference("layout","splitOrthogonal");
         selected("settings.layout.",KeyboardSettings.layoutValues(),"splitOrthogonal"); home();
-        open("schema"); tap("settings.schema.rimes_pinyin"); preference("schema","rimes_pinyin"); preference("layout","qwerty"); home();
+        open("schema"); tap("settings.schema.rimes_pinyin"); preference("schema","rimes_pinyin"); preference("layout","splitOrthogonal"); home(); // Layout and scheme are independent.
         open("schema"); tap("settings.schema.rimes_wubi"); home();
         open("chords"); tap("settings.layout.orthogonal"); preference("schema","rimes_wubi"); preference("layout","orthogonal"); home();
-        open("schema"); tap("settings.schema.rimes_wubi"); preference("schema","rimes_wubi"); preference("layout","qwerty"); home();
+        open("schema"); tap("settings.schema.rimes_wubi"); preference("schema","rimes_wubi"); preference("layout","orthogonal"); home();
         open("appearance"); tap("settings.layout.qwerty"); preference("layout","qwerty");
         String alternate=KeyboardTheme.ALL[1].id;
         tap("settings.theme."+alternate); preference("theme",alternate);
@@ -356,7 +388,8 @@ final class AppSettingsContract {
         open("translation"); recreate("translation");
         selected("settings.translation.",KeyboardSettings.translationDirectionValues(),"en-zh");
         rotate("translation",true); rotate("translation",false); home();
-        open("privacy"); main(() -> { activity.onBackPressed(); return null; }); page("home");
+        open("privacy"); main(() -> { activity.onBackPressed(); return null; }); page("me");
+        main(() -> { activity.onBackPressed(); return null; }); page("home"); tab="home";
     }
     private EditText field(String name) {
         View view=waitView("settings.playground."+name); check(view instanceof EditText,"actual trial field "+name); return (EditText)view;

@@ -25,6 +25,10 @@ final class KeyboardSurface extends ViewGroup {
         default void onAlternate(String text) {}
         /** Held repeats skip a busy interval; ordinary taps keep their serial ordering. */
         default boolean canRepeatDelete() { return true; }
+        /** What a held delete, slid to the left and released, clears; null leaves the gesture out. */
+        default DeleteRepeatTouch.ClearGesture clearGesture() { return null; }
+        /** One mark of the nine-key list. */
+        default void onMark(String mark) {}
         default boolean shiftLocked() { return false; }
         default void holdShift() {}
         default SpaceKeyTouch.Listener spaceGestures() { return null; }
@@ -42,6 +46,8 @@ final class KeyboardSurface extends ViewGroup {
     private final List<DeleteRepeatTouch> deleteRepeats=new ArrayList<>();
     private final List<UpwardNumberTouch> alternates=new ArrayList<>();
     private final List<SpaceKeyTouch> spaces=new ArrayList<>();
+    /** The scrolling marks of the nine-key layout, laid over its PUNCTUATION cap. */
+    private NineKeyMarks marks;
     private final Paint hintPaint=new Paint(Paint.ANTI_ALIAS_FLAG);
     KeyboardSurface(Context context,Handler handler) { super(context); this.handler=handler; setLayoutDirection(LAYOUT_DIRECTION_LTR); }
     void applyPreferences(KeyboardSettings settings) {
@@ -63,20 +69,23 @@ final class KeyboardSurface extends ViewGroup {
         themeUiMode=uiMode;
         if(rebuild) {
             this.mode=mode; this.chinese=chinese; removeAllViews(); deleteRepeats.clear(); alternates.clear();
-            spaces.clear(); frames=KeyboardLayout.keys(400,landscape(),mode,chinese,numericGrid,wideSpace);
+            spaces.clear(); marks=null; frames=KeyboardLayout.keys(400,landscape(),mode,chinese,numericGrid,wideSpace);
             for(KeyboardLayout.Key key:frames) {
                 KeyButton button=new KeyButton(getContext());
                 button.setOnClickListener(v -> handler.press(key));
                 if(key.action==KeyboardLayout.Action.SPACE && handler.spaceGestures()!=null) spaces.add(new SpaceKeyTouch(button,handler.spaceGestures()));
                 if(key.action==KeyboardLayout.Action.SHIFT) button.setOnLongClickListener(v -> { handler.holdShift(); return true; });
-                if(key.action==KeyboardLayout.Action.DELETE) deleteRepeats.add(new DeleteRepeatTouch(button,handler::canRepeatDelete));
+                if(key.action==KeyboardLayout.Action.DELETE) deleteRepeats.add(new DeleteRepeatTouch(button,handler::canRepeatDelete,handler.clearGesture()));
                 String alternate=alternateFor(key);
                 if(alternate!=null) alternates.add(new UpwardNumberTouch(button,alternate,() -> handler.onAlternate(alternate),this::invalidate,"swipe".equals(symbolGesture)));
                 addView(button);
+                if(nineMarks(key)) button.setVisibility(INVISIBLE);
             }
+            if(mode==KeyboardLayout.Mode.NINE_KEY) { marks=new NineKeyMarks(getContext(),handler::onMark); addView(marks); }
             requestLayout();
         }
-        for(int i=0;i<getChildCount();i++) {
+        if(marks!=null) marks.render(theme,"legacy".equals(keyStyle));
+        for(int i=0;i<frames.size();i++) {
             KeyboardLayout.Key key=frames.get(i); KeyButton button=(KeyButton)getChildAt(i);
             boolean system=theme.id.equals("apple"),letter=key.action==KeyboardLayout.Action.TEXT;
             boolean glyph=letter || key.action==KeyboardLayout.Action.PUNCTUATION && !key.text.isEmpty();
@@ -85,7 +94,7 @@ final class KeyboardSurface extends ViewGroup {
             button.classic("legacy".equals(keyStyle)); button.flat("flat".equals(keyStyle));
             button.setAlpha("flat".equals(keyStyle) && !functional?0.78f:1);
             int font=glyph?(mode==KeyboardLayout.Mode.NINE_KEY?20:mode==KeyboardLayout.Mode.NUMERIC || mode==KeyboardLayout.Mode.SYMBOLS?21:25)
-                    :key.action==KeyboardLayout.Action.LANGUAGE?18:system?18:14;
+                    :key.action==KeyboardLayout.Action.LANGUAGE?18:key.action==KeyboardLayout.Action.RESET?16:system?18:14;
             button.fontStyle(false,font,!glyph && (!system || key.action==KeyboardLayout.Action.LANGUAGE));
             button.icon(key.action==KeyboardLayout.Action.SHIFT?(handler.shiftLocked()?KeyboardIcon.SHIFT_FILL:KeyboardIcon.SHIFT)
                     :key.action==KeyboardLayout.Action.DELETE?KeyboardIcon.DELETE:key.action==KeyboardLayout.Action.EMOJI && mode!=KeyboardLayout.Mode.EMOJI?KeyboardIcon.SMILE:null);
@@ -101,6 +110,7 @@ final class KeyboardSurface extends ViewGroup {
                 button.setStateDescription(handler.shiftLocked()?"大写锁定":handler.selected(key)?"下一个字母大写":"小写");
         }
     }
+    private static boolean nineMarks(KeyboardLayout.Key key) { return key.action==KeyboardLayout.Action.PUNCTUATION && key.text.isEmpty(); }
     private void cancelDeleteRepeats() {
         // Visibility callbacks can occur inside View's constructor, before field initialization.
         if(deleteRepeats!=null) for(DeleteRepeatTouch repeat:deleteRepeats) repeat.cancel();
@@ -178,6 +188,8 @@ final class KeyboardSurface extends ViewGroup {
             int capW=Math.round((key.visualX+key.visualWidth)*density)-capX;
             int capH=Math.round((key.visualY+key.visualHeight)*density)-capY;
             ((KeyButton)getChildAt(i)).capFrame((capX-x)/density,(capY-y)/density,capW/density,capH/density);
+            if(marks!=null && nineMarks(key)) marks.measure(MeasureSpec.makeMeasureSpec(w,MeasureSpec.EXACTLY),MeasureSpec.makeMeasureSpec(capH,MeasureSpec.EXACTLY));
+            if(marks!=null && nineMarks(key)) marks.cap(capX-x,capW);
         }
     }
     @Override protected void onLayout(boolean changed,int l,int t,int r,int b) {
@@ -188,6 +200,7 @@ final class KeyboardSurface extends ViewGroup {
             KeyboardLayout.Key key=frames.get(i); View child=getChildAt(i);
             int x=Math.round(key.x*density),y=Math.round(key.y*density);
             child.layout(x,y,x+child.getMeasuredWidth(),y+child.getMeasuredHeight());
+            if(marks!=null && nineMarks(key)) { int top=Math.round(key.visualY*density); marks.layout(x,top,x+marks.getMeasuredWidth(),top+marks.getMeasuredHeight()); }
         }
     }
 }

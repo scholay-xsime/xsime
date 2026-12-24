@@ -14,7 +14,7 @@ import org.scholay.rimes.core.ChordLayout;
 @android.annotation.SuppressLint("ViewConstructor") // Constructed in Java with a fixed, non-interactive preview model.
 final class SettingsKeyboardPreview extends View {
     private static final float WIDTH=393, CANDIDATES=32;
-    private static final String[] NINE_LABELS={"","","ABC","DEF","GHI","JKL","MNO","PQRS","TUV","WXYZ"};
+    private static final String[] NINE_LABELS={"","@#","ABC","DEF","GHI","JKL","MNO","PQRS","TUV","WXYZ"};
     private final String layout;
     private final KeyboardTheme theme;
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -61,6 +61,11 @@ final class SettingsKeyboardPreview extends View {
                 boolean functional=!nine && key.action!=KeyboardLayout.Action.TEXT && key.action!=KeyboardLayout.Action.SPACE;
                 cap(canvas,frame,key.action==KeyboardLayout.Action.RETURN?palette.accent:functional?palette.functional:palette.key);
                 int color=key.action==KeyboardLayout.Action.RETURN?palette.accentInk:palette.ink;
+                if(nine && key.action==KeyboardLayout.Action.PUNCTUATION) {
+                    float step=frame.height()/KeyboardLayout.VISIBLE_MARKS; paint.setColor(color); paint.setTextSize(16);
+                    for(int i=0;i<KeyboardLayout.VISIBLE_MARKS;i++) drawText(canvas,org.scholay.rimes.core.PunctuationLayout.NINE_MARKS.get(i),frame.centerX(),frame.top+step*(i+0.5f));
+                    continue;
+                }
                 KeyboardIcon icon=key.action==KeyboardLayout.Action.DELETE?KeyboardIcon.DELETE:key.action==KeyboardLayout.Action.SHIFT?KeyboardIcon.SHIFT:key.action==KeyboardLayout.Action.EMOJI?KeyboardIcon.SMILE:null;
                 if(icon!=null) drawIcon(canvas,icon,frame.centerX(),frame.centerY(),18,color);
                 else {
@@ -83,9 +88,9 @@ final class SettingsKeyboardPreview extends View {
         boolean chinese=getResources().getConfiguration().getLocales().get(0).getLanguage().equals("zh");
         switch(key.action) {
             case TEXT: if(nine) return NINE_LABELS[Integer.parseInt(key.text)]; return key.text;
-            case NUMBERS:return "123";case SYMBOLS:return "#+=";case LANGUAGE:return "中/En";
+            case NUMBERS:return "123";case SYMBOLS:return nine?chinese?"符号":"#+=":"#+=";case LANGUAGE:return "中/En";
             case RETURN:return chinese?"换行":"return";case SPACE:return chinese?"空格":"space";
-            case PUNCTUATION:return "，。";case SEPARATOR:return "分词";case SPELLING:return "拼音";default:return "";
+            case RESET:return chinese?"重输":"clear";default:return "";
         }
     }
 }
