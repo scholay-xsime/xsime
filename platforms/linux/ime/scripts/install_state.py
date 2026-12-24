@@ -33,7 +33,7 @@ def managed_path(raw):
                               "rimes-lexicon-worker"})
         or (path.parent == PurePosixPath("libexec/rimes/translation")
             and path.name in {"runtime.py", "translation_core.py", "resources.lock.json", "NOTICE.md"})
-        or re.fullmatch(r"lib(?:64)?/(?:[^/]+/)?fcitx5/rimes\.so", raw)
+        or re.fullmatch(r"lib(?:64)?/(?:[^/]+/)?fcitx5/rimes(?:-addon)?\.so", raw)
         or raw in {"share/fcitx5/addon/rimes.conf", "share/fcitx5/inputmethod/rimes.conf",
                    "share/metainfo/org.fcitx.Fcitx5.Addon.Rimes.metainfo.xml",
                    "share/applications/org.scholay.rimes.schemes.desktop",
