@@ -33,6 +33,10 @@
     "macos": {
       "distribution": "download",
       "legacyID": "builtin.polisher"
+    },
+    "windows": {
+      "distribution": "bundled",
+      "legacyID": "builtin.polisher"
     }
   },
   "runtime": "host-interpreted",

@@ -25,6 +25,10 @@
     "macos": {
       "distribution": "bundled",
       "legacyID": "builtin.stream-input"
+    },
+    "windows": {
+      "distribution": "bundled",
+      "legacyID": "builtin.stream-input"
     }
   },
   "runtime": "host-interpreted",

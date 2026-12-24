@@ -29,6 +29,10 @@
     "macos": {
       "distribution": "download",
       "legacyID": "builtin.claude-code-cli"
+    },
+    "windows": {
+      "distribution": "bundled",
+      "legacyID": "builtin.claude-code-cli"
     }
   },
   "runtime": "host-interpreted",

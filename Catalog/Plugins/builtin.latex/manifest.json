@@ -26,6 +26,10 @@
     "macos": {
       "distribution": "download",
       "legacyID": "builtin.latex"
+    },
+    "windows": {
+      "distribution": "bundled",
+      "legacyID": "builtin.latex"
     }
   },
   "runtime": "host-interpreted",

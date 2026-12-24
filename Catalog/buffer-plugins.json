@@ -90,7 +90,7 @@
       "defaultInstalled": false,
       "defaultEnabled": false,
       "downloadAssetName": "preset-plugin-builtin.claude-code-cli-1.2.0.json",
-      "sha256": "2c0e8ca250f3736373dcd926c4cd21bef5c5d411d524a8b49e4ae769d56370e6"
+      "sha256": "2f9308a1a7f7ba098c3ad960f0f2dfab3da8633f025de9b32db3412aa0ca132f"
     },
     {
       "id": "builtin.codex-cli",
@@ -129,7 +129,7 @@
       "defaultInstalled": false,
       "defaultEnabled": false,
       "downloadAssetName": "preset-plugin-builtin.latex-1.1.0.json",
-      "sha256": "f6daa0386c48b72f8793c971ea4d6c79ca7ad31b9f39603d03b35cc10f369c2a"
+      "sha256": "dcaedd65f820353a2658f129763df943f9bd509747354176dea9b536e7becfb0"
     },
     {
       "id": "builtin.lexicon-review",
@@ -246,7 +246,7 @@
       "defaultInstalled": false,
       "defaultEnabled": false,
       "downloadAssetName": "preset-plugin-builtin.polisher-1.1.0.json",
-      "sha256": "4c09e8ae9e04f06faa611410199d1b18b0c3a016eb1de38b1cc68fdd4f20bfb5"
+      "sha256": "c0508cc699b818dd98ec86b7a18d415c557cf6c8861927ef4193a4e591971089"
     },
     {
       "id": "builtin.scholay",
@@ -285,7 +285,7 @@
       "defaultInstalled": true,
       "defaultEnabled": true,
       "downloadAssetName": "preset-plugin-builtin.stream-input-1.4.0.json",
-      "sha256": "0a373420f3e07031f57bc08fef2f607e0bbb96a43936f0c8ea91371a2a9185d4"
+      "sha256": "f40e344dc1ca8c9a15dc3c509254c40aa8795fe4970ecce7e4799f4d9b5ab390"
     },
     {
       "id": "builtin.typing-speed",
