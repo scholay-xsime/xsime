@@ -135,7 +135,7 @@ private:
     void WriteAll(const std::string& payload, bool revoke = false);
     std::string output_scope_;
     bool output_has_copy_ = false;
-    void ScheduleUiRespawn();
+    void ScheduleUiRespawn(pid_t dropped);
     void ArmUiRespawnTimer(int delay_us);
     bool HasUiClients();
 

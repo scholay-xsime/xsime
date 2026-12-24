@@ -1395,11 +1395,13 @@ void BufferService::ReadClient(Client* client) {
 
 void BufferService::CloseClient(int fd) {
     bool clients_empty = false;
+    pid_t dropped = 0;
     {
         std::lock_guard<std::recursive_mutex> lock(clients_mu_);
         for (auto iterator = clients_.begin(); iterator != clients_.end(); ++iterator) {
             if (iterator->fd == fd) {
                 post_([this, life = alive_, fd, generation = iterator->generation] { if (life->load()) CancelMailboxPeer(fd, generation); });
+                dropped = rimes::buffer::PeerProcess(fd);
                 close(fd);
                 clients_.erase(iterator);
                 clients_empty = clients_.empty();
@@ -1408,7 +1410,7 @@ void BufferService::CloseClient(int fd) {
         }
     }
     if (clients_empty && !headless_) {
-        post_([this] { ScheduleUiRespawn(); });
+        post_([this, dropped] { ScheduleUiRespawn(dropped); });
     }
 }
 
@@ -1417,12 +1419,12 @@ bool BufferService::HasUiClients() {
     return !clients_.empty();
 }
 
-void BufferService::ScheduleUiRespawn() {
+void BufferService::ScheduleUiRespawn(pid_t dropped) {
     if (headless_ || !model_.visible()) {
         return;
     }
     CancelDerived();
-    dropped_ui_pid_ = ui_pid_;
+    dropped_ui_pid_ = dropped;
     ui_respawn_attempt_ = 0;
     ArmUiRespawnTimer(50000);
 }
@@ -1461,8 +1463,12 @@ void BufferService::WriteAll(const std::string& payload) {
         const auto written = send(iterator->fd, frame.data(), frame.size(), MSG_NOSIGNAL);
         if (written != static_cast<ssize_t>(frame.size())) {
             post_([this, life = alive_, peer = iterator->fd, generation = iterator->generation] { if (life->load()) CancelMailboxPeer(peer, generation); });
+            const auto dropped = rimes::buffer::PeerProcess(iterator->fd);
             close(iterator->fd);
             iterator = clients_.erase(iterator);
+            // The socket thread no longer sees this one end.
+            if (clients_.empty() && !headless_)
+                post_([this, life = alive_, dropped] { if (life->load()) ScheduleUiRespawn(dropped); });
             continue;
         }
         ++iterator;

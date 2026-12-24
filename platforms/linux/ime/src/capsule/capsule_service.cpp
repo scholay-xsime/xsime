@@ -1164,10 +1164,12 @@ void CapsuleService::ReadClient(Client* client) {
 
 void CapsuleService::CloseClient(int fd) {
     bool clients_empty = false;
+    pid_t dropped = 0;
     {
         std::lock_guard<std::recursive_mutex> lock(clients_mu_);
         for (auto iterator = clients_.begin(); iterator != clients_.end(); ++iterator) {
             if (iterator->fd == fd) {
+                dropped = rimes::buffer::PeerProcess(fd);
                 close(fd);
                 clients_.erase(iterator);
                 clients_empty = clients_.empty();
@@ -1176,7 +1178,7 @@ void CapsuleService::CloseClient(int fd) {
         }
     }
     if (clients_empty && !headless_) {
-        post_([this, alive = alive_] { if (alive->load()) ScheduleUiRespawn(); });
+        post_([this, alive = alive_, dropped] { if (alive->load()) ScheduleUiRespawn(dropped); });
     }
 }
 
@@ -1185,11 +1187,11 @@ bool CapsuleService::HasUiClients() {
     return !clients_.empty();
 }
 
-void CapsuleService::ScheduleUiRespawn() {
+void CapsuleService::ScheduleUiRespawn(pid_t dropped) {
     if (headless_ || !WantsUi()) {
         return;
     }
-    dropped_ui_pid_ = ui_pid_;
+    dropped_ui_pid_ = dropped;
     ui_respawn_attempt_ = 0;
     ArmUiRespawnTimer(50000);
 }
@@ -1225,8 +1227,12 @@ void CapsuleService::WriteAll(const std::string& payload, bool revoke) {
     std::lock_guard<std::recursive_mutex> lock(clients_mu_);
     for (auto iterator = clients_.begin(); iterator != clients_.end();) {
         if (!iterator->outgoing.Queue(shared, revoke)) {
+            const auto dropped = rimes::buffer::PeerProcess(iterator->fd);
             close(iterator->fd);
             iterator = clients_.erase(iterator);
+            // The socket thread no longer sees this one end.
+            if (clients_.empty() && !headless_)
+                post_([this, alive = alive_, dropped] { if (alive->load()) ScheduleUiRespawn(dropped); });
             continue;
         }
         ++iterator;

@@ -177,7 +177,7 @@ private:
     void DropCaptureForSwitch(std::string_view reason);
     void ArmFocusGraceTimer();
     void CancelFocusGraceTimer();
-    void ScheduleUiRespawn();
+    void ScheduleUiRespawn(pid_t dropped);
     void ArmUiRespawnTimer(int delay_us);
     void ArmHoldTimer();
     void CancelHoldTimer();
