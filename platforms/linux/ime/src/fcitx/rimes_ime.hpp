@@ -23,6 +23,7 @@
 #include "configuration.hpp"
 #include "local_translation.hpp"
 #include "ai_api.hpp"
+#include "ai_plugins.hpp"
 #include "codex_channel.hpp"
 #include "codex_image_jobs.hpp"
 #include "claude_channel.hpp"
@@ -124,6 +125,7 @@ private:
     rimes::runtime::AIWorker ai_worker_;
     rimes::runtime::CodexWorker codex_worker_;
     rimes::runtime::ClaudeWorker claude_worker_;
+    rimes::runtime::PluginWorker plugin_worker_;
     rimes::mailbox::CodexImageJobs codex_images_;
     std::unique_ptr<EventSourceTime> image_progress_timer_;
     std::string notified_image_;

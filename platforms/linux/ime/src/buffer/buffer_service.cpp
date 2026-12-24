@@ -545,7 +545,7 @@ void BufferService::CancelDerived() {
     derived_request_.reset();
     derived_.Cancel();
     result_pending_.clear(); result_pending_id_.clear();
-    derived_logical_blocks_.clear(); derived_error_.clear();
+    derived_logical_blocks_.clear(); derived_whole_.clear(); derived_error_.clear();
 }
 
 void BufferService::SynchronizeDerived() {
@@ -574,7 +574,7 @@ void BufferService::SynchronizeDerived() {
 
 void BufferService::ConfigurePluginOptions(const rimes::runtime::Json& configuration) {
     plugin_options_.clear();
-    for (const auto* id : {"builtin.codex-cli", "builtin.claude-code-cli"}) {
+    for (const auto* id : {"builtin.codex-cli", "builtin.claude-code-cli", "builtin.polisher", "builtin.latex", "builtin.scholay"}) {
         const auto settings = rimes::runtime::ConfigurationStore::NormalizePlugin(id,
             configuration.at("plugins").value(id, rimes::runtime::Json::object()));
         for (const auto& field : rimes::runtime::PluginFields(id)) {
@@ -616,7 +616,7 @@ bool BufferService::Generate() {
             Publish();
             return accepted;
         }
-        derived_error_.clear(); derived_logical_blocks_.clear();
+        derived_error_.clear(); derived_logical_blocks_.clear(); derived_whole_.clear();
         if (derived_cancel_) derived_cancel_->store(true);
         derived_request_ = request;
         derived_cancel_ = std::make_shared<std::atomic<bool>>(false);
@@ -624,7 +624,7 @@ bool BufferService::Generate() {
             if (!alive->load()) return;
             post([this, alive, request, update = std::move(update)] {
                 if (!alive->load()) return;
-                const auto& [alternative, text, finished, success, message, blocks] = update;
+                const auto& [alternative, text, finished, success, message, blocks, whole] = update;
                 SynchronizeDerived();
                 bool grant = false;
                 try { grant = validate_ && validate_(request.lease); } catch (const std::exception&) {}
@@ -633,6 +633,7 @@ bool BufferService::Generate() {
                     derived_error_ = message;
                 if (finished && success) derived_error_.clear();
                 const bool valid = text.empty() || derived_.Update(request, grant, alternative, text);
+                if (whole) derived_whole_.insert(alternative);
                 if (finished && success && !blocks.empty()) {
                     std::string joined;
                     for (const auto& block : blocks) joined += block;

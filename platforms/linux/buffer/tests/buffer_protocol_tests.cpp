@@ -102,6 +102,10 @@ int main() {
     Expect(rimes::buffer::ParseCommand(R"({"op":"configure_plugin","plugin":"builtin.codex-cli","id":"skill","value":""})", &command, &error) && command.text.empty(),
            "explicit empty Skill is retained");
     Expect(!rimes::buffer::ParseCommand(R"({"op":"configure_plugin","plugin":"builtin.codex-cli","id":"apiKey","value":"x"})", &command, &error), "renderer cannot set credentials");
+    for (const auto* option : {"connector", "citationStyle", "timing"})
+        Expect(rimes::buffer::ParseCommand(std::string(R"({"op":"configure_plugin","plugin":"builtin.scholay","id":")") + option + R"(","value":"x"})", &command, &error) &&
+               command.id == option, "toolbar option of a plug-in");
+    Expect(!rimes::buffer::ParseCommand(R"({"op":"configure_plugin","plugin":"builtin.scholay","id":"minicodAPIKey","value":"x"})", &command, &error), "renderer cannot set a plug-in's key");
     auto dual = snapshot;
     dual.active_plugin = "builtin.fixture";
     dual.phase = rimes::buffer::DerivedPhase::Ready;

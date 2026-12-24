@@ -281,6 +281,45 @@ if(RIMES_BUILD_TESTS)
     add_test(NAME codex-channel COMMAND rimes-codex-tests "${CMAKE_CURRENT_SOURCE_DIR}/tests/codex_fixture.py")
 endif()
 
+# The rules of the plug-ins that write into the Buffer, shared with other hosts.
+set(RIMES_SHARED_PLUGINS "${RIMES_REPOSITORY_ROOT}/OfficialPlugins/native/shared")
+add_library(RimesSharedPlugins STATIC
+    "${RIMES_SHARED_PLUGINS}/latex/latex_core.cpp"
+    "${RIMES_SHARED_PLUGINS}/scholay/reference_core.cpp"
+    "${RIMES_SHARED_PLUGINS}/stream-input/stream_core.cpp"
+    "${RIMES_SHARED_PLUGINS}/stream-input/stream_session.cpp"
+    "${RIMES_SHARED_PLUGINS}/stream-input/pinyin_hints.cpp"
+    "${RIMES_SHARED_PLUGINS}/stream-input/semantic_segments.cpp"
+    "${RIMES_SHARED_PLUGINS}/stream-input/unicode_text.cpp"
+    "${RIMES_SHARED_PLUGINS}/morse/morse_core.cpp")
+target_compile_features(RimesSharedPlugins PUBLIC cxx_std_17)
+target_include_directories(RimesSharedPlugins PUBLIC "${RIMES_SHARED_PLUGINS}/latex" "${RIMES_SHARED_PLUGINS}/scholay"
+    "${RIMES_SHARED_PLUGINS}/stream-input" "${RIMES_SHARED_PLUGINS}/morse")
+target_link_libraries(RimesSharedPlugins PUBLIC RimesPluginCore)
+target_compile_options(RimesSharedPlugins PRIVATE -Wall -Wextra -Wpedantic -Werror)
+set_target_properties(RimesSharedPlugins PROPERTIES POSITION_INDEPENDENT_CODE ON)
+add_library(RimesAIPlugins STATIC core/connector.cpp core/ai_plugins.cpp)
+target_link_libraries(RimesAIPlugins PUBLIC RimesSharedPlugins RimesCodex RimesClaude PRIVATE PkgConfig::RuntimeCurl)
+target_compile_options(RimesAIPlugins PRIVATE -Wall -Wextra -Wpedantic -Werror)
+set_target_properties(RimesAIPlugins PROPERTIES POSITION_INDEPENDENT_CODE ON)
+if(RIMES_BUILD_TESTS)
+    foreach(core "latex/latex_core;latex/fixtures/mac" "scholay/reference_core;scholay/fixtures/reference_mac"
+            "stream-input/stream_core;stream-input/fixtures/mac" "morse/morse_core;morse/fixtures/morse_mac")
+        list(GET core 0 source)
+        list(GET core 1 fixture)
+        get_filename_component(name "${source}" NAME)
+        string(REPLACE "_" "-" name "${name}")
+        add_executable(rimes-shared-${name}-tests "${RIMES_SHARED_PLUGINS}/${source}_tests.cpp")
+        target_link_libraries(rimes-shared-${name}-tests PRIVATE RimesSharedPlugins)
+        target_compile_options(rimes-shared-${name}-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+        add_test(NAME shared-${name} COMMAND rimes-shared-${name}-tests "${RIMES_SHARED_PLUGINS}/${fixture}.json")
+    endforeach()
+    add_executable(rimes-ai-plugins-tests tests/ai_plugins_tests.cpp)
+    target_link_libraries(rimes-ai-plugins-tests PRIVATE RimesAIPlugins)
+    target_compile_options(rimes-ai-plugins-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    add_test(NAME ai-plugins COMMAND rimes-ai-plugins-tests)
+endif()
+
 pkg_check_modules(RuntimeGtk REQUIRED IMPORTED_TARGET gtk+-3.0)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${RIMES_REPOSITORY_ROOT}/Sources/RimeBuffer/RimeUI.swift"
@@ -327,7 +366,7 @@ target_include_directories(RimesPracticeUI PUBLIC ../typing-practice/ui PRIVATE 
 target_link_libraries(RimesPracticeUI PUBLIC RimesStatisticsUI RimesPracticeCore RimesTypingMaterials)
 target_compile_options(RimesPracticeUI PRIVATE -Wall -Wextra -Wpedantic -Werror)
 add_executable(rimes-settings ui/settings.cpp ui/application_update.cpp)
-target_link_libraries(rimes-settings PRIVATE RimesProductDocuments PkgConfig::RuntimeCurl RimesDesktopUI RimesCodex RimesClaude RimesChordUI RimesStatisticsUI RimesPracticeUI RimesSchemeImport yaml-cpp::yaml-cpp)
+target_link_libraries(rimes-settings PRIVATE RimesProductDocuments PkgConfig::RuntimeCurl RimesDesktopUI RimesSharedPlugins RimesCodex RimesClaude RimesChordUI RimesStatisticsUI RimesPracticeUI RimesSchemeImport yaml-cpp::yaml-cpp)
 target_compile_definitions(rimes-settings PRIVATE RIMES_PRODUCT_VERSION="${RIMES_PRODUCT_VERSION}")
 add_dependencies(rimes-settings rimes-translation)
 target_compile_options(rimes-settings PRIVATE -Wall -Wextra -Wpedantic -Werror)

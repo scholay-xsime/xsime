@@ -93,12 +93,31 @@ std::vector<Field> PluginFields(std::string_view id) {
                     {"high", "high"},
                     {"xhigh", "xhigh"},
                     {"max", "max"}})};
+  const auto connector = [](const char* initial) {
+    return Choice("connector", "AI 连接器", initial,
+                  {{"codex-cli", "ChatGPT"},
+                   {"claude-code-cli", "Claude"},
+                   {"openai-compatible", "AI API"}});
+  };
+  if (id == "builtin.polisher" || id == "builtin.latex")
+    return {connector("codex-cli")};
+  if (id == "builtin.scholay")
+    return {{"minicodAPIKey", "Minicod API Key", "用于向 minicod.com 检索论文；留空保持不变。",
+             FieldKind::Secret, "", {}, 0, 67},
+            connector("codex-cli"),
+            Choice("citationStyle", "引用格式", "gbt7714",
+                   {{"gbt7714", "GB/T 7714"},
+                    {"apa7", "APA 7"},
+                    {"mla9", "MLA 9"},
+                    {"chicago-author-date", "Chicago A-D"},
+                    {"vancouver", "Vancouver"},
+                    {"ieee", "IEEE"}})};
+  if (id == "builtin.morse")
+    return {Choice("timing", "速度", "standard",
+                   {{"slow", "慢"}, {"standard", "标准"}, {"fast", "快"}})};
   if (id == "builtin.stream-input")
     return {
-        Choice("connector", "AI 连接器", "openai-compatible",
-               {{"openai-compatible", "AI API"},
-                {"codex-cli", "ChatGPT"},
-                {"claude-code-cli", "Claude"}}),
+        connector("openai-compatible"),
         {"candidateCount",
          "候选数量",
          "显示 1–5 个候选。",
@@ -465,9 +484,17 @@ RequestConfiguration ConfigurationStore::Freeze(std::string_view id) const {
           id, value.at("plugins").value(std::string(id), Json::object())),
       Json::object(),
       {}};
+  for (const auto &field : PluginFields(id))
+    if (field.kind == FieldKind::Secret)
+      result.secrets[field.id] = PluginSecret(id, field.id);
+  if (result.plugin.contains("connector")) {
+    result.connector = result.plugin.at("connector");
+    const auto owner = "builtin." + result.connector;
+    result.connector_plugin = NormalizePlugin(
+        owner, value.at("plugins").value(owner, Json::object()));
+  }
   const bool needs_api = id == "builtin.openai-compatible" ||
-                         (id == "builtin.stream-input" &&
-                          result.plugin.at("connector") == "openai-compatible");
+                         result.connector == "openai-compatible";
   if (needs_api)
     for (const auto &provider : value.at("providers"))
       if (provider.at("id") == value.at("activeProvider")) {
@@ -483,6 +510,20 @@ RequestConfiguration ConfigurationStore::Freeze(std::string_view id) const {
         result.provider.erase("credential");
       }
   return result;
+}
+std::string ConfigurationStore::PluginSecret(std::string_view id, std::string_view field) const {
+    const auto bytes = credentials_.Read("plugin." + std::string(id) + "." + std::string(field), 8192);
+    Require(!bytes || Plain(*bytes, 8192));
+    return bytes.value_or("");
+}
+void ConfigurationStore::SavePluginSecret(std::string_view id, std::string_view field, std::string_view value) const {
+    const auto fields = PluginFields(id);
+    const auto known = std::find_if(fields.begin(), fields.end(), [&](const Field& f) {
+        return f.id == field && f.kind == FieldKind::Secret; });
+    Require(known != fields.end() && Plain(std::string(value), static_cast<std::size_t>(known->maximum)));
+    const auto name = "plugin." + std::string(id) + "." + std::string(field);
+    if (value.empty()) credentials_.Remove(name);
+    else credentials_.Write(name, value);
 }
 // Linux currently stores one text model per profile. Both UUIDs identify that
 // stable slot; profile revision changes on edits/credential rotation, not on

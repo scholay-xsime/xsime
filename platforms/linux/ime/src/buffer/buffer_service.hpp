@@ -6,6 +6,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -37,6 +38,7 @@ public:
         bool finished = false, success = true;
         std::string message;
         std::vector<std::string> logical_blocks;
+        bool whole = false; // never cut the text into smaller pieces
     };
     using ResultFn = std::function<void(ResultUpdate)>;
     using RunDerived = std::function<void(rimes::buffer::DerivedRequest,
@@ -203,6 +205,7 @@ private:
     std::string result_pending_id_;
     std::map<unsigned, std::vector<std::string>> derived_logical_blocks_;
     std::string derived_error_;
+    std::set<unsigned> derived_whole_;
     bool delivery_conflict_ = false;
     std::optional<rimes::plugins::Lease> translation_lease_;
     std::optional<rimes::runtime::RequestConfiguration> translation_configuration_;

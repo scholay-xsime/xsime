@@ -161,6 +161,27 @@ int main() {
           "builtin.apple-translation",
           {{"sourceLanguage", "en"}, {"targetLanguage", "en"}});
     });
+    {
+      ConfigurationStore own(root / "plug-in-settings");
+      auto next = own.Load();
+      next["plugins"]["builtin.scholay"] = {{"connector", "claude-code-cli"}, {"citationStyle", "ieee"}};
+      next["plugins"]["builtin.claude-code-cli"] = {{"model", "sonnet"}};
+      own.SavePluginSecret("builtin.scholay", "minicodAPIKey", "fixture-key");
+      own.Save(next, next.at("revision"));
+      const auto frozen = own.Freeze("builtin.scholay");
+      Check(frozen.connector == "claude-code-cli" && frozen.connector_plugin.at("model") == "sonnet" &&
+                frozen.connector_plugin.at("effort") == "medium" && frozen.plugin.at("citationStyle") == "ieee",
+            "connector settings not frozen with the plug-in");
+      Check(frozen.secrets.at("minicodAPIKey") == "fixture-key" && own.Load().dump().find("fixture-key") == std::string::npos,
+            "plug-in key missing or in the preferences");
+      Check(own.Freeze("builtin.polisher").connector == "codex-cli" && own.Freeze("builtin.polisher").secrets.empty(),
+            "another plug-in sees the key");
+      own.SavePluginSecret("builtin.scholay", "minicodAPIKey", "");
+      Check(own.Freeze("builtin.scholay").secrets.at("minicodAPIKey").empty(), "removed key is back");
+      Reject([&] { own.SavePluginSecret("builtin.scholay", "connector", "x"); });
+      Reject([&] { own.SavePluginSecret("builtin.scholay", "minicodAPIKey", "a\nb"); });
+      Reject([&] { ConfigurationStore::NormalizePlugin("builtin.scholay", {{"minicodAPIKey", "x"}}); });
+    }
     // An unsafe retired blob must not turn an already committed preferences
     // transaction into a claimed rollback, nor follow/delete the other link.
     const auto retired =

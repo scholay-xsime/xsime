@@ -136,6 +136,8 @@ RimesIme::RimesIme(Instance* instance)
         {[] {}, [this] { claude_worker_.CancelAll(); }});
     plugins_.Register(rimes::plugins::CompiledAdapters().at("builtin.codex-cli"),
         {[] {}, [this] { codex_worker_.CancelAll(); codex_images_.Cancel(); }});
+    for (const auto* id : {"builtin.polisher", "builtin.latex", "builtin.scholay"})
+        plugins_.Register(rimes::plugins::CompiledAdapters().at(id), {[] {}, [this] { plugin_worker_.CancelAll(); }});
     for (const auto* module : {"terminal", "chat", "inbox"}) {
         const auto id = std::string("builtin.mailbox.") + module;
         if (std::string(module) == "inbox")
@@ -240,6 +242,27 @@ RimesIme::RimesIme(Instance* instance)
                         event.finished ? rimes::runtime::ClaudeErrorMessage(event.error) : event.activity,
                         std::move(event.blocks)});
                 });
+        }, false);
+    // One text comes back as one block: a formula or a citation is not cut at its commas.
+    const auto whole = [this](rimes::runtime::PluginWorker::Work work, auto cancelled, BufferService::ResultFn receive) {
+        plugin_worker_.Run(std::move(work), std::move(cancelled), [receive = std::move(receive)](rimes::runtime::PluginAnswer answer) {
+            BufferService::ResultUpdate update{0, std::move(answer.text), answer.finished, answer.success, std::move(answer.message), {}};
+            update.whole = true;
+            receive(std::move(update));
+        });
+    };
+    for (const auto kind : {rimes::latex::Kind::Polisher, rimes::latex::Kind::Latex})
+        buffer_->RegisterDerivedAdapter(rimes::latex::PluginID(kind), "ai.generate",
+            [whole, kind](auto request, auto configuration, auto cancelled, auto receive) {
+                whole([kind, text = std::move(request.text), configuration](auto& stop, const auto& answer) {
+                    rimes::runtime::RunWriter(kind, text, configuration, stop, answer);
+                }, std::move(cancelled), std::move(receive));
+            }, false);
+    buffer_->RegisterDerivedAdapter("builtin.scholay", "ai.generate",
+        [whole](auto request, auto configuration, auto cancelled, auto receive) {
+            whole([text = std::move(request.text), configuration](auto& stop, const auto& answer) {
+                rimes::runtime::RunReference(text, configuration, stop, answer);
+            }, std::move(cancelled), std::move(receive));
         }, false);
     buffer_->BindImages([this, post](auto request, auto configuration) {
         const auto inbox = plugins_.Authorize("builtin.mailbox.inbox", "mailbox.navigate");

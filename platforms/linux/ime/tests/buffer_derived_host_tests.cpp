@@ -102,6 +102,17 @@ int main() {
                 previous({0, "late", true, true}); drain();
                 Check(host.derived().Results().empty(), "late result regained authority");
             }
+            for (const bool whole : {false, true}) {
+                prepare();
+                fcitx::BufferService::ResultUpdate formula{0, "第一句。第二句。", true, true};
+                formula.whole = whole;
+                late(formula); drain();
+                host.Publish();
+                std::ifstream shown_file(dump_path);
+                Snapshot shown;
+                Check(ParseSnapshot(std::string((std::istreambuf_iterator<char>(shown_file)), std::istreambuf_iterator<char>()), &shown) &&
+                      (shown.result_blocks.size() == 1) == whole, "a whole answer was cut, or a common one was not");
+            }
             prepare();
             late({0, "partial", false, true}); drain();
             late({0, "", true, false}); drain();

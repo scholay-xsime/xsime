@@ -50,6 +50,8 @@ struct Command {
     int peer = -1; // Filled by the host socket, never trusted from JSON.
 };
 
+// The settings a plug-in may show in the toolbar. Keys and paths are not among them.
+bool ToolbarOption(std::string_view id);
 struct PluginChoice { std::string id, name; };
 struct PluginOption { std::string id, title, value; std::vector<PluginChoice> choices; };
 struct Snapshot {

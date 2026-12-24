@@ -3,6 +3,7 @@
 #include "native_buffer_metrics.hpp"
 #include "desktop.hpp"
 #include "official_catalog.hpp"
+#include "reference_core.hpp"
 #include "shortcuts.hpp"
 #include "launcher_client.hpp"
 #include "gateway_access.hpp"
@@ -570,12 +571,30 @@ struct Settings {
         gtk_widget_set_margin_end(resources, 18);
         gtk_container_add(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(dialog))), resources);
       }
+      for (const auto &field : PluginFields(id))
+        if (field.kind == FieldKind::Secret) {
+          auto *clear = Button("清除密钥…", [this, dialog, id, field = field.id] {
+            if (Confirm(GTK_WINDOW(dialog), "清除此插件的 API Key？", "其他设置不变。"))
+              Try([&] { config.SavePluginSecret(id, field, ""); Save(saved); });
+          });
+          gtk_widget_set_margin_start(clear, 18);
+          gtk_widget_set_margin_end(clear, 18);
+          gtk_widget_set_sensitive(clear, !config.PluginSecret(id, field.id).empty());
+          gtk_container_add(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(dialog))), clear);
+        }
       gtk_widget_show_all(dialog);
       const auto response = gtk_dialog_run(GTK_DIALOG(dialog));
       try {
         if (response == GTK_RESPONSE_ACCEPT) {
           auto next = saved;
           next["plugins"][id] = form.Values();
+          for (const auto &field : PluginFields(id))
+            if (field.kind == FieldKind::Secret && !form.Secret(field.id).empty()) {
+              if (id == "builtin.scholay")
+                if (const auto problem = rimes::reference::KeyProblem(form.Secret(field.id)))
+                  throw std::runtime_error(*problem);
+              config.SavePluginSecret(id, field.id, form.Secret(field.id));
+            }
           Save(next);
         } else if (response == 1 &&
                    Confirm(GTK_WINDOW(dialog), "恢复此插件的默认设置？",

@@ -41,6 +41,12 @@ std::string ReadText(const Json& value, const char* key, const std::string& fall
 }
 } // namespace
 
+bool ToolbarOption(std::string_view id) {
+    for (const auto* known : {"model", "effort", "skill", "connector", "citationStyle", "timing"})
+        if (id == known) return true;
+    return false;
+}
+
 Snapshot MakeSnapshot(const BufferModel& model) {
     Snapshot snapshot;
     snapshot.generation = model.generation();
@@ -173,7 +179,7 @@ bool ParseSnapshot(std::string_view text, Snapshot* output) {
             if (!options.is_array() || options.size() > 3) return false;
             for (const auto& item : options) {
                 PluginOption option{ReadText(item, "id"), ReadText(item, "title"), ReadText(item, "value"), {}};
-                if ((option.id != "model" && option.id != "effort" && option.id != "skill") || option.title.size() > 64 || option.value.size() > 256) return false;
+                if (!ToolbarOption(option.id) || option.title.size() > 64 || option.value.size() > 256) return false;
                 const auto& choices = item.at("choices");
                 if (!choices.is_array() || choices.empty() || choices.size() > 64) return false;
                 for (const auto& choice : choices) {
@@ -275,7 +281,7 @@ bool ParseCommand(std::string_view text, Command* command, std::string* error) {
         if (next.op == CommandOp::ConfigurePlugin) {
             next.plugin = ReadText(value, "plugin"); next.id = ReadText(value, "id"); next.text = ReadText(value, "value");
             if (next.plugin.empty() || next.plugin.size() > 128 || !value.contains("value") || next.text.size() > 256 ||
-                (next.id != "model" && next.id != "effort" && next.id != "skill")) throw std::runtime_error("Invalid plugin option");
+                !ToolbarOption(next.id)) throw std::runtime_error("Invalid plugin option");
         }
         if (next.op == CommandOp::ReceiveMailbox) {
             next.id = ReadText(value, "id"); next.thread = ReadText(value, "thread");

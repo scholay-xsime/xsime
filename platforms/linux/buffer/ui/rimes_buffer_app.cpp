@@ -43,6 +43,15 @@ constexpr int kWindowHeight = rimes::native::bufferHeight;
 constexpr int kToolbarHeight = 30;
 constexpr int kGapAroundCaret = 10;
 
+struct ToolbarOption { const char* id; int width; const char* title; };
+constexpr ToolbarOption kToolbarOptions[] = {
+    {"connector", 112, "选择 AI 连接器"}, {"citationStyle", 118, "引用格式；投稿前请核对"}, {"timing", 88, "速度"},
+    {"model", 132, "AI 模型"}, {"effort", 88, "推理深度"}, {"skill", 118, "AI 技能"}};
+int OptionWidth(const std::string& id) {
+    for (const auto& option : kToolbarOptions) if (id == option.id) return option.width;
+    return 88;
+}
+
 struct App {
     GtkWidget* window = nullptr;
     GtkWidget* root = nullptr;
@@ -259,7 +268,7 @@ void Refresh(App* app) {
             // The window cannot be resized, so it takes the natural width of what is in it.
             auto* label = GTK_LABEL(gtk_bin_get_child(GTK_BIN(button)));
             gtk_label_set_ellipsize(label, PANGO_ELLIPSIZE_END); gtk_label_set_max_width_chars(label, 1);
-            const int width = id == "model" ? 132 : id == "effort" ? 88 : 118;
+            const int width = OptionWidth(id);
             gtk_widget_set_size_request(button, s.width < kWindowWidth ? width * 2 / 5 : width, rimes::native::controlSize);
         }
     }
@@ -759,11 +768,10 @@ void BuildUi(App* app) {
     app->selector = Button("Default  ⌄", [app] { PluginMenu(app, app->selector); }, "rimes-selector");
     gtk_widget_set_can_focus(app->selector, FALSE);
     Add(tools, app->selector);
-    for (const auto& [field, width] : std::vector<std::pair<std::string, int>>{{"model", 132}, {"effort", 88}, {"skill", 118}}) {
-        auto* button = Button("", [app, field] { PluginOptionMenu(app, field); }, "rimes-selector");
+    for (const auto& [field, width, title] : kToolbarOptions) {
+        auto* button = Button("", [app, id = std::string(field)] { PluginOptionMenu(app, id); }, "rimes-selector");
         Class(button, "rimes-ai-option");
         gtk_widget_set_can_focus(button, FALSE); gtk_widget_set_size_request(button, width, rimes::native::controlSize);
-        const char* title = field == "model" ? "AI 模型" : field == "effort" ? "推理深度" : "AI 技能";
         gtk_widget_set_tooltip_text(button, title); atk_object_set_name(gtk_widget_get_accessible(button), title);
         app->plugin_options[field] = button; Add(tools, button);
     }
