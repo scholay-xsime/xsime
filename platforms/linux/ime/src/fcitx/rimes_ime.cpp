@@ -113,6 +113,15 @@ RimesIme::RimesIme(Instance* instance)
         GError* error = nullptr;
         const bool launched = g_spawn_async(nullptr, arguments, nullptr, G_SPAWN_DEFAULT, nullptr, nullptr, nullptr, &error);
         g_clear_error(&error); return launched;
+    }, [this] {
+        // Not Authorize: that asks for the plug-in selected in the Buffer, and this one has its own window.
+        const auto* music = plugins_.Find("builtin.music");
+        if (!music || !music->enabled) return false;
+        const char* program = access(RIMES_INSTALLED_MUSIC_APP, X_OK) == 0 ? RIMES_INSTALLED_MUSIC_APP : RIMES_BUILD_MUSIC_APP;
+        gchar* arguments[] = {const_cast<gchar*>(program), nullptr};
+        GError* error = nullptr;
+        const bool launched = g_spawn_async(nullptr, arguments, nullptr, G_SPAWN_DEFAULT, nullptr, nullptr, nullptr, &error);
+        g_clear_error(&error); return launched;
     });
     buffer_->SetManagedHotkey(); capsule_->SetManagedHotkey();
     desktop_shortcuts_ = std::make_unique<DesktopShortcuts>(instance_->eventLoop(),
@@ -147,6 +156,8 @@ RimesIme::RimesIme(Instance* instance)
                 {[this] { gateway_->SetModuleEnabled(true); }, [this] { gateway_->SetModuleEnabled(false); codex_images_.Cancel(); }});
         else plugins_.Register(rimes::plugins::CompiledAdapters().at(id), {[] {}, [] {}});
     }
+    // Its own window reads the same state and closes when the plug-in is switched off.
+    plugins_.Register(rimes::plugins::CompiledAdapters().at("builtin.music"), {[] {}, [] {}});
     plugins_.Register(rimes::plugins::CompiledAdapters().at("builtin.fly-chord-learning"),
         {[this] { if (chord_) chord_->Enable(true); },
          [this] { if (chord_) chord_->Enable(false); }});

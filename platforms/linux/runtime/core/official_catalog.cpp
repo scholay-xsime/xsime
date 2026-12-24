@@ -15,6 +15,7 @@ std::map<std::string, Descriptor> CompiledAdapters() {
         {"builtin.scholay", {"builtin.scholay", "Reference", "0.1.0", Kind::Buffer, {"buffer.read", "ai.generate", "reference.search"}}},
         {"builtin.stream-input", {"builtin.stream-input", "意识流输入", "1.4.0", Kind::Buffer, {"buffer.read", "ai.generate"}}},
         {"builtin.morse", {"builtin.morse", "摩斯电码", "0.1.0", Kind::Buffer, {"buffer.write", "audio.play"}}},
+        {"builtin.music", {"builtin.music", "电音演奏", "0.2.3", Kind::Buffer, {"audio.play"}}},
         {"builtin.mailbox.inbox", {"builtin.mailbox.inbox", "收件", "1.1.0", Kind::Mailbox, {"mailbox.navigate"}}},
         {"builtin.mailbox.chat", {"builtin.mailbox.chat", "对话", "1.1.0", Kind::Mailbox, {"mailbox.navigate"}}},
         {"builtin.mailbox.terminal", {"builtin.mailbox.terminal", "终端", "1.1.0", Kind::Mailbox, {"mailbox.navigate"}}},

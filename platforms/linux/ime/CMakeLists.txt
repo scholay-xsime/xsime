@@ -291,6 +291,8 @@ if(RIMES_BUILD_FCITX5)
         RIMES_BUILD_CAPSULE_SYNC="$<TARGET_FILE:rimes-capsule-sync>"
         RIMES_INSTALLED_MAILBOX="${CMAKE_INSTALL_FULL_BINDIR}/rimes-mailbox"
         RIMES_BUILD_MAILBOX="${CMAKE_BINARY_DIR}/rimes-mailbox"
+        RIMES_INSTALLED_MUSIC_APP="${CMAKE_INSTALL_FULL_BINDIR}/rimes-music"
+        RIMES_BUILD_MUSIC_APP="${CMAKE_BINARY_DIR}/rimes-music"
     )
     set_target_properties(rimes PROPERTIES
         PREFIX ""
@@ -358,6 +360,9 @@ if(RIMES_BUILD_FCITX5)
         add_dependencies(rimes rimes-mailbox)
         install(TARGETS rimes-mailbox DESTINATION "${CMAKE_INSTALL_BINDIR}")
         install(FILES "${RIMES_MAILBOX_ROOT}/ui/org.scholay.rimes.mailbox.desktop" DESTINATION "${CMAKE_INSTALL_DATADIR}/applications")
+        set(RIMES_IME_ROOT "${CMAKE_CURRENT_SOURCE_DIR}")
+        add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../music" "music")
+        add_dependencies(rimes rimes-music)
         add_executable(rimes-schemes src/schemes/scheme_manager.cpp)
         target_include_directories(rimes-schemes PRIVATE ${GTK3_INCLUDE_DIRS})
         target_link_libraries(rimes-schemes PRIVATE RimesEngine RimesSchemeImport ${GTK3_LIBRARIES})

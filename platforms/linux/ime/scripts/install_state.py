@@ -16,7 +16,7 @@ REPO_ROOT = Path(__file__).resolve().parents[4]
 RECEIPT = "share/rimes/ime-install-manifest.json"
 PROGRAMS = {"rimes-buffer", "rimes-buffer-ctl", "rimes-capsule",
             "rimes-capsule-ctl", "rimes-schemes", "rimes-plugins", "rimes-settings", "rimes-mailbox", "rimes-gateway", "rimes-translation", "rimes-launch",
-            "rimes-mail-probe"}
+            "rimes-mail-probe", "rimes-music"}
 
 
 def managed_path(raw):
@@ -38,11 +38,13 @@ def managed_path(raw):
                    "share/applications/org.scholay.rimes.schemes.desktop",
                    "share/applications/org.scholay.rimes.settings.desktop",
                    "share/applications/org.scholay.rimes.mailbox.desktop",
+                   "share/applications/org.scholay.rimes.music.desktop",
                    "share/applications/org.scholay.rimes.buffer.desktop",
                    "share/applications/org.scholay.rimes.capsule.desktop"}
         or re.fullmatch(r"share/icons/hicolor/[^/]+/apps/rimes\.(?:png|svg)", raw)
         or raw.startswith("share/licenses/rimes/")
         or raw.startswith("share/rimes/data/")
+        or raw in {"share/rimes/music/Black_Pearl_4_LV2.sf2", "share/rimes/music/AVL-README.txt", "share/rimes/music/provenance.json"}
         or raw.startswith("share/rimes/skills/imagegen/")
     )
     if not allowed or any(p in {"build", "userdb", "schemes", "learning"}

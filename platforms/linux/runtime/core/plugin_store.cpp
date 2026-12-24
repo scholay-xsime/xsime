@@ -39,6 +39,7 @@ void ValidateContribution(const Json& value) {
         {"ai.channel.v1", {"buffer", {"buffer.read", "ai.generate"}}},
         {"ai.prompt.v1", {"buffer", {"buffer.read", "ai.generate"}}},
         {"stream.pinyin.v1", {"buffer", {"buffer.read", "ai.generate"}}},
+        {"music.keyboard.v1", {"buffer", {"audio.play"}}},
         {"input.chord.v1", {"extension", {"input.chord"}}},
         {"metrics.v1", {"extension", {"metrics.aggregate"}}},
         {"typing.practice.v1", {"extension", {"metrics.aggregate"}}}

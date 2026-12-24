@@ -90,7 +90,7 @@ The bundled typing-speed extension provides **打字测速 → 文章练习 / �
 
 Use **XSIME Buffer**, **XSIME Capsule**, **XSIME Mailbox** or **XSIME Settings** from the application
 menu, even when another input method is selected. `rimes-launch buffer`,
-`rimes-launch capsule`, `rimes-launch mailbox` and `rimes-launch settings` provide the same entry points
+`rimes-launch capsule`, `rimes-launch mailbox`, `rimes-launch music` and `rimes-launch settings` provide the same entry points
 for system custom shortcuts. They start Fcitx5 if necessary; add XSIME to its
 input-method group first. A Buffer or Capsule launch selects XSIME for the focused
 input context, waits for activation and then captures it. Changing focus or
