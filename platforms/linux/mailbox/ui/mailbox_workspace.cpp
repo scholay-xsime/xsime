@@ -57,6 +57,26 @@ void Post(std::function<void()> fn) {
         new std::function<void()>(std::move(fn)),
         +[](gpointer data) { delete static_cast<std::function<void()>*>(data); });
 }
+// Another part of XSIME may be using the files for a moment. Nothing was written
+// then, so what was pressed is tried again. Never on the window's own thread.
+void Patiently(const std::function<void()>& action) {
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    for (;;) {
+        try {
+            return action();
+        } catch (const runtime::StorageBusy&) {
+            if (std::chrono::steady_clock::now() >= until)
+                throw;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+    }
+}
+// The row on screen may lag behind the last write. Only a changed conversation
+// refuses what was pressed.
+Json Stored(const Store& store, const Json& row) {
+    auto stored = store.Get(row.at("id"));
+    return ConversationRevision(stored) == ConversationRevision(row) ? stored : row;
+}
 GtkWidget* Named(GtkWidget* widget, const char* name) {
     gtk_widget_set_name(widget, name);
     return widget;
@@ -1190,23 +1210,27 @@ struct Workspace::Impl {
         const bool queued = clipboard->Restore(
             std::move(archive), false, finish,
             [this, authorization, epoch, row, message, grant, plugin](const auto& write) {
-                packages.WithEnabledGrant(
-                    plugin, grant,
-                    [&] {
-                        Store source_store(root, {}, [authorization, epoch](const auto& publish) {
-                            std::lock_guard<std::mutex> lock(authorization->mutex);
-                            if (authorization->alive && !authorization->protected_session &&
-                                authorization->epoch == epoch)
-                                publish();
-                        });
-                        source_store.WithMessage(
-                            row.at("id"), Revision(row), message.at("id"),
-                            [&](const Json&, const Json& current, const Commit& gate) {
-                                if (current.at("body") == message.at("body"))
-                                    gate(write);
+                Patiently([&] {
+                    packages.WithEnabledGrant(
+                        plugin, grant,
+                        [&] {
+                            Store source_store(root, {}, [authorization, epoch](const auto& publish) {
+                                std::lock_guard<std::mutex> lock(authorization->mutex);
+                                if (authorization->alive && !authorization->protected_session &&
+                                    authorization->epoch == epoch)
+                                    publish();
                             });
-                    },
-                    false);
+                            // Only this message counts, and its text is compared.
+                            source_store.WithMessage(
+                                row.at("id"), Revision(source_store.Get(row.at("id"))),
+                                message.at("id"),
+                                [&](const Json&, const Json& current, const Commit& gate) {
+                                    if (current.at("body") == message.at("body"))
+                                        gate(write);
+                                });
+                        },
+                        false);
+                });
             });
         if (!queued)
             finish(false);
@@ -1313,7 +1337,7 @@ struct Workspace::Impl {
                     try {
                         Store store(root);
                         store.WithMessage(
-                            row.at("id"), Revision(row), message.at("id"),
+                            row.at("id"), Revision(Stored(store, row)), message.at("id"),
                             [&](const Json&, const Json& content, const Commit& gate) {
                                 const auto bytes = store.Image(content.at("imageFileName"));
                                 if (!bytes || bytes->size() < 24)
@@ -1498,27 +1522,23 @@ struct Workspace::Impl {
                               completed, committed, quiet] {
                 bool ok = false;
                 try {
-                    packages.WithEnabledGrant(
-                        plugin, grant,
-                        [&] {
-                            Store store(root, {},
-                                        [authorization, epoch](const std::function<void()>& write) {
-                                            std::lock_guard<std::mutex> lock(authorization->mutex);
-                                            if (authorization->alive &&
-                                                !authorization->protected_session &&
-                                                authorization->epoch == epoch)
-                                                write();
-                                        });
-                            // The row on screen may lag behind the last write.
-                            // Only a changed conversation refuses the action.
-                            const auto current = store.Get(row.at("id"));
-                            action(store,
-                                   ConversationRevision(current) == ConversationRevision(row)
-                                       ? current
-                                       : row);
-                            ok = true;
-                        },
-                        false);
+                    Patiently([&] {
+                        packages.WithEnabledGrant(
+                            plugin, grant,
+                            [&] {
+                                Store store(root, {},
+                                            [authorization, epoch](const std::function<void()>& write) {
+                                                std::lock_guard<std::mutex> lock(authorization->mutex);
+                                                if (authorization->alive &&
+                                                    !authorization->protected_session &&
+                                                    authorization->epoch == epoch)
+                                                    write();
+                                            });
+                                action(store, Stored(store, row));
+                                ok = true;
+                            },
+                            false);
+                    });
                 } catch (const std::exception&) {
                 }
                 Post([this, life, authorization, epoch, ok, completed, committed, quiet] {

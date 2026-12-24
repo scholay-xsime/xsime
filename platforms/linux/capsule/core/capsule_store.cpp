@@ -280,6 +280,7 @@ StoreStatus ContentStore::WithLock(const std::function<StoreStatus()>& body, std
         runtime::PrivateDirectory entries(entries_);
         auto lock = root.Lock(wait);
         return body();
+    } catch (const runtime::StorageBusy&) { throw; // only without waiting; nothing was written
     } catch (const std::exception&) { return IoFail(error, "Capsule storage is unavailable or its permissions changed"); }
 }
 
