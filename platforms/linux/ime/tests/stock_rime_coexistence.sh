@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Stock fcitx5-rime must load in the same Fcitx5 process as the installed
 # XSIME addon. With a shared glog its InitGoogleLogging aborted Fcitx5.
+# Then 你好 is typed with XSIME, stock Rime and stock Pinyin by turns, after a
+# restart too and with XSIME switched off, and the people's own files of the
+# other two must stay as they were.
 # This test installs and removes a distro package: disposable runners only.
 set -euo pipefail
 
@@ -8,6 +11,7 @@ if [[ "${1:-}" == --session ]]; then
     # Runs inside a private D-Bus session and X display.
     WORK=$2
     LOG="$WORK/fcitx5.log"
+    E2E="$(dirname -- "${BASH_SOURCE[0]}")/e2e"
     export HOME="$WORK/home" XDG_RUNTIME_DIR="$WORK/runtime" XDG_CONFIG_HOME="$WORK/config"
     export XDG_DATA_HOME="$WORK/data" XDG_CACHE_HOME="$WORK/cache"
     mkdir -p "$HOME" "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME/fcitx5" "$XDG_DATA_HOME" "$XDG_CACHE_HOME"
@@ -24,11 +28,31 @@ Name=rimes
 [Groups/0/Items/1]
 Name=rime
 
+[Groups/0/Items/2]
+Name=pinyin
+
 [GroupOrder]
 0=Default
 EOF
-    fcitx5 --disable=wayland,kimpanel,notificationitem > "$LOG" 2>&1 &
-    FCITX_PID=$!
+    # What someone who already used the other two would have.
+    STOCK_RIME="$XDG_DATA_HOME/fcitx5/rime" STOCK_PINYIN="$XDG_DATA_HOME/fcitx5/pinyin"
+    mkdir -p "$STOCK_RIME" "$STOCK_PINYIN/dictionaries" "$XDG_CONFIG_HOME/fcitx5/conf"
+    printf 'patch:\n  menu/page_size: 7\n  schema_list:\n    - schema: luna_pinyin_simp\n' > "$STOCK_RIME/default.custom.yaml"
+    printf '# Rime user dictionary\n公开词条\tgong kai ci tiao\t1\n' > "$STOCK_RIME/custom_phrase.txt"
+    printf '公开\n' > "$STOCK_PINYIN/dictionaries/own.txt"
+    printf 'PageSize=6\n' > "$XDG_CONFIG_HOME/fcitx5/conf/pinyin.conf"
+    printf 'PreeditMode="Composing text"\n' > "$XDG_CONFIG_HOME/fcitx5/conf/rime.conf"
+    own_files() {
+        sha256sum "$STOCK_RIME/default.custom.yaml" "$STOCK_RIME/custom_phrase.txt" \
+            "$STOCK_PINYIN/dictionaries/own.txt" "$XDG_CONFIG_HOME/fcitx5/conf/pinyin.conf" \
+            "$XDG_CONFIG_HOME/fcitx5/conf/rime.conf"
+    }
+    own_files > "$WORK/own-before"
+    start_fcitx() {
+        fcitx5 --disable=wayland,kimpanel,notificationitem "$@" > "$LOG" 2>&1 &
+        FCITX_PID=$!
+    }
+    start_fcitx
     # Wait for Fcitx5 to exit: the XSIME engine still writes its user data
     # under $XDG_DATA_HOME/rimes while it shuts down, and the caller deletes
     # $WORK as soon as this session returns.
@@ -53,7 +77,7 @@ EOF
     wait_for() {
         local pattern=$1 seconds=$2 tick
         for ((tick = 0; tick < seconds * 4; tick++)); do
-            grep -Eq -- "$pattern" "$LOG" && return 0
+            grep -Eq -- "$pattern" "$LOG" 2>/dev/null && return 0
             kill -0 "$FCITX_PID" 2>/dev/null || return 1
             sleep 0.25
         done
@@ -83,6 +107,31 @@ EOF
     fi
     controller CurrentInputMethod > /dev/null || fail 'Fcitx5 stopped answering after loading both engines'
     echo "ok: stock fcitx5-rime and XSIME loaded in one Fcitx5 process"
+
+    unchanged() {
+        own_files | diff -u "$WORK/own-before" - || fail "$1 changed files of another input method"
+        for name in rimes rime pinyin; do
+            grep -qx "Name=$name" "$XDG_CONFIG_HOME/fcitx5/profile" || fail "$1 lost $name from the input-method list"
+        done
+    }
+    python3 "$E2E/scheme_switching.py" rimes rime pinyin || fail 'the input methods did not take turns'
+    unchanged 'switching'
+    # XSIME keeps its dictionaries in a folder of its own.
+    [[ -d "$XDG_DATA_HOME/rimes" ]] || fail 'XSIME has no folder of its own'
+    [[ -z "$(find "$XDG_DATA_HOME/fcitx5" -iname '*rimes*' -o -iname '*xsime*')" ]] || fail 'XSIME wrote into another input method'
+    stop_fcitx
+    LOG="$WORK/fcitx5-restarted.log"
+    start_fcitx
+    wait_for 'librime deploy finished' 120 || fail 'XSIME did not come back after a restart'
+    python3 "$E2E/scheme_switching.py" rimes rime pinyin || fail 'the input methods did not take turns after a restart'
+    unchanged 'a restart'
+    stop_fcitx
+    LOG="$WORK/fcitx5-without.log"
+    start_fcitx --disable=wayland,kimpanel,notificationitem,rimes
+    python3 "$E2E/scheme_switching.py" rime pinyin || fail 'the others stopped working without XSIME'
+    ! grep -q 'Loaded addon rimes$' "$LOG" || fail 'XSIME was loaded although it is switched off'
+    own_files | diff -u "$WORK/own-before" - || fail 'switching XSIME off changed files of another input method'
+    echo "ok: XSIME, stock Rime and stock Pinyin take turns; their settings and words stay apart"
     exit 0
 fi
 
@@ -117,20 +166,20 @@ readelf -d "${private_glog[0]}" | grep -Eq '\(SONAME\).*\[librimes-glog\.so\.'
 echo "ok: $checked packaged ELF files use only the private logging runtime"
 
 # 2. Load both engines into one real Fcitx5 process.
-STOCK_WAS_INSTALLED=0
-if dpkg-query -W -f='${db:Status-Status}' fcitx5-rime 2>/dev/null | grep -qx installed; then
-    STOCK_WAS_INSTALLED=1
-fi
+ADDED=()
+for package in fcitx5-rime rime-data-luna-pinyin fcitx5-pinyin; do
+    dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null | grep -qx installed || ADDED+=("$package")
+done
 WORK=$(mktemp -d)
 cleanup() {
     # Under `set -e` a failed rm in this trap would turn a passing run into
     # exit 1, so retry once and only warn.
     rm -rf "$WORK" 2>/dev/null || { sleep 1; rm -rf "$WORK"; } \
         || echo "warning: could not remove $WORK" >&2
-    if (( ! STOCK_WAS_INSTALLED )); then
-        sudo apt-get remove -y fcitx5-rime > /dev/null || true
+    if (( ${#ADDED[@]} )); then
+        sudo apt-get remove -y "${ADDED[@]}" > /dev/null || true
     fi
 }
 trap cleanup EXIT
-sudo apt-get install -y fcitx5-rime
+(( ! ${#ADDED[@]} )) || sudo apt-get install -y "${ADDED[@]}"
 dbus-run-session -- xvfb-run -a "$(realpath "${BASH_SOURCE[0]}")" --session "$WORK"
