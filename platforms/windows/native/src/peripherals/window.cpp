@@ -122,7 +122,7 @@ std::wstring SelectFile(HWND owner) {
   open.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
   return GetOpenFileNameW(&open) ? path : L"";
 }
-std::wstring SelectFolder(HWND owner) {
+std::wstring SelectFolder(HWND owner, const wchar_t* title = nullptr) {
   IFileOpenDialog* dialog = nullptr;
   std::wstring path;
   if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr,
@@ -130,6 +130,7 @@ std::wstring SelectFolder(HWND owner) {
                                  IID_PPV_ARGS(&dialog)))) {
     dialog->SetOptions(FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM |
                        FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR);
+    if (title) dialog->SetTitle(title);
     if (SUCCEEDED(dialog->Show(owner))) {
       IShellItem* item = nullptr;
       if (SUCCEEDED(dialog->GetResult(&item))) {
@@ -288,6 +289,7 @@ struct Windows::Impl {
   std::string clipboard_record;
   bool protected_session = false;
   std::optional<ui::ThemeId> preview_theme;
+  CloudSync cloud;
   ui::ThemeId CurrentTheme() const {
     return preview_theme.value_or(ui::ThemeIdOrDefault(
         workbench::EffectiveTheme(runtime.Configuration())));
@@ -296,7 +298,7 @@ struct Windows::Impl {
   Impl(workbench::Runtime& r, std::filesystem::path root,
        workbench::Runtime::APIGenerator g, ClipboardSource source, ClipboardActions writes)
       : runtime(r), generate(std::move(g)), store(std::move(root)),
-        clipboard(std::move(source)), actions(std::move(writes)) {
+        clipboard(std::move(source)), actions(std::move(writes)), cloud(store.Root()) {
     if (!actions.text) actions.text = WriteClipboard;
     if (!actions.asset) actions.asset = CopyCapsuleAsset;
   }
@@ -3741,6 +3743,10 @@ void Windows::Impl::Generate(Pane& pane) {
 }
 void Windows::Impl::Tick() {
   if (!protected_session && GetTickCount64() >= cleanup_due) Cleanup();
+  if (cloud.TakeChanges() && capsule && capsule->hwnd && !capsule->dirty) {
+    capsule->Refresh();
+    capsule->Load();
+  }
   if (pending_paste && actions.now() >= pending_paste->earliest) {
     const auto pending = *pending_paste;
     const auto result = !runtime.CanPastePeripheral(pending.ticket) ? PasteResult::TargetChanged :
@@ -4068,6 +4074,30 @@ bool Windows::HandleMessage(MSG* m) {
     return true;
   }
 }
+CloudSync::State Windows::CloudState() const { return impl_->cloud.Current(); }
+void Windows::ChooseCloudFolder(HWND owner) {
+  const auto folder = SelectFolder(owner, L"选择 Capsule 云端同步文件夹");
+  if (folder.empty()) return;
+  try {
+    try {
+      impl_->cloud.Choose(folder);
+    } catch (const capsule_sync::Failure& failure) {
+      if (failure.code != capsule_sync::Error::NotCloudManaged) throw;
+      if (MessageBoxW(owner, (Wide(failure.what()) + L"\n\n仍要使用这个文件夹吗？").c_str(), L"Capsule 云端同步",
+              MB_OKCANCEL | MB_DEFBUTTON2 | MB_ICONQUESTION) != IDOK) return;
+      impl_->cloud.Choose(folder, true);
+    }
+  } catch (const std::exception& error) {
+    MessageBoxW(owner, Wide(error.what()).c_str(), L"Capsule 云端同步", MB_OK | MB_ICONWARNING);
+  }
+}
+void Windows::StopCloudSync(HWND owner) {
+  if (MessageBoxW(owner, L"停用 Capsule 云端自动同步？\n\n这只会移除本机同步配置，不会删除本机或云端文件夹中的内容。", L"Capsule 云端同步",
+          MB_OKCANCEL | MB_ICONQUESTION) != IDOK) return;
+  try { impl_->cloud.Disable(); }
+  catch (const std::exception& error) { MessageBoxW(owner, Wide(error.what()).c_str(), L"Capsule 云端同步", MB_OK | MB_ICONWARNING); }
+}
+void Windows::SyncCloudNow() { impl_->cloud.SyncNow(); }
 MailView* Windows::MailWorkspace() const {
   return impl_->mailbox ? impl_->mailbox->mail_view.get() : nullptr;
 }

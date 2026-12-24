@@ -11,12 +11,16 @@
 #include <array>
 #include <fstream>
 #include <map>
+#include <mutex>
 
 namespace rimes::windows::peripherals {
 using workbench::Utf8;
 using workbench::Wide;
 namespace {
 constexpr std::size_t kTextLimit = 256 * 1024;
+// Windows and the cloud sync write from two threads of this process. A check
+// of the revision and the write that follows belong together.
+std::recursive_mutex& WriteLock() { static std::recursive_mutex lock; return lock; }
 void CheckPath(const std::filesystem::path& path) {
   for (auto p = path; !p.empty() && p != p.parent_path(); p = p.parent_path()) {
     const auto a = GetFileAttributesW(p.c_str());
@@ -239,6 +243,16 @@ Json Store::List(Module module, const std::string& search,
   });
   return result;
 }
+std::vector<Json> Store::Everything(std::set<std::string>* unreadable) const {
+  std::vector<Json> result;
+  for (const auto& file : std::filesystem::directory_iterator(root_ / L"records")) {
+    if (file.path().extension() != L".json") continue;
+    const auto id = Utf8(file.path().stem().wstring());
+    try { result.push_back(Get(id)); }
+    catch (const std::exception&) { if (unreadable) unreadable->insert(id); }
+  }
+  return result;
+}
 Json Store::PromoteTemporary(const Json& item) {
   auto value = Get(item.at("id"));
   if (value.at("module") != "temporary" || value.at("revision") != item.at("revision"))
@@ -399,6 +413,7 @@ std::vector<ClipboardFormat> Store::ClipboardFormats(const Json& value) const {
   return formats;
 }
 Json Store::Save(Json value, std::uint64_t expected) {
+  std::lock_guard writing(WriteLock());
   const auto module = value.at("module").get<std::string>();
   if (std::find(std::begin(kModuleIds), std::end(kModuleIds), module) ==
       std::end(kModuleIds))
@@ -452,6 +467,7 @@ Json Store::Save(Json value, std::uint64_t expected) {
   return value;
 }
 void Store::Erase(const std::string& id, std::uint64_t expected) {
+  std::lock_guard writing(WriteLock());
   if (Get(id).at("revision") != expected)
     throw std::runtime_error("内容已变化，请重新载入。");
   if (!std::filesystem::remove(RecordPath(id)))

@@ -202,6 +202,9 @@ jobs:
           Copy-Item (Join-Path $surfaces 'stream-*.png') $output
           & (Join-Path $env:GITHUB_WORKSPACE 'platforms/windows/native/out/build/windows-x64/Release/RimesLexiconReviewTests.exe') $output
           if ($LASTEXITCODE -ne 0) { throw 'Rendering the learned words failed.' }
+          $env:XSIME_TEST_PICTURES = $output
+          & (Join-Path $env:GITHUB_WORKSPACE 'platforms/windows/native/out/build/windows-x64/Release/RimesSettingsUiTests.exe')
+          if ($LASTEXITCODE -ne 0) { throw 'Rendering the settings failed.' }
 
       - name: Upload native visual fixtures
         if: matrix.architecture == 'x64'

@@ -94,6 +94,9 @@ class Store {
   std::filesystem::path Asset(const Json&) const;
   // The same file under the name a person knows it by, for pasting elsewhere.
   std::filesystem::path NamedAsset(const Json&) const;
+  // Every record that can be read, whichever module is switched on. Damaged
+  // ones are named in unreadable: they exist, they are not deleted.
+  std::vector<Json> Everything(std::set<std::string>* unreadable) const;
   const std::filesystem::path& Root() const { return root_; }
 
  private:

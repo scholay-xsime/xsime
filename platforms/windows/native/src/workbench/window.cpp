@@ -384,6 +384,21 @@ void Window::EnsureSettings() {
       return true;
     } catch (const std::exception& failure) { if (error) *error = failure.what(); return false; }
   };
+  cb.cloud_folder = [this] {
+    SettingsUiCallbacks::CloudFolder result;
+    if (!peripherals) { result.status = L"不可用"; return result; }
+    const auto state = peripherals->CloudState();
+    result.chosen = !state.folder.empty();
+    result.status = state.phase == peripherals::CloudSync::State::Phase::kOff ? L"未设置"
+        : Wide(state.folder.empty() ? state.message : state.folder + " · " + state.message);
+    return result;
+  };
+  cb.cloud_action = [this](SettingsUiCallbacks::CloudAction action, HWND owner) {
+    if (!peripherals) return;
+    if (action == SettingsUiCallbacks::CloudAction::kChoose) peripherals->ChooseCloudFolder(owner);
+    else if (action == SettingsUiCallbacks::CloudAction::kSync) peripherals->SyncCloudNow();
+    else peripherals->StopCloudSync(owner);
+  };
   cb.save_connections = [this](Settings value, const std::map<std::string, std::wstring>& secrets, std::string* error) {
     if (!SaveWithGlobalHotkeys(value, [&] { return runtime.Configure(value, L"", false, error, secrets); }, error)) return false;
     RefreshTrayIcon(); InvalidateRect(window, nullptr, FALSE); return true;

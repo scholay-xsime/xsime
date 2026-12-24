@@ -102,6 +102,8 @@ add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../../Shared/ProductDocuments" 
 # Portable IMAP/SMTP/MIME core of the Mailbox 「邮箱」 module; its unit tests
 # (mail-core, mail-core-providers) run in this CTest tree.
 add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../../Shared/MailCore" "mail-core")
+# The cloud-folder format and engine all desktops share.
+add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../../Shared/CapsuleSync" "capsule-sync")
 
 set(rimes_core_sources
     src/core/broker_protocol.cpp
@@ -157,6 +159,8 @@ add_library(RimesWorkbench STATIC
     src/workbench/local_gateway.cpp
     src/workbench/buffer_anchor.cpp
     src/peripherals/store.cpp
+    src/peripherals/capsule_files.cpp
+    src/peripherals/cloud_sync.cpp
     src/peripherals/terminal.cpp
     src/peripherals/window.cpp
     src/peripherals/media.cpp
@@ -171,7 +175,7 @@ add_library(RimesWorkbench STATIC
     src/peripherals/mail_platform.cpp
     src/peripherals/mail_view.cpp
 )
-target_link_libraries(RimesWorkbench PUBLIC RimesMailCore secur32 dnsapi RimesProductDocuments RimesCore RimesEngine RimesSchemeImport RimesTypingMaterials comdlg32 winhttp ws2_32 bcrypt crypt32 advapi32 user32 d2d1 dwrite shell32 wtsapi32 ole32 oleaut32 uuid comctl32 gdi32 msimg32 dwmapi windowscodecs icu normaliz imm32 mfuuid runtimeobject uxtheme)
+target_link_libraries(RimesWorkbench PUBLIC RimesMailCore RimesCapsuleSync secur32 dnsapi RimesProductDocuments RimesCore RimesEngine RimesSchemeImport RimesTypingMaterials comdlg32 winhttp ws2_32 bcrypt crypt32 advapi32 user32 d2d1 dwrite shell32 wtsapi32 ole32 oleaut32 uuid comctl32 gdi32 msimg32 dwmapi windowscodecs icu normaliz imm32 mfuuid runtimeobject uxtheme)
 target_include_directories(RimesWorkbench SYSTEM PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/third_party")
 rimes_harden_target(RimesWorkbench)
 
@@ -491,6 +495,14 @@ if(RIMES_BUILD_TESTS)
     rimes_use_utf8_paths(RimesLexiconReviewTests)
     add_test(NAME RimesLexiconReview COMMAND RimesLexiconReviewTests)
     set_tests_properties(RimesLexiconReview PROPERTIES TIMEOUT 60)
+    add_executable(RimesCloudSyncTests src/peripherals/cloud_sync_tests.cpp)
+    target_link_libraries(RimesCloudSyncTests PRIVATE RimesWorkbench)
+    rimes_harden_target(RimesCloudSyncTests)
+    rimes_use_unicode_console_entrypoint(RimesCloudSyncTests)
+    rimes_use_utf8_paths(RimesCloudSyncTests)
+    add_test(NAME RimesCloudSync COMMAND RimesCloudSyncTests
+        "${CMAKE_CURRENT_SOURCE_DIR}/../../../Shared/CapsuleSync/fixtures/mac-library.json")
+    set_tests_properties(RimesCloudSync PROPERTIES TIMEOUT 120)
     add_executable(RimesBufferLayoutTests src/workbench/buffer_layout_tests.cpp)
     target_include_directories(RimesBufferLayoutTests PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/src"

@@ -2,6 +2,7 @@
 #include "buffer_hotkey.hpp"
 #include "window.hpp"
 #include "user_lexicon.hpp"
+#include "window_picture.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -1704,6 +1705,16 @@ void TestCapsuleRecordingSettings() {
   callbacks.load = [] { return workbench::Settings{}; };
   callbacks.load_clipboard_recording = [&] { return enabled; };
   callbacks.save_clipboard_recording = [&](bool value, std::string*) { enabled = value; ++saves; return true; };
+  using Cloud = workbench::SettingsUiCallbacks;
+  Cloud::CloudFolder folder{false, L"未设置"};
+  std::vector<Cloud::CloudAction> cloud;
+  callbacks.cloud_folder = [&] { return folder; };
+  callbacks.cloud_action = [&](Cloud::CloudAction action, HWND owner) {
+    Check(IsWindow(owner), "the folder dialog belongs to the settings window");
+    cloud.push_back(action);
+    if (action != Cloud::CloudAction::kSync)
+      folder = action == Cloud::CloudAction::kChoose ? Cloud::CloudFolder{true, L"犀术 · 已同步"} : Cloud::CloudFolder{false, L"未设置"};
+  };
   workbench::SettingsUiHost host(callbacks);
   host.OpenPage(nullptr, ui::SettingsPage::kCapsule);
   const auto toggle = GetDlgItem(host.hwnd(), 424);
@@ -1711,12 +1722,31 @@ void TestCapsuleRecordingSettings() {
         "Capsule settings expose the default-on recording preference");
   SendMessageW(toggle, BM_CLICK, 0, 0);
   Check(!enabled && saves == 1 && host.IsOpen(), "recording changes apply immediately without closing settings");
+  const auto shown = [&](int id) { return IsVisibleWithinFixture(GetDlgItem(host.hwnd(), id), host.hwnd()); };
+  const auto label = [&](int id) { wchar_t text[200]{}; GetWindowTextW(GetDlgItem(host.hwnd(), id), text, 200); return std::wstring(text); };
+  Check(shown(459) && shown(456) && !shown(457) && !shown(458) && label(459).ends_with(L"未设置"), "cloud sync starts with choosing a folder");
+  SendMessageW(GetDlgItem(host.hwnd(), 456), BM_CLICK, 0, 0);
+  Check(shown(457) && shown(458) && label(456) == L"更换文件夹…" && label(459).ends_with(L"犀术 · 已同步"), "a chosen folder shows its state and actions");
+  wchar_t pictures[1024]{};
+  if (GetEnvironmentVariableW(L"XSIME_TEST_PICTURES", pictures, 1024)) {
+    const auto com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    workbench::SaveWindowPicture(host.hwnd(), std::filesystem::path(pictures) / L"settings-capsule-cloud.png");
+    if (SUCCEEDED(com)) CoUninitialize();
+  }
+  SendMessageW(GetDlgItem(host.hwnd(), 457), BM_CLICK, 0, 0);
+  folder.status = L"犀术 · 正在同步…";
+  SendMessageW(host.hwnd(), WM_TIMER, 11, 0);
+  Check(label(459).ends_with(L"正在同步…"), "the state follows the work without reopening the page");
+  SendMessageW(GetDlgItem(host.hwnd(), 458), BM_CLICK, 0, 0);
+  Check(cloud == std::vector{Cloud::CloudAction::kChoose, Cloud::CloudAction::kSync, Cloud::CloudAction::kStop} && !shown(457),
+        "each button does its own thing");
   host.Close(); host.OpenPage(nullptr, ui::SettingsPage::kCapsule);
   Check(!enabled && saves == 1, "reopening settings does not restore a default over the saved preference");
   SendMessageW(GetDlgItem(host.hwnd(), 424), BM_CLICK, 0, 0);
   Check(enabled && saves == 2, "recording can resume immediately");
   host.OpenPage(nullptr, ui::SettingsPage::kMailbox);
   Check(!IsVisibleWithinFixture(GetDlgItem(host.hwnd(), 424), host.hwnd()), "recording belongs only to Capsule settings");
+  Check(!shown(456) && !shown(459), "so does its cloud folder");
 }
 void TestGlobalShortcutsAndWindowPreferences() {
   workbench::Settings current; int saves = 0, moves = 0, restarts = 0, lexicons = 0;
