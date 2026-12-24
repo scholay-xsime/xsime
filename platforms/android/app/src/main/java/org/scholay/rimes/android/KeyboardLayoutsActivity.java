@@ -127,7 +127,7 @@ public final class KeyboardLayoutsActivity extends SettingsActivity {
             view.setBackground(shape(placed?background:(accent&0x00FFFFFF)|0x24000000,8)); clickable(view,() -> { if(editor.assign(action,value)) render(); else message(t("先在上面点一个键","Tap a key above first")); });
             LinearLayout.LayoutParams frame=new LinearLayout.LayoutParams(0,-2,1); frame.setMargins(dp(3),dp(3),dp(3),dp(3)); line.addView(view,frame);
         }
-        while(line!=null && line.getChildCount()<columns) { LinearLayout.LayoutParams frame=new LinearLayout.LayoutParams(0,1,1); frame.setMargins(dp(3),0,dp(3),0); line.addView(new View(this),frame); }
+        while(line!=null && line.getChildCount()<columns) { LinearLayout.LayoutParams frame=new LinearLayout.LayoutParams(0,-1,1); frame.setMargins(dp(3),0,dp(3),0); line.addView(new android.widget.Space(this),frame); }
         group.addView(space(10));
     }
     private void rows() {

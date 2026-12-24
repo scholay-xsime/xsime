@@ -118,7 +118,7 @@ public final class SetupActivity extends SettingsActivity {
             case "setup":setup();break;case "stats":stats();break;case "playground":playground();break;
             case "schema":schemas();break;case "habits":inputHabits();break;case "appearance":appearance();break;
             case "chords":chords();break;case "mappings":mappings();break;
-            case "translation":translation();break;case "ai":ai();break;case "assistant":assistant();break;
+            case "translation":translation();break;case "ai":ai();break;case "assistant":assistant();break;case "poem":poem();break;case "pets":pets();break;
             case "plugins.buffer":plugins("buffer");break;case "plugins.extension":plugins("extension");break;
             case "data":data();break;case "privacy":privacy();break;case "licenses":licenses();break;case "license":document();break;
             // A page saved by an older version of the app may no longer exist.
@@ -143,9 +143,10 @@ public final class SetupActivity extends SettingsActivity {
             case "home":return t("首页","Home");case "hub":return t("插件","Plugins");case "settings":return t("设置","Settings");case "me":return t("我的","Me");
             case "setup":return t("启用键盘","Enable keyboard");case "playground":return t("输入体验","Try typing");case "stats":return t("打字统计","Typing stats");
             case "schema":return t("默认方案","Default scheme");case "habits":return t("输入习惯","Input preferences");
-            case "chords":return t("滑动并击与键位","Slide chords & mappings");case "mappings":return t("内置并击映射","Built-in chord mappings");
+            case "chords":return t("滑动并击与键位","Slide chords & mappings");case "mappings":return t("并击映射","Chord mappings");
             case "plugins.buffer":case "plugins.extension":return t("官方插件","Official plugins");
             case "appearance":return t("键盘布局与换肤","Keyboard layout & skins");
+            case "poem":return t("AI 作诗：句式与词卡","AI poems: forms & word cards");case "pets":return t("宠物轮换","Pet rotation");
             case "assistant":return t("AI 助手与快捷入口","AI assistants & shortcuts");
             case "translation":return t("本机翻译词典","On-device dictionary");case "ai":return t("AI 服务","AI services");
             case "data":return t("数据管理","Data management");case "privacy":return t("隐私与第三方许可","Privacy & licenses");
@@ -227,7 +228,7 @@ public final class SetupActivity extends SettingsActivity {
             link(group(),KeyboardIcon.PUZZLE,"plugins.extension",null);
             link(group(t("并击","Slide chords")),KeyboardIcon.SLIDERS,"chords",null);
         } else {
-            link(group(t("AI 助手","AI assistants")),KeyboardIcon.MAGIC_WAND,"assistant",null);
+            LinearLayout ai=group(t("AI 助手","AI assistants")); link(ai,KeyboardIcon.MAGIC_WAND,"assistant",null); link(ai,KeyboardIcon.BOOK,"poem",null);
             LinearLayout buffer=group(t("缓冲插件","Buffer plugins")); link(buffer,KeyboardIcon.PUZZLE,"plugins.buffer",null);
             link(buffer,KeyboardIcon.TRANSLATE,"translation",directionName(settings.getTranslationDirection()));
         }
@@ -302,7 +303,7 @@ public final class SetupActivity extends SettingsActivity {
                 try { store.activate(null,null); settings.setSchema(id); render(); } catch(Exception e) { message(e); }
             });
         }
-        if(ids.length%2==1) { View empty=new View(this); LinearLayout.LayoutParams frame=new LinearLayout.LayoutParams(0,1,1); frame.setMarginStart(dp(10)); line.addView(empty,frame); }
+        if(ids.length%2==1) { View empty=new android.widget.Space(this); LinearLayout.LayoutParams frame=new LinearLayout.LayoutParams(0,-1,1); frame.setMarginStart(dp(10)); line.addView(empty,frame); }
         // Imported schemes are chosen in the same place as the built-in ones.
         LinearLayout packages=null;
         for(org.json.JSONObject item:store.packages()) {
@@ -404,7 +405,7 @@ public final class SetupActivity extends SettingsActivity {
         }
         LinearLayout keyStyle=group(t("按键样式","Key style"));
         segments(keyStyle,new String[]{"auto","flat","legacy"},new String[]{t("自动","Auto"),t("扁平","Flat"),t("经典","Classic")},settings.keyStyle(),"settings.keyStyle.",value -> { settings.setKeyStyle(value); render(); });
-        LinearLayout themes=group(t("宠物与键盘配色","Pets & keyboard colors"));
+        LinearLayout themes=group(t("宠物与键盘配色","Pets & keyboard colors")); link(themes,KeyboardIcon.PAW,"pets",settings.petRotation().size()+" / "+KeyboardTheme.ALL.length);
         themes.addView(new View(this),new LinearLayout.LayoutParams(-1,dp(12)));
         for(int start=0;start<KeyboardTheme.ALL.length;start+=3) {
             LinearLayout line=new LinearLayout(this); line.setOrientation(LinearLayout.HORIZONTAL);
@@ -453,7 +454,7 @@ public final class SetupActivity extends SettingsActivity {
             if(i%columns==0) { line=new LinearLayout(this); LinearLayout.LayoutParams frame=new LinearLayout.LayoutParams(-1,-2); frame.topMargin=i==0?0:dp(12); content.addView(line,frame); }
             LinearLayout.LayoutParams frame=new LinearLayout.LayoutParams(0,-1,1); frame.setMarginStart(i%columns==0?0:dp(12)); line.addView(pluginCard(entries.get(i)),frame);
         }
-        if(entries.size()%columns!=0) { LinearLayout.LayoutParams frame=new LinearLayout.LayoutParams(0,1,1); frame.setMarginStart(dp(12)); line.addView(new View(this),frame); }
+        if(entries.size()%columns!=0) { LinearLayout.LayoutParams frame=new LinearLayout.LayoutParams(0,-1,1); frame.setMarginStart(dp(12)); line.addView(new android.widget.Space(this),frame); }
     }
     private View pluginCard(OfficialPluginStore.Entry entry) {
         OfficialPluginStore.State state=officialPlugins.state(entry); String[] info=pluginInfo(entry); boolean busy=entry.id.equals(installingPlugin); String tag="settings.plugin."+entry.legacyID;
@@ -538,6 +539,8 @@ public final class SetupActivity extends SettingsActivity {
             catch(OpenAiChatCodec.Failure error) { status.setText(error.getMessage()); }
         });
         note(t("密钥加密保存在这台手机上，不进备份。","The key is stored encrypted on this phone and is not backed up."));
+        if(!BuildConfig.DEBUG) return;
+        // A stand-in for tests on a developer's phone; it never writes anything real.
         LinearLayout service=group(t("本机演示","Local demo")); row(service,KeyboardIcon.MAGIC_WAND,t("本机演示服务","On-device demo service"),"OpenAI Chat Completions · Mock",null,"settings.ai.service",null);
         toggle(service,t("启用 AI Mock","Enable AI Mock"),"settings.ai_mock_enabled",settings.isAiMockEnabled(),settings::setAiMockEnabled);
         row(service,null,t("模型","Model"),OpenAiChatCodec.MOCK_MODEL,null,"settings.ai.model",null);
@@ -545,6 +548,39 @@ public final class SetupActivity extends SettingsActivity {
         row(service,null,t("回复方式","Reply format"),null,t("流式 SSE","Streaming SSE"),"settings.ai.stream",null);
     }
 
+    private void pets() {
+        java.util.Set<String> chosen=settings.petRotation(); LinearLayout list=group(t("轻点宠物时轮换","Take turns when the pet is tapped"));
+        for(KeyboardTheme theme:KeyboardTheme.ALL) toggle(list,(theme.id.equals("apple")?"":theme.glyph+" ")+theme.title+(PetClip.moves(theme.id)?t(" · 会动"," · Animated"):""),"settings.pet."+theme.id,chosen.contains(theme.id),on -> { if(!settings.rotatePet(theme.id,on)) { message(t("至少留一只宠物","Keep at least one pet")); render(); } });
+    }
+    private void poem() {
+        PluginOptions store=new PluginOptions(this); org.scholay.rimes.core.Poem.Library library=store.library();
+        LinearLayout cards=group(t("词卡","Word cards"));
+        for(org.scholay.rimes.core.Poem.Card card:library.cards) row(cards,null,card.name,String.join(" ",card.words),null,"settings.poem.card."+card.id,() -> editPoem(false,card.id));
+        row(cards,KeyboardIcon.PLUS,t("添加词卡","Add a word card"),null,null,"settings.poem.card.add",() -> editPoem(false,null));
+        LinearLayout forms=group(t("自己的句式","Own forms"));
+        for(org.scholay.rimes.core.Poem.Pattern form:library.patterns) row(forms,null,form.name,form.instruction,null,"settings.poem.form."+form.id,() -> editPoem(true,form.id));
+        row(forms,KeyboardIcon.PLUS,t("添加句式","Add a form"),null,null,"settings.poem.form.add",() -> editPoem(true,null));
+        LinearLayout builtIn=group(t("内置句式","Built-in forms")); for(org.scholay.rimes.core.Poem.Pattern form:org.scholay.rimes.core.Poem.BUILT_IN) row(builtIn,null,form.name,form.instruction,null,null,null);
+    }
+    /** One dialog for a poem form or a word card; id is null for a new one. */
+    private void editPoem(boolean form,String id) {
+        PluginOptions store=new PluginOptions(this); org.scholay.rimes.core.Poem.Library library=store.library(); org.scholay.rimes.core.Poem.Pattern pattern=null; org.scholay.rimes.core.Poem.Card card=null;
+        for(org.scholay.rimes.core.Poem.Pattern item:library.patterns) if(form && item.id.equals(id)) pattern=item; for(org.scholay.rimes.core.Poem.Card item:library.cards) if(!form && item.id.equals(id)) card=item;
+        LinearLayout fields=column(); fields.setPadding(dp(8),dp(8),dp(8),0); EditText name=aiField(fields,form?t("名称，如“七绝”","Name, for example “Quatrain”"):t("名称，如“春日”","Name, for example “Spring”"),pattern!=null?pattern.name:card!=null?card.name:"","settings.poem.name",false);
+        EditText body=aiField(fields,form?t("格式要求，如“每句以‘你’结尾”","The form, for example “every line ends with ‘you’”"):t("词语，用空格或逗号分隔","Words, separated by spaces or commas"),pattern!=null?pattern.instruction:card!=null?String.join(" ",card.words):"","settings.poem.body",false);
+        body.setSingleLine(false); body.setMinLines(3); body.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE); body.getLayoutParams().height=dp(100);
+        EditText count=form?aiField(fields,t("即兴时的句数，空着就不限","Lines when improvising, empty for any"),pattern==null || pattern.lines<1?"":String.valueOf(pattern.lines),"settings.poem.lines",false):null; if(count!=null) { count.setInputType(InputType.TYPE_CLASS_NUMBER); count.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(2)}); }
+        ScrollView scroll=new ScrollView(this); scroll.addView(fields); String known=id==null?org.scholay.rimes.core.Poem.newID():id;
+        android.app.AlertDialog.Builder builder=new android.app.AlertDialog.Builder(this).setTitle(form?t("句式","Form"):t("词卡","Word card")).setView(scroll).setNegativeButton(t("取消","Cancel"),null).setPositiveButton(t("保存","Save"),null);
+        if(id!=null) builder.setNeutralButton(t("删除","Delete"),(dialog,which) -> { library.patterns.removeIf(item -> item.id.equals(id)); library.cards.removeIf(item -> item.id.equals(id)); store.library(library); render(); });
+        android.app.AlertDialog dialog=builder.create(); dialog.setOnShowListener(d -> dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String title=name.getText().toString().trim(),text=body.getText().toString().trim(); java.util.List<String> words=org.scholay.rimes.core.Poem.Card.split(text);
+            if(title.isEmpty() || !form && words.isEmpty()) { message(form?t("请填写名称","Enter a name"):t("请填写名称和至少一个词语","Enter a name and at least one word")); return; }
+            if(form) { org.scholay.rimes.core.Poem.Pattern next=new org.scholay.rimes.core.Poem.Pattern(known,title,text,count.getText().length()==0?0:Integer.parseInt(count.getText().toString())); int at=-1; for(int i=0;i<library.patterns.size();i++) if(library.patterns.get(i).id.equals(known)) at=i; if(at<0) library.patterns.add(next); else library.patterns.set(at,next); }
+            else { org.scholay.rimes.core.Poem.Card next=new org.scholay.rimes.core.Poem.Card(known,title,words); int at=-1; for(int i=0;i<library.cards.size();i++) if(library.cards.get(i).id.equals(known)) at=i; if(at<0) library.cards.add(next); else library.cards.set(at,next); }
+            store.library(library); dialog.dismiss(); render();
+        })); dialog.show();
+    }
     private void assistant() {
         AssistantSettings store=new AssistantSettings(this); AssistantSettings.Snapshot library=store.snapshot();
         LinearLayout presets=group(t("我的助手","My assistants"));
@@ -578,15 +614,16 @@ public final class SetupActivity extends SettingsActivity {
         LinearLayout bar=group(t("键盘快捷入口","Keyboard shortcut bar"));
         java.util.List<String> all=new java.util.ArrayList<>(AssistantSettings.BUILT_INS);
         for(AssistantSettings.Preset preset:library.presets) all.add(preset.id);
+        java.util.Map<String,String> names=new java.util.HashMap<>();
         for(String id:all) {
             AssistantSettings.Preset preset=library.preset(id);
-            String name=preset!=null?preset.name:id.equals("translate")?t("翻译","Translate"):id.equals("ask")?t("快问","Ask"):id.equals("polish")?t("润色","Polish"):id.equals("poem")?t("作诗","Poem"):t("画画","Art");
+            String name=preset!=null?preset.name:id.equals("translate")?t("翻译","Translate"):id.equals("ask")?t("快问","Ask"):id.equals("polish")?t("润色","Polish"):id.equals("poem")?t("作诗","Poem"):t("画画","Art"); names.put(id,name);
             toggle(bar,name,"settings.assistant.entrance."+id,library.entrance.contains(id),enabled -> { store.entrance(id,enabled); render(); });
         }
         LinearLayout order=group(t("入口顺序","Shortcut order"));
         for(int i=0;i<library.entrance.size();i++) {
-            String id=library.entrance.get(i); AssistantSettings.Preset preset=library.preset(id);
-            row(order,null,(i+1)+" · "+(preset==null?id:preset.name),t("点按调整顺序","Tap to reorder"),null,"settings.assistant.order."+id,() -> {
+            String id=library.entrance.get(i);
+            row(order,null,(i+1)+" · "+names.get(id),t("点按调整顺序","Tap to reorder"),null,"settings.assistant.order."+id,() -> {
                 new android.app.AlertDialog.Builder(this).setItems(new String[]{t("向前移动","Move earlier"),t("向后移动","Move later")},(dialog,index) -> { store.move(id,index==0?-1:1); render(); }).show();
             });
         }
@@ -621,7 +658,7 @@ public final class SetupActivity extends SettingsActivity {
     private void privacy() {
         LinearLayout input=group(t("输入与学习","Typing & learning")); paragraph(input,getString(R.string.privacy)+"\n\n"+getString(R.string.learning_detail));
         LinearLayout clipboard=group(t("本地剪贴板","Local clipboard")); paragraph(clipboard,t("键盘设置里的“本地剪贴板”只在主动点“收录当前文字”后保存文字，不自动监听。最多 40 条、总共 128 KiB、单条 16 KiB，保存在本机私有且不参与备份的目录。可逐条删除或清空；点条目加入 Buffer，结果确认后再插入；当前若启用实时 AI 翻译，会自动翻译已确认的原文。密码和私密输入框禁用。长按左上宠物，在面板中打开“本地剪贴板”。","Hold the top-left pet and open Local clipboard in its panel. Only Collect current text saves a record; there is no monitoring. Up to 40 entries, 128 KiB total and 16 KiB each stay in private device-only storage, excluded from backup. Delete entries or clear history. Tapping an entry adds it to Buffer; enabled live AI translation automatically translates confirmed source. Insert the result explicitly when ready. Password and private fields disable this feature."));
-        LinearLayout plugins=group(t("翻译与 AI","Translation & AI")); paragraph(plugins,t("翻译默认查阅本机 CC-CEDICT 词典。联网 AI 需在 AI 服务中配置并启用。实时翻译自动处理已确认的 Buffer 原文；若开启 AI 翻译，会自动发送本次原文给已配置的服务，其他 AI 插件需点执行。未启用时可用本机 Mock。只有主动点“粘贴剪贴板文字”才读取当前文字到 Buffer，不监听剪贴板，不读取联系人或完整输入历史。结果只有点发送后进入当前输入框。","Translation defaults to bundled CC-CEDICT lookup. Online AI requires explicit configuration and enabling. Live translation runs on confirmed Buffer input; enabling AI translation sends that source automatically to the configured provider. Other AI plugins require Run. A local mock is available when online AI is off. An explicit Paste clipboard text tap reads the current text into Buffer; there is no clipboard monitoring, contacts or full typing-history access. Results enter the current field only after you insert them."));
+        LinearLayout plugins=group(t("翻译与 AI","Translation & AI")); paragraph(plugins,t("翻译默认查阅本机 CC-CEDICT 词典。联网 AI 需在 AI 服务中配置并启用。实时翻译自动处理已确认的 Buffer 原文；若开启 AI 翻译，会自动发送本次原文给已配置的服务，其他 AI 插件需点执行。只有主动点“粘贴剪贴板文字”才读取当前文字到 Buffer，不监听剪贴板，不读取联系人或完整输入历史。结果只有点发送后进入当前输入框。","Translation defaults to bundled CC-CEDICT lookup. Online AI requires explicit configuration and enabling. Live translation runs on confirmed Buffer input; enabling AI translation sends that source automatically to the configured provider. Other AI plugins require Run. An explicit Paste clipboard text tap reads the current text into Buffer; there is no clipboard monitoring, contacts or full typing-history access. Results enter the current field only after you insert them."));
         LinearLayout legal=group(t("开源软件与资源","Open-source software & resources")); row(legal,KeyboardIcon.BOOK,t("第三方许可","Third-party licenses"),null,null,"settings.privacy.licenses",() -> navigate("licenses"));
     }
     private void licenses() {

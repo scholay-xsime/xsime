@@ -3,7 +3,7 @@ package org.scholay.rimes.android;
 import android.view.View;
 import android.view.accessibility.AccessibilityNodeInfo;
 
-/** A visible static pet, with native tap and long-press actions. */
+/** The pet, with native tap and long-press actions. It moves once its pictures are read. */
 final class KeyboardPetButton {
     private KeyboardPetButton() {}
     static void configure(KeyButton button,Runnable cycle,Runnable choose) {
@@ -17,6 +17,9 @@ final class KeyboardPetButton {
                 info.setHintText("轻点切换宠物与皮肤；长按选择");
             }
         });
+    }
+    static void act(KeyButton button,KeyboardTheme theme,PetDrawable pet,PetDrawable.State state) {
+        button.picture(pet.show(theme.id,state,() -> act(button,theme,pet,state))?pet:null);
     }
     static void render(KeyButton button,KeyboardTheme theme,boolean choosing) {
         if(!android.text.TextUtils.equals(button.getText(),theme.glyph)) button.setText(theme.glyph);

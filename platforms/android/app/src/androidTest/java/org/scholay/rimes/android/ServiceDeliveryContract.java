@@ -85,6 +85,7 @@ final class ServiceDeliveryContract {
                 contract.ownLayout();
                 contract.privateFieldsLeaveNoTrace();
                 contract.ownChordMap();
+                contract.pluginChoices();
             } catch(Throwable error) { failure.set(error); }
         });
         if(failure.get()!=null) throw new AssertionError("Service delivery contract failed",failure.get());
@@ -507,16 +508,30 @@ final class ServiceDeliveryContract {
             org.scholay.rimes.core.CustomKeyboardLayout layout=org.scholay.rimes.core.CustomKeyboardLayout.templates().get(1); layout.id="mine"; layout.rows.get(0).get(0).text="p"; layout.rows.get(0).get(9).text="q";
             store.save(layout); check(store.active()==null && store.load().active==null,"a saved draft does not reach the keyboard");
             layout.rows.get(0).get(0).text=""; boolean refused=false; try { store.apply(layout); } catch(IllegalArgumentException expected) { refused=true; } check(refused && store.load().active==null,"an incomplete layout is refused");
-            layout.rows.get(0).get(0).text="p"; store.apply(layout); check(store.active().rows.get(0).get(0).text.equals("p"),"the applied copy is read back");
+            layout.rows.get(0).get(0).text="p"; layout.rows.add(1,new ArrayList<>(layout.rows.get(0).subList(5,10))); layout.rows.get(0).subList(5,10).clear(); store.apply(layout); check(store.active().rows.get(0).get(0).text.equals("p"),"the applied copy is read back");
             // The service follows its own preferences, before any key was drawn.
             fixture.settings.useCustomLayout("first"); set(fixture.service,"ready",true); fixture.service.onCreateInputView();
             KeyboardSurface keys=(KeyboardSurface)get(fixture.service,"keys"); List<String> shown=labels(keys);
             check(shown.size()==33 && shown.get(0).equals("p") && shown.get(9).equals("q"),"the own layout is shown when the keyboard is first built");
+            View surface=(View)get(fixture.service,"surfaceContainer"); int tall=surface.getLayoutParams().height; float density=context.getResources().getDisplayMetrics().density; boolean wide=context.getResources().getConfiguration().orientation==android.content.res.Configuration.ORIENTATION_LANDSCAPE;
+            check(tall==Math.round(store.active().height(wide)*density) && (wide || tall>Math.round(org.scholay.rimes.core.KeyboardLayout.height(wide)*density)),"the first drawing already has the height of the own layout");
             View switcher=keys.getChildAt(28); boolean before=fixture.buffer.isEnabled(); fixture.buffer.clear(); switcher.performClick(); check(fixture.buffer.isEnabled()!=before,"its Buffer key switches the Buffer");
-            set(fixture.service,"numeric",true); invoke(fixture.service,"rebuildKeys",new Class<?>[0]); check(labels(keys).get(0).equals("1"),"numbers keep their own page"); set(fixture.service,"numeric",false);
+            set(fixture.service,"numeric",true); invoke(fixture.service,"rebuildKeys",new Class<?>[0]); check(labels(keys).get(0).equals("1"),"numbers keep their own page"); invoke(fixture.service,"render",new Class<?>[0]); check(surface.getLayoutParams().height==Math.round(org.scholay.rimes.core.KeyboardLayout.height(wide)*density),"the number page takes its own height at once"); set(fixture.service,"numeric",false);
             fixture.settings.setLayout("qwerty"); invoke(fixture.service,"rebuildKeys",new Class<?>[0]); check(labels(keys).get(0).equals("q"),"choosing the standard keys leaves the own layout at once");
-            fixture.settings.useCustomLayout("second"); invoke(fixture.service,"rebuildKeys",new Class<?>[0]); check(labels(keys).get(0).equals("p"),"it can be applied again");
+            invoke(fixture.service,"render",new Class<?>[0]); fixture.settings.useCustomLayout("second"); check(surface.getLayoutParams().height==tall,"applying a layout sets its height in the same drawing"); invoke(fixture.service,"rebuildKeys",new Class<?>[0]); check(labels(keys).get(0).equals("p"),"it can be applied again");
             store.remove("mine"); check(store.load().layouts.isEmpty() && store.load().active==null && store.active()==null,"deleting the layout in use leaves nothing behind");
+        }
+    }
+    private void pluginChoices() throws Exception {
+        try(Fixture fixture=new Fixture(false)) {
+            check(fixture.settings.petRotation().size()==KeyboardTheme.ALL.length,"every pet takes turns until someone chooses");
+            for(KeyboardTheme theme:KeyboardTheme.ALL) if(!theme.id.equals("rhino") && !theme.id.equals("puppy")) fixture.settings.rotatePet(theme.id,false);
+            check(KeyboardTheme.next("rhino",fixture.settings.petRotation()).id.equals("puppy") && KeyboardTheme.next("puppy",fixture.settings.petRotation()).id.equals("rhino") && KeyboardTheme.next("apple",fixture.settings.petRotation()).id.equals("rhino"),"only the chosen pets take turns");
+            fixture.settings.rotatePet("puppy",false); check(!fixture.settings.rotatePet("rhino",false) && fixture.settings.petRotation().size()==1,"one pet always stays");
+            PluginSession session=new PluginSession(); session.select("poem"); check(session.update(session.start(fixture.buffer),fixture.buffer,"诗",true),"a result arrives"); PluginSession.Snapshot written=session.snapshot(fixture.buffer);
+            set(fixture.service,"activePlugin","poem"); check((Boolean)invoke(fixture.service,"aiWrote",new Class<?>[]{PluginSession.Snapshot.class},written),"what an AI plug-in wrote is marked");
+            set(fixture.service,"activePlugin","translate"); check(!(Boolean)invoke(fixture.service,"aiWrote",new Class<?>[]{PluginSession.Snapshot.class},written),"the bundled dictionary is not an AI");
+            for(KeyboardTheme theme:KeyboardTheme.ALL) for(String movement:PetClip.movements(theme.id)) check(PetClip.read(context,movement).pictures.size()>=7,"every moving pet is in the package");
         }
     }
     private void ownChordMap() throws Exception {
@@ -529,6 +544,7 @@ final class ServiceDeliveryContract {
             fixture.settings.useChordProfile(mine); check(surface.getChildCount()==8 && surface.profile().id.equals(mine),"choosing an own map changes the keys at once");
             check(surface.utilityButton(ChordLayout.Action.DELETE)!=erase,"the new delete key replaces the old one");
             check(((OfficialPluginStore)get(fixture.service,"officialPlugins")).enabled("chord")=="rimes_pinyin".equals(invoke(fixture.service,"effectiveSchema",new Class<?>[0])),"a full Pinyin map uses the Pinyin engine");
+            fixture.service.onCreateInputView(); surface=(ChordSurface)get(fixture.service,"chords"); check(surface.getChildCount()==8,"a keyboard started with an own map shows it");
             store.remove(mine); fixture.settings.useChordProfile(mine); check(surface.profile()==org.scholay.rimes.core.ChordProfile.builtIn() && surface.getChildCount()==30,"a deleted map falls back to the built-in one");
         } finally { store.remove(mine); }
     }

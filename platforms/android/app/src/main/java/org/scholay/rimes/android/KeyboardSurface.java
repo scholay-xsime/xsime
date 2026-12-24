@@ -66,8 +66,9 @@ final class KeyboardSurface extends ViewGroup {
         return usesCustom()?custom.keyboard(width,landscape()):KeyboardLayout.keys(width,landscape(),mode,chinese,numericGrid,wideSpace);
     }
     private boolean usesCustom() { return custom!=null && mode==KeyboardLayout.Mode.QWERTY; }
-    private float naturalHeight() { return usesCustom()?custom.height(landscape()):KeyboardLayout.height(landscape()); }
-    float desiredHeight() { return naturalHeight()*(landscape()?landscapeHeight:portraitHeight)/100f; }
+    private float naturalHeight(KeyboardLayout.Mode mode) { return custom!=null && mode==KeyboardLayout.Mode.QWERTY?custom.height(landscape()):KeyboardLayout.height(landscape()); }
+    /** Asked before the page is drawn, so the window never resizes at the next touch. */
+    float desiredHeight(KeyboardLayout.Mode mode) { return naturalHeight(mode)*(landscape()?landscapeHeight:portraitHeight)/100f; }
     void render(KeyboardLayout.Mode mode,KeyboardTheme theme) { render(mode,false,theme); }
     void render(KeyboardLayout.Mode mode,boolean chinese,KeyboardTheme theme) {
         // Letter-key alternates also depend on language; retire them when it changes.
@@ -184,11 +185,11 @@ final class KeyboardSurface extends ViewGroup {
     private boolean landscape() { return getResources().getConfiguration().orientation==Configuration.ORIENTATION_LANDSCAPE; }
     @Override protected void onMeasure(int widthSpec,int heightSpec) {
         int width=MeasureSpec.getSize(widthSpec); float density=getResources().getDisplayMetrics().density;
-        int height=Math.round(desiredHeight()*density);
+        int height=Math.round(desiredHeight(mode)*density);
         setMeasuredDimension(width,resolveSize(height,heightSpec));
         if(mode==null) return;
         // The chosen height stretches the rows themselves; a smaller window shrinks them.
-        frames=KeyboardGeometry.scale(keys(Math.max(1,width/density)),Math.min(getMeasuredHeight()/density,desiredHeight())/naturalHeight());
+        frames=KeyboardGeometry.scale(keys(Math.max(1,width/density)),Math.min(getMeasuredHeight()/density,desiredHeight(mode))/naturalHeight(mode));
         for(int i=0;i<frames.size();i++) {
             KeyboardLayout.Key key=frames.get(i);
             int w=Math.round((key.x+key.width)*density)-Math.round(key.x*density);

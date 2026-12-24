@@ -43,6 +43,8 @@ android {
     sourceSets.getByName("androidTest").assets.srcDir(rootProject.file("../../Shared/AppUpdate/fixtures"))
     sourceSets.getByName("main") {
         assets.srcDir("build/generated/rime/assets")
+        // One copy of the pet pictures for both phones; licence note in assets/licenses.
+        assets.srcDir(rootProject.file("../ios/Resources/Pets"))
         jniLibs.srcDir("build/generated/rime/jniLibs")
     }
     signingConfigs {

@@ -63,7 +63,7 @@ final class KeyboardAppearancePanel extends ScrollView {
         for(int i=0;i<schemas.size();i++) { schemas.get(i).theme(theme); schemas.get(i).setSelected(schema.equals(new String[]{"rimes_pinyin","rimes_ziranma","rimes_wubi","lingxi_wubi","isaac2026"}[i])); }
         for(KeyButton key:actions) key.theme(theme);
         note.setTextColor(theme.palette(getContext()).ink);
-        note.setText("轻点宠物轮换皮肤与键盘配色；长按选择。当前："+theme.title+"。宠物图示为静态。");
+        note.setText("轻点宠物轮换皮肤与键盘配色；长按选择。当前："+theme.title+"。");
         for(int i=0;i<themes.size();i++) { KeyButton button=themes.get(i); button.theme(KeyboardTheme.ALL[i]); button.setSelected(KeyboardTheme.ALL[i]==theme); }
         petsTab.setSelected(petsPage); keysTab.setSelected(!petsPage);
         setBackgroundColor(theme.palette(getContext()).background);

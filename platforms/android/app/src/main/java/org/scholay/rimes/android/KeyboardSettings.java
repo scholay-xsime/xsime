@@ -25,6 +25,8 @@ public final class KeyboardSettings {
     public static final String KEY_LANDSCAPE_HEIGHT="landscape_height";
     /** Revision of the own layout in use; absent while a standard layout is chosen. */
     public static final String KEY_CUSTOM_LAYOUT="custom_layout_v1";
+    /** Pets that take turns when the pet is tapped, separated by spaces; absent means all. */
+    public static final String KEY_PET_ROTATION="pet_rotation_v1";
     /** Id of the own chord map in use, a space and its revision; absent for the built-in map. */
     public static final String KEY_CHORD_PROFILE="chord_profile_v1";
     public static final String KEY_ASSOCIATIONS="associations";
@@ -97,7 +99,7 @@ public final class KeyboardSettings {
         if("nineKey".equals(layout) && !DEFAULT_SCHEMA.equals(schema)) layout=DEFAULT_LAYOUT;
         return new Snapshot(schema,layout,text(stored,KEY_THEME,THEME_VALUES,DEFAULT_THEME),
                 text(stored,KEY_TRANSLATION_DIRECTION,DIRECTION_VALUES,DEFAULT_TRANSLATION_DIRECTION),
-                flag(stored,KEY_LEARNING,DEFAULT_LEARNING),flag(stored,KEY_AI_MOCK_ENABLED,DEFAULT_AI_MOCK_ENABLED));
+                flag(stored,KEY_LEARNING,DEFAULT_LEARNING),BuildConfig.DEBUG && flag(stored,KEY_AI_MOCK_ENABLED,DEFAULT_AI_MOCK_ENABLED));
     }
     public String getSchema() { return snapshot().schema; }
     public String getLayout() { return snapshot().layout; }
@@ -135,6 +137,16 @@ public final class KeyboardSettings {
     /** An own layout replaces the letter page of the 26-key keyboard and nothing else. */
     void useCustomLayout(String revision) { preferences.edit().putString(KEY_LAYOUT,"qwerty").putString(KEY_CUSTOM_LAYOUT,revision).apply(); }
     String customLayoutRevision() { Object value=preferences.getAll().get(KEY_CUSTOM_LAYOUT); return value instanceof String && "qwerty".equals(getLayout())?(String)value:null; }
+    java.util.Set<String> petRotation() {
+        Object value=preferences.getAll().get(KEY_PET_ROTATION); java.util.LinkedHashSet<String> chosen=new java.util.LinkedHashSet<>();
+        for(KeyboardTheme theme:KeyboardTheme.ALL) if(!(value instanceof String) || java.util.Arrays.asList(((String)value).split(" ")).contains(theme.id)) chosen.add(theme.id);
+        if(chosen.isEmpty()) for(KeyboardTheme theme:KeyboardTheme.ALL) chosen.add(theme.id); return chosen;
+    }
+    /** At least one pet stays in the rotation; returns whether the change was kept. */
+    boolean rotatePet(String id,boolean on) {
+        java.util.Set<String> chosen=petRotation(); if(on) chosen.add(id); else chosen.remove(id); if(chosen.isEmpty()) return false;
+        preferences.edit().putString(KEY_PET_ROTATION,String.join(" ",chosen)).apply(); return true;
+    }
     void useChordProfile(String id) {
         SharedPreferences.Editor edit=preferences.edit(); if(id==null) edit.remove(KEY_CHORD_PROFILE); else edit.putString(KEY_CHORD_PROFILE,id+" "+java.util.UUID.randomUUID()); edit.apply();
     }

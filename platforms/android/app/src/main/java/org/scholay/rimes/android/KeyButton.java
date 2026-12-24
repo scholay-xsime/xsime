@@ -70,6 +70,14 @@ final class KeyButton extends Button {
     /** A short word painted over the key while a gesture waits for its release; null removes it. */
     void notice(String value) { if(!java.util.Objects.equals(notice,value)) { notice=value; if(value!=null) announceForAccessibility(value); invalidate(); } }
     private String notice;
+    /** A moving picture in place of the label; the text stays for accessibility and as the still fallback. */
+    void picture(android.graphics.drawable.Drawable value) {
+        if(picture==value) return; if(picture!=null) { picture.setVisible(false,false); picture.setCallback(null); }
+        picture=value; if(value!=null) { value.setCallback(this); value.setVisible(isShown(),false); } invalidate();
+    }
+    private android.graphics.drawable.Drawable picture;
+    @Override protected boolean verifyDrawable(android.graphics.drawable.Drawable who) { return who==picture || super.verifyDrawable(who); }
+    @Override public void onVisibilityAggregated(boolean visible) { super.onVisibilityAggregated(visible); if(picture!=null) picture.setVisible(visible,false); }
     void icon(KeyboardIcon value) { icon(value,20,false); }
     void icon(KeyboardIcon value,float sizeDp) { icon(value,sizeDp,false); }
     /** Preserve native text/AX labels while painting either a glyph or a glyph-and-label tile. */
@@ -202,6 +210,10 @@ final class KeyButton extends Button {
             canvas.drawText(" "+candidateComment,left+mainWidth*scale,centreY-(metrics.ascent+metrics.descent)/2,textPaint);
             textPaint.setTextSize(originalSize); textPaint.setColor(getCurrentTextColor());
             canvas.restoreToCount(saved); return;
+        }
+        if(picture!=null) {
+            float side=Math.min(width,height)-3*density; picture.setBounds(Math.round(x+(width-side)/2),Math.round(centreY-side/2),Math.round(x+(width+side)/2),Math.round(centreY+side/2));
+            picture.draw(canvas); canvas.restoreToCount(saved); return;
         }
         if(icon!=null) {
             float glyphSize=Math.max(1,Math.min(iconSize*density,Math.min(availableWidth,availableHeight-2*density)));
