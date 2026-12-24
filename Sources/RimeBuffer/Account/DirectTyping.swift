@@ -31,17 +31,21 @@ struct CursorField: Equatable {
     let token: FocusToken
     /// How long the cursor has been there, without the time this Mac was asleep.
     let age: TimeInterval
-    /// A line break there runs what stands before it.
+    /// A line break there may run what stands before it. Known by the app: a terminal, or an
+    /// editor with a terminal of its own that cannot be told from the rest of it.
     var isTerminal = false
 }
+
+/// What the app says the cursor is in.
+enum CursorTextBox { case text, terminal }
 
 /// What `DirectTyping` has to know about this Mac, and the one thing it does there.
 @MainActor
 protocol TypingCursor: AnyObject {
     /// The field a text could be typed into at this moment.
     func field() -> Result<CursorField, TypingObstacle>
-    /// Asks the app whether the cursor is in a text box. That can take a while.
-    func findTextBox(in field: CursorField) async -> TypingObstacle?
+    /// Asks the app whether the cursor is in a text box, and in what kind. That can take a while.
+    func findTextBox(in field: CursorField) async -> Result<CursorTextBox, TypingObstacle>
     /// Types the text if everything still is as `field()` found it. False: nothing was typed.
     func insert(_ text: String, into field: CursorField) -> Bool
 }
@@ -82,10 +86,10 @@ final class DirectTyping {
     func type(_ text: ReceivedDeviceText) async -> TypingObstacle? {
         var result = look(at: text)
         if case .success(let field) = result {
-            let obstacle = await cursor.findTextBox(in: field)
+            let box = await cursor.findTextBox(in: field)
             // The user could do anything while the app was asked. From here on nothing else runs
             // on the main thread until the text is typed.
-            result = obstacle.map { .failure($0) } ?? look(at: text)
+            result = box.flatMap { look(at: text, for: $0) }
             if case .success(let current) = result {
                 if current.token != field.token { result = .failure(.newField) }
                 else if !cursor.insert(text.text, into: current) { result = .failure(.refused) }
@@ -98,12 +102,15 @@ final class DirectTyping {
         guard obstacle != .seenBefore else { return obstacle }
         handled.append(Handled(id: text.id, device: text.device, sentAt: text.sentAt, wasTyped: obstacle == nil))
         handled.removeFirst(max(0, handled.count - 200))
-        if text.mayType { IMELog.write("text from a phone " + (obstacle.map { "not typed: \($0.rawValue)" } ?? "typed characters=\(text.text.count)")) }
+        if text.mayType {
+            let length = text.text.count
+            IMELog.write("text from a phone " + (obstacle.map { "not typed: \($0.rawValue)" } ?? "typed characters=\(length)"))
+        }
         return obstacle
     }
 
     /// The field to type into, or what speaks against it.
-    private func look(at text: ReceivedDeviceText) -> Result<CursorField, TypingObstacle> {
+    private func look(at text: ReceivedDeviceText, for box: CursorTextBox = .text) -> Result<CursorField, TypingObstacle> {
         if let before = handled.last(where: { $0.id == text.id }) { return .failure(before.wasTyped ? .typedBefore : .seenBefore) }
         guard text.mayType else { return .failure(.notAllowed) }
         let now = now(), age = now.timeIntervalSince(text.sentAt)
@@ -115,7 +122,7 @@ final class DirectTyping {
         }
         return cursor.field().flatMap { field in
             guard field.age >= age + Self.clockTolerance else { return .failure(.newField) }
-            guard Self.isText(text.text, inTerminal: field.isTerminal) else { return .failure(.unsuitable) }
+            guard Self.isText(text.text, inTerminal: field.isTerminal || box == .terminal) else { return .failure(.unsuitable) }
             return .success(field)
         }
     }

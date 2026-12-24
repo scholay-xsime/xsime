@@ -21,7 +21,7 @@ final class MacCursor: TypingCursor {
     }
 
     /// Where an app says its cursor is.
-    enum Focus { case textBox, password, elsewhere, unanswered }
+    enum Focus { case textBox, terminal, password, elsewhere, unanswered }
 
     /// How long an app may take to say that. An Electron app has to get ready for such questions
     /// first, which takes some seconds once.
@@ -33,8 +33,12 @@ final class MacCursor: TypingCursor {
     private static let queue = DispatchQueue(label: "com.scholay.rimes.direct-typing", qos: .userInitiated)
     private static let terminals: Set<String> = [
         "com.apple.Terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty", "dev.warp.Warp-Stable", "net.kovidgoyal.kitty",
-        "org.alacritty", "com.github.wez.wezterm", "co.zeit.hyper", "org.tabby",
+        "org.alacritty", "com.github.wez.wezterm", "co.zeit.hyper", "org.tabby", "com.raphaelamorim.rio",
     ]
+    /// Editors whose own terminal looks like the rest of them from outside. So do those of
+    /// JetBrains. The one in VS Code and its like says what it is.
+    private static let editors: Set<String> = ["com.google.android.studio", "com.panic.Nova", "dev.zed.Zed", "dev.zed.Zed-Preview"]
+    private static func mayBeTerminal(_ app: String) -> Bool { terminals.contains(app) || editors.contains(app) || app.hasPrefix("com.jetbrains.") }
 
     init(system: System = System(), patience: TimeInterval = 5) {
         self.system = system
@@ -49,25 +53,26 @@ final class MacCursor: TypingCursor {
         let now = ProcessInfo.processInfo.systemUptime
         guard !system.isInUse(lease), now - (lease.lastAcceptedEventTimestamp ?? 0) >= Self.pause else { return .failure(.composing) }
         return .success(CursorField(token: lease.token, age: now - lease.createdAtUptime,
-                                    isTerminal: Self.terminals.contains(lease.bundleID)))
+                                    isTerminal: Self.mayBeTerminal(lease.bundleID)))
     }
 
-    func findTextBox(in field: CursorField) async -> TypingObstacle? {
-        guard system.isPermitted() else { return .noPermission }
+    func findTextBox(in field: CursorField) async -> Result<CursorTextBox, TypingObstacle> {
+        guard system.isPermitted() else { return .failure(.noPermission) }
         let end = ProcessInfo.processInfo.systemUptime + patience, ask = system.focus
         while let lease = system.lease(field.token) {
             // A system surface, such as Spotlight, is drawn by a process that the lease does not name.
             let owner = lease.hostKind == .frontmostApplication ? lease.processIdentifier : nil
             switch await withCheckedContinuation({ done in Self.queue.async { done.resume(returning: ask(owner)) } }) {
-            case .textBox: return nil
-            case .password: return .protectedInput
-            case .elsewhere: return .noTextBox
+            case .textBox: return .success(.text)
+            case .terminal: return .success(.terminal)
+            case .password: return .failure(.protectedInput)
+            case .elsewhere: return .failure(.noTextBox)
             case .unanswered: break
             }
-            guard ProcessInfo.processInfo.systemUptime < end else { return .unanswered }
+            guard ProcessInfo.processInfo.systemUptime < end else { return .failure(.unanswered) }
             try? await Task.sleep(nanoseconds: 200_000_000)
         }
-        return .noField
+        return .failure(.noField)
     }
 
     func insert(_ text: String, into field: CursorField) -> Bool { system.lease(field.token).map { system.insert(text, $0) } ?? false }
@@ -83,8 +88,11 @@ final class MacCursor: TypingCursor {
         guard reading.answered else { return .unanswered }
         // An app that draws its own fields says that nothing in it has the focus.
         guard let element = reading.element else { return reading.exposesNoBoxes ? .textBox : .elsewhere }
-        var subrole: CFTypeRef?
-        _ = AXUIElementCopyAttributeValue(element, kAXSubroleAttribute as CFString, &subrole)
-        return subrole as? String == kAXSecureTextFieldSubrole ? .password : .textBox
+        var subrole: CFTypeRef?, classes: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXSubroleAttribute as CFString, &subrole) != .cannotComplete,
+              AXUIElementCopyAttributeValue(element, "AXDOMClassList" as CFString, &classes) != .cannotComplete else { return .unanswered }
+        guard subrole as? String != kAXSecureTextFieldSubrole else { return .password }
+        // Terminals in web pages and in apps made of them, such as VS Code, are made with xterm.js.
+        return (classes as? [String])?.contains("xterm-helper-textarea") == true ? .terminal : .textBox
     }
 }

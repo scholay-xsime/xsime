@@ -16,7 +16,7 @@ final class TypingStandIn: TypingCursor {
     /// What the field is like now.
     var found: Result<CursorField, TypingObstacle>
     /// What the app says about its text boxes, after something else has happened.
-    var textBox: TypingObstacle?
+    var textBox: Result<CursorTextBox, TypingObstacle> = .success(.text)
     var meanwhile: @MainActor () async -> Void = {}
     var takesText = true
     private(set) var typed: [String] = []
@@ -33,7 +33,7 @@ final class TypingStandIn: TypingCursor {
     }
 
     func field() -> Result<CursorField, TypingObstacle> { found }
-    func findTextBox(in field: CursorField) async -> TypingObstacle? {
+    func findTextBox(in field: CursorField) async -> Result<CursorTextBox, TypingObstacle> {
         timesAsked += 1
         await meanwhile()
         return textBox
@@ -79,7 +79,7 @@ private func checkTyping() async -> String? {
     for obstacle in [TypingObstacle.screenLocked, .protectedInput, .otherInputMethod, .noField, .composing, .noTextBox, .noPermission, .unanswered] {
         let first = TypingTexts(), second = TypingTexts()
         first.cursor.found = .failure(obstacle)
-        second.cursor.textBox = obstacle
+        second.cursor.textBox = .failure(obstacle)
         for texts in [first, second] {
             guard await texts.typing.type(texts.text("一句")) == obstacle, texts.cursor.typed.isEmpty else { return "typed although: \(obstacle)" }
         }
@@ -103,6 +103,11 @@ private func checkTyping() async -> String? {
     cursor.enter(isTerminal: true)
     guard await on.typing.type(on.text("git status")) == nil else { return "nothing can be typed in a terminal" }
     for text in ["ls\n", "ls\r", "l\t"] { guard await on.typing.type(on.text(text)) == .unsuitable else { return "typed in a terminal: \(text.debugDescription)" } }
+    // One in an editor is only known once the editor has been asked.
+    cursor.enter()
+    cursor.textBox = .success(.terminal)
+    guard await on.typing.type(on.text("git status")) == nil, await on.typing.type(on.text("ls\n")) == .unsuitable else { return "a terminal in an editor is not known" }
+    cursor.textBox = .success(.text)
     return nil
 }
 
@@ -121,9 +126,9 @@ private func checkTypingTwice() async -> String? {
 
     // Handed in again: what was typed stays typed, what was filed stays filed.
     let filed = on.text("七", ago: 1)
-    cursor.textBox = .noTextBox
+    cursor.textBox = .failure(.noTextBox)
     guard await on.typing.type(filed) == .noTextBox else { return "typed into no text box" }
-    cursor.textBox = nil
+    cursor.textBox = .success(.text)
     guard await on.typing.type(filed) == .seenBefore, await on.typing.type(first) == nil, cursor.typed == ["二", "三", "四", "六"] else { return "typed twice: \(cursor.typed)" }
     // Even when both come at once.
     let twice = on.text("八")
@@ -245,25 +250,30 @@ private func checkCursor() async -> String? {
 
     // The app is asked where its cursor is.
     let app = Answers()
-    func box(_ answers: MacCursor.Focus..., patience: TimeInterval = 60, isPermitted: Bool = true) async -> TypingObstacle? {
+    func box(_ answers: MacCursor.Focus..., patience: TimeInterval = 60, isPermitted: Bool = true) async -> Result<CursorTextBox, TypingObstacle> {
         app.start(answers)
         return await cursor(patience: patience) { $0.isPermitted = { isPermitted }; $0.focus = app.answer }.findTextBox(in: field)
     }
-    guard await box(.textBox) == nil, app.asked == [4242] else { return "a text box is not found" }
-    guard await box(.password) == .protectedInput, await box(.elsewhere) == .noTextBox else { return "text can go where there is no text box" }
-    guard await box(.textBox, isPermitted: false) == .noPermission, app.asked.isEmpty else { return "an app is asked without permission" }
-    guard await box(.unanswered, .unanswered, .textBox) == nil, app.asked.count == 3 else { return "an app that is not ready is not asked again" }
-    guard await box(.unanswered, patience: 0.3) == .unanswered else { return "an app that never answers holds a text up" }
+    guard await box(.textBox) == .success(.text), app.asked == [4242] else { return "a text box is not found" }
+    guard await box(.terminal) == .success(.terminal) else { return "a terminal in an editor is taken for any text box" }
+    guard await box(.password) == .failure(.protectedInput), await box(.elsewhere) == .failure(.noTextBox) else { return "text can go where there is no text box" }
+    guard await box(.textBox, isPermitted: false) == .failure(.noPermission), app.asked.isEmpty else { return "an app is asked without permission" }
+    guard await box(.unanswered, .unanswered, .textBox) == .success(.text), app.asked.count == 3 else { return "an app that is not ready is not asked again" }
+    guard await box(.unanswered, patience: 0.3) == .failure(.unanswered) else { return "an app that never answers holds a text up" }
     guard cursor().insert("一句", into: field), here.client.texts == ["一句"] else { return "the text does not get there" }
 
     // The user has gone to another field.
     here.enter(app: "com.apple.Terminal")
-    guard await box(.textBox) == .noField, !cursor().insert("一句", into: field), here.client.texts.count == 1 else { return "a text goes into another field" }
+    guard await box(.textBox) == .failure(.noField), !cursor().insert("一句", into: field), here.client.texts.count == 1 else { return "a text goes into another field" }
     guard case .success(let terminal) = cursor().field(), terminal.isTerminal else { return "a terminal is not known" }
+    for (app, isTerminal) in [("com.jetbrains.intellij", true), ("dev.zed.Zed", true), ("com.microsoft.VSCode", false), ("com.apple.TextEdit", false)] {
+        here.enter(app: app)
+        guard case .success(let field) = cursor().field(), field.isTerminal == isTerminal else { return "\(app) is taken for something else" }
+    }
     // Spotlight and its like are drawn by a process that is not known, so macOS is asked instead.
     here.enter(.nonactivatingSystemOverlay)
     app.start([.textBox])
-    guard case .success(let overlay) = cursor().field(), await cursor({ $0.focus = app.answer }).findTextBox(in: overlay) == nil, app.asked == [nil] else { return "the wrong app is asked about a system surface" }
+    guard case .success(let overlay) = cursor().field(), await cursor({ $0.focus = app.answer }).findTextBox(in: overlay) == .success(.text), app.asked == [nil] else { return "the wrong app is asked about a system surface" }
 
     // As it really is: this process has no field, and one that it does not know counts as in use.
     guard let lease = here.lease, here.controller.isInUse(lease), !here.controller.insertReceivedText("一句", target: lease), !MacCursor().insert("一句", into: overlay),
