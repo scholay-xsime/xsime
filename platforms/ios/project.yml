@@ -55,7 +55,8 @@ targets:
         embed: false
       - target: RIMESKeyboard
         embed: true
-      - target: XSIMEWatch
+      # 1.2.2 ships without the Apple Watch companion. To ship it again: `- target: XSIMEWatch` here,
+      # and its sentences in ServiceAccountView, AppStore/ and the help pages.
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.scholay.rimes.ios

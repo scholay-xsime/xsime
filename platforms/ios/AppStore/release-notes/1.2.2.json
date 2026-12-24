@@ -1,5 +1,5 @@
 {
-  "en-US": "Stability improvements and internal preparation for upcoming optional features. Existing input schemes, learned words and settings are retained.",
-  "zh-Hans": "稳定性改进，并为后续的可选功能做内部准备。原有输入方案、学习词库和设置会保留。",
-  "zh-Hant": "穩定性改進，並為後續的可選功能做內部準備。原有輸入方案、學習詞庫和設定會保留。"
+  "en-US": "XSIME AI: sign in with an XSIME account to polish or rewrite text in Buffer, or to ask a question, with no model or key to set up. The account is optional; typing works without one, and you can delete it in the app at any time.\n\nYour own devices: members tap the paper plane in Buffer to send text to their Mac, and the Mac can send text back. A few settings can be synced too. Everything is encrypted on the device first. Membership is granted by the operator and is not for sale.\n\nApp and keyboard: the app now has four pages, Home, Plugins, Settings and Me, with typing statistics on Home. The nine-key layout is redesigned, and the keyboard redraws less with each key. iOS sometimes closed the keyboard in the background; that is fixed. Words learned with imported schemes are now left out of device backups.\n\nExisting input schemes, learned words and settings are retained.",
+  "zh-Hans": "犀术AI：登录犀术账号后，可以在缓冲区里润色、改写文字，或直接提问，不用自己准备模型和 Key。账号是可选的，打字不需要登录，也可以随时在 App 里注销。\n\n自己的设备：会员在缓冲区里点纸飞机，文字就发到自己的 Mac；Mac 也能发到手机。还可以同步一部分设置。内容都先在设备上加密。会员由运营者发放，不出售。\n\nApp 与键盘：App 分成首页、插件、设置、我的四页，首页显示打字统计。重新设计了九键布局，减少了按键时不必要的刷新。修正了键盘在后台有时被系统关掉的问题。导入方案学到的词不再进入系统备份。\n\n原有输入方案、学习词库和设置会保留。",
+  "zh-Hant": "犀術AI：登入犀術帳號後，可以在緩衝區裡潤飾、改寫文字，或直接提問，不用自己準備模型和 Key。帳號是可選的，打字不需要登入，也可以隨時在 App 裡註銷。\n\n自己的裝置：會員在緩衝區裡點紙飛機，文字就傳到自己的 Mac；Mac 也能傳到手機。還可以同步一部分設定。內容都先在裝置上加密。會員由營運者發放，不出售。\n\nApp 與鍵盤：App 分成首頁、外掛、設定、我的四頁，首頁顯示打字統計。重新設計了九鍵佈局，減少了按鍵時不必要的重繪。修正了鍵盤在背景有時被系統關閉的問題。匯入方案學到的詞不再進入系統備份。\n\n原有輸入方案、學習詞庫和設定會保留。"
 }
