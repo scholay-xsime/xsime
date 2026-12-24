@@ -145,7 +145,7 @@ enum PresetBufferPluginCatalog {
             defaultInstalled: true,
             defaultEnabled: true,
             downloadAssetName: "preset-plugin-builtin.lexicon-review-1.1.0.json",
-            sha256: "ef6dc1aeb5a578105150fe8727954cc87d60f02df3f348169a773f4eb541970a"
+            sha256: "0eda9d4bceb490ba06ec1912278375b472a43fe3361a977707ca94fdc6605268"
         ),
         PresetBufferPluginCatalogEntry(
             id: "builtin.mailbox.chat",
