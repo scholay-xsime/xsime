@@ -109,13 +109,13 @@ class Program:
         want.pop("text", None)
         wait(lambda: self.find(text=text, **want), lambda: f"{want} did not take the text: {self.words()}")
 
-    def reveal(self, over, up=False, seconds=10, **want):
+    def reveal(self, over, up=False, notches=1, seconds=10, **want):
         """Turn the wheel over a named widget until something in it can be seen."""
         def seen():
             if self.find(**want):
                 return True
             self.desktop.point(*self.one(name=over)["at"], times=0)
-            self.desktop.run("xdotool", "click", 4 if up else 5)
+            self.desktop.run("xdotool", "click", "--delay", 10, "--repeat", notches, 4 if up else 5)
             return False
         wait(seen, lambda: f"{want} cannot be scrolled into view: {self.words()}", seconds)
 
@@ -208,6 +208,12 @@ class Desktop:
         picture = self.root / "pixel.png"
         self.run("import", "-silent", "-window", "root", "-crop", f"3x3+{x - 1}+{y - 1}", "+repage", picture)
         return color.lower() in self.run("convert", picture, "-depth", "8", "-format", "%c", "histogram:info:").lower()
+
+    def empty(self, x, y, width, height):
+        """Whether nothing at all is drawn in this part of the screen."""
+        picture = self.root / "part.png"
+        self.run("import", "-silent", "-window", "root", "-crop", f"{width}x{height}+{x}+{y}", "+repage", picture)
+        return self.run("convert", picture, "-format", "%k", "info:").strip() == "1"
 
     def log(self, name):
         return (self.output / (name + ".log")).read_text(errors="replace")

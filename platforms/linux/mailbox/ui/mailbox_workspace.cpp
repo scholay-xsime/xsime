@@ -124,18 +124,28 @@ GtkWidget* Prose(const std::string& text) {
     gtk_text_buffer_get_end_iter(buffer, &last);
     gtk_text_iter_set_line_offset(&last, 0);
     gtk_text_buffer_apply_tag(buffer, paragraph, &start, &last);
+    // GTK drops a new size asked for during an allocation: a long message kept
+    // the height of its first, narrower layout and ended in an empty page.
     g_signal_connect(view, "size-allocate",
                      G_CALLBACK((+[](GtkWidget* widget, GtkAllocation*, gpointer) {
-                         auto* buffer = gtk_text_view_get_buffer(GTK_TEXT_VIEW(widget));
-                         GtkTextIter end;
-                         gtk_text_buffer_get_end_iter(buffer, &end);
-                         int y = 0, height = 0;
-                         gtk_text_view_get_line_yrange(GTK_TEXT_VIEW(widget), &end, &y, &height);
-                         int requested = 0;
-                         gtk_widget_get_size_request(widget, nullptr, &requested);
-                         const int needed = std::max(1, y + height);
-                         if (requested != needed)
-                             gtk_widget_set_size_request(widget, -1, needed);
+                         g_idle_add_full(
+                             GTK_PRIORITY_RESIZE,
+                             +[](gpointer raw) -> gboolean {
+                                 auto* widget = static_cast<GtkWidget*>(raw);
+                                 auto* buffer = gtk_text_view_get_buffer(GTK_TEXT_VIEW(widget));
+                                 GtkTextIter end;
+                                 gtk_text_buffer_get_end_iter(buffer, &end);
+                                 int y = 0, height = 0;
+                                 gtk_text_view_get_line_yrange(GTK_TEXT_VIEW(widget), &end, &y,
+                                                               &height);
+                                 int requested = 0;
+                                 gtk_widget_get_size_request(widget, nullptr, &requested);
+                                 const int needed = std::max(1, y + height);
+                                 if (requested != needed)
+                                     gtk_widget_set_size_request(widget, -1, needed);
+                                 return G_SOURCE_REMOVE;
+                             },
+                             g_object_ref(widget), g_object_unref);
                      })),
                      nullptr);
     return view;

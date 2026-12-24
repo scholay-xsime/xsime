@@ -30,7 +30,8 @@ def give(_widget, data, info, _time):
     data.set(data.get_target(), 8, content)
 
 
-window = Gtk.Window(title=name, accept_focus=False, focus_on_map=False)
+window = Gtk.Window(title=name, accept_focus=False, focus_on_map=False, decorated=False, default_width=8, default_height=8)
+window.move(1270, 890)  # not over the window under test
 window.show_all()
 # As GTK's own clipboard does it: an invisible window owns the selection.
 owner = Gtk.Invisible()
