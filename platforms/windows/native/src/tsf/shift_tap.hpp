@@ -54,7 +54,9 @@ class ShiftTap {
     const auto by_clock = event.now - now_;
     if (event.input_time == 0 || input_time_ == 0) return by_clock;
     const std::uint32_t used = event.input_time - input_time_;
-    return used < by_clock ? used : by_clock;
+    // Nothing new since the press: the release was waiting already, or it did
+    // not come from a keyboard. Only the clock can tell then.
+    return used != 0 && used < by_clock ? used : by_clock;
   }
 
   bool armed_ = false;

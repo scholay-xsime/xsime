@@ -78,6 +78,9 @@ int main() {
     up.input_time = 0;
     tap.Down(down);
     Expect(!tap.Up(up), "without input times the clock decides");
+    up.input_time = 1000;
+    tap.Down(down);
+    Expect(!tap.Up(up), "no new input since the press leaves the clock");
     down.input_time = 0xffffffc0U; up.input_time = 0x20U;
     tap.Down(down);
     Expect(tap.Up(up), "the input clock may wrap");
