@@ -156,6 +156,11 @@ add_library(RimesWorkbench STATIC
     src/peripherals/media.cpp
     src/peripherals/clipboard_actions.cpp
     src/peripherals/capture.cpp
+    src/peripherals/capture_pin.cpp
+    src/peripherals/recorder.cpp
+    src/peripherals/recording_bar.cpp
+    src/peripherals/text_recognition.cpp
+    src/peripherals/reference_window.cpp
     src/peripherals/messages.cpp
     src/peripherals/mail_platform.cpp
     src/peripherals/mail_view.cpp
@@ -396,12 +401,19 @@ if(RIMES_BUILD_TESTS)
     rimes_use_unicode_console_entrypoint(RimesMetricsUiTests)
     add_test(NAME RimesHistoryRefresh COMMAND RimesMetricsUiTests --history-refresh)
     add_executable(RimesPeripheralTests src/peripherals/tests.cpp)
-    target_link_libraries(RimesPeripheralTests PRIVATE RimesWorkbench)
+    target_link_libraries(RimesPeripheralTests PRIVATE RimesWorkbench mfplat mfreadwrite mf mfuuid)
     rimes_harden_target(RimesPeripheralTests)
     rimes_use_unicode_console_entrypoint(RimesPeripheralTests)
     add_test(NAME RimesPeripherals COMMAND RimesPeripheralTests)
     add_test(NAME RimesCapture COMMAND RimesPeripheralTests --capture-ui)
     set_tests_properties(RimesCapture PROPERTIES TIMEOUT 45 RUN_SERIAL TRUE)
+    add_test(NAME RimesCaptureTools COMMAND RimesPeripheralTests --capture-tools)
+    set_tests_properties(RimesCaptureTools PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE)
+    add_test(NAME RimesRecording COMMAND RimesPeripheralTests --recording)
+    set_tests_properties(RimesRecording PROPERTIES TIMEOUT 90 RUN_SERIAL TRUE)
+    add_executable(RimesCaptureEffectsTests src/peripherals/capture_effects_tests.cpp)
+    rimes_harden_target(RimesCaptureEffectsTests)
+    add_test(NAME RimesCaptureEffects COMMAND RimesCaptureEffectsTests)
     target_link_libraries(RimesRuntimeTests PRIVATE RimesWorkbench)
     rimes_harden_target(RimesRuntimeTests)
     add_test(NAME RimesRuntime COMMAND RimesRuntimeTests)

@@ -45,7 +45,7 @@ ClipboardWriteResult CopyClipboardArchive(HWND owner, Store& store, const Json& 
 bool ClipboardRequiresNativePaste(const Json& item) {
   if (!item.contains("clipboard")) return false;
   const auto& archive = item.at("clipboard");
-  if (!archive.value("files", Json::array()).empty()) return false;
+  if (!archive.value("files", Json::array()).empty()) return true;
   const auto formats = archive.value("formats", Json::array());
   return formats.size() != 1 || formats.at(0).value("name", "") != "CF_UNICODETEXT";
 }

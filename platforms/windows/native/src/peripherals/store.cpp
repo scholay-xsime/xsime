@@ -546,6 +546,45 @@ Json Store::ImportData(Module module, const std::string& title,
   }
   return module == Module::Temporary ? PromoteTemporary(saved) : saved;
 }
+std::filesystem::path Store::Working(const std::string& extension) const {
+  const auto folder = root_ / L"working";
+  std::filesystem::create_directories(folder);
+  CheckPath(folder);
+  // A video without its end cannot be played: remove what a crash left behind.
+  for (const auto& entry : std::filesystem::directory_iterator(folder)) {
+    std::error_code error;
+    if (ValidId(Utf8(entry.path().stem().wstring())) && entry.is_regular_file(error) &&
+        std::filesystem::file_time_type::clock::now() - entry.last_write_time(error) > std::chrono::hours(48) && !error)
+      std::filesystem::remove(entry.path(), error);
+  }
+  return folder / Wide(NewId() + extension);
+}
+Json Store::Adopt(Json record, const std::filesystem::path& file, const std::string& poster_png) {
+  CheckPath(file);
+  if (!std::filesystem::is_regular_file(file)) throw std::runtime_error("文件不可用。");
+  const auto asset = NewId() + Utf8(file.extension().wstring());
+  const auto target = root_ / L"assets" / Wide(asset);
+  std::error_code ignored;
+  std::filesystem::path poster;
+  record["asset"] = asset;
+  if (!poster_png.empty()) {
+    const auto name = NewId() + ".png";
+    poster = root_ / L"assets" / Wide(name);
+    AtomicWrite(poster, poster_png);
+    record["poster"] = name;
+  }
+  if (!MoveFileExW(file.c_str(), target.c_str(), MOVEFILE_WRITE_THROUGH)) {
+    if (!poster.empty()) std::filesystem::remove(poster, ignored);
+    throw std::runtime_error("保存失败，文件仍在原处。");
+  }
+  try {
+    return Save(std::move(record));
+  } catch (...) {
+    MoveFileExW(target.c_str(), file.c_str(), MOVEFILE_WRITE_THROUGH);
+    if (!poster.empty()) std::filesystem::remove(poster, ignored);
+    throw;
+  }
+}
 CleanupResult Store::Cleanup(const std::set<std::string>& protected_ids,
                              CleanupPolicy policy, std::uint64_t now) {
   if (!now) now = Now();
@@ -674,6 +713,35 @@ std::filesystem::path Store::Asset(const Json& value) const {
   auto path = root_ / L"assets" / Wide(name);
   CheckPath(path);
   return path;
+}
+std::filesystem::path Store::NamedAsset(const Json& value) const {
+  const auto path = Asset(value);
+  // Files of a clipboard group already have their own names.
+  if (value.at("asset").get<std::string>().find('/') != std::string::npos || !ValidId(value.value("id", ""))) return path;
+  auto name = Wide(value.value("title", ""));
+  for (auto& c : name) if (c < 32 || wcschr(L"\\/:*?\"<>|", c)) c = L'_';
+  if (name.size() > 100) name.resize(100);
+  while (!name.empty() && (name.back() == L' ' || name.back() == L'.')) name.pop_back();
+  if (name.empty()) return path;
+  const auto extension = path.extension().wstring();
+  if (_wcsicmp(std::filesystem::path(name).extension().c_str(), extension.c_str()) != 0) name += extension;
+  if (!FileName(Utf8(name))) return path;
+  const auto folder = root_ / L"assets" / Wide(value.at("id").get<std::string>());
+  const auto named = folder / name;
+  std::error_code error;
+  std::filesystem::create_directories(folder, error);
+  CheckPath(folder);
+  std::filesystem::remove(named, error);
+  // A second name for the same bytes; a copy where the drive has no links.
+  // Cleanup removes it again once it is an hour old.
+  std::filesystem::create_hard_link(path, named, error);
+  if (error) {
+    error.clear();
+    std::filesystem::copy_file(path, named, error);
+    if (error) return path;
+  }
+  std::filesystem::last_write_time(named, std::filesystem::file_time_type::clock::now(), error);
+  return named;
 }
 Json Store::Preferences() const {
   auto path = root_ / L"preferences.json";

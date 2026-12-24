@@ -190,6 +190,11 @@ jobs:
           $exe = Join-Path $env:GITHUB_WORKSPACE 'platforms/windows/native/out/build/windows-x64/Release/RimesVisualPreview.exe'
           $process = Start-Process -FilePath $exe -ArgumentList "--export=$output" -Wait -PassThru
           if ($process.ExitCode -ne 0) { throw 'Native visual fixture rendering failed.' }
+          $tests = Join-Path $env:GITHUB_WORKSPACE 'platforms/windows/native/out/build/windows-x64/Release/RimesPeripheralTests.exe'
+          foreach ($mode in '--capture-tools', '--recording') {
+            & $tests $mode $output
+            if ($LASTEXITCODE -ne 0) { throw "Rendering the capture windows failed: $mode" }
+          }
 
       - name: Upload native visual fixtures
         if: matrix.architecture == 'x64'

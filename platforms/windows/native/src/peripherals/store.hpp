@@ -75,6 +75,10 @@ class Store {
   Json ImportData(Module, const std::string& title,
                   const std::string& extension, const std::string& bytes,
                   const std::string& terminal = "", bool temporary_capture = false);
+  // A place inside the private store for a file that is still being written.
+  std::filesystem::path Working(const std::string& extension) const;
+  // Takes over a finished file by moving it, so its size does not matter.
+  Json Adopt(Json record, const std::filesystem::path& file, const std::string& poster_png = "");
   CleanupResult Cleanup(const std::set<std::string>& protected_ids = {},
                         CleanupPolicy policy = {}, std::uint64_t now = 0);
   bool Enabled(Module) const;
@@ -88,6 +92,8 @@ class Store {
   Json Preferences() const;
   void Preferences(Json);
   std::filesystem::path Asset(const Json&) const;
+  // The same file under the name a person knows it by, for pasting elsewhere.
+  std::filesystem::path NamedAsset(const Json&) const;
   const std::filesystem::path& Root() const { return root_; }
 
  private:
