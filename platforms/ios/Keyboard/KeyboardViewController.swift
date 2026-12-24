@@ -85,6 +85,14 @@ final class KeyboardViewController: UIInputViewController {
     private var selectedPlugin: KeyboardPlugin?
     private var languages: [Locale.Language] = []
     private let insertButton = InsertKeycapButton(), stopButton = KeycapButton()
+    /// The plane key once a computer is paired. Return goes on putting the Buffer into the app, a tap
+    /// for the next block and a hold for all of it, as the plane key does for everyone else.
+    private let sendButton = KeycapButton()
+    /// What the plane key offers; its menu is made anew only when this changes.
+    private struct SendTargets: Equatable { var computers: [KeyboardDevices.Computer], direct: KeyboardDevices.Computer? }
+    private var sendTargets: SendTargets?
+    /// Set while the plane key shows that a text has gone.
+    private var sentMark: DispatchWorkItem?
     /// AI plugins never run on their own: Run is the only trigger.
     private let runButton = KeycapButton()
     /// Experimental schemes that replace the keys (each opted into in the app; voice also needs Full Access).
@@ -149,7 +157,8 @@ final class KeyboardViewController: UIInputViewController {
         case hidden
         /// `short` is for the menu, `full` for the panel.
         case blocked(short: String, full: String)
-        case ready([KeyboardDevices.Computer], hasText: Bool)
+        /// The plane key sends to them. There are none for the moment it takes to read them.
+        case ready([KeyboardDevices.Computer])
     }
     private var offeredHostText: HostTextSnapshot?
     private var hostImportTask: Task<Void, Never>?
@@ -479,7 +488,10 @@ final class KeyboardViewController: UIInputViewController {
             self.cancelRequest(); self.status.text = self.realtime ? L("已停止；继续编辑后重新翻译", "Stopped; edit to translate again") : L("已停止；点 ▶ 重新执行", "Stopped; tap ▶ to run again"); self.render()
         }
         stopButton.symbol("stop.fill", label: L("停止处理", "Stop processing"))
-        insertionSlot.addSubview(insertButton); insertionSlot.addSubview(stopButton)
+        configure(sendButton, "") { [weak self] in if let self, let computer = self.sendTargets?.direct { self.sendToComputer(computer) } }
+        sendButton.symbol("paperplane", label: L("发送到电脑", "Send to computer"))
+        sendButton.accessibilityHint = L("按住可以选电脑", "Hold to choose a computer")
+        insertionSlot.addSubview(insertButton); insertionSlot.addSubview(sendButton); insertionSlot.addSubview(stopButton)
         candidateStrip.onSelect = { [weak self] index in
             guard let self else { return }; self.collapseCandidates(); self.surface.cancel()
             self.surface.feedback.send(.selection, combination: UUID().uuidString)
@@ -641,7 +653,7 @@ final class KeyboardViewController: UIInputViewController {
             button.accessibilityIdentifier = "keyboard.nineKey.\(id)"
         }
         status.font = .systemFont(ofSize: 13); status.numberOfLines = 3
-        for (item, id) in [(bufferButton, "buffer"), (aiButton, "plugin"), (runButton, "plugin.run"), (settingsButton, "buffer.settings"), (insertButton, "insert"), (stopButton, "stop"), (moreButton, "more"), (globe, "globe"), (spaceKey, "space"), (shiftButton, "shift"), (deleteButton, "delete"), (chordDelete, "delete.chord"), (bottomLanguage, "mode.bottom"), (enter, "enter")] {
+        for (item, id) in [(bufferButton, "buffer"), (aiButton, "plugin"), (runButton, "plugin.run"), (settingsButton, "buffer.settings"), (insertButton, "insert"), (sendButton, "send"), (stopButton, "stop"), (moreButton, "more"), (globe, "globe"), (spaceKey, "space"), (shiftButton, "shift"), (deleteButton, "delete"), (chordDelete, "delete.chord"), (bottomLanguage, "mode.bottom"), (enter, "enter")] {
             item.accessibilityIdentifier = "keyboard.\(id)"
         }
         NotificationCenter.default.addObserver(self, selector: #selector(hostResigned), name: .NSExtensionHostWillResignActive, object: nil)
@@ -1538,9 +1550,9 @@ final class KeyboardViewController: UIInputViewController {
                 button.titleLabel?.adjustsFontSizeToFitWidth = !usesChordLayout && action == .enter
                 button.titleLabel?.minimumScaleFactor = 0.7
             }
-            for button in [moreButton, bufferButton, aiButton, settingsButton, insertButton, stopButton, runButton, globe, chordDelete] { button.legacyKey = legacy; button.theme = theme }
+            for button in [moreButton, bufferButton, aiButton, settingsButton, insertButton, sendButton, stopButton, runButton, globe, chordDelete] { button.legacyKey = legacy; button.theme = theme }
             for extra in extraPanels { extra.legacyKey = legacy; extra.theme = theme }
-            bufferButton.accentCap = true; insertButton.accentCap = true
+            bufferButton.accentCap = true; insertButton.accentCap = true; sendButton.accentCap = true
             shortcuts.theme = theme; shortcuts.legacyKey = legacy
             candidateStrip.expandCap.theme = theme; candidateStrip.expandCap.legacyKey = legacy
         }
@@ -1591,7 +1603,7 @@ final class KeyboardViewController: UIInputViewController {
             if !result.text.isEmpty { result.text = ""; result.setBlocks([], active: nil) }
             source.caretLocation = nil
             result.waiting = false
-            insertButton.isEnabled = false; insertButton.cancelPress()
+            insertButton.isEnabled = false; insertButton.cancelPress(); refreshPlane()
             refreshBufferImports()
             return
         }
@@ -1661,12 +1673,43 @@ final class KeyboardViewController: UIInputViewController {
         statusLight.set(outputState)
         runButton.isHidden = !bufferEnabled || selectedPlugin?.isAI != true
         runButton.isEnabled = !buffer.generating && !buffer.source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        stopButton.isHidden = !buffer.generating; insertButton.isHidden = buffer.generating
+        stopButton.isHidden = !buffer.generating
         source.placeholder = selectedPlugin?.placeholder ?? ""
         refreshBufferImports()
         let hasOutput = needsPluginResult ? !buffer.pluginPending.isEmpty : !buffer.pending.isEmpty
         insertButton.isEnabled = hasOutput && !buffer.generating && !hasComposition
         if let pressedInsertion, pressedInsertion != insertionContext { insertButton.cancelPress() }
+        refreshPlane()
+    }
+    /// Which of its two jobs the plane key has, and whether it can do it now. Both take the same text.
+    private func refreshPlane() {
+        guard case .ready(let computers) = computerSending else {
+            insertButton.isHidden = buffer.generating; sendButton.isHidden = true; sendButton.isEnabled = false; return
+        }
+        insertButton.isHidden = true; sendButton.isHidden = buffer.generating
+        sendButton.isEnabled = sentMark != nil || (bufferEnabled && insertButton.isEnabled && !computers.isEmpty && !devices.isSending)
+        sendButton.isSelected = sendButton.isEnabled
+        let targets = SendTargets(computers: computers, direct: computers.count == 1 ? computers[0] : computers.first { $0.id == devices.lastComputer })
+        guard targets != sendTargets else { return }
+        sendTargets = targets
+        sendButton.accessibilityLabel = targets.direct.map { L("发送到“\($0.name)”", "Send to “\($0.name)”") } ?? L("发送到电脑", "Send to computer")
+        // Several, and none of them used yet: the first tap asks which.
+        sendButton.showsMenuAsPrimaryAction = targets.direct == nil && !computers.isEmpty
+        sendButton.menu = computers.isEmpty ? nil : UIMenu(title: L("发送到", "Send to"), children: computers.map { computer in
+            UIAction(title: computer.name, image: UIImage(systemName: DevicePlatform.macos.symbol), state: computer == targets.direct ? .on : .off) { [weak self] _ in self?.sendToComputer(computer) }
+        })
+    }
+    /// A tick on the plane key itself: words would cover the keys while the next sentence is being typed.
+    private func showSent(_ message: String) {
+        sentMark?.cancel()
+        let done = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.sentMark = nil; self.sendButton.setImage(UIImage(systemName: "paperplane"), for: .normal); self.refreshPlane()
+        }
+        sentMark = done
+        sendButton.setImage(UIImage(systemName: "checkmark"), for: .normal)
+        UIAccessibility.post(notification: .announcement, argument: message)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: done)
     }
     /// Only the auxiliaries change height. The typing block stays at a fixed offset
     /// from the system's bottom edge, including while a chord is being held.
@@ -1842,7 +1885,7 @@ final class KeyboardViewController: UIInputViewController {
         shortcuts.frame = handPreview.frame
         handPreview.landscape = landscape
         bottom.layoutIfNeeded()
-        insertButton.frame = insertionSlot.bounds; stopButton.frame = insertionSlot.bounds
+        for button in [insertButton, sendButton, stopButton] { button.frame = insertionSlot.bounds }
         fitCornerKeys(topRow: rows.first?.0)
         // Settings cover the keys only, so the Buffer lines stay visible while choosing.
         panel.frame = (bottom.isHidden ? surface.frame : surface.frame.union(bottom.frame)).insetBy(dx: -5, dy: 0)
@@ -1885,6 +1928,7 @@ final class KeyboardViewController: UIInputViewController {
         candidateStrip.expandCap.outerCorner = fit(.topRight, candidateStrip.expandCap, in: candidatePanel)
         statusLight.outerCorner = fit(.topLeft, statusLight, in: bufferPanel)
         insertButton.outerCorner = fit(.topRight, insertButton, in: bufferPanel)
+        sendButton.outerCorner = insertButton.outerCorner
         stopButton.outerCorner = fit(.topRight, stopButton, in: bufferPanel)
     }
     private func cancelDeletes() { deleteButton.cancelPress(); chordDelete.cancelPress() }
@@ -2686,7 +2730,7 @@ final class KeyboardViewController: UIInputViewController {
     }
     private func devicesChanged() {
         guard onscreen else { return }
-        seeInbox(); renderShortcuts(); refreshMoreMenu(); renderPanel()
+        seeInbox(); renderShortcuts(); refreshMoreMenu(); refreshPlane(); renderPanel()
     }
     private func seeInbox() {
         guard clipboardPresentation?.showsInbox == true else { return }
@@ -2750,50 +2794,33 @@ final class KeyboardViewController: UIInputViewController {
                            L("键盘要有“完全访问”才能联网发送。可以在系统设置里为 \(ProductBrand.name) 开启。", "The keyboard needs Full Access to send. Turn it on for \(ProductBrand.name) in Settings."))
         }
         let state = devices.state
-        guard state.isLoaded else { return blocked(L("正在读取设备…", "Loading devices…")) }
+        // That takes a moment when the keyboard comes up. The plane key must not do one thing now and another then.
+        guard state.isLoaded else { return devices.couldSend ? .ready([]) : blocked(L("正在读取设备…", "Loading devices…")) }
         guard state.isSignedIn else { return blocked(DeviceLinkText.service(.signedOut, chinese: showsChinese)) }
         guard state.canSend else { return blocked(DeviceLinkText.membersOnly(chinese: showsChinese)) }
         guard !devices.computers.isEmpty else {
             if let problem = state.problem, problem == .storage || problem == .newerData { return blocked(DeviceLinkText.problem(problem, chinese: showsChinese)) }
             return blocked(L("先在 App 里配对电脑", "Pair a computer in the app first"), pairFirstNote)
         }
-        return .ready(devices.computers, hasText: hasTextForComputer)
+        return .ready(devices.computers)
     }
+    /// Why nothing can be sent. Once something can, the plane key does it.
     private func sendingMenu(_ sending: ComputerSending) -> [UIMenuElement] {
-        let title = L("发送到电脑", "Send to computer"), image = UIImage(systemName: DevicePlatform.macos.symbol)
-        switch sending {
-        case .hidden: return []
-        case .blocked(let short, _): return [UIAction(title: title, subtitle: short, image: image, attributes: .disabled) { _ in }]
-        case .ready(_, hasText: false): return [UIAction(title: title, subtitle: L("先在 Buffer 里写下内容", "Write something in the Buffer first"), image: image, attributes: .disabled) { _ in }]
-        case .ready(let computers, hasText: true):
-            let direct = computers.count == 1 ? computers[0] : computers.first { $0.id == devices.lastComputer }
-            var items: [UIMenuElement] = []
-            if let direct { items.append(UIAction(title: title, subtitle: direct.name, image: image) { [weak self] _ in self?.sendToComputer(direct) }) }
-            // Several: the one used last is a tap away, the others are behind another.
-            let others = computers.filter { $0 != direct }
-            if !others.isEmpty {
-                items.append(UIMenu(title: direct == nil ? L("发送到电脑", "Send to…") : L("发送到其他电脑", "Send to another computer"), image: image, children: others.map { computer in
-                    UIAction(title: computer.name) { [weak self] _ in self?.sendToComputer(computer) }
-                }))
-            }
-            return items
-        }
+        guard case .blocked(let short, _) = sending else { return [] }
+        return [UIAction(title: L("发送到电脑", "Send to computer"), subtitle: short, image: UIImage(systemName: DevicePlatform.macos.symbol), attributes: .disabled) { _ in }]
     }
-    private var hasTextForComputer: Bool {
-        bufferEnabled && !buffer.generating && (!buffer.source.isEmpty || !(needsPluginResult ? buffer.pluginPending : buffer.pending).isEmpty)
-    }
-    /// All that the insert key would insert. While a plugin has no answer yet, what was written.
+    /// All that Return held down would insert.
     private var textForComputer: String {
-        guard hasTextForComputer else { return "" }
-        let ready = needsPluginResult ? buffer.pluginPending : buffer.pending
-        return ready.isEmpty ? buffer.source : ready.joined()
+        guard bufferEnabled, !buffer.generating else { return "" }
+        return (needsPluginResult ? buffer.pluginPending : buffer.pending).joined()
     }
     /// Sends all of the Buffer to one of the user's computers, where it waits to be confirmed. The
     /// Buffer lets go of it only once it has been handed over.
     private func sendToComputer(_ computer: KeyboardDevices.Computer) {
         guard onscreen, !devices.isSending else { return }
         surface.cancel(); settle(); cancelDeletes(); insertButton.cancelPress()
-        let text = textForComputer, isAnswer = needsPluginResult && !buffer.pluginPending.isEmpty
+        let text = textForComputer, isAnswer = needsPluginResult
+        guard !text.isEmpty else { render(); return }
         let title = isAnswer && selectedPlugin?.isAI == true ? L("AI 生成", "AI-generated") : ""
         closeClipboard(); panelOpen = false
         // Nothing of it may go into the app by itself meanwhile.
@@ -2806,18 +2833,18 @@ final class KeyboardViewController: UIInputViewController {
             guard !Task.isCancelled, let self, self.onscreen else { return }
             self.status.text = L("正在发送到“\(computer.name)”…", "Sending to “\(computer.name)”…"); self.view.setNeedsLayout()
         }
-        devices.send(text, title: title, to: computer) { [weak self] isPassedOn, message in
+        devices.send(text, title: title, to: computer) { [weak self] outcome, message in
             slow.cancel()
             guard let self, self.onscreen else { return }
             if self.autoSuspended { self.autoSuspended = wasSuspended; self.autoAwaitingOrdinaryEdit = true }
             // Not if the user has gone on writing.
-            let isCleared = isPassedOn && self.textForComputer == text
-            if isCleared {
+            if outcome != .refused, self.textForComputer == text {
                 if isAnswer { self.buffer.consumePlugin(all: true) } else { self.buffer.consumed(all: true) }
                 self.surface.feedback.send(.commit)
             }
-            self.status.text = message; self.render()
-            if isCleared, self.bufferIsEmpty { self.closeBufferAnimated() }
+            // The Buffer stays open, since one sentence for the computer is often followed by another.
+            if outcome == .sent { self.status.text = ""; self.showSent(message) } else { self.status.text = message }
+            self.render()
         }
     }
     @objc private func bufferHeld(_ recognizer: UILongPressGestureRecognizer) {
@@ -2873,16 +2900,7 @@ final class KeyboardViewController: UIInputViewController {
         sections.append(PanelSection(title: offersInbox ? L("取用文字", "Text to use") : L("本地文字", "Local text"), items: texts) { [weak self] id in
             id == "inbox" ? self?.openInbox() : self?.openClipboard()
         })
-        switch computerSending {
-        case .hidden: break
-        case .blocked(_, let full): sections.append(PanelSection(title: L("发送到电脑", "Send to computer"), note: full))
-        case .ready(let computers, let hasText):
-            sections.append(PanelSection(title: L("发送到电脑", "Send to computer"),
-                                         note: hasText ? L("发送 Buffer 里的全部内容，在电脑上确认后才会使用。", "Sends all of the Buffer. It is used on the computer once confirmed there.") : L("先在 Buffer 里写下内容。", "Write something in the Buffer first."),
-                                         items: computers.enumerated().map { PanelItem(id: "computer\($0.offset)", title: $0.element.name, symbol: DevicePlatform.macos.symbol, role: .action, enabled: hasText && !devices.isSending) }) { [weak self] id in
-                if let index = Int(id.dropFirst("computer".count)), computers.indices.contains(index) { self?.sendToComputer(computers[index]) }
-            })
-        }
+        if case .blocked(_, let full) = computerSending { sections.append(PanelSection(title: L("发送到电脑", "Send to computer"), note: full)) }
         let plugins = [PanelItem(id: "default", title: "Buffer", symbol: "square.stack.3d.up", selected: selectedPlugin == nil)]
             + allPlugins.map { PanelItem(id: $0.rawValue, title: $0.title, symbol: $0.symbol, selected: selectedPlugin == $0) }
         sections.append(PanelSection(title: L("插件", "Plugin"), items: plugins) { [weak self] id in self?.selectPlugin(self?.allPlugins.first { $0.rawValue == id }) })
@@ -3152,13 +3170,16 @@ final class KeyboardViewController: UIInputViewController {
     func developmentSelectClipboard(_ id: UUID) {
         guard let presentation = clipboardPresentation else { return }; selectClipboard(id, presentation: presentation.id)
     }
-    func developmentDevices(_ value: KeyboardDevices, signedIn: Bool = true) {
+    func developmentDevices(_ value: KeyboardDevices, signedIn: Bool = true, opened: Bool = true) {
         devices = value; offersDevices = signedIn; devices.onChange = { [weak self] in self?.devicesChanged() }
-        devices.open(isAllowed: signedIn && canUseDevices); render()
+        if opened { devices.open(isAllowed: signedIn && canUseDevices) }
+        render()
     }
     func developmentOpenInbox() { openInbox() }
     var developmentInboxPanel: DeviceInboxPanel? { clipboardPresentation?.showsInbox == true ? inboxView : nil }
     func developmentSendToComputer(_ computer: KeyboardDevices.Computer) { sendToComputer(computer) }
+    /// The plane key while it sends.
+    var developmentSendKey: KeycapButton { sendButton }
     func developmentWaitForBufferImport() async { await hostImportTask?.value }
     func developmentResume() { resume() }
     var layoutViews: (buffer: UIView, candidates: CandidateStrip, keys: KeySurface, settings: KeycapButton, bottom: UIStackView, source: SingleLineTextView, insert: InsertKeycapButton, globe: KeycapButton, result: SingleLineTextView, stop: KeycapButton) {

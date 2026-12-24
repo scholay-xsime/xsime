@@ -108,6 +108,8 @@ separate access requirements described below.
   width when expanded, including while Buffer is open; choosing a candidate or
   typing collapses them to one row until expanded again.
   Tap the paper plane for one block; hold it for one second for all remaining blocks.
+  Once a computer is paired, the paper plane sends all of the Buffer to it instead, and
+  holding it picks the computer. Return goes on inserting: a tap for one block, a hold for all.
   The More menu contains explicit source insertion, cursor movement and Clear.
 - Local clipboard in the keyboard's Settings menu and Buffer settings. Collect
   current text uses an explicit native `UIPasteControl` tap and Full Access;
@@ -268,8 +270,8 @@ This smoke is not a substitute for keyboard-extension lifecycle or physical test
 
 Choose Buffer → Plugins → Apple translation to enable previews for the current
 session, then choose a language pair. Download the on-device language models in
-the containing app first. The paper plane inserts the active result; explicit
-source insertion is available in More. Incomplete translation does not fall back
+the containing app first. The paper plane (Return once a computer is paired)
+inserts the active result; explicit source insertion is available in More. Incomplete translation does not fall back
 to source insertion. Hiding the keyboard clears drafts and disables the active
 plugin for that session.
 
