@@ -2,6 +2,7 @@ cmake_minimum_required(VERSION 3.20)
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     project(XsimeServiceCore LANGUAGES CXX)
     include(CTest)
+    set(XSIME_SERVICE_CORE_IS_TOP ON)
 endif()
 
 # Signing in, 犀术AI, the user's own devices and settings sync for Android, Windows and
@@ -71,6 +72,14 @@ if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_libraries(XsimeServicePlatform PUBLIC XsimeServiceCore)
     set_target_properties(XsimeServicePlatform PROPERTIES POSITION_INDEPENDENT_CODE ON CXX_EXTENSIONS OFF)
     xsime_service_core_warnings(XsimeServicePlatform)
+
+    # One device on the command line, for trying two of them against a practice service.
+    option(XSIME_SERVICE_DEVICE "Build xsime-service-device" "${XSIME_SERVICE_CORE_IS_TOP}")
+    if(XSIME_SERVICE_DEVICE)
+        add_executable(xsime-service-device tools/device.cpp)
+        target_link_libraries(xsime-service-device PRIVATE XsimeServicePlatform)
+        xsime_service_core_warnings(xsime-service-device)
+    endif()
 endif()
 
 if(BUILD_TESTING)
