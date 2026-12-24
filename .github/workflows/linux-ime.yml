@@ -244,6 +244,13 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+      # Installed late so that these desktop services cannot influence the steps above.
+      - name: Typing and locking beside the real Cinnamon screen saver
+        run: |
+          bash scripts/ci/install-ubuntu-packages.sh cinnamon-screensaver cinnamon-settings-daemon cinnamon-common
+          dbus-run-session -- xvfb-run -a python3 platforms/linux/ime/tests/e2e/cinnamon_session.py \
+            platforms/linux/ime/build "$RUNNER_TEMP/translation-shared"
+
       - name: Existing Linux data-package smoke still passes
         run: platforms/linux/tests/smoke.sh
 
