@@ -2,6 +2,7 @@
 // made. Follows DeviceProtocolTests.swift.
 #include "../device_envelope.hpp"
 #include "../device_pairing.hpp"
+#include "../device_storage.hpp"
 #include "../settings_sync.hpp"
 #include "../text.hpp"
 #include "../url.hpp"
@@ -392,6 +393,10 @@ TEST(protocol, DamagedInput) {
     const Bytes request = PairingMessage::Make(PairingMessage::Kind::Request, PairingMessage::Reason::None, code, b, of_b, a.id(), std::nullopt, now).bytes();
     const Bytes document = SettingsSyncDocument({{"a", SettingValue::Flag(true), 5, a.id()}, {"b", SettingValue::Text("zh>en"), 6, b.id()}}).Encode();
     const Bytes object = settings_object::Seal(document, key, 1);
+    DeviceReplayLog log(0);
+    for (int index = 0; index < 5; ++index) log.Record(TheCrypto().Random(16), 1'000, index % 2 == 0 ? std::optional(DeviceReceipt::Accepted()) : std::nullopt, true, 10);
+    (void)log.Refuses(a.id(), 10);
+    CHECK(DeviceReplayLog::Decode(log.Encode()) == log);
 
     std::mt19937 generator(std::random_device{}());
     const auto any = [&](std::size_t from, std::size_t to) { return std::uniform_int_distribution<std::size_t>(from, to)(generator); };
@@ -432,6 +437,7 @@ TEST(protocol, DamagedInput) {
             CHECK(SettingsSyncDocument::Decode(changed).Encode() == changed);
         } catch (const ProtocolError&) {
         }
+        (void)REFUSAL(DeviceReplayLog::Decode(damaged(log.Encode())));
         (void)REFUSAL(PairingCode::Scanned(damaged(code.text())));
         (void)DeviceId::FromText(damaged(a.id().text()));
         try {
@@ -682,6 +688,12 @@ TEST(protocol, NumbersThatNobodyCountsUpToAreRefused) {
     const Bytes plaintext("\1\0\0", 3);
     CHECK_EQ(REFUSAL(settings_object::Seal(plaintext, key, INT64_MAX)), "accepted");
     CHECK_REFUSED(settings_object::Seal(plaintext, key, static_cast<std::uint64_t>(INT64_MAX) + 1));
+    DeviceVault::Sync sync;
+    CHECK(sync.CanFollow(1'001'000) && !sync.CanFollow(1'001'001));
+    sync.key = SettingsSyncKey(2'000'000);
+    CHECK(sync.CanFollow(2'001'000) && !sync.CanFollow(2'001'001));
+    sync.key = key;
+    CHECK_MSG(sync.CanFollow(INT32_MAX), "nothing runs over here either");
 }
 
 TEST(protocol, JoiningKeepsWhatIsThere) {

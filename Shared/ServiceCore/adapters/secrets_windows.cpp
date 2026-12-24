@@ -1,10 +1,10 @@
 // Secrets on Windows: files that the system encrypts for this user (DPAPI).
-#include "../crypto.hpp"
 #include "../private_file.hpp"
 #include "platform.hpp"
 #include <mutex>
 // clang-format off
 #include <windows.h>
+#include <bcrypt.h>
 #include <dpapi.h>
 // clang-format on
 
@@ -65,7 +65,17 @@ Bytes MachineId() {
     if (RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Cryptography", L"MachineGuid", RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY, nullptr, text, &size) != ERROR_SUCCESS) return {};
     Bytes id;
     for (const wchar_t* letter = text; *letter; ++letter) id.push_back(static_cast<char>(*letter));
-    return id.empty() ? Bytes() : TheCrypto().Sha256("xsime-device-machine-v1:" + id);
+    if (id.empty()) return {};
+    id.insert(0, "xsime-device-machine-v1:");
+    // The system's own SHA-256: nothing else in the adapters needs a library for encryption.
+    Bytes digest(32, '\0');
+    const auto bytes = [](Bytes& of) { return reinterpret_cast<PUCHAR>(of.data()); };
+    BCRYPT_ALG_HANDLE sha256 = nullptr;
+    if (BCryptOpenAlgorithmProvider(&sha256, BCRYPT_SHA256_ALGORITHM, nullptr, 0) != 0) return {};
+    const auto status = BCryptHash(sha256, nullptr, 0, bytes(id), static_cast<ULONG>(id.size()), bytes(digest), static_cast<ULONG>(digest.size()));
+    BCryptCloseAlgorithmProvider(sha256, 0);
+    if (status != 0) return {};
+    return digest;
 }
 
 } // namespace xsime::service::platform

@@ -10,6 +10,7 @@
 #include <deque>
 #include <filesystem>
 #include <future>
+#include <random>
 
 namespace xsime::service::testing {
 using Json = nlohmann::json;
@@ -17,7 +18,7 @@ using Json = nlohmann::json;
 /// A folder for one test, which goes with it.
 class TemporaryFolder {
   public:
-    TemporaryFolder() : path_(std::filesystem::temp_directory_path() / ("xsime-service-core-" + Base64Encode(TheCrypto().Random(9)))) {
+    TemporaryFolder() : path_(std::filesystem::temp_directory_path() / ("xsime-service-core-" + std::to_string(std::random_device{}()) + std::to_string(std::random_device{}()))) {
         std::filesystem::create_directories(path_);
     }
     ~TemporaryFolder() {
