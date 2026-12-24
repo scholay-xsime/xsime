@@ -32,11 +32,12 @@ AI 功能可选。你配置自己的 HTTPS 服务地址、模型和 API Key，�
 不能替该服务承诺。请仅配置你信任的服务。
 
 <!-- 待核对 A4 A18 T1 S1 -->
-犀术账号是可选的，1.2.1 及更早的版本没有。注册和登录在系统网页窗口里的 xsime.com 完成，App 接触不到密码。
+犀术账号是可选的，1.2.1 及更早的版本没有。注册和登录在系统网页窗口里的 xsime.com 完成，密码不经过 App。
 在 iPhone 或手表上使用犀术AI 时，你提交的内容经 xsime.com 交给阿里云百炼，由通义千问大模型
-（备案号 ZheJiang-TongYiQianWen-20230901）生成回答；对话保存在服务器上，也用来改进回答，不愿意的可以在
-“服务与账号”里关掉，照样能用。会员在自己的设备之间传的文字和同步的设置，在设备上加密，服务器看不到内容；
-收到的文字存在这部 iPhone 上，直到你删除；相机只用来扫描配对的二维码。注销账号也在“服务与账号”里完成。
+（备案号 ZheJiang-TongYiQianWen-20230901）生成回答；对话保存在服务器上，也用来改进回答。不愿意的可以在
+“服务与账号”里关掉“帮助改进犀术AI”，照样能用；关掉后，对话只为安全审核保留 30 天。会员在自己的设备之间
+传的文字和同步的设置，在设备上加密，服务器看不到内容；收到的文字存在这部 iPhone 上，直到你删除；相机只用来
+扫描配对的二维码。注销账号也在“服务与账号”里完成，要再输入一次密码，App 只用它来确认，不保存。
 服务器存什么、存多久、交给谁，见[《隐私说明》](https://xsime.com/privacy/)。替我们处理数据的公司，
 对数据的保护不低于其中所写。
 
@@ -87,17 +88,18 @@ the provider's behalf. Configure only providers you trust.
 
 <!-- 待核对 A4 A18 T1 S1 -->
 An XSIME account is optional; versions up to 1.2.1 have none. You register and sign in on
-xsime.com in a system web sheet, and the app never sees your password. When you use XSIME
-AI, on the iPhone or on Apple Watch, what you submit goes through xsime.com to Alibaba Cloud
+xsime.com in a system web sheet, so your password does not pass through the app. When you use
+XSIME AI, on the iPhone or on Apple Watch, what you submit goes through xsime.com to Alibaba Cloud
 Model Studio, where a Qwen model (通义千问大模型, China filing no. ZheJiang-TongYiQianWen-20230901)
 writes the answer. The conversation is kept on the server and is also used to improve the
-answers; you can turn that off under Service & account and go on using XSIME AI. Text that
-members send between their own devices and settings they sync are encrypted on the device,
-so the server cannot read them. Received text stays on this iPhone until you delete it. The
-camera is used only to scan the pairing code. You can delete the account in the app, under
-Service & account. What the server keeps, for how long and who receives it is in the
-[privacy notice](https://xsime.com/privacy/). Companies that process data for us must
-protect it at least as well.
+answers. You can turn off Help improve XSIME AI under Service & account and go on using it;
+conversations are then kept for 30 days for safety review only. Text that members send between
+their own devices and settings they sync are encrypted on the device, so the server cannot read
+them. Received text stays on this iPhone until you delete it. The camera is used only to scan the
+pairing code. You can delete the account in the app, under Service & account. It asks for your
+password once more, only to confirm, and the app does not store it. What the server keeps, for how
+long and who receives it is in the [privacy notice](https://xsime.com/privacy/). Companies that
+process data for us must protect it at least as well.
 
 Keys stay in this device's Keychain, outside configuration exports and backups.
 Requests do not follow redirects. You can delete a provider and its key, withdraw

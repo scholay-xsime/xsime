@@ -31,7 +31,7 @@ PERSONALIZE YOUR KEYBOARD
 Choose Buffer tools, keyboard appearance, chord mappings and status-light pets. See your local typing statistics and make a statistics card. Learned associations suggest what may come next.
 
 LOCAL EVERYDAY INPUT
-Typing and Buffer work offline, without an account and without Full Access. No ads and no keyboard-text telemetry. Learned words and clipboard history stay on the device; API keys and sign-in tokens are kept in its Keychain. AI, sending text from the keyboard, collecting clipboard text and exporting images need Full Access. The camera is used only to scan the pairing code, and saving an image requests add-only photo access. You can delete your account in the app at any time.
+Typing and Buffer work offline, without an account and without Full Access. No ads and no keyboard-text telemetry. Learned words and clipboard history stay on the device; API keys and sign-in tokens are kept in its Keychain. AI, sending or fetching text in the keyboard, collecting clipboard text and exporting images need Full Access. The camera is used only to scan the pairing code, and saving an image requests add-only photo access. You can delete your account in the app at any time.
 
 Enable XSIME in Settings > General > Keyboard > Keyboards, then choose it with the globe key. Secure fields and apps that prohibit third-party keyboards use the system keyboard.
 
