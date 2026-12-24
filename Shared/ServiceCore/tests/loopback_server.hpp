@@ -1,114 +1,56 @@
 #pragma once
 // A server on this machine that answers as a test says, well or badly.
-#include "harness.hpp"
+#include "loopback_socket.hpp"
 #include <atomic>
 #include <list>
-#ifdef _WIN32
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#else
-#include <arpa/inet.h>
-#include <netinet/in.h>
-#include <sys/socket.h>
-#include <unistd.h>
-#endif
 
 namespace xsime::service::testing {
 
 class LoopbackServer {
   public:
-#ifdef _WIN32
-    using Socket = SOCKET;
-    static void CloseSocket(Socket socket) { closesocket(socket); }
-    static constexpr int kBoth = SD_BOTH;
-#else
-    using Socket = int;
-    static void CloseSocket(Socket socket) { close(socket); }
-    static constexpr int kBoth = SHUT_RDWR;
-#endif
     /// One client, for as long as the test keeps talking to it.
     class Client {
       public:
-        explicit Client(Socket socket, std::atomic<bool>& ends) : socket_(socket), ends_(ends) {}
+        explicit Client(LoopbackSocket& socket, std::atomic<bool>& ends) : socket_(socket), ends_(ends) {}
         /// The next request with its body, or nothing when the client has gone.
         std::string Request() {
             std::size_t end = 0;
             while ((end = pending_.find("\r\n\r\n")) == std::string::npos)
-                if (!More()) return {};
+                if (!socket_.Read(pending_)) return {};
             std::size_t length = 0;
             std::string head = pending_.substr(0, end + 2);
             for (char& letter : head) letter = letter >= 'A' && letter <= 'Z' ? static_cast<char>(letter + 32) : letter;
             if (const auto at = head.find("\r\ncontent-length:"); at != std::string::npos) length = std::stoul(head.substr(at + 17));
             while (pending_.size() < end + 4 + length)
-                if (!More()) return {};
+                if (!socket_.Read(pending_)) return {};
             std::string request = pending_.substr(0, end + 4 + length);
             pending_.erase(0, end + 4 + length);
             return request;
         }
         /// False when the client has gone.
-        bool Say(std::string_view text) {
-            while (!text.empty()) {
-#ifdef MSG_NOSIGNAL
-                const auto count = send(socket_, text.data(), text.size(), MSG_NOSIGNAL);
-#else
-                const auto count = send(socket_, text.data(), static_cast<int>(text.size()), 0);
-#endif
-                if (count <= 0) return false;
-                text.remove_prefix(static_cast<std::size_t>(count));
-            }
-            return true;
-        }
+        bool Say(std::string_view text) { return socket_.Say(text); }
         /// Waits until the client has gone, or the test is over.
         void AwaitEnd() {
-            while (!ends_ && More()) {}
+            while (!ends_ && socket_.Read(pending_)) {}
         }
 
       private:
-        bool More() {
-            char part[4'096];
-            const auto count = recv(socket_, part, sizeof part, 0);
-            if (count <= 0) return false;
-            pending_.append(part, static_cast<std::size_t>(count));
-            return true;
-        }
-        const Socket socket_;
+        LoopbackSocket& socket_;
         std::atomic<bool>& ends_;
         std::string pending_;
     };
 
     explicit LoopbackServer(std::function<void(Client&)> talk) : talk_(std::move(talk)) {
-#ifdef _WIN32
-        static const int started = [] {
-            WSADATA data;
-            return WSAStartup(MAKEWORD(2, 2), &data);
-        }();
-        REQUIRE(started == 0);
-#endif
-        listener_ = socket(AF_INET, SOCK_STREAM, 0);
-        sockaddr_in address{};
-        address.sin_family = AF_INET;
-        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-        socklen_t length = sizeof address;
-        REQUIRE(bind(listener_, reinterpret_cast<sockaddr*>(&address), sizeof address) == 0 && listen(listener_, 16) == 0);
-        REQUIRE(getsockname(listener_, reinterpret_cast<sockaddr*>(&address), &length) == 0);
-        port_ = ntohs(address.sin_port);
+        port_ = listener_.Listen();
         accepting_ = std::thread([this] { Accept(); });
     }
     ~LoopbackServer() {
         ends_ = true;
-        // One last client, because `accept` does not end by itself everywhere.
-        const Socket last = socket(AF_INET, SOCK_STREAM, 0);
-        sockaddr_in address{};
-        address.sin_family = AF_INET;
-        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-        address.sin_port = htons(port_);
-        (void)connect(last, reinterpret_cast<sockaddr*>(&address), sizeof address);
+        // One last client, because waiting for one does not end by itself everywhere.
+        { const LoopbackSocket last(port_); }
         accepting_.join();
-        CloseSocket(last);
-        CloseSocket(listener_);
-        for (const Socket socket : sockets_) shutdown(socket, kBoth);
+        for (auto& socket : sockets_) socket.Shutdown();
         for (auto& thread : threads_) thread.join();
-        for (const Socket socket : sockets_) CloseSocket(socket);
     }
     LoopbackServer(const LoopbackServer&) = delete;
     LoopbackServer& operator=(const LoopbackServer&) = delete;
@@ -119,14 +61,14 @@ class LoopbackServer {
   private:
     void Accept() {
         for (;;) {
-            const Socket socket = accept(listener_, nullptr, nullptr);
-            if (ends_) return CloseSocket(socket);
+            LoopbackSocket next = listener_.Accept();
+            if (ends_) return;
             ++clients_;
-            sockets_.push_back(socket);
-            threads_.emplace_back([this, socket] {
+            auto& socket = sockets_.emplace_back(std::move(next));
+            threads_.emplace_back([this, &socket] {
                 Client client(socket, ends_);
                 talk_(client);
-                shutdown(socket, kBoth);
+                socket.Shutdown();
             });
         }
     }
@@ -134,10 +76,10 @@ class LoopbackServer {
     const std::function<void(Client&)> talk_;
     std::atomic<bool> ends_{false};
     std::atomic<int> clients_{0};
-    Socket listener_{};
+    LoopbackSocket listener_;
     std::uint16_t port_ = 0;
     /// The thread that accepts has these to itself until it has ended.
-    std::list<Socket> sockets_;
+    std::list<LoopbackSocket> sockets_;
     std::list<std::thread> threads_;
     std::thread accepting_;
 };

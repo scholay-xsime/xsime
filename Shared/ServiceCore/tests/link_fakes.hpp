@@ -273,10 +273,10 @@ class TestDevice {
     TestDevice(const std::shared_ptr<MemoryDeviceCloud>& cloud, Platform platform, std::string name, const SettingValues& settings = {})
         : TestDevice(std::make_shared<TestConnection>(cloud->SignIn()), platform, std::move(name), settings) {}
     TestDevice(std::shared_ptr<TestConnection> connection, Platform platform, std::string name, const SettingValues& settings = {},
-               std::optional<DeviceStorage> storage = std::nullopt, double pace = kPace)
+               std::optional<DeviceStorage> storage = std::nullopt, double pace = kPace, std::shared_ptr<TestClock> clock = std::make_shared<TestClock>())
         : connection(std::move(connection)), folder(std::make_shared<TemporaryFolder>()),
           storage(storage ? *storage : DeviceStorage(std::make_shared<MemoryDeviceSecretStore>(), folder->path() / "devices")), inbox(std::make_shared<TestInbox>()),
-          settings(std::make_shared<TestSettings>(settings)), clock(std::make_shared<TestClock>()), platform(platform), name(std::move(name)), pace(pace), link(MakeLink()) {}
+          settings(std::make_shared<TestSettings>(settings)), clock(std::move(clock)), platform(platform), name(std::move(name)), pace(pace), link(MakeLink()) {}
 
     /// The app after a restart: same sign-in, same storage, nothing in memory.
     TestDevice Restarted() const { return {*this, connection, std::make_shared<TestInbox>()}; }

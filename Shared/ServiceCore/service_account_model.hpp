@@ -38,6 +38,8 @@ struct ServiceAccountState {
     bool loaded = false;
     /// The account was deleted from this screen. Cleared by the next sign-in.
     bool account_deleted = false;
+    /// Rises with every sign-in made here, so that one that follows a sign-out at once is seen.
+    int sign_ins = 0;
 
     /// Whether the service may use the account's conversations to improve the answers, for the
     /// switch on the account screen. Nothing where the service does not offer the choice: then

@@ -120,6 +120,7 @@ void ServiceAccountModel::ShowSignedOut(ServiceAccountState& state) {
     next.busy = state.busy;
     next.error = state.error;
     next.account_deleted = state.account_deleted;
+    next.sign_ins = state.sign_ins;
     next.ai_checked = true;
     next.loaded = true;
     state = std::move(next);
@@ -245,6 +246,7 @@ void ServiceAccountModel::SignIn(const ServiceBrowser& browser) {
         Change([&](ServiceAccountState& state) {
             state.credentials = std::move(credentials);
             ++session_;
+            ++state.sign_ins;
             state.account_deleted = false;
             state.loaded = true;
             state.phase = Phase::SignedIn;

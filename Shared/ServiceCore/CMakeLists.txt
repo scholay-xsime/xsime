@@ -21,6 +21,7 @@ add_library(XsimeServiceCore STATIC
     device_storage.cpp
     file_lock.cpp
     http.cpp
+    machine_store.cpp
     memory_cloud.cpp
     private_file.cpp
     service_account.cpp
@@ -31,7 +32,8 @@ add_library(XsimeServiceCore STATIC
     settings_sync.cpp
     site_cloud.cpp
     text.cpp
-    url.cpp)
+    url.cpp
+    user_service.cpp)
 target_link_libraries(XsimeServiceCore PUBLIC Threads::Threads)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     find_package(OpenSSL 3.0 REQUIRED COMPONENTS Crypto)
@@ -79,15 +81,16 @@ if(BUILD_TESTING)
         tests/protocol_tests.cpp
         tests/service_tests.cpp
         tests/site_cloud_tests.cpp
-        tests/sync_tests.cpp)
+        tests/sync_tests.cpp
+        tests/user_service_tests.cpp)
     target_link_libraries(xsime-service-core-tests PRIVATE XsimeServiceCore)
     if(TARGET XsimeServicePlatform)
-        target_sources(xsime-service-core-tests PRIVATE tests/platform_tests.cpp)
+        target_sources(xsime-service-core-tests PRIVATE tests/center_tests.cpp tests/platform_tests.cpp)
         target_link_libraries(xsime-service-core-tests PRIVATE XsimeServicePlatform $<$<BOOL:${WIN32}>:ws2_32>)
     endif()
     target_compile_definitions(xsime-service-core-tests PRIVATE SERVICE_CORE_VECTORS="${CMAKE_CURRENT_SOURCE_DIR}/../../docs/protocols/vectors")
     xsime_service_core_warnings(xsime-service-core-tests)
-    foreach(suite account crypto delivery link model platform protocol service site_cloud sync)
+    foreach(suite account center crypto delivery link model platform protocol service site_cloud sync user_service)
         add_test(NAME service-core-${suite} COMMAND xsime-service-core-tests ${suite})
     endforeach()
 endif()
