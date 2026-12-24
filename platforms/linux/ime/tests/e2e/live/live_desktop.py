@@ -109,6 +109,16 @@ class Program:
         want.pop("text", None)
         wait(lambda: self.find(text=text, **want), lambda: f"{want} did not take the text: {self.words()}")
 
+    def reveal(self, over, up=False, seconds=10, **want):
+        """Turn the wheel over a named widget until something in it can be seen."""
+        def seen():
+            if self.find(**want):
+                return True
+            self.desktop.point(*self.one(name=over)["at"], times=0)
+            self.desktop.run("xdotool", "click", 4 if up else 5)
+            return False
+        wait(seen, lambda: f"{want} cannot be scrolled into view: {self.words()}", seconds)
+
     def nameless(self):
         """Buttons a screen reader could not announce. The one in a choice box is a part of the box."""
         return [f'{row["type"]}#{row["name"]} {row["classes"]} at {row["box"]}' for row in self.find(button=True, shown=False)
@@ -192,6 +202,13 @@ class Desktop:
     def picture(self, path):
         subprocess.run(["import", "-silent", "-window", "root", str(path)], env=self.env, timeout=20, check=False)
 
+    def shows_color(self, row, color):
+        """Whether the middle of a widget is drawn in this colour, such as #ff00ff."""
+        x, y = row["at"]
+        picture = self.root / "pixel.png"
+        self.run("import", "-silent", "-window", "root", "-crop", f"3x3+{x - 1}+{y - 1}", "+repage", picture)
+        return color.lower() in self.run("convert", picture, "-depth", "8", "-format", "%c", "histogram:info:").lower()
+
     def log(self, name):
         return (self.output / (name + ".log")).read_text(errors="replace")
 
@@ -223,8 +240,10 @@ class Desktop:
 
     # The person at the desk.
     def point(self, x, y, times=1):
-        command = ["xdotool", "mousemove", "--sync", x, y] if self.pointer() != (x, y) else ["xdotool"]
-        self.run(*command, *(["click", "--repeat", times, "--delay", 60, 1] if times else []))
+        if self.pointer() != (x, y):
+            self.run("xdotool", "mousemove", "--sync", x, y)
+        if times:
+            self.run("xdotool", "click", "--repeat", times, "--delay", 60, 1)
 
     def pointer(self):
         fields = dict(part.split(":") for part in self.run("xdotool", "getmouselocation").split())

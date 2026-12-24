@@ -132,6 +132,22 @@ int main() {
         mkfifo((root / "fifo.pdf").c_str(), 0600);
         document.content = (root / "fifo.pdf").string();
         Check(!ValidateResource(document, &error), "FIFO accepted");
+        std::ofstream(root / "source" / "clip.webm") << "invented";
+        for (const auto kind : {Kind::Video, Kind::Skill}) {
+            auto kept = value;
+            kept.kind = kind;
+            kept.reference = {};
+            kept.content = (root / "source" / "clip.webm").string();
+            Check(store.Put(kept, "", &saved, &error) == StoreStatus::Ok, "save video or skill");
+            kept = saved;
+            kept.title = "Renamed";
+            Record read;
+            Check(store.Put(kept, saved.revision, &saved, &error) == StoreStatus::Ok &&
+                      store.Get(saved.id, &read, &error) == StoreStatus::Ok && read.kind == kind &&
+                      read.title == "Renamed" && read.content == kept.content &&
+                      read.extra_header == value.extra_header,
+                  "video or skill changed by a save");
+        }
         auto project = value;
         project.kind = Kind::Resource;
         project.resource_type = "project";
