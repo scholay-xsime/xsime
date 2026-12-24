@@ -665,6 +665,7 @@ struct Settings {
         ++count;
       }
     gtk_combo_box_set_active(GTK_COMBO_BOX(choice), 0);
+    atk_object_set_name(gtk_widget_get_accessible(choice), "官方插件");
     gtk_container_add(
         GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(dialog))), choice);
     gtk_dialog_set_response_sensitive(GTK_DIALOG(dialog), GTK_RESPONSE_ACCEPT,
@@ -832,6 +833,7 @@ struct Settings {
         GTK_COMBO_BOX(choice),
         saved.at("activeProvider").get<std::string>().c_str());
     gtk_widget_set_size_request(choice, 236, -1);
+    atk_object_set_name(gtk_widget_get_accessible(choice), "当前 Provider");
     Add(row, choice);
     Add(row, Button("新增", [this] {
           Try([&] {
@@ -1920,8 +1922,18 @@ int main(int argc, char **argv) {
           gtk_widget_show_all(session->settings->window);
           gtk_window_present(GTK_WINDOW(session->settings->window));
         } catch (const std::exception &) {
+          if (session->failed)
+            return; // started again while the message below is open
           session->failed = true;
           g_printerr("XSIME 设置无法启动；现有配置已保留。\n");
+          // From the start menu nobody sees the line above.
+          auto *dialog = gtk_message_dialog_new(nullptr, GtkDialogFlags(0), GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE, "无法打开设置");
+          gtk_dialog_add_button(GTK_DIALOG(dialog), "关闭", GTK_RESPONSE_CLOSE);
+          gtk_window_set_title(GTK_WINDOW(dialog), "XSIME 设置");
+          gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(dialog), "设置文件无法读取，已原样保留：\n%s",
+                                                   (UserRoot() / "configuration").c_str());
+          gtk_dialog_run(GTK_DIALOG(dialog));
+          gtk_widget_destroy(dialog);
           g_application_quit(G_APPLICATION(application));
         }
       }), &session);

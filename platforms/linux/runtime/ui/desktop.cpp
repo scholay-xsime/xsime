@@ -39,7 +39,7 @@ void Theme(const std::string &name, GdkScreen *screen) {
       "button.compact-switch, button.compact-switch:hover, button.compact-switch:active, button.compact-switch:checked, button.compact-switch:disabled { background: transparent; border: 0; padding: 0; min-width: 0; min-height: 0; box-shadow: none; outline: 0; opacity: 1; }"
       "* { font-family: 'SF Pro Text', Inter, 'Noto Sans CJK SC', sans-serif; "
       "font-size: 11px; -gtk-icon-shadow: none; text-shadow: none; }"
-      "window, .settings { background: " +
+      "window, dialog, messagedialog, .settings { background: " +
       c("settingsBackground") + "; color: " + c("textPrimary") +
       "; }"
       ".settings viewport { background: transparent; } drawingarea { color: " +
