@@ -38,4 +38,17 @@ inline ContinuousClock::duration Span(double seconds) {
 std::optional<WallTime> ParseTime(std::string_view text);
 std::string FormatTime(WallTime time);
 
+/// How many seconds a place is ahead of UTC at that moment.
+using TimeZone = std::function<int(WallTime)>;
+/// The one this device is set to.
+int SystemZone(WallTime time);
+
+/// A moment as the clocks and calendars of a place show it.
+struct LocalTime {
+    int year = 1970, month = 1, day = 1, hour = 0, minute = 0;
+    /// Counts days, to tell how many lie between two moments.
+    std::int64_t day_number = 0;
+};
+LocalTime In(const TimeZone& zone, WallTime time);
+
 } // namespace xsime::service

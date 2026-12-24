@@ -11,6 +11,8 @@ bool IsUtf8(std::string_view bytes);
 
 /// The text without spaces, tabs and line breaks at either end, of any script.
 std::string Trimmed(std::string_view text);
+/// The same, at the start only.
+std::string_view WithoutLeadingSpace(std::string_view text);
 
 /// How many characters a person sees: an emoji of several parts is one.
 std::size_t CharacterCount(std::string_view text);

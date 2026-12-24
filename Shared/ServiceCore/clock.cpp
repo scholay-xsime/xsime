@@ -1,9 +1,7 @@
 #include "clock.hpp"
 #include <cmath>
 #include <cstdio>
-#if defined(__linux__)
 #include <time.h>
-#endif
 
 namespace xsime::service {
 namespace {
@@ -95,6 +93,26 @@ std::string FormatTime(WallTime time) {
     std::snprintf(text, sizeof text, "%04lld-%02d-%02dT%02d:%02d:%02d.%03dZ", static_cast<long long>(date.year), date.month, date.day,
                   static_cast<int>(of_day / 3'600'000), static_cast<int>(of_day / 60'000 % 60), static_cast<int>(of_day / 1000 % 60), static_cast<int>(of_day % 1000));
     return text;
+}
+
+int SystemZone(WallTime time) {
+    const auto moment = static_cast<time_t>(time);
+    tm local{};
+#ifdef _WIN32
+    if (localtime_s(&local, &moment) != 0) return 0;
+#else
+    if (localtime_r(&moment, &local) == nullptr) return 0;
+#endif
+    const std::int64_t there = DaysOf(local.tm_year + 1900LL, local.tm_mon + 1, local.tm_mday) * 86'400 + local.tm_hour * 3600 + local.tm_min * 60 + local.tm_sec;
+    return static_cast<int>(there - static_cast<std::int64_t>(moment));
+}
+
+LocalTime In(const TimeZone& zone, WallTime time) {
+    const std::int64_t there = static_cast<std::int64_t>(std::floor(time)) + zone(time);
+    const std::int64_t days = there >= 0 ? there / 86'400 : (there - 86'399) / 86'400;
+    const int second = static_cast<int>(there - days * 86'400);
+    const Date date = DateOf(days);
+    return {static_cast<int>(date.year), date.month, date.day, second / 3600, second / 60 % 60, days};
 }
 
 } // namespace xsime::service

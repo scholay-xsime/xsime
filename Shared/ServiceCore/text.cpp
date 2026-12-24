@@ -142,6 +142,13 @@ std::string Trimmed(std::string_view text) {
     return std::string(text.substr(start, end - start));
 }
 
+std::string_view WithoutLeadingSpace(std::string_view text) {
+    std::size_t start = 0, offset = 0;
+    char32_t point = 0;
+    while (Next(text, offset, point) && IsSpace(point)) start = offset;
+    return text.substr(start);
+}
+
 std::size_t CharacterCount(std::string_view text) {
     Characters characters(text);
     std::size_t count = 0;

@@ -10,10 +10,18 @@ endif()
 find_package(Threads REQUIRED)
 add_library(XsimeServiceCore STATIC
     bytes.cpp
+    cancel.cpp
     clock.cpp
     device_envelope.cpp
     device_identity.cpp
     device_pairing.cpp
+    file_lock.cpp
+    http.cpp
+    service_account.cpp
+    service_account_model.cpp
+    service_ai.cpp
+    service_client.cpp
+    service_text.cpp
     settings_sync.cpp
     text.cpp
     url.cpp)
@@ -41,11 +49,12 @@ xsime_service_core_warnings(XsimeServiceCore)
 if(BUILD_TESTING)
     add_executable(xsime-service-core-tests
         tests/harness.cpp
-        tests/protocol_tests.cpp)
+        tests/protocol_tests.cpp
+        tests/service_tests.cpp)
     target_link_libraries(xsime-service-core-tests PRIVATE XsimeServiceCore)
     target_compile_definitions(xsime-service-core-tests PRIVATE SERVICE_CORE_VECTORS="${CMAKE_CURRENT_SOURCE_DIR}/../../docs/protocols/vectors")
     xsime_service_core_warnings(xsime-service-core-tests)
-    foreach(suite crypto protocol)
+    foreach(suite account crypto model protocol service)
         add_test(NAME service-core-${suite} COMMAND xsime-service-core-tests ${suite})
     endforeach()
 endif()
