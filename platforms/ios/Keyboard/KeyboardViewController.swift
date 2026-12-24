@@ -22,7 +22,10 @@ final class KeyboardViewController: UIInputViewController {
     #endif
     private let initializationStart = ProcessInfo.processInfo.systemUptime
     private let metrics = KeyboardMetrics()
-    private let engine = MobileEngine()
+    private let engine = MobileEngine(asleep: true)
+    /// From `viewWillAppear` to `viewWillDisappear`. iOS also loads the keyboard without showing it, and tells it
+    /// about the app around it while it is hidden.
+    private var showing = false
     private lazy var delivery = ProxyTextDelivery(controller: self) { [weak self] in self?.onscreen ?? false }
     private let store = ConfigurationStore(), secrets = KeychainStore()
     private lazy var serviceAccount = ServiceAccount.sharedOnDevice(backgroundTime: .keyboard)
@@ -671,8 +674,14 @@ final class KeyboardViewController: UIInputViewController {
         preparingPresentation = false
         render()
     }
+    /// Opens the words of the chosen scheme once the keyboard shows. When that fails, choosing it again says why
+    /// and falls back.
+    private func openWords() {
+        guard showing, onscreen, !engine.wake() else { return }
+        choose(preferences.scheme)
+    }
     override func viewWillAppear(_ animated: Bool) {
-        super.viewWillAppear(animated); onscreen = true
+        super.viewWillAppear(animated); onscreen = true; showing = true
         gapRecoveryAttempts = 0
         if currentDocument != DocumentIdentity.read(textDocumentProxy) { delivery.abandonMarkedText(); cancelRequest(); buffer = .init() }
         currentDocument = DocumentIdentity.read(textDocumentProxy)
@@ -680,7 +689,7 @@ final class KeyboardViewController: UIInputViewController {
         // viewDidLoad has just loaded the preferences and scheme for this first
         // presentation; loading them again only keeps the host on its provisional
         // height for longer. Later presentations reload as before.
-        if let preparedAt, ProcessInfo.processInfo.systemUptime - preparedAt < 1 { render() } else { preparePresentation() }
+        if let preparedAt, ProcessInfo.processInfo.systemUptime - preparedAt < 1 { openWords(); render() } else { preparePresentation() }
         preparedAt = nil
         // Register the height with the host now, not only once fully presented.
         reassertHeight()
@@ -766,6 +775,7 @@ final class KeyboardViewController: UIInputViewController {
         }
     }
     override func viewWillDisappear(_ animated: Bool) {
+        showing = false
         protect(); super.viewWillDisappear(animated)
     }
     @objc private func resume() {
@@ -774,6 +784,8 @@ final class KeyboardViewController: UIInputViewController {
         gapRecoveryAttempts = 0
         reloadPreferences(); choose(preferences.scheme); render()
         scheduleGapRecovery()
+        // An app also becomes active with the keyboard hidden. Nothing is opened or fetched for that.
+        guard showing else { return }
         surface.feedback.prepare()
         applyPendingPaste()
         openDevices()
@@ -963,6 +975,7 @@ final class KeyboardViewController: UIInputViewController {
         }
         shiftState = .off; numbers.setTitle("123", for: .normal)
         refreshMoreMenu()
+        openWords()
     }
     private func receive(_ state: EngineSnapshot, renderImmediately: Bool = true) {
         snapshot = state

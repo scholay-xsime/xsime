@@ -247,6 +247,11 @@ This smoke is not a substitute for keyboard-extension lifecycle or physical test
   port. `scripts/verify.py` enforces source parity and the 427 mapping fixture.
 - UIKit owns key hit testing, candidate UI and `UITextDocumentProxy` insertion.
   Each controller has one Rime session; initialization happens once per process.
+- A session holds a lock on the user dictionary, and iOS ends a process that it
+  suspends with a locked file (`0xdead10cc`). iOS also loads the keyboard where
+  another one is in use, without showing it or saying when it is done with it. So
+  the session exists only while the keyboard shows, and the system is asked for time
+  as long as it does.
 - The containing app alone writes App Group configuration. A missing/inaccessible
   group falls back to offline defaults. Keyboard-local user dictionaries are never
   shared with the app, never synchronized, and excluded from backup.
