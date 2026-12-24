@@ -1,0 +1,46 @@
+#!/usr/bin/env python3
+"""Every start menu entry of an installation starts a program of that installation."""
+import configparser
+import os
+from pathlib import Path
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+BUILD = Path(sys.argv.pop(1))
+
+
+class DesktopEntries(unittest.TestCase):
+    def test_entries(self):
+        with tempfile.TemporaryDirectory(prefix="xsime-entries-") as directory:
+            subprocess.run(["cmake", "--install", str(BUILD)], env={**os.environ, "DESTDIR": directory},
+                           check=True, stdout=subprocess.DEVNULL)
+            entries = sorted(Path(directory).rglob("applications/*.desktop"))
+            self.assertGreaterEqual(len(entries), 4)
+            for path in entries:
+                with self.subTest(path.name):
+                    prefix = path.parents[2]
+                    file = configparser.ConfigParser(interpolation=None, delimiters="=")
+                    file.optionxform = str
+                    file.read(path, encoding="utf-8")
+                    entry = file["Desktop Entry"]
+                    self.assertEqual(entry["Type"], "Application")
+                    self.assertTrue(entry["Name"] and entry["Name[zh_CN]"])
+                    self.assertTrue(entry["Categories"].endswith(";"))
+                    program, *words = shlex.split(entry["Exec"])
+                    self.assertTrue(os.access(prefix / "bin" / program, os.X_OK), f"{program} is not installed")
+                    self.assertFalse([word for word in words if "%" in word], "unknown field code")
+                    self.assertTrue(list(prefix.glob(f"share/icons/hicolor/*/apps/{entry['Icon']}.*")), "no icon")
+                    if program == "rimes-launch":
+                        usage = subprocess.run([BUILD / "runtime" / program, "--help"], stdout=subprocess.PIPE, text=True, check=True).stdout
+                        self.assertTrue(all(word in usage for word in words), usage)
+                    if shutil.which("desktop-file-validate"):
+                        checked = subprocess.run(["desktop-file-validate", path], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                        self.assertEqual(checked.returncode, 0, checked.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()
