@@ -358,10 +358,12 @@ void CapsuleService::Show(InputContext* ic) {
     CancelFocusGraceTimer();
     EnsureUi();
     Publish();
+    shortcut_dip_.Opened(TokenFor(ic));
 }
 
 void CapsuleService::Close() {
     model_.Hide();
+    shortcut_dip_.Typed();
     pending_unfocus_token_.clear();
     CancelFocusGraceTimer();
     Publish();
@@ -371,6 +373,7 @@ void CapsuleService::ShowDetached() {
     model_.set_managing(false);
     if (!Enabled() || model_.password_field()) return;
     model_.Disarm("detached-open");
+    shortcut_dip_.Opened({});
     pending_unfocus_token_.clear(); CancelFocusGraceTimer();
     ReloadNotes(); model_.set_visible(true); EnsureUi(); Publish();
 }
@@ -539,6 +542,7 @@ bool CapsuleService::HandleEarlyKey(KeyEvent& event) {
         return false;
     }
     const auto& key = event.rawKey();
+    if (!key.isModifier()) shortcut_dip_.Typed();
     if (detail_) {
         bool handled = true;
         if (key.check(FcitxKey_Escape))
@@ -682,6 +686,11 @@ void CapsuleService::OnActivate(InputContext* ic) {
     if (!model_.visible()) {
         return;
     }
+    if (!model_.managing() && shortcut_dip_.Take(token)) {
+        Show(ic);
+        shortcut_dip_.Typed(); // Only once.
+        return;
+    }
     if (!pending_unfocus_token_.empty() && pending_unfocus_token_ == token) {
         pending_unfocus_token_.clear();
         CancelFocusGraceTimer();
@@ -709,6 +718,7 @@ void CapsuleService::OnDeactivate(InputContext* ic, bool switching_im) {
         Close();
         return;
     }
+    if (ic != nullptr) shortcut_dip_.Blurred(TokenFor(ic));
     if (ic == nullptr || !model_.visible()) {
         return;
     }

@@ -18,6 +18,7 @@
 #include <fcitx/instance.h>
 
 #include "buffer_model.hpp"
+#include "session/shortcut_dip.hpp"
 #include "buffer_auto_send.hpp"
 #include "buffer_protocol.hpp"
 #include "buffer_return.hpp"
@@ -277,6 +278,7 @@ private:
     int ui_respawn_attempt_ = 0;
     int focus_grace_ms_ = 5000;
     std::string pending_unfocus_token_;
+    ShortcutDip shortcut_dip_;
     std::string target_token_;
     std::string raw_input_;
     std::string last_external_program_;

@@ -457,7 +457,19 @@ void RunBufferSuite(fcitx::Instance& instance,
     ExpectMissing(snapshot, "你好", "next key after same-IC reactivate must not stage");
     std::cout << "ok: next key after same-IC reactivate is not captured\n";
 
+    // Firefox lets go of the focus for a moment when Alt is pressed.
     EnsureCapturing(frontend, uuid, dump_path);
+    ic->focusOut();
+    ic->focusIn();
+    ExpectContains(ReadDump(dump_path), "\"capturing\":true", "the dip of the shortcut ended the capture");
+    ic->focusOut();
+    ic->focusIn();
+    ExpectContains(ReadDump(dump_path), "\"capturing\":false", "a second dip is a change of field");
+    std::cout << "ok: the focus dip of the shortcut itself keeps the capture\n";
+
+    EnsureCapturing(frontend, uuid, dump_path);
+    Type(frontend, uuid, "n");
+    SendKey(frontend, uuid, "BackSpace");
     DrainStaged(frontend, uuid, dump_path);
     ic->focusOut();
     ic->focusIn();

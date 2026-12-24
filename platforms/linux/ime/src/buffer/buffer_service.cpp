@@ -355,6 +355,7 @@ bool BufferService::HandleEarlyKey(KeyEvent& event, bool composing) {
     if (!model_.captures(TokenFor(ic))) {
         return false;
     }
+    if (!event.isRelease() && !event.rawKey().isModifier()) shortcut_dip_.Typed();
 
     if (IsReturnKey(event.rawKey()) || IsReturnKey(event.key())) {
         const auto now = std::chrono::steady_clock::now();
@@ -690,6 +691,12 @@ void BufferService::OnActivate(InputContext* ic) {
         << " pending=" << pending_unfocus_token_;
     const bool same_ic = (!pending_unfocus_token_.empty() && pending_unfocus_token_ == token) ||
                          model_.captures(token);
+    if (shortcut_dip_.Take(token)) {
+        pending_unfocus_token_.clear();
+        CancelFocusGraceTimer();
+        ShowAndCapture(ic);
+        return;
+    }
     if (same_ic) {
         // Firefox/Chromium keep one IC per window. Keep capture only for an
         // explicit, still-active toolbar drag. Consume one WM activation;
@@ -737,6 +744,7 @@ void BufferService::OnDeactivate(InputContext* ic, bool switching_im) {
     FCITX_LOGC(rimes_buffer_log, Info)
         << "deactivate switch_im=" << switching_im << " capturing=" << model_.capture_enabled()
         << " drag=" << dragging_;
+    if (ic && !switching_im) shortcut_dip_.Blurred(TokenFor(ic));
     // Deactivation sends key events elsewhere, so the key-up still owed for a
     // consumed Return can never reach this IC. Retire that debt on every path,
     // or the guard would eat the next press as the old release.
@@ -864,6 +872,7 @@ void BufferService::Toggle(InputContext* ic) {
         return;
     }
     ShowAndCapture(ic);
+    shortcut_dip_.Opened(ic ? TokenFor(ic) : std::string());
 }
 
 void BufferService::ShowAndCapture(InputContext* ic) {
@@ -898,6 +907,7 @@ void BufferService::ShowAndCapture(InputContext* ic) {
 }
 
 void BufferService::CloseAndPause() {
+    shortcut_dip_.Typed();
     restore_after_session_ = false;
     ++focus_epoch_;
     CancelDerived();

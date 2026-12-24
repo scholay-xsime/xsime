@@ -159,10 +159,11 @@ def main():
 
         def buffer_round(read, before):
             """你好 through Buffer; the host must not see it before Return."""
-            steps = ("alt+shift+b", 0.3, *chinese)
+            # Firefox lets go of the focus for a moment around Alt+Shift.
+            steps = ("alt+shift+b", 0.7, *chinese)
             if wayland:
                 typing = send(*steps, 2.0, "Return", wait=False)
-                time.sleep(2.5)
+                time.sleep(2.9)
             else:
                 send(*steps, 0.15)
             seen = read()

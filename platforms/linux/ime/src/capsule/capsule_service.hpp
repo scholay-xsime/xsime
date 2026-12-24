@@ -16,6 +16,7 @@
 #include <fcitx/instance.h>
 
 #include "background_jobs.hpp"
+#include "session/shortcut_dip.hpp"
 #include "capsule_model.hpp"
 #include "capsule_protocol.hpp"
 #include "capsule_store.hpp"
@@ -157,6 +158,7 @@ private:
     int ui_respawn_attempt_ = 0;
     int focus_grace_ms_ = 5000;
     std::string pending_unfocus_token_;
+    ShortcutDip shortcut_dip_;
     bool headless_ = false;
     std::unique_ptr<CapsuleSyncService> sync_;
 };

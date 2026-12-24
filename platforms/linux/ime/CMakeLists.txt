@@ -525,6 +525,11 @@ if(RIMES_BUILD_TESTS)
     target_link_libraries(rimes-paths-tests PRIVATE RimesEngine)
     rimes_harden(rimes-paths-tests)
 
+    add_executable(rimes-shortcut-dip-tests tests/shortcut_dip_tests.cpp)
+    target_include_directories(rimes-shortcut-dip-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    rimes_harden(rimes-shortcut-dip-tests)
+    add_test(NAME shortcut-dip COMMAND rimes-shortcut-dip-tests)
+
     add_executable(rimes-user-lock-tests tests/rime_user_lock_tests.cpp)
     target_link_libraries(rimes-user-lock-tests PRIVATE RimesEngine)
     rimes_harden(rimes-user-lock-tests)
