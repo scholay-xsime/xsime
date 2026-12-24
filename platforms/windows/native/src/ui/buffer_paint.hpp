@@ -157,11 +157,14 @@ inline void DrawBufferWorkbench(const BufferPaintContext& ctx,
   if (state.mode == BufferMode::kTranslate) mode_name = L"实时翻译";
   if (!state.plugin_name.empty()) mode_name = state.plugin_name.c_str();
   brush->SetColor(ColorF(p.text_primary));
+  const auto wrapping = label->GetWordWrapping();
+  label->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
   target->DrawTextW(mode_name, static_cast<UINT32>(wcslen(mode_name)), label,
                     D2D1::RectF(layout.mode_chip.left + 8, layout.mode_chip.top,
                                 disclosure_x - 4,
                                 layout.mode_chip.bottom),
                     brush, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+  label->SetWordWrapping(wrapping);
   icon(FluentIcon::kChevronDown,
               {layout.mode_chip.right - 14, layout.mode_chip.top + 4,
                layout.mode_chip.right - 4, layout.mode_chip.bottom - 4},

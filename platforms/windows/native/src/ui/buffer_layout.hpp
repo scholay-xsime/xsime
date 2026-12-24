@@ -221,8 +221,12 @@ struct BufferLayout {
   layout.close_button = {layout.toolbar.right - 6.0f - icon,
                          layout.mode_button.top, layout.toolbar.right - 6.0f,
                          layout.mode_button.bottom};
+  // Room for four Chinese characters; a longer plug-in name gets what it needs.
+  float name_width = 0;
+  for (const wchar_t c : state.plugin_name) name_width += c < 0x2E80 ? 7.0f : 12.0f;
+  const float mode_width = 32.0f + (std::clamp)(name_width, 40.0f, 84.0f);
   layout.mode_chip = {layout.mode_button.right + 6.0f, layout.toolbar.top + 6.0f,
-                      layout.mode_button.right + 78.0f,
+                      layout.mode_button.right + 6.0f + mode_width,
                       layout.toolbar.bottom - 6.0f};
   layout.edit = {layout.mode_chip.right + gap, layout.mode_button.top,
                   layout.mode_chip.right + gap + icon, layout.mode_button.bottom};

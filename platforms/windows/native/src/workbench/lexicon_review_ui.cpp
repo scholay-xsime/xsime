@@ -94,7 +94,17 @@ class ReviewWindow final : public ToolWindow {
     const int rest = inner - 220;
     ListView_SetColumnWidth(words, 0, Px(rest * 52 / 100)); ListView_SetColumnWidth(words, 1, Px(rest * 48 / 100));
     for (int i = 2; i < 5; ++i) ListView_SetColumnWidth(words, i, Px(narrow[i]));
+    FitLastColumn();
     SetWindowPos(Item(kEmpty), HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+  }
+  // Up to the edge or the scroll bar: Windows paints any rest of the header in its own colours.
+  void FitLastColumn() {
+    const auto words = Item(kWords);
+    RECT box{}; GetWindowRect(words, &box);
+    int width = box.right - box.left;
+    if (ListView_GetItemCount(words) > ListView_GetCountPerPage(words)) width -= GetSystemMetrics(SM_CXVSCROLL);
+    for (int i = 0; i < 4; ++i) width -= ListView_GetColumnWidth(words, i);
+    ListView_SetColumnWidth(words, 4, (std::max)(width, 1));
   }
   void Themed() override {
     const auto& p = Colors();
@@ -256,6 +266,7 @@ class ReviewWindow final : public ToolWindow {
     const auto words = Item(kWords);
     ListView_SetItemState(words, -1, 0, LVIS_SELECTED | LVIS_FOCUSED);
     ListView_SetItemCountEx(words, static_cast<int>(rows_.size()), 0);
+    FitLastColumn();
     InvalidateRect(words, nullptr, TRUE);
     Controls();
   }
