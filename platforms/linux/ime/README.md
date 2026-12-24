@@ -85,6 +85,10 @@ tracked separately in the parity plan.
 
 The bundled typing-speed extension provides **打字测速 → 文章练习 / 成绩历史** and a **统计 → 跟打成绩** entry. Eight native Chinese/English articles use committed text for scoring; preedit, physical keys, correction, composition backspaces and accepted chord batches are handled separately. Practice stays separate from daily statistics. Aggregate scores in `stats/typing_tests.json` survive both deb and source removal. See [practice usage](../typing-practice/README.md) and [desktop acceptance](../../../docs/platforms/linux/acceptance.md#extensions).
 
+### Learned words
+
+The bundled lexicon-review extension provides **扩展 → 词库学习**: learned words by day, deletion with undo, import, export and optional scoring by an AI connector. The daily record and scoring are off until a person turns them on. See [learned words](../lexicon/README.md).
+
 
 ## Desktop launch and global shortcuts
 
