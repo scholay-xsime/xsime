@@ -19,6 +19,16 @@ import tempfile
 import time
 
 
+def tested():
+    """What the results belong to: the source commit, the system and its Fcitx5."""
+    here = Path(__file__).resolve().parent
+    commit = os.environ.get("GITHUB_SHA") or subprocess.run(["git", "-C", here, "rev-parse", "HEAD"], text=True, capture_output=True).stdout.strip()
+    release = dict(line.split("=", 1) for line in Path("/etc/os-release").read_text().splitlines() if "=" in line)
+    packages = subprocess.run(["dpkg-query", "-W", "-f", "${Package} ${Version}\n", "fcitx5", "xfwm4", "sway"], text=True, capture_output=True).stdout
+    return dict(sourceCommit=commit or None, testedAt=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), system=release["PRETTY_NAME"].strip('"'),
+                packages=dict(line.split(" ", 1) for line in packages.splitlines() if not line.endswith(" ")))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("build", type=Path)
@@ -323,7 +333,7 @@ document.addEventListener('compositionend',()=>{composing=false;record()});docum
                 stop(process)
             for log in logs:
                 log.close()
-            report = dict(schemaVersion=1, environment="headless sway; not GNOME/KDE or real display acceptance" if wayland else "private Xvfb/X11 + Xfwm4; not GNOME/KDE or Wayland acceptance", hosts=rows)
+            report = dict(schemaVersion=1, **tested(), environment="headless sway; not GNOME/KDE or real display acceptance" if wayland else "private Xvfb/X11 + Xfwm4; not GNOME/KDE or Wayland acceptance", hosts=rows)
             (output / "results.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
             print(json.dumps(report, ensure_ascii=False, indent=2))
 
