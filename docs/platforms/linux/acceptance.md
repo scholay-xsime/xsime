@@ -125,6 +125,14 @@ dbus-run-session --config-file=platforms/linux/ime/tests/portal_fixture_bus.conf
 
 需要 `xdotool`、`xfwm4`、GTK/Qt Fcitx IM module 和 `xterm`；未提供 Firefox 或 Electron 时记为 `not_run`。加 `--wayland`（不再经 `xvfb-run`）时，测试自行启动无显示器的 sway，另需 `sway`、`wtype`、`foot`、`grim` 和 Qt Wayland 平台插件，并额外检查不经输入法模块、由合成器传递文字的路径。该测试会话不自动启动 portal；真正的剪贴板和捕获 portal 测试另行执行。任何 `not_run`、warning 或降级都要单列，Xvfb/headless 成功不能替代实际桌面验收。
 
+Buffer 窗口由另一个脚本用真实鼠标和按键走完整流程（上屏、插件生成与复制、窗口进程被结束、自动上屏、意识流输入、切换输入法、全局快捷键、窗口位置），插件回答来自本机测试服务；末尾写部分名称则只跑那几部分：
+
+```sh
+dbus-run-session --config-file=platforms/linux/ime/tests/portal_fixture_bus.conf -- \
+  xvfb-run -a -s '-screen 0 1280x900x24' python3 platforms/linux/ime/tests/e2e/buffer_windows.py \
+  platforms/linux/ime/build /path/to/staged-data --pictures /tmp/xsime-buffer-windows
+```
+
 按 [视觉合同](visual-parity.md) 使用同一主题、样例、尺寸、缩放和状态对照两端。截图与日志保存在本地，清单中的历史状态不代表当前构建或当前附件已经验证。
 
 ```sh

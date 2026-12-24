@@ -1,5 +1,6 @@
 // The real window with a file for a sound device, driven by music_desktop_test.py.
-// --install puts the pinned package where a download would, for music_process_test.py.
+// --install FOLDER [PLUGIN] puts a pinned package where a download would, for music_process_test.py
+// and the tests which press the buttons of the real windows.
 #include "desktop.hpp"
 #include "music_window.hpp"
 #include "official_catalog.hpp"
@@ -29,10 +30,10 @@ gboolean Step(gpointer data) {
 }
 } // namespace
 int main(int argc, char** argv) {
-    if (argc == 3 && std::string_view(argv[1]) == "--install") {
+    if ((argc == 3 || argc == 4) && std::string_view(argv[1]) == "--install") {
         using namespace rimes::plugins;
         PackageStore store(std::filesystem::path(argv[2]) / "plugins", OfficialCatalog(), BundledPackages(), CompiledAdapters(), RIMES_PRODUCT_VERSION);
-        const std::string id = rimes::music::kPluginID;
+        const std::string id = argc == 4 ? argv[3] : rimes::music::kPluginID;
         store.Install(id, BundledPackages().at(id), store.Inspect(id).grant);
         return 0;
     }

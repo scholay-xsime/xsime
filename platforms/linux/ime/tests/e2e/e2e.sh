@@ -138,6 +138,14 @@ if ! command -v Xvfb >/dev/null || ! command -v dbus-launch >/dev/null; then
     exit 0
 fi
 
+if command -v xvfb-run >/dev/null && command -v xfwm4 >/dev/null && command -v xdotool >/dev/null; then
+    echo "==> the real Buffer window, pressed by mouse and keys"
+    dbus-run-session --config-file="$IME_ROOT/tests/portal_fixture_bus.conf" -- \
+        xvfb-run -a -s "-screen 0 1280x900x24" python3 "$SCRIPT_DIR/buffer_windows.py" "$BUILD_DIR" "$STAGE_DIR/shared"
+else
+    echo "skip: xvfb-run, xfwm4 or xdotool not installed; the Buffer window was not pressed"
+fi
+
 export XDG_RUNTIME_DIR="$STAGE_DIR/runtime"
 export XDG_CONFIG_HOME="$STAGE_DIR/config"
 export XDG_DATA_HOME="$STAGE_DIR/xdg-data"
