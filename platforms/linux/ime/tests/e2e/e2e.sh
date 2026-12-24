@@ -271,6 +271,10 @@ while time.monotonic() < deadline:
         time.sleep(0.25)
 raise SystemExit("fcitx5 DBus did not become ready")
 PY
+if grep "Plugin adapter not registered" "$STAGE_DIR/fcitx5.log" >&2; then
+    echo "error: a plug-in that is offered would be refused" >&2
+    exit 1
+fi
 
 echo "==> DBus virtual input context"
 DBUS_IME_OK=0

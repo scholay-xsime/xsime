@@ -87,6 +87,7 @@ int main() {
             Check(shown().morse.shown && shown().blocks.empty() && !shown().ai_text && shown().plugin_options.size() == 1 &&
                   shown().plugin_options[0].value == "fast" && shown().morse.dash_threshold == 0.15, "bar or its speed missing");
             Check(key("BackSpace", false) && host->model().staged_text() == "旧块", "Backspace reached the person's own blocks");
+            Check(host->MorseTakesKeys(client.get(), false) && !host->MorseTakesKeys(client.get(), true) && !host->MorseTakesKeys(other.get(), false), "并击 may take the key");
             Check(key("a", false) && key("a", true) && host->model().staged_text() == "旧块", "a letter escaped while keying");
         });
         dot(); dash(); // A

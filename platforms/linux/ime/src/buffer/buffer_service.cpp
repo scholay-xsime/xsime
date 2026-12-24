@@ -597,6 +597,8 @@ void BufferService::ConfigurePluginOptions(const rimes::runtime::Json& configura
 }
 
 bool BufferService::SelectPlugin(const std::string& id) {
+    // 电音演奏 has a window of its own and never becomes the Buffer's function.
+    if (const auto window = plugin_windows_.find(id); window != plugin_windows_.end()) return window->second();
     if (!plugins_ || (!id.empty() && !derived_adapters_.count(id)) || !plugins_->SelectBuffer(id)) return false;
     CancelDerived();
     gesture_.cancel(); CancelHoldTimer();
@@ -1511,7 +1513,7 @@ void BufferService::Publish() {
     if (Keying()) ShowMorse(snapshot);
     if (plugins_) for (const auto& state : plugins_->Entries()) {
         if (state.descriptor.kind == rimes::plugins::Kind::Buffer && state.installed && state.enabled &&
-            derived_adapters_.count(state.descriptor.id))
+            (derived_adapters_.count(state.descriptor.id) || plugin_windows_.count(state.descriptor.id)))
             snapshot.plugins.push_back({state.descriptor.id, state.descriptor.name});
     }
     if (plugin_options_.count(snapshot.active_plugin)) snapshot.plugin_options = plugin_options_.at(snapshot.active_plugin);

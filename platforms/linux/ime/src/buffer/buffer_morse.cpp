@@ -45,6 +45,7 @@ void BufferService::BindMorse(std::function<double()> clock) {
     derived_adapters_[rimes::morse::kPluginID] = {"buffer.write", {}, true};
 }
 bool BufferService::Keying() const { return morse_ && plugins_ && plugins_->SelectedBuffer() == rimes::morse::kPluginID; }
+bool BufferService::MorseTakesKeys(InputContext* ic, bool composing) const { return !composing && Keying() && model_.captures(TokenFor(ic)); }
 bool BufferService::MorseGranted() const {
     try { return morse_->lease && validate_ && validate_(*morse_->lease); }
     catch (const std::exception&) { return false; }

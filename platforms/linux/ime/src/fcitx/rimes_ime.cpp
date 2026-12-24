@@ -103,7 +103,7 @@ RimesIme::RimesIme(Instance* instance)
         g_clear_error(&error); return launched;
     }, [this] {
         bool enabled = false;
-        for (const auto* module : {"terminal", "chat", "inbox"}) {
+        for (const auto* module : {"terminal", "chat", "inbox", "mail"}) {
             const auto lease = plugins_.Authorize(std::string("builtin.mailbox.") + module, "mailbox.navigate");
             if (lease && acceptsPluginResult(*lease)) enabled = true;
         }
@@ -123,6 +123,8 @@ RimesIme::RimesIme(Instance* instance)
         const bool launched = g_spawn_async(nullptr, arguments, nullptr, G_SPAWN_DEFAULT, nullptr, nullptr, nullptr, &error);
         g_clear_error(&error); return launched;
     });
+    // The launcher refuses a protected session and a switched-off plug-in.
+    buffer_->BindPluginWindow("builtin.music", [this] { return launcher_->Open("music").value("ok", false); });
     buffer_->SetManagedHotkey(); capsule_->SetManagedHotkey();
     desktop_shortcuts_ = std::make_unique<DesktopShortcuts>(instance_->eventLoop(),
         [this](const std::string& action) { return launcher_->Open(action); },
@@ -149,7 +151,7 @@ RimesIme::RimesIme(Instance* instance)
     for (const auto* id : {"builtin.polisher", "builtin.latex", "builtin.scholay", "builtin.stream-input"})
         plugins_.Register(rimes::plugins::CompiledAdapters().at(id), {[] {}, [this] { plugin_worker_.CancelAll(); }});
     plugins_.Register(rimes::plugins::CompiledAdapters().at("builtin.morse"), {[] {}, [] {}});
-    for (const auto* module : {"terminal", "chat", "inbox"}) {
+    for (const auto* module : {"terminal", "chat", "inbox", "mail"}) {
         const auto id = std::string("builtin.mailbox.") + module;
         if (std::string(module) == "inbox")
             plugins_.Register(rimes::plugins::CompiledAdapters().at(id),
@@ -167,6 +169,9 @@ RimesIme::RimesIme(Instance* instance)
     plugins_.Register(rimes::plugins::CompiledAdapters().at("builtin.typing-speed"),
         {[this] { if (practice_) practice_->Enable(true); },
          [this] { if (practice_) practice_->Enable(false); }});
+    // An adapter that is offered but not registered is refused without a word.
+    for (const auto& adapter : rimes::plugins::CompiledAdapters())
+        if (!plugins_.Find(adapter.first)) FCITX_LOGC(rimes_log, Error) << "Plugin adapter not registered: " << adapter.first;
     WatchPluginPackages();
     // Package activation order is alphabetical, not the user's initial page.
     // Match macOS's Notes default once, after all enabled modules are known.
@@ -629,7 +634,8 @@ void RimesIme::keyEvent(const InputMethodEntry& entry, KeyEvent& keyEvent) {
         return;
     }
     if (practice_) practice_->Key(keyEvent, state->composing());
-    if (state->prepareChord(keyEvent)) return;
+    // Space is the Morse key: 并击 must not take it as part of a chord.
+    if (!(buffer_ && buffer_->MorseTakesKeys(keyEvent.inputContext(), state->composing())) && state->prepareChord(keyEvent)) return;
     if (buffer_ && buffer_->HandleEarlyKey(keyEvent, state->composing())) {
         return;
     }

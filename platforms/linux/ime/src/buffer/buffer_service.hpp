@@ -90,9 +90,12 @@ public:
         std::shared_ptr<std::atomic<bool>>, rimes::runtime::StreamReceive)>;
     void BindStream(AskStream ask);
     void StreamTick();
+    // A Buffer plug-in that opens its own window instead of using the rails.
+    void BindPluginWindow(std::string id, std::function<bool()> open) { plugin_windows_[std::move(id)] = std::move(open); }
     // 摩斯电码: Space is the key; pauses make letters and words, on this thread.
     void BindMorse(std::function<double()> clock = {}); // seconds; tests bring their own
     void MorseTick();
+    bool MorseTakesKeys(InputContext* ic, bool composing) const;
     using StartImage = std::function<bool(rimes::buffer::DerivedRequest, rimes::runtime::RequestConfiguration)>;
     void BindImages(StartImage start, std::function<rimes::mailbox::ImageState()> state,
                     std::function<void()> cancel, std::function<void(const std::string&)> open);
@@ -183,6 +186,7 @@ private:
     bool TranslationActive() const;
     void SynchronizeTranslation();
     void CancelTranslation(bool clear);
+    std::map<std::string, std::function<bool()>> plugin_windows_;
     struct Morse;
     std::shared_ptr<Morse> morse_;
     std::uint32_t morse_space_ = 0;
