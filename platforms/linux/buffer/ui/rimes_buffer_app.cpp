@@ -74,6 +74,7 @@ struct App {
     GtkWidget* preedit = nullptr;
     GtkWidget* caret = nullptr;
     GtkWidget* status = nullptr;
+    GtkWidget* ai_label = nullptr;
     GtkWidget* send = nullptr;
     GtkWidget* progress = nullptr;
     GtkWidget* target = nullptr;
@@ -254,6 +255,12 @@ void Refresh(App* app) {
         if (option != s.plugin_options.end()) {
             for (const auto& choice : option->choices) if (choice.id == option->value)
                 gtk_button_set_label(GTK_BUTTON(button), (choice.name + "  ⌄").c_str());
+            // In a narrow window the menus give way, as on the Mac.
+            // The window cannot be resized, so it takes the natural width of what is in it.
+            auto* label = GTK_LABEL(gtk_bin_get_child(GTK_BIN(button)));
+            gtk_label_set_ellipsize(label, PANGO_ELLIPSIZE_END); gtk_label_set_max_width_chars(label, 1);
+            const int width = id == "model" ? 132 : id == "effort" ? 88 : 118;
+            gtk_widget_set_size_request(button, s.width < kWindowWidth ? width * 2 / 5 : width, rimes::native::controlSize);
         }
     }
 
@@ -264,7 +271,11 @@ void Refresh(App* app) {
     else if (s.phase == rimes::buffer::DerivedPhase::Failed) status = "生成失败，可重试";
     else if (!s.capturing) status = "已暂停";
     gtk_label_set_text(GTK_LABEL(app->status), status.c_str());
+    gtk_label_set_max_width_chars(GTK_LABEL(app->status), s.width < kWindowWidth ? 8 : 24);
+    gtk_widget_set_tooltip_text(app->status, status.c_str());
     gtk_widget_set_visible(app->status, !status.empty());
+    gtk_widget_set_visible(app->ai_label, s.ai_text && !s.secure);
+    gtk_label_set_max_width_chars(GTK_LABEL(app->target), s.width < kWindowWidth ? 8 : 16);
     gtk_label_set_text(GTK_LABEL(app->target), s.secure ? "" : s.target.c_str());
     gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(app->progress), CLAMP(s.hold_progress, 0.0, 1.0));
     gtk_widget_set_visible(app->progress, s.hold_progress > 0);
@@ -584,7 +595,7 @@ void LoadCss(const std::string& theme, GdkScreen* screen) {
         "window.rimes-buffer { background: transparent; }"
         "#rimes-chrome { background: " + c("bufferBackground") + "; border-radius: 9px; }"
         "#rimes-toolbar { min-height: 30px; border-bottom: 1px solid " + c("bufferDivider") + "; }"
-        "#rimes-title, #rimes-status, #rimes-target { color: " + c("textSecondary") + "; font-size: 11px; }"
+        "#rimes-title, #rimes-status, #rimes-ai-label, #rimes-target { color: " + c("textSecondary") + "; font-size: 11px; }"
         "#rimes-rails { background: " + c("candidateBackground") + "; border: 0.5px solid " + c("borderStrong") + "; border-radius: 6px; }"
         "#rimes-chip { background: transparent; color: " + c("textPrimary") + "; border-bottom: 1px solid " + c("borderStrong") + "; font-size: 12px; padding: 0; }"
         "#rimes-result { background: transparent; color: " + c("textPrimary") + "; font-size: 12px; border-bottom: 1px solid " + c("borderStrong") + "; }"
@@ -759,8 +770,12 @@ void BuildUi(App* app) {
 
     app->status = Label("");
     gtk_widget_set_name(app->status, "rimes-status");
+    gtk_label_set_ellipsize(GTK_LABEL(app->status), PANGO_ELLIPSIZE_END);
     Add(tools, app->status);
     Add(tools, Label(""), true);
+    app->ai_label = Label(rimes::branding::kAIGenerated);
+    gtk_widget_set_name(app->ai_label, "rimes-ai-label");
+    Add(tools, app->ai_label);
     app->edit = Action("arrow.uturn.backward", "返回编辑", [app] { SendCommand(app, R"({"v":1,"op":"return_to_edit"})"); });
     Add(tools, app->edit);
     app->auto_send = Button("N", [app] { SendCommand(app, R"({"v":1,"op":"cycle_auto_send"})"); }, "rimes-action");
@@ -874,8 +889,8 @@ int RenderFixtures(App* app, const std::filesystem::path& output) {
     s.blocks = {{"fixture-source", "同一窗口先展开为双轨", rimes::buffer::Origin::Rime, 0}};
     rimes::runtime::Json manifest = rimes::runtime::Json::array();
     for (const std::string theme : {"night", "day", "quiet", "rasta", "liquidGlass"}) {
-        for (const std::string state : {"standard", "dual", "protected", "running", "failed", "alternatives", "exchange", "return-to-edit", "restored", "hold", "automatic", "translation-delivery", "codex-image"}) {
-            s.theme = theme; s.mailbox_image = false; s.mailbox_thread.clear(); s.plugin_options.clear(); s.message.clear();
+        for (const std::string state : {"standard", "dual", "protected", "running", "failed", "alternatives", "exchange", "return-to-edit", "restored", "hold", "automatic", "translation-delivery", "codex-image", "ai-text", "ai-text-narrow"}) {
+            s.theme = theme; s.mailbox_image = s.ai_text = false; s.width = kWindowWidth; s.mailbox_thread.clear(); s.plugin_options.clear(); s.message.clear();
             s.secure = state == "protected";
             s.active_plugin = state == "standard" || state == "restored" || state == "hold" || state == "automatic" ? "" : "fixture.transform";
             s.auto_send_seconds = state == "automatic" ? 1 : 0;
@@ -909,7 +924,16 @@ int RenderFixtures(App* app, const std::filesystem::path& output) {
                                     {"effort", "推理深度", "medium", {{"medium", "medium"}}},
                                     {"skill", "Skill", "imagegen", {{"imagegen", "图片 · imagegen"}}}};
             }
+            if (state.rfind("ai-text", 0) == 0) {
+                s.active_plugin = "builtin.codex-cli"; s.plugins = {{"builtin.codex-cli", "ChatGPT"}};
+                s.ai_text = true; s.target = "文本编辑器";
+                s.plugin_options = {{"model", "模型", "gpt-6-sol", {{"gpt-6-sol", "GPT-6 Sol"}}},
+                                    {"effort", "推理深度", "medium", {{"medium", "medium"}}},
+                                    {"skill", "Skill", "", {{"", "不使用"}}}};
+                if (state == "ai-text-narrow") { s.message = "正在整理一段相当长的说明"; s.width = rimes::native::bufferMinimumWidth; }
+            }
             Refresh(app);
+            if (gtk_widget_get_visible(app->ai_label) != s.ai_text) { g_printerr("AI label differs from the content\n"); return 1; }
             if (s.secure && (!gtk_widget_get_visible(app->window) || app->height != rimes::native::bufferDerivedHeight ||
                 std::strlen(gtk_label_get_text(GTK_LABEL(app->result_text))) || std::strlen(gtk_label_get_text(GTK_LABEL(app->target))))) {
                 g_printerr("Protected Buffer must retain geometry and scrub content\n"); return 1;

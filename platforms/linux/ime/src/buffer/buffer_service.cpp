@@ -1506,6 +1506,14 @@ void BufferService::Publish() {
         snapshot.can_generate = !image.Running() && derived_.CanGenerate();
         snapshot.can_deliver = false; snapshot.results.clear(); snapshot.result_blocks.clear(); snapshot.selected_result.clear();
     }
+    // From the first thought on, like the Mac; a translation made on this
+    // computer and rules such as Morse are not an AI's words.
+    const bool written_by_ai = adapter != derived_adapters_.end() && adapter->second.capability == "ai.generate";
+    snapshot.ai_text = (written_by_ai && (!snapshot.results.empty() ||
+            (!snapshot.mailbox_image && snapshot.phase == rimes::buffer::DerivedPhase::Running && !snapshot.message.empty()))) ||
+        std::any_of(snapshot.blocks.begin(), snapshot.blocks.end(), [](const auto& block) {
+            return block.origin == rimes::buffer::Origin::Conversation;
+        });
     if (delivery_conflict_) snapshot.message = "上屏状态未确认，请返回编辑后继续";
     snapshot.ui_clients = UiClientCount();
     const auto json = rimes::buffer::EncodeSnapshot(snapshot);

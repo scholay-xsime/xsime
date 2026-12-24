@@ -109,6 +109,7 @@ std::string EncodeSnapshot(const Snapshot& snapshot) {
         {"active_plugin", snapshot.active_plugin}, {"plugins", choices}, {"plugin_options", options}, {"live_expand", snapshot.live_expand},
         {"phase", PhaseName(snapshot.secure ? DerivedPhase::Protected : snapshot.phase)},
         {"message", snapshot.secure ? "" : snapshot.message},
+        {"ai_text", !snapshot.secure && snapshot.ai_text},
         {"mailbox_image", !snapshot.secure && snapshot.mailbox_image},
         {"mailbox_thread", snapshot.secure ? "" : snapshot.mailbox_thread},
         {"can_generate", !snapshot.secure && snapshot.can_generate},
@@ -187,6 +188,7 @@ bool ParseSnapshot(std::string_view text, Snapshot* output) {
         s.phase = ReadPhase(ReadText(value, "phase", "idle"));
         s.message = ReadText(value, "message", "");
         if (s.message.size() > 512) return false;
+        s.ai_text = value.value("ai_text", false);
         s.mailbox_image = value.value("mailbox_image", false);
         s.mailbox_thread = ReadText(value, "mailbox_thread");
         if (s.mailbox_thread.size() > 64) throw std::runtime_error("Invalid Mailbox thread");
@@ -224,7 +226,7 @@ bool ParseSnapshot(std::string_view text, Snapshot* output) {
             s.blocks.clear(); s.results.clear(); s.preedit.clear(); s.staged_text.clear();
             s.result_blocks.clear();
             s.auto_send_progress.clear();
-            s.mailbox_image = false; s.mailbox_thread.clear(); s.selected_result.clear(); s.message.clear(); s.empty = true; s.can_generate = false; s.phase = DerivedPhase::Protected;
+            s.ai_text = s.mailbox_image = false; s.mailbox_thread.clear(); s.selected_result.clear(); s.message.clear(); s.empty = true; s.can_generate = false; s.phase = DerivedPhase::Protected;
         }
         *output = std::move(s);
         return true;

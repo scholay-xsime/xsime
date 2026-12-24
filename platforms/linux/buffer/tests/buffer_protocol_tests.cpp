@@ -108,6 +108,7 @@ int main() {
     dual.results = {{"result", "Result includes ],{ and 中文🙂", 0, true}};
     dual.selected_result = "result";
     dual.plugin_options = {{"model", "模型", "fixture", {{"fixture", "Fixture"}}}};
+    dual.ai_text = true;
     dual.mailbox_image = true; dual.mailbox_thread = "private-image-thread";
     dual.result_blocks = {{"child-1", "Result includes ", rimes::buffer::Origin::Local, 0},
                           {"child-2", "],{ and 中文🙂", rimes::buffer::Origin::Local, 0}};
@@ -115,6 +116,7 @@ int main() {
     Expect(rimes::buffer::ParseSnapshot(rimes::buffer::EncodeSnapshot(dual), &decoded), "dual snapshot round trip");
     Expect(decoded.results.size() == 1 && decoded.results.front().text == dual.results.front().text &&
            decoded.blocks.front().text == snapshot.blocks.front().text, "nested arrays and Unicode remain distinct");
+    Expect(decoded.ai_text, "AI label round trip");
     Expect(decoded.plugin_options.size() == 1 && decoded.plugin_options[0].choices[0].id == "fixture" && decoded.mailbox_thread == "private-image-thread", "plugin controls and image identity round trip");
     Expect(decoded.result_blocks.size() == 2 && decoded.result_blocks.back().text == "],{ and 中文🙂",
            "derived segment ranges preserve Unicode text without duplicate transport");

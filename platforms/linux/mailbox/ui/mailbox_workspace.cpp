@@ -1,3 +1,4 @@
+#include "../../product_brand.hpp"
 #include "background_jobs.hpp"
 #include "capsule_text.hpp"
 #include "chat_jobs.hpp"
@@ -1000,6 +1001,8 @@ struct Workspace::Impl {
                 if (local)
                     Class(name, "mailbox-secondary");
                 Add(identity, name, true);
+                if (WrittenByAI(*thread, message))
+                    Add(identity, Named(LineLabel(rimes::branding::kAIGenerated, "mailbox-time", 14), "mailbox-ai-label"));
                 Add(identity, LineLabel(Time(message.at("createdAt")), "mailbox-time", 14));
                 Add(block, identity);
                 Add(block, message.at("format") == "plain" ? Prose(message.at("body"))
@@ -1066,6 +1069,7 @@ struct Workspace::Impl {
                 auto* identity = Row(8);
                 Add(identity,
                     LineLabel(thread->at("source").at("displayName"), "mailbox-author", 14), true);
+                Add(identity, Named(LineLabel(rimes::branding::kAIGenerated, "mailbox-time", 14), "mailbox-ai-label"));
                 Add(identity, LineLabel("生成中", "mailbox-time", 14));
                 Add(block, identity);
                 streaming = Named(Paragraph("正在生成…"), "mailbox-chat-preview");

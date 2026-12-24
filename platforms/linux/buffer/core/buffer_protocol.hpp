@@ -81,6 +81,7 @@ struct Snapshot {
     std::vector<PluginOption> plugin_options;
     DerivedPhase phase = DerivedPhase::Idle;
     std::string message;
+    bool ai_text = false; // something shown here was written by an AI
     bool can_generate = false;
     bool can_deliver = false;
     bool mailbox_image = false;
