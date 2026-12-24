@@ -14,6 +14,9 @@ protocol DerivedBufferWorkspace: BufferDeliveryContentSource {
     var workbenchDisplayName: String { get }
     var railSnapshot: TranslationRailSnapshot { get }
     var statusText: String { get }
+    /// An AI writes the result, so the label for that stays beside it. True unless a workspace
+    /// says otherwise: a new one is labelled until somebody has looked.
+    var writesWithAI: Bool { get }
 
     func setProtected(_ protected: Bool)
     @discardableResult func requestRefresh() -> Bool
@@ -24,6 +27,8 @@ enum WorkbenchStatusIndicatorTone: Equatable {
     case healthy
     case warning
     case inactive
+    /// Words that are not about a state: no dot.
+    case plain
 }
 
 struct WorkbenchStatusIndicator: Equatable {
@@ -40,7 +45,12 @@ protocol WorkbenchStatusIndicatorProviding: AnyObject {
 }
 
 extension DerivedBufferWorkspace {
+    var writesWithAI: Bool { true }
     func workbenchWillPause() {}
+}
+
+extension MorseWorkspace {
+    var writesWithAI: Bool { false }
 }
 
 /// Optional controls are capabilities of a selected derived workspace, not
@@ -126,6 +136,8 @@ extension AppleTranslationWorkspace: DerivedBufferWorkspace,
                                      DerivedLanguagePairControls {
     var workspacePluginKey: PluginKey { Self.pluginKey }
     var workbenchDisplayName: String { "实时翻译" }
+    /// Apple's translation on this Mac.
+    var writesWithAI: Bool { false }
 
     @discardableResult
     func requestRefresh() -> Bool {
@@ -188,7 +200,10 @@ enum WorkbenchManualGenerationRouter {
 /// adapter on each lookup would make BufferDeliveryCoordinator reject a valid
 /// in-flight generation as changed content.
 enum DerivedBufferWorkspaceRouter {
-    private static var all: [any DerivedBufferWorkspace] {
+    /// A smoke test's own workspace, in place of the one the user has chosen.
+    static var standIn: (any DerivedBufferWorkspace)?
+
+    static var all: [any DerivedBufferWorkspace] {
         [
             AppleTranslationWorkspace.shared,
             StreamInputWorkspace.shared,
@@ -200,6 +215,7 @@ enum DerivedBufferWorkspaceRouter {
     }
 
     static var selectedWorkspace: (any DerivedBufferWorkspace)? {
+        if let standIn { return standIn }
         guard let activeKey = BufferPluginSelectionStore.shared.activeKey else {
             return nil
         }

@@ -32,6 +32,20 @@ import RimesCore
         }
     }
 
+    /// Signing in on xsime.com was the agreement to 犀术AI, so it runs at the first tap.
+    func testTheBuiltInAIRunsWithoutAPanel() throws {
+        let (window, keyboard) = host(.qwerty); defer { window.isHidden = true }
+        keyboard.developmentAIFullAccess = true
+        keyboard.developmentAIProvider(BuiltInAI.provider(for: ServiceAIOffer(baseURL: "https://svc.test/api/ai/v1"), name: "犀术AI"))
+        keyboard.developmentPlugin(.polish, source: "Only this Buffer text")
+        var requests: [String] = []
+        keyboard.developmentAuthorizedAIRequest = { text, _, _ in requests.append(text) }
+        XCTAssertTrue(requests.isEmpty)
+        tap(keyboard.developmentPluginControls.run)
+        XCTAssertNil(keyboard.developmentPanel); XCTAssertNil(keyboard.presentedViewController)
+        XCTAssertEqual(requests, ["Only this Buffer text"])
+    }
+
     func testAIConsentRejectsChangedTextProviderFieldPluginAndLifecycle() throws {
         for mutation in 0..<6 {
             let (window, keyboard) = host(.qwerty); defer { window.isHidden = true }

@@ -45,6 +45,8 @@ def extract():
     plugin_titles = dict(re.findall(r'case \.(\w+): return "([^"]+)"', plugin_section))
     routes = []
     for name, identity in ids:
+        # Signing in, devices and settings sync are on macOS and iOS only.
+        if name == "account": continue
         block = re.search(r"case \." + name + r":(.*?)(?=\n        case |\n        \})", subpages, re.S).group(1)
         pages = re.findall(r'\("([^"]+)", "([^"]+)"\)', block)
         if name == "rimes" and not any(p[0] == "about" for p in pages): pages.insert(0, ("about", "XSIME"))
@@ -81,7 +83,7 @@ def extract():
         metrics[field] = number(r"static let " + field + r": CGFloat = (\d+)", buffer)
     for field in ("blockSpacing", "railHorizontalInset", "itemHeight", "blockUnderlineWidth", "selectedBlockUnderlineWidth"):
         metrics[field] = number(r"static let " + field + r": CGFloat = (\d+)", inline)
-    chrome = settings.split("private enum SettingsVisualStyle")[1].split("private enum SettingsPluginSwitchMode")[0]
+    chrome = settings.split("enum SettingsVisualStyle")[1].split("private enum SettingsPluginSwitchMode")[0]
     shortcut_rows = settings.split("private func shortcutSettingsView()", 1)[1].split("private func candidateMetricRow", 1)[0]
     for name, pattern in {
         "shortcutTitleFont": r"titleLabel.font = .systemFont\(ofSize: (\d+)",

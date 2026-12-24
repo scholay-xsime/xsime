@@ -3,7 +3,7 @@ import RimesCore
 
 @main
 struct XSIMEWatchApp: App {
-    @StateObject private var model = AskModel()
+    @StateObject private var model = AskModel(borrow: PhoneLink().grant)
     var body: some Scene { WindowGroup { AskView().environmentObject(model) } }
 }
 
@@ -30,12 +30,17 @@ struct AskView: View {
                     }
                     if !model.answer.isEmpty {
                         Text(model.answer)
+                        Text(ServiceText.aiGenerated(chinese: L("zh", "en") == "zh")).font(.caption2).foregroundStyle(.secondary)
                     }
                     if let problem = model.problem {
                         Text(problem).font(.footnote).foregroundStyle(.orange)
+                        if model.canAskAgain { Button(L("再问一次", "Ask again")) { model.again() } }
                     }
                     if model.busy {
                         Button(L("停止", "Stop"), role: .cancel) { model.cancel() }
+                    }
+                    if let notice = model.model {
+                        Text(ServiceText.modelNotice(notice, chinese: L("zh", "en") == "zh")).font(.caption2).foregroundStyle(.secondary)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

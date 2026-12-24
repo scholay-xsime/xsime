@@ -63,7 +63,10 @@ enum AITextProviderKind: String, CaseIterable, Codable, Hashable {
         switch self {
         case .codexCLI: return "ChatGPT"
         case .claudeCodeCLI: return "Claude"
-        case .openAICompatible: return "通用 Open API（OpenAI 兼容）"
+        // Who only signed in knows 犀术AI, not the generic connector that asks it.
+        case .openAICompatible:
+            return AITextConnectorSelectionStore.shared.isBuiltInAIChosen
+                ? MacBuiltInAI.displayName : "通用 Open API（OpenAI 兼容）"
         }
     }
 
@@ -154,6 +157,10 @@ struct AITextProviderRequest: Equatable {
     /// Frozen by the workspace at the request boundary. Ordinary semantic
     /// block requests ignore this value and retain their existing behavior.
     let maximumAlternativeGuessCount: Int
+    /// Sent by itself while the user writes, which only consciousness-stream
+    /// input does. 犀术AI's service is told, and keeps none of it. The user's
+    /// own connectors are sent nothing about it.
+    var isSentWhileTyping = false
 
     init(requestID: UUID,
          sourceText: String,
@@ -268,6 +275,15 @@ final class AITextConnectorSelectionStore {
         }
         return kind
     }
+
+    /// Whether 犀术AI is the generic Provider chosen here, signed in or not.
+    /// Unlike a route reference this reads no file: names on the screen go by it.
+    var isBuiltInAIChosen: Bool {
+        defaults.string(forKey: Key.selectedProviderRouteID) == MacBuiltInAI.routeID.uuidString
+    }
+
+    /// Whether anything was ever chosen. Until then `selectedKind` is only where things start.
+    var isChosen: Bool { defaults.object(forKey: Key.selectedKind) != nil }
 
     @discardableResult
     func select(_ kind: AITextProviderKind) -> Bool {

@@ -6,22 +6,41 @@ import RimesCore
 @main
 struct RimesApp: App {
     @StateObject private var model = SettingsModel()
+    /// One session for the whole app: every page shows the same account.
+    @StateObject private var account = ServiceAccountModel.makeForApp()
+    /// This iPhone as one of the user's devices, and what the others sent to it.
+    @StateObject private var devices = DeviceLinkModel.makeForApp()
+    @StateObject private var inbox = DeviceInboxModel()
     /// The watch app may wake this app in the background to borrow 犀术AI (WatchBridge).
     init() { WatchBridge.shared.start() }
-    var body: some Scene { WindowGroup { HomeView().environmentObject(model).tint(.teal).task {
+    var body: some Scene { WindowGroup { HomeView().modifier(ServiceAccountLink()).modifier(DeviceLinkLife()).environmentObject(model).environmentObject(account).environmentObject(devices).environmentObject(inbox).tint(.teal).task {
         #if DEBUG
         await DevelopmentSmoke.runIfRequested()
         #endif
     } } }
 }
 @MainActor final class SettingsModel: ObservableObject {
-    @Published var value = ConfigurationStore().load()
+    @Published var value = AppConfiguration()
     @Published var error: String?
+    /// False until the saved settings have been read. The watch can start this app while the
+    /// phone is locked, when their file is closed.
+    private(set) var loaded = false
     init() {
-        do { try MobileOfficialPlugins.makeStore().bootstrap() }
+        loadIfNeeded()
+        do { try MobileOfficialPlugins.prepare() }
         catch { self.error = error.localizedDescription }
     }
-    func save() { do { try ConfigurationStore().save(value) } catch { self.error = error.localizedDescription } }
+    /// Reads the saved settings unless that has been done. Called again when the app comes to the front.
+    func loadIfNeeded() {
+        let store = ConfigurationStore()
+        guard !loaded, store.isReadable else { return }
+        value = store.load(); loaded = true
+    }
+    func save() {
+        // Never put the defaults in the place of settings that were not read.
+        guard loaded else { error = L("设置还没有读出来，这次的更改没有保存。请解锁后重新打开 App。", "The settings could not be read yet, so this change was not saved. Unlock the phone and reopen the app."); return }
+        do { try ConfigurationStore().save(value) } catch { self.error = error.localizedDescription }
+    }
 }
 /// The app's pages. The bar at the bottom switches between them, and each keeps its own
 /// navigation stack, so coming back to a page finds it where it was left.
@@ -49,6 +68,7 @@ enum HomeTab: String, CaseIterable {
 
 struct HomeView: View {
     @EnvironmentObject private var model: SettingsModel
+    @EnvironmentObject private var inbox: DeviceInboxModel
     /// The page last shown, kept for the scene so the app reopens where it was.
     @SceneStorage("home.tab") private var tab = HomeTab.start
     var body: some View {
@@ -56,6 +76,7 @@ struct HomeView: View {
             ForEach(HomeTab.allCases, id: \.self) { item in
                 NavigationStack { page(item) }
                     .tabItem { Label(item.title, systemImage: item.symbol) }
+                    .badge(item == .plugins ? inbox.unread : 0)
                     .tag(item)
             }
         }
@@ -72,21 +93,34 @@ struct HomeView: View {
     }
 }
 
-/// Whose session is stored on this device. It is read from the keychain and the service is not asked, so a
-/// session that was ended elsewhere still shows as signed in until the account page is opened.
+/// Who is signed in on this device, as the account rows of 首页 and 我的 show it.
 enum HomeAccount: Equatable {
     /// Not read yet.
     case unknown
     case signedOut
-    /// `email` is empty for an account that has no address.
-    case signedIn(email: String)
+    /// `name` is the account's address, or who it is on the platform it signs in with. It is empty for an
+    /// account the service gives neither for.
+    case signedIn(name: String, member: Bool)
 
-    @MainActor static func stored() async -> HomeAccount {
+    @MainActor init(_ model: ServiceAccountModel) {
         #if DEBUG
-        if let preview = DevelopmentSmoke.accountPreview { return preview }
+        if let preview = DevelopmentSmoke.accountPreview { self = preview; return }
         #endif
-        guard let session = await ServiceAccount.sharedOnDevice().credentials() else { return .signedOut }
-        return .signedIn(email: session.email.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard model.loaded else { self = .unknown; return }
+        guard model.phase == .signedIn, let session = model.credentials else { self = .signedOut; return }
+        self = .signedIn(name: session.displayName.trimmingCharacters(in: .whitespacesAndNewlines), member: model.membership != nil)
+    }
+}
+
+/// 会员: shown beside the account's name while a membership lasts, and nowhere else. It is granted by the
+/// service's owner, so nothing here leads to getting one.
+struct MemberBadge: View {
+    var body: some View {
+        Text(L("会员", "Member")).font(.caption.weight(.semibold)).foregroundStyle(.white)
+            .padding(.horizontal, 8).padding(.vertical, 3)
+            .background(Color.teal, in: Capsule())
+            .fixedSize()
+            .accessibilityIdentifier("account.member")
     }
 }
 
@@ -95,7 +129,7 @@ enum HomeAccount: Equatable {
 private struct StartPage: View {
     @Environment(\.scenePhase) private var phase
     @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var account = HomeAccount.unknown
+    @EnvironmentObject private var account: ServiceAccountModel
     /// The figures of the stats card last saved from the keyboard.
     @State private var record: TypingCardRecord?
     @State private var showingCard = false
@@ -134,17 +168,15 @@ private struct StartPage: View {
 
     /// The brand card's second row: who is signed in, or the way to sign in.
     @ViewBuilder private var accountLabel: some View {
-        switch account {
-        case .signedIn(let email) where email.isEmpty:
-            Label(L("已登录", "Signed in"), systemImage: "person.crop.circle.fill")
-        case .signedIn(let email):
+        switch HomeAccount(account) {
+        case .signedIn(let name, let member):
             Label {
-                let state = Text(L("已登录", "Signed in")).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
-                // On one line when the address fits beside the state, otherwise the state goes under it. Only the
-                // largest text sizes let the address take more than one line.
+                let shown = name.isEmpty ? L("已登录", "Signed in") : name
+                // On one line when the name fits beside the state, otherwise the state goes under it. Only the
+                // largest text sizes let the name take more than one line.
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) { Text(email).lineLimit(1); Spacer(minLength: 0); state }
-                    VStack(alignment: .leading, spacing: 2) { Text(email).lineLimit(typeSize.isAccessibilitySize ? 3 : 1).truncationMode(.middle); state }
+                    HStack(spacing: 8) { Text(shown).lineLimit(1); Spacer(minLength: 0); accountState(name: name, member: member) }
+                    VStack(alignment: .leading, spacing: 2) { Text(shown).lineLimit(typeSize.isAccessibilitySize ? 3 : 1).truncationMode(.middle); accountState(name: name, member: member) }
                 }
             } icon: { Image(systemName: "person.crop.circle.fill") }
         case .signedOut:
@@ -153,6 +185,12 @@ private struct StartPage: View {
             // Keeps the row's height until the session is read, without saying something that may be wrong.
             Label(L("登录或注册", "Sign in or register"), systemImage: "person.crop.circle").hidden()
         }
+    }
+
+    /// A member's badge says that the account is signed in too.
+    @ViewBuilder private func accountState(name: String, member: Bool) -> some View {
+        if member { MemberBadge() }
+        else if !name.isEmpty { Text(L("已登录", "Signed in")).font(.footnote).foregroundStyle(.secondary).lineLimit(1) }
     }
 
     private var setup: some View {
@@ -181,21 +219,23 @@ private struct StartPage: View {
         }
     }
 
-    private func reload() {
-        record = TypingCardStore().record()
-        if ServiceFeature.isEnabled() { Task { account = await HomeAccount.stored() } }
-    }
+    private func reload() { record = TypingCardStore().record() }
 }
 
 /// The hosts that plugins belong to, in the order the 插件 page shows them. A host that comes to this phone
 /// later is one more case here, and so one more segment on the page, not one more page in the bar.
 private enum PluginHost: String, CaseIterable {
-    case buffer, extensions
+    case buffer, inbox, extensions
+
+    /// 信箱 is there with the account, and as long as it holds something.
+    static func shown(hasTexts: Bool) -> [PluginHost] { allCases.filter { $0 != .inbox || hasTexts || ServiceFeature.isEnabled() } }
 
     var title: String {
         switch self {
         case .buffer: return L("缓冲区", "Buffer")
-        case .extensions: return L("内置扩展", "Built-in extensions")
+        case .inbox: return L("信箱", "Inbox")
+        // The longest name sets the width of all segments, and the button that empties the inbox stands beside them.
+        case .extensions: return L("内置扩展", "Extensions")
         }
     }
 }
@@ -206,6 +246,7 @@ private enum PluginHost: String, CaseIterable {
 /// the first the wrong side margins, so the pages are not laid side by side.
 private struct PluginsPage: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @EnvironmentObject private var inbox: DeviceInboxModel
     /// The host last shown, kept for the scene like the page itself.
     @SceneStorage("plugins.host") private var host = PluginHost.buffer
     /// Which way the last switch went. The host that comes in slides in from that side.
@@ -214,6 +255,7 @@ private struct PluginsPage: View {
         ZStack {
             switch host {
             case .buffer: BufferHostPage().transition(arrival)
+            case .inbox: InboxHostPage().transition(arrival)
             case .extensions: ExtensionsHostPage().transition(arrival)
             }
         }
@@ -228,12 +270,14 @@ private struct PluginsPage: View {
         .toolbar {
             ToolbarItem(placement: .principal) {
                 Picker(HomeTab.plugins.title, selection: Binding(get: { host }, set: { show($0) })) {
-                    ForEach(PluginHost.allCases, id: \.self) { Text($0.title).tag($0) }
+                    ForEach(hosts, id: \.self) { Text($0 == .inbox && $0 != host && inbox.unread > 0 ? "\($0.title) \(inbox.unread)" : $0.title).tag($0) }
                 }.pickerStyle(.segmented).fixedSize()
                     .accessibilityIdentifier("settings.plugins.host")
             }
         }
     }
+
+    private var hosts: [PluginHost] { PluginHost.shown(hasTexts: !inbox.items.isEmpty) }
 
     /// The host going away only fades, so its direction never has to be known; the one arriving also slides,
     /// unless the person asked the system for less motion.
@@ -243,7 +287,6 @@ private struct PluginsPage: View {
     }
 
     private func show(_ next: PluginHost) {
-        let hosts = PluginHost.allCases
         guard next != host, let from = hosts.firstIndex(of: host), let to = hosts.firstIndex(of: next) else { return }
         forward = to > from
         withAnimation(.snappy(duration: 0.25)) { host = next }
@@ -251,7 +294,6 @@ private struct PluginsPage: View {
 
     /// To the next host or the previous one; nothing happens past either end.
     private func step(_ by: Int) {
-        let hosts = PluginHost.allCases
         guard let index = hosts.firstIndex(of: host), hosts.indices.contains(index + by) else { return }
         show(hosts[index + by])
     }
@@ -290,6 +332,7 @@ private struct ExtensionsHostPage: View {
 /// 设置: which scheme types, how the keyboard looks and behaves, the AI service, and this device's data.
 private struct SettingsPage: View {
     @EnvironmentObject private var model: SettingsModel
+    @EnvironmentObject private var devices: DeviceLinkModel
     /// isaac2026 is listed only while the slide-chord plugin is on.
     private var chordPluginOn: Bool { (try? MobileOfficialPlugins.makeStore().isEnabled(legacyID: "chord")) == true }
     var body: some View {
@@ -306,6 +349,12 @@ private struct SettingsPage: View {
             }
             Section {
                 NavigationLink { ProvidersView() } label: { Label(L("AI 服务", "AI services"), systemImage: "sparkles") }
+                if ServiceFeature.isEnabled() {
+                    NavigationLink { SettingsSyncView() } label: {
+                        LabeledContent { if let summary = devices.state.sync.summary { Text(summary) } }
+                            label: { Label(L("设置同步", "Settings sync"), systemImage: "arrow.triangle.2.circlepath") }
+                    }.accessibilityIdentifier("settings.sync")
+                }
                 NavigationLink { DataManagementView() } label: { Label(L("数据管理", "Data management"), systemImage: "externaldrive") }
             }
         }.navigationTitle(HomeTab.settings.title)
@@ -314,12 +363,20 @@ private struct SettingsPage: View {
 
 /// 我的: the account and the app itself.
 private struct MePage: View {
+    @EnvironmentObject private var account: ServiceAccountModel
+    @EnvironmentObject private var devices: DeviceLinkModel
     var body: some View {
         List {
             if ServiceFeature.isEnabled() {
                 Section {
-                    NavigationLink { ServiceAccountView() } label: { Label(L("服务与账号", "Service & account"), systemImage: "person.crop.circle") }
+                    NavigationLink { ServiceAccountView() } label: { accountCard }
                         .accessibilityIdentifier("settings.home.service")
+                }.listRowBackground(Color.teal.opacity(0.08))
+                Section {
+                    NavigationLink { DevicesView() } label: {
+                        LabeledContent { if devices.state.isSignedIn, !devices.state.recipients.isEmpty { Text(L("已配对 \(devices.state.recipients.count) 台", "\(devices.state.recipients.count) paired")) } }
+                            label: { Label(L("我的设备", "My devices"), systemImage: "laptopcomputer.and.iphone") }
+                    }.accessibilityIdentifier("me.devices")
                 }
             }
             Section {
@@ -340,6 +397,36 @@ private struct MePage: View {
             }
         }.navigationTitle(HomeTab.me.title)
     }
+
+    /// Who is signed in, and until when a membership lasts. Everything about the account is behind it.
+    private var accountCard: some View {
+        HStack(spacing: 14) {
+            let shown = HomeAccount(account)
+            Image(systemName: shown == .signedOut ? "person.crop.circle.badge.plus" : "person.crop.circle.fill")
+                .font(.system(size: 40)).foregroundStyle(.tint).frame(width: 52).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                switch shown {
+                case .signedIn(let name, let member):
+                    Text(name.isEmpty ? L("已登录", "Signed in") : name).font(.headline).lineLimit(1).truncationMode(.middle)
+                    if member, let membership = account.membership {
+                        HStack(spacing: 8) {
+                            MemberBadge()
+                            Text(ServiceText.membershipValidity(membership, chinese: L("zh", "en") == "zh")).font(.footnote).foregroundStyle(.secondary)
+                        }
+                    } else {
+                        Text(L("服务与账号", "Service & account")).font(.footnote).foregroundStyle(.secondary)
+                    }
+                case .signedOut:
+                    Text(L("登录或注册", "Sign in or register")).font(.headline)
+                    Text(L("登录后直接使用犀术AI", "Sign in to use XSIME AI")).font(.footnote).foregroundStyle(.secondary)
+                case .unknown:
+                    // Keeps the row's height until the session is read, without saying something that may be wrong.
+                    Text(L("登录或注册", "Sign in or register")).font(.headline).hidden()
+                    Text(L("服务与账号", "Service & account")).font(.footnote).hidden()
+                }
+            }
+        }.padding(.vertical, 8).accessibilityElement(children: .combine)
+    }
 }
 struct SetupView: View {
     var body: some View {
@@ -349,7 +436,7 @@ struct SetupView: View {
                 Button(L("打开设置", "Open Settings")) { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }
             }
             Section(L("完全访问是可选的", "Full Access is optional")) {
-                Text(L("普通输入、Buffer 和统计图片预览可离线使用。键盘内图片导出、剪贴板和联网 AI 需要完全访问；保存到相册时只申请添加照片的权限，AI 发送还会单独征求同意。", "Typing, Buffer and stats previews work offline. Image export, clipboard access and online AI in the keyboard need Full Access. Saving to Photos requests add-only access; AI sends require separate consent."))
+                Text(L("普通输入、Buffer 和统计图片预览可离线使用。键盘内图片导出、剪贴板、联网 AI 和在自己的设备之间传文字需要完全访问；保存到相册时只申请添加照片的权限。", "Typing, Buffer and stats previews work offline. Image export, clipboard access, online AI and passing text between your own devices need Full Access in the keyboard. Saving to Photos requests add-only access."))
                 Text(L("密码等安全输入框、禁止第三方键盘的 App 将使用系统键盘。", "Secure fields and apps that disallow third-party keyboards use the system keyboard."))
             }
         }.navigationTitle(L("启用键盘", "Enable keyboard"))
@@ -387,20 +474,36 @@ struct EngineCheckView: View {
 }
 struct ProvidersView: View {
     @EnvironmentObject private var model: SettingsModel
+    @EnvironmentObject private var account: ServiceAccountModel
     @State private var editing: ProviderConfiguration?
+    /// Under the name: where 犀术AI comes from and the filed model behind it, or the model the user entered.
+    private func detail(_ p: ProviderConfiguration) -> String {
+        guard p.id == BuiltInAI.providerID else { return p.model }
+        let source = L("来自已登录的账号", "From the signed-in account")
+        return source + "\n" + ServiceText.modelNotice(model.value.serviceNote.shownModel, chinese: L("zh", "en") == "zh")
+    }
     var body: some View {
         List {
+            // Listed while signed out too, so the service that needs no key can be found here.
+            if ServiceFeature.isEnabled(), account.loaded, account.phase != .signedIn {
+                Section {
+                    NavigationLink { ServiceAccountView() } label: {
+                        Label { VStack(alignment: .leading) { Text(L("犀术AI", "XSIME AI")); Text(L("登录后直接使用，不用填 API Key", "Sign in to use it. No API key needed")).font(.caption).foregroundStyle(.secondary) } }
+                            icon: { Image(systemName: "person.crop.circle.badge.plus") }
+                    }.accessibilityIdentifier("ai.entry.signIn")
+                }
+            }
             Section {
                 ForEach(model.value.providers) { p in
-                    Button { if p.id == BuiltInAI.providerID { model.value.selectedProvider = p.id; model.save() } else { editing = p } } label: { HStack { VStack(alignment:.leading) { Text(p.name); Text(p.id == BuiltInAI.providerID ? L("来自已登录的账号", "From the signed-in account") : p.model).font(.caption).foregroundStyle(.secondary) }; Spacer(); if model.value.selectedProvider == p.id { Image(systemName:"checkmark.circle.fill") } } }
-                    .swipeActions { if p.id != BuiltInAI.providerID { Button(role:.destructive) { do { try KeychainStore().delete(p.id); model.value.providers.removeAll { $0.id == p.id }; if model.value.selectedProvider == p.id { model.value.selectedProvider = nil }; model.save() } catch { model.error = error.localizedDescription } } label: { Label("Delete",systemImage:"trash") } } }
+                    Button { if p.id == BuiltInAI.providerID { model.value.selectedProvider = p.id; model.save() } else { editing = p } } label: { HStack { VStack(alignment:.leading) { Text(p.name).foregroundStyle(Color.primary); Text(detail(p)).font(.caption).foregroundStyle(Color.secondary) }; Spacer(); if model.value.selectedProvider == p.id { Image(systemName:"checkmark.circle.fill") } } }
+                    .swipeActions { if p.id != BuiltInAI.providerID { Button(role:.destructive) { do { try KeychainStore().delete(p.id); model.value.providers.removeAll { $0.id == p.id }; if model.value.selectedProvider == p.id { model.value.selectedProvider = model.value.providers.first?.id }; model.save() } catch { model.error = error.localizedDescription } } label: { Label(L("删除", "Delete"),systemImage:"trash") }.tint(.red) } }
                 }
                 Button { editing = ProviderConfiguration() } label: { Label(L("添加服务", "Add service"),systemImage:"plus") }
             } footer: {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(L("已选 AI 服务用于快问快答、AI 润色、AI 作诗和 AI 字符画。Apple 本地翻译使用本机语言包，单独在“Apple 本地翻译语言包”中准备。", "The selected AI service powers Quick Q&A, AI Polish, AI Poem and AI Text Art. Apple on-device translation uses language packs prepared separately under Apple translation languages."))
                     if model.value.providers.contains(where: { $0.id == BuiltInAI.providerID }) {
-                        Text(L("“犀术AI”来自已登录的服务，不需要 API Key；点一下即选用，发送许可在“服务与账号”里设置，退出登录后自动移除。", "XSIME AI comes from the service you are signed in to and needs no API key. Tap to select it; its sending permission is under Service & account, and it is removed when you sign out."))
+                        Text(L("“犀术AI”来自已登录的账号，不需要 API Key；点一下即选用，退出登录后自动移除。", "XSIME AI comes from the account you are signed in to and needs no API key. Tap to select it; it is removed when you sign out."))
                     }
                     Text(L("使用自己的 API Key。支持采用通用接口格式的 HTTPS AI 服务。Key 仅保存在本设备 Keychain。", "Bring your own API key. Supports HTTPS AI services using a general-purpose interface format. Keys stay in this device's Keychain."))
                 }
@@ -486,6 +589,11 @@ struct PoemLibraryView: View {
     @State private var card: PoemWordCard?
     var body: some View {
         List {
+            Section {
+                AIServiceEntry { title, detail, symbol in
+                    Label { VStack(alignment: .leading) { Text(title); Text(detail).font(.caption).foregroundStyle(.secondary) } } icon: { Image(systemName: symbol) }
+                }
+            }
             Section { Text(L("在键盘里打开“AI 作诗”，点输入行左侧的选项键选择即兴、藏头或藏尾，以及每句字数、句式和词卡。写好后点 ▶ 才会生成。", "Open AI Poem in the keyboard and use the options key left of the input line to choose improvise, hidden start or hidden end, line length, pattern and word cards. Nothing is generated until you tap ▶.")).font(.callout) }
             Section(L("内置句式", "Built-in patterns")) {
                 ForEach(PoemPattern.builtIn) { item in VStack(alignment: .leading, spacing: 2) { Text(item.name); Text(item.instruction).font(.caption).foregroundStyle(.secondary) } }
@@ -632,11 +740,14 @@ struct PrivacyView: View {
             Section(L("统计图片", "Stats images")) { Text(L("图片在本机生成，只含汇总统计，不含输入正文。保存时只申请相册添加权限，不读取你的照片；App 同时保留最新一张主动保存的卡片，不参与备份，可在卡片页面删除。相册中的副本请在照片 App 中删除。", "Images are generated on-device with aggregate statistics, without typed text. Saving requests add-only access and never reads your photos. The app keeps the latest explicitly saved card, excluded from backup and deletable on its page. Delete Photos copies in the Photos app.")) }
             Section("AI") { Text(L("只发送你主动提交的 Buffer 文本到你配置并同意的服务；API Key 保存在仅限本设备的 Keychain 中。请求不会跟随重定向。", "Only explicitly submitted Buffer text goes to your configured, consented service. API keys stay in this device's Keychain. Requests never follow redirects.")) }
             if ServiceFeature.isEnabled() {
-                Section(L("犀术账号与犀术AI", "XSIME account & XSIME AI")) { Text(L("账号可选。注册和登录在 xsime.com 完成，App 只在本机 Keychain 保存登录令牌。犀术AI 只接收你主动提交的 Buffer 文本，经 xsime.com 转给模型服务；不保存正文和回答，只按天计数。可在“服务与账号”里退出登录或注销账号。", "The account is optional. You register and sign in on xsime.com; the app keeps only sign-in tokens in this device's Keychain. XSIME AI receives only Buffer text you submit, passed through xsime.com to the model service; text and answers are not stored, only daily counts. Sign out or delete the account under Service & account.")) }
+                Section(L("犀术账号与犀术AI", "XSIME account & XSIME AI")) {
+                    Text(L("使用犀术AI 时，你发送的内容由阿里云生成回答，对话保存在服务器上。在自己的设备之间传的文字和同步的设置，在设备上加密，服务器看不到内容。存什么、存多久，见《隐私说明》。", "When you use XSIME AI, Alibaba Cloud generates the answer from what you send, and the conversation is kept on the server. Text sent between your devices and synced settings are encrypted on the device, so the server cannot read them. See the privacy notice for what is kept and for how long."))
+                    Link(L("《隐私说明》", "Privacy notice"), destination: URL(string: "https://xsime.com/privacy/")!)
+                }
             }
             Section(L("Apple 本地翻译", "Apple on-device translation")) { Text(L("翻译在设备上使用已下载的 Apple 语言模型。下载语言包可能需要联网；翻译不可用时不会自动改用 AI 服务。", "Translation uses downloaded Apple language models on your device. Preparing languages may need a network connection. Unavailable translations never fall back to an AI service automatically.")) }
             Section {
-                Link(L("隐私政策", "Privacy policy"), destination: URL(string: "https://scholay.github.io/rimes/ios/privacy/")!)
+                Link(L("iPhone 版隐私政策", "iPhone privacy policy"), destination: URL(string: "https://scholay.github.io/rimes/ios/privacy/")!)
                 Link(L("使用帮助与联系", "Help & contact"), destination: URL(string: "https://scholay.github.io/rimes/ios/support/")!)
             }
             Section(L("第三方声明", "Third-party notices")) { Text(Bundle.main.url(forResource:"THIRD_PARTY",withExtension:"txt").flatMap { try? String(contentsOf:$0,encoding:.utf8) } ?? L("许可文件缺失", "License file missing")).font(.caption).textSelection(.enabled) }

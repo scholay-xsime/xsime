@@ -1242,6 +1242,12 @@ final class ClipboardHistoryPaneView: NSView, NSTextFieldDelegate {
              { [weak self] in self?.onMigrateSaved?(entry) }),
             ("删除…", "trash", true, { [weak self] in self?.onDeleteSaved?(entry) }),
         ])
+        // Only a note is text. A password never gets here with its secret, and is never offered.
+        if entry.kind == .note, let text = entry.payload, let sending = PhoneSending.current {
+            menu.insertItem(sending.menuItem(subject: entry.title, report: PhoneSending.toast(above: window)) { [weak self] in
+                self?.mayShowContent == true ? text : nil
+            }, at: 1)
+        }
         if entry.kind == .pdf {
             let styles = ScholayCitationStyle.allCases
             let submenu = CapsuleCardMenu.make(styles.map { style in
@@ -1265,7 +1271,7 @@ final class ClipboardHistoryPaneView: NSView, NSTextFieldDelegate {
               let item = visibleItemByID[id] else { return nil }
         let saveable = CapsuleRailSaveRules.isSaveable(item.kind)
         let destination = item.kind == .image ? "捕获" : (item.kind == .files ? "对应模块" : "笔记")
-        return CapsuleCardMenu.make([
+        let menu = CapsuleCardMenu.make([
             ("编辑", "pencil", saveable, { [weak self] in self?.editHistoryItem(id: id) }),
             ("迁移到\(destination)", "arrow.right.square", saveable, { [weak self] in self?.onMigrateHistory?(item) }),
             ("删除", "trash", true, { [weak self] in
@@ -1274,7 +1280,16 @@ final class ClipboardHistoryPaneView: NSView, NSTextFieldDelegate {
                 _ = self.model.delete(ids: [id])
             }),
         ])
+        if [.text, .link].contains(item.kind), item.textCompleteness == .complete, let text = item.canonicalText,
+           let sending = PhoneSending.current {
+            menu.insertItem(sending.menuItem(report: PhoneSending.toast(above: window)) { [weak self] in
+                self?.mayShowContent == true ? text : nil
+            }, at: 1)
+        }
+        return menu
     }
+
+    private var mayShowContent: Bool { !model.isContentShielded && model.captureState.windowVisible }
 
     private func copySavedCard(id: UUID) -> Bool {
         guard !model.isContentShielded, model.captureState.windowVisible,
@@ -1299,6 +1314,10 @@ final class ClipboardHistoryPaneView: NSView, NSTextFieldDelegate {
               let kind = selectedTab.savedKind else { return }
         concealCardPassword()
         onCreateSaved?(kind)
+    }
+
+    func actionsMenuForSmoke(at index: Int) -> NSMenu? {
+        cardDocumentView.cards.indices.contains(index) ? cardDocumentView.cards[index].makeActionsMenu?() : nil
     }
 
     /// Preview-only: shows the hover state of the card at `index`.
