@@ -98,6 +98,15 @@ public enum DeviceLinkText {
              "“\(name)” can no longer exchange text with your devices or get settings synced from now on, and its sign-in ends. What it has already received stays on it. To use it again, sign in and pair once more.")
     }
 
+    /// The switch a computer has for each paired phone.
+    public static func typing(chinese: Bool) -> String { pick(chinese, "允许这台手机直接打字", "Let this phone type directly") }
+
+    /// What the switch does, and when a text goes where it always went.
+    public static func typingNote(chinese: Bool) -> String {
+        pick(chinese, "这台手机发来的文字会直接打在光标处。光标不在输入框里、你正在打字，或者文字到晚了，就照常进 Mailbox。",
+             "Text from this phone is typed at the cursor. When the cursor is in no text field, you are typing, or the text comes late, it goes to the Mailbox as usual.")
+    }
+
     // MARK: Pairing
 
     public static func pairingSteps(chinese: Bool) -> String {

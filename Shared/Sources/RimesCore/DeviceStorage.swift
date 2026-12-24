@@ -65,6 +65,10 @@ struct DeviceVault: Equatable, Sendable, Codable {
         var confirmed: Bool
         /// On a phone: the computer has not been heard of since it was told hello, so it is told again.
         var needsHello: Bool
+        /// On a computer: whether what this phone sends may be typed at the cursor without asking.
+        /// Nil is no, also in what was stored before there was such a thing. It is told to nobody,
+        /// and a phone that is removed or paired anew has it no longer.
+        var mayType: Bool?
     }
 
     /// Somebody who still has to hear that a device was removed. Kept until the answer to that
@@ -164,6 +168,12 @@ struct DeviceVault: Equatable, Sendable, Codable {
         guard let index = peers.firstIndex(where: { $0.id == device }) else { return }
         peers[index].confirmed = true
         peers[index].needsHello = false
+    }
+
+    /// Lets a device type at the cursor of this one, or takes that back.
+    mutating func setMayType(_ mayType: Bool, for device: DeviceID) {
+        guard let index = peers.firstIndex(where: { $0.id == device }) else { return }
+        peers[index].mayType = mayType ? true : nil
     }
 
     /// Takes a newer record of a trusted device, if it is one.

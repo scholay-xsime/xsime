@@ -20,6 +20,7 @@ enum AccountAction: Hashable {
     case useBuiltInAI, showPrivacyNotice, setImprovement(Bool), forgetConversations, reportAnswer
     case rename, pair, allowPairing, declinePairing, closePairing, showProtection
     case remove(DeviceID, name: String)
+    case setTyping(DeviceID, Bool), allowTyping
     case setSync(Bool), resetSync, clearSync, explainSync
 }
 
@@ -89,7 +90,7 @@ extension AccountPage {
         }
         switch self {
         case .account: items += account(source, action, working, now)
-        case .devices: items += devices(source, working)
+        case .devices: items += devices(source, action, working)
         case .sync: items += sync(source, working)
         }
         return items
@@ -192,7 +193,7 @@ extension AccountPage {
         }
     }
 
-    private func devices(_ source: MacAccount, _ working: Bool) -> [AccountPageItem] {
+    private func devices(_ source: MacAccount, _ action: AccountAction?, _ working: Bool) -> [AccountPageItem] {
         let state = source.devices.state
         guard state.isLoaded else { return [] }
         var items: [AccountPageItem] = []
@@ -203,9 +204,10 @@ extension AccountPage {
                             detail: "其他设备上显示的名称", control: .button(AccountButton(title: "改名…", action: .rename, isEnabled: !working)))),
             .heading("配对"),
         ]
-        items += state.devices.map { device in
-            .row(AccountRow(symbol: symbol(device.platform), title: device.name, value: DeviceLinkText.status(device, chinese: true),
-                            control: .button(AccountButton(title: "移除…", action: .remove(device.id, name: device.name), isEnabled: !working))))
+        for device in state.devices {
+            items.append(.row(AccountRow(symbol: symbol(device.platform), title: device.name, value: DeviceLinkText.status(device, chinese: true),
+                                         control: .button(AccountButton(title: "移除…", action: .remove(device.id, name: device.name), isEnabled: !working)))))
+            if !device.platform.isComputer, device.status != .waiting { items.append(typing(device, source, action, working)) }
         }
         items += pairing(state, working)
         if !state.unpaired.isEmpty {
@@ -225,6 +227,17 @@ extension AccountPage {
             .row(AccountRow(symbol: "lock", title: "文字怎样保护", control: .button(AccountButton(title: "查看说明…", action: .showProtection)))),
         ]
         return items
+    }
+
+    /// Whether this phone may type at the cursor of this Mac.
+    private func typing(_ phone: LinkedDevice, _ source: MacAccount, _ action: AccountAction?, _ working: Bool) -> AccountPageItem {
+        var isOn = phone.mayType
+        if case .setTyping(phone.id, let wanted) = action { isOn = wanted }
+        // Without it nothing is typed, and the texts go to the Mailbox.
+        let isBlocked = isOn && !source.typingPermission.isGranted()
+        return .row(AccountRow(symbol: "character.cursor.ibeam", title: DeviceLinkText.typing(chinese: true), value: isBlocked ? "还缺“辅助功能”权限" : "",
+                               detail: DeviceLinkText.typingNote(chinese: true), link: isBlocked ? AccountButton(title: "去打开…", action: .allowTyping) : nil,
+                               control: .toggle(isOn: isOn, action: .setTyping(phone.id, !isOn), isEnabled: !working)))
     }
 
     private static func when(_ date: Date) -> String {

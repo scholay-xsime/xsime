@@ -890,6 +890,110 @@ final class DeviceLinkTests: XCTestCase {
         XCTAssertEqual(after, count + 1, "only the receipt")
     }
 
+    // MARK: Typing at the computer's cursor
+
+    func testAPhoneMayTypeOnlyOnceTheComputersUserSaysSo() async throws {
+        let (cloud, mac, phone) = try await pairedDevices(), second = TestDevice(cloud, .ios, "第二台")
+        try await pair(mac, second)
+        let allowed = try phone.id(), other = try second.id()
+        func mayType(_ text: String, from sender: TestDevice) async throws -> Bool {
+            try await sender.link.send(text, to: mac.id())
+            await mac.link.refresh()
+            return try await XCTUnwrapAsync(await mac.inbox.texts.first { $0.text == text }).mayType
+        }
+        func shown() async -> [DeviceID: Bool] {
+            Dictionary(uniqueKeysWithValues: await mac.link.currentState.devices.map { ($0.id, $0.mayType) })
+        }
+        var now = await shown()
+        XCTAssertEqual(now, [allowed: false, other: false], "off until somebody turns it on")
+        var may = try await mayType("还没打开", from: phone)
+        XCTAssertFalse(may)
+
+        let sent = await cloud.sent.count, written = await cloud.written.count, registrations = mac.connection.registrationCount
+        await mac.link.setMayType(true, for: allowed)
+        now = await shown()
+        XCTAssertEqual(now, [allowed: true, other: false])
+        may = try await mayType("打开了", from: phone)
+        XCTAssertTrue(may)
+        may = try await mayType("另一台", from: second)
+        XCTAssertFalse(may, "each phone by itself")
+        // It stays as it is until it is changed here, and it is told to nobody.
+        let restarted = mac.restarted()
+        await restarted.link.look()
+        let after = await restarted.link.currentState.devices.first { $0.id == allowed }
+        XCTAssertEqual(after?.mayType, true)
+        let onPhone = await phone.link.currentState.devices.map(\.mayType)
+        XCTAssertEqual(onPhone, [false])
+        let sentAfter = await cloud.sent.count, writtenAfter = await cloud.written.count
+        XCTAssertEqual(sentAfter, sent + 4, "two texts and their receipts")
+        XCTAssertEqual(writtenAfter, written)
+        XCTAssertEqual(mac.connection.registrationCount, registrations)
+
+        await mac.link.setMayType(false, for: allowed)
+        now = await shown()
+        XCTAssertEqual(now, [allowed: false, other: false])
+        may = try await mayType("又关了", from: phone)
+        XCTAssertFalse(may)
+    }
+
+    func testTheRightToTypeEndsWithThePairing() async throws {
+        let (cloud, mac, phone) = try await pairedDevices(), id = try phone.id(), record = try phone.ownRecord()
+        await mac.link.setMayType(true, for: id)
+        XCTAssertEqual(try mac.vault().peer(id)?.mayType, true)
+        // A new name is not a new phone.
+        await phone.link.rename("新名字")
+        await mac.link.loadDevices()
+        XCTAssertEqual(try mac.vault().peer(id)?.mayType, true)
+        await phone.link.rename("")
+
+        var anew = try mac.vault()
+        try anew.add(record, confirmed: true, now: Date())
+        XCTAssertNil(anew.peer(id)?.mayType, "paired anew")
+        var takenBack = try mac.vault()
+        takenBack.revoke(id, now: Date())
+        try takenBack.add(record, confirmed: true, now: Date())
+        XCTAssertNil(takenBack.peer(id)?.mayType)
+
+        await mac.link.remove(id)
+        await mac.link.setMayType(true, for: id)
+        XCTAssertNil(try mac.vault().peer(id))
+        let back = phone.signedInAgain(cloud)
+        await back.link.loadDevices()
+        try await pair(mac, back)
+        let shown = await mac.link.currentState.devices.map(\.mayType)
+        XCTAssertEqual(shown, [false])
+    }
+
+    func testOnlyAPhoneMayTypeAndOnlyOnAComputer() async throws {
+        let (_, mac, phone) = try await pairedDevices()
+        await phone.link.setMayType(true, for: try mac.id())
+        XCTAssertNil(try phone.vault().peer(mac.id())?.mayType)
+        // Computers are not paired with each other today.
+        let other = DeviceIdentity()
+        var vault = try mac.vault()
+        try vault.add(DeviceRecord(identity: other, platform: .windows, name: "另一台电脑", sequence: 1), confirmed: true, now: Date())
+        try mac.storage.save(vault)
+        await mac.link.setMayType(true, for: other.id)
+        XCTAssertNil(try mac.vault().peer(other.id)?.mayType)
+    }
+
+    /// An earlier version wrote no such field, and must be able to read what this one writes.
+    func testStoredPairingsFromBeforeMayNotType() async throws {
+        let (_, mac, phone) = try await pairedDevices(), id = try phone.id()
+        func stored() throws -> String { String(decoding: try XCTUnwrap(mac.secrets.read()), as: UTF8.self) }
+        let before = try stored()
+        XCTAssertFalse(before.contains("mayType"))
+        await mac.link.setMayType(true, for: id)
+        XCTAssertTrue(try stored().contains(#""mayType":true"#))
+        await mac.link.setMayType(false, for: id)
+        XCTAssertFalse(try stored().contains("mayType"))
+        try mac.secrets.write(Data(before.utf8))
+        let restarted = mac.restarted()
+        await restarted.link.look()
+        let shown = await restarted.link.currentState.devices.map(\.mayType)
+        XCTAssertEqual(shown, [false])
+    }
+
     // MARK: The account
 
     func testSigningOutByHandForgetsTheDevice() async throws {
