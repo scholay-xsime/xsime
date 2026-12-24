@@ -701,6 +701,22 @@ void MailWorkspace(const std::filesystem::path& root) {
           "an offline unopened body stays unread and undownloaded");
     view.ShowSetup();
     Check(view.Inspect().at("page") == "setup", "account setup page");
+    {
+      rimes::mail::MailStore failing(mail_root);
+      failing.Load();
+      failing.RecordError("ACCOUNT-1", "登录失败");
+    }
+    view.Reload();
+    view.ShowSetup();
+    SendMessageW(view.Handle(), WM_COMMAND, MAKEWPARAM(1057, BN_CLICKED), 0);
+    state = view.Inspect();
+    Check(state.at("page") == "setup" && state.at("setupAddress") == "reader@example.com" &&
+              state.at("setupImap") == "imap.example.com" &&
+              state.at("setupFeedback").get<std::string>().find("重新生成授权码") !=
+                  std::string::npos &&
+              state.at("status").get<std::string>().find("登录失败") != std::string::npos &&
+              state.at("accounts") == 1 && state.at("rows").size() == 2,
+          "重新授权 refills the failed account and keeps its cached mail");
     view.Back();
     view.Select("ACCOUNT-1/11");
     view.Protect();

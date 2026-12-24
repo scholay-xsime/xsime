@@ -408,7 +408,7 @@ inline void PaintSettingsShell(HDC dc, const SettingsLayout& layout,
     RECT note = px({layout.body.left,layout.body.top,layout.body.right,layout.body.top+145});
     DrawTextW(dc, draft.page == SettingsPage::kCapsule
       ? L"唤出后即可搜索和选择卡片，点击快捷栏外取消并关闭。\n双击使用卡片，复制按钮只复制并关闭。\n\n自动记录默认开启，支持文字、图片和文件；暂停期间不收录，恢复后只记录新的复制。\n\n唤出与框选截图快捷键可在 Buffer › 窗口与全局快捷键修改；录屏、OCR、多图拼接、云同步和 TOTP 尚未实现。"
-      : L"终端、对话和收件在独立工作区中管理。\n\nAlt+Shift+M 打开 Mailbox；窗口内“模块”可启停工作区。关闭窗口保留终端；只有“结束”或退出输入法才停止进程。", -1, &note, DT_LEFT | DT_WORDBREAK);
+      : L"终端、对话、收件和邮箱在独立工作区中管理。邮箱用 IMAP 授权码收发邮件，授权码只保存在 Windows 凭据管理器。\n\nAlt+Shift+M 打开 Mailbox；窗口内“模块”可启停工作区。关闭窗口保留终端；只有“结束”或退出输入法才停止进程。", -1, &note, DT_LEFT | DT_WORDBREAK);
     if (draft.page == SettingsPage::kCapsule) {
       RECT cleanup = px({layout.body.left,layout.body.top+256,layout.body.right,layout.body.top+374});
       DrawTextW(dc, L"自动清理\n临时历史最多 200 条、合计 1 GiB，超限优先清理较早使用的条目及无引用附件。\n新截图临时历史保留 30 天，合计最多 10 GiB。\n收藏、手动导入和正在使用的图片不会自动删除；旧版未标记来源的捕获保留。",

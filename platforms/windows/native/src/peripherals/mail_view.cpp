@@ -62,7 +62,8 @@ enum Control : int {
   kSmtp,
   kAdd,
   kAccountList,
-  kRemove
+  kRemove,
+  kReauthorize
 };
 
 UINT RunMessage() {
@@ -299,7 +300,8 @@ struct MailView::Impl {
              {kSend, L"发送"},
              {kCancel, L"取消"},
              {kAdd, L"验证并添加"},
-             {kRemove, L"删除所选账户"}})
+             {kRemove, L"删除所选账户"},
+             {kReauthorize, L"重新授权"}})
       make(control, L"BUTTON", title, BS_OWNERDRAW);
     SendMessageW(C(kSearch), EM_SETLIMITTEXT, 256, 0);
     SendMessageW(C(kBody), EM_SETLIMITTEXT, 1024 * 1024, 0);
@@ -361,7 +363,10 @@ struct MailView::Impl {
     SendMessageW(list, LB_RESETCONTENT, 0, 0);
     account_ids.clear();
     for (const auto& account : store.Accounts()) {
-      const auto line = W(account.address + " · " + account.ProviderName());
+      // A failed account is marked so the 重新授权 button has an obvious target.
+      const auto* cache = store.Cache(account.id);
+      const auto line = W(account.address + " · " + account.ProviderName() +
+                          (cache && !cache->last_error.empty() ? " · 收信失败" : ""));
       SendMessageW(list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(line.c_str()));
       account_ids.push_back(account.id);
     }
@@ -556,6 +561,8 @@ struct MailView::Impl {
       } else {
         place(kAccountList, inner, row, inner_width, (std::max)(60, (std::min)(160, h - row - 84)));
         place(kRemove, inner, row + (std::max)(60, (std::min)(160, h - row - 84)) + 8, 120, 28);
+        place(kReauthorize, inner + 128, row + (std::max)(60, (std::min)(160, h - row - 84)) + 8, 96,
+              28);
       }
     } else {
       label(inner, top + 20, inner_width, 80,
@@ -574,6 +581,7 @@ struct MailView::Impl {
     EnableWindow(C(kNew), enabled && !store.Accounts().empty());
     EnableWindow(C(kSend), enabled && !sending);
     EnableWindow(C(kAdd), enabled && !adding);
+    EnableWindow(C(kReauthorize), enabled && !adding);
     EnableWindow(C(kRefresh), enabled && !store.Accounts().empty() && syncing.empty());
     InvalidateRect(hwnd, nullptr, FALSE);
     for (auto [control, child] : controls)
@@ -872,6 +880,40 @@ struct MailView::Impl {
     RenderAll();
   }
 
+  // A revoked or regenerated authorization code: adding the same address again
+  // keeps the account id and its cached mail and replaces only the stored code.
+  void Reauthorize() {
+    if (adding || !enabled) return;
+    auto index = SendMessageW(C(kAccountList), LB_GETCURSEL, 0, 0);
+    if (index < 0)
+      for (std::size_t i = 0; i < account_ids.size(); ++i)
+        if (const auto* cache = store.Cache(account_ids[i]); cache && !cache->last_error.empty()) {
+          index = static_cast<LRESULT>(i);
+          break;
+        }
+    if (index < 0 && account_ids.size() == 1) index = 0;
+    const auto* account = index >= 0 && static_cast<std::size_t>(index) < account_ids.size()
+                              ? store.FindAccount(account_ids[static_cast<std::size_t>(index)])
+                              : nullptr;
+    if (!account) {
+      setup_feedback = "请先在列表中选择一个账户。";
+      Layout();
+      return;
+    }
+    // Hosts typed by hand are kept; a recognized provider resolves them again.
+    const bool custom = account->provider_id.empty();
+    const auto address = W(account->address);
+    const auto imap = custom ? W(account->imap_host) : std::wstring();
+    const auto smtp = custom ? W(account->smtp_host) : std::wstring();
+    SetWindowTextW(C(kAddress), address.c_str());
+    SetWindowTextW(C(kPassword), L"");
+    SetWindowTextW(C(kImap), imap.c_str());
+    SetWindowTextW(C(kSmtp), smtp.c_str());
+    setup_feedback = "在邮箱网页里重新生成授权码，填到上面后点「验证并添加」。已收到的邮件会保留。";
+    Layout();
+    SetFocus(C(kPassword));
+  }
+
   void Copy() {
     const auto body = SelectedBody();
     if (!body || body->text.empty()) return;
@@ -1056,6 +1098,7 @@ struct MailView::Impl {
       case kCancel: CancelCompose(); break;
       case kAdd: AddAccount(); break;
       case kRemove: RemoveAccount(); break;
+      case kReauthorize: Reauthorize(); break;
       default: break;
     }
   }
@@ -1276,6 +1319,10 @@ core::Json MailView::Inspect() const {
           {"composeSubject", U(Text(i.C(kSubject)))},
           {"composeBody", FromEdit(i.C(kBody))},
           {"feedback", i.feedback},
+          {"setupAddress", U(Text(i.C(kAddress)))},
+          {"setupImap", U(Text(i.C(kImap)))},
+          {"setupFeedback", i.setup_feedback},
+          {"status", U(i.StatusLine())},
           {"enabled", i.enabled}};
 }
 
