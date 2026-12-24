@@ -2802,7 +2802,8 @@ final class KeyboardViewController: UIInputViewController {
         surface.feedback.send(.press); render()
         let slow = Task { [weak self] in
             try await Task.sleep(nanoseconds: 1_000_000_000)
-            guard let self, self.onscreen else { return }
+            // The answer may have come while this waited for its turn.
+            guard !Task.isCancelled, let self, self.onscreen else { return }
             self.status.text = L("正在发送到“\(computer.name)”…", "Sending to “\(computer.name)”…"); self.view.setNeedsLayout()
         }
         devices.send(text, title: title, to: computer) { [weak self] isPassedOn, message in

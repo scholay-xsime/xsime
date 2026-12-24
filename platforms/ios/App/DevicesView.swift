@@ -15,9 +15,7 @@ struct DevicesView: View {
     var body: some View {
         List {
             if state.isSignedIn {
-                if let problem = state.problem {
-                    Section { Text(DeviceLinkText.problem(problem, chinese: isChinese)).foregroundStyle(.orange).accessibilityIdentifier("devices.problem") }
-                }
+                DeviceProblemSection(problem: state.problem)
                 thisPhone
                 paired
                 others
@@ -102,6 +100,17 @@ extension ServiceAccountModel {
     /// user one since the service was last asked.
     func lookForMembership(_ isKnown: Bool) async {
         if !isKnown { await refresh(ifOlderThan: 30) }
+    }
+}
+
+/// What is wrong between this iPhone and the user's other devices, at the top of a page about them.
+struct DeviceProblemSection: View {
+    let problem: DeviceLinkProblem?
+
+    var body: some View {
+        if let problem {
+            Section { Text(DeviceLinkText.problem(problem, chinese: isChinese)).foregroundStyle(.orange).accessibilityIdentifier("devices.problem") }
+        }
     }
 }
 

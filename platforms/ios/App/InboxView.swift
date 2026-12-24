@@ -18,6 +18,8 @@ struct InboxHostPage: View {
 
     var body: some View {
         List {
+            // Why a text the user waits for is not here.
+            if state.isSignedIn { DeviceProblemSection(problem: state.problem) }
             if inbox.isFull {
                 Section {
                     Label(L("信箱满了。删掉一些才能继续收。没收下的文字在服务器上最多等 7 天。", "The inbox is full. Delete some to receive more. Text not taken in waits on the server for up to seven days."),

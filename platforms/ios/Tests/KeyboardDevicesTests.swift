@@ -223,6 +223,27 @@ import XCTest
         XCTAssertFalse(chips(controller).contains("computer0"))
     }
 
+    /// The service takes nothing from a clock that is a week behind, and trying again would not help.
+    func testFromAClockThatIsDaysBehindTheTextStaysAndTheReasonIsTold() async throws {
+        let theirs = Received(), demo = DeviceLinkDemo(computerInbox: theirs)
+        let devices = KeyboardDevices(inbox: store, defaults: defaults) { _ in demo.phone.link }
+        await demo.pair()
+        let (window, controller) = host(devices); defer { window.isHidden = true }
+        try await waitUntil { devices.computers.count == 1 }
+        await demo.cloud.setClock(ahead: 8 * 86_400)
+        controller.developmentBuffer("留着")
+        controller.developmentSendToComputer(devices.computers[0])
+        try await waitUntil { !devices.isSending && controller.developmentStatus.contains(L("时间", "time")) }
+        XCTAssertEqual(controller.developmentBufferSource.text, "留着")
+        // Once it is right again the same text can be sent, and it arrives once.
+        await demo.cloud.setClock(ahead: 0)
+        controller.developmentSendToComputer(devices.computers[0])
+        try await waitUntil { controller.developmentBufferSource.text.isEmpty }
+        for _ in 0..<100 where await theirs.texts.isEmpty { try await Task.sleep(nanoseconds: 50_000_000) }
+        let texts = await theirs.texts
+        XCTAssertEqual(texts.map(\.text), ["留着"])
+    }
+
     func testWritingOnWhileItIsSentKeepsTheBuffer() async throws {
         let theirs = Received(), demo = DeviceLinkDemo(computerInbox: theirs)
         let devices = KeyboardDevices(inbox: store, defaults: defaults) { _ in demo.phone.link }
