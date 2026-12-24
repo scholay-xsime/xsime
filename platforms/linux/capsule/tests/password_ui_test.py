@@ -33,8 +33,10 @@ sys.exit('private window manager never activated a window')
 
 with tempfile.TemporaryDirectory(prefix='xsime-vault-desktop-') as raw:
     root = Path(raw)
+    # GTK ignores an unknown module name and falls back to Fcitx's, whose own
+    # clean-up without a running Fcitx touches a freed object.
     env = dict(os.environ, XDG_CONFIG_HOME=str(root / 'config'),
-               XDG_CACHE_HOME=str(root / 'cache'), GTK_IM_MODULE='simple', NO_AT_BRIDGE='1')
+               XDG_CACHE_HOME=str(root / 'cache'), GTK_IM_MODULE='gtk-im-context-simple', NO_AT_BRIDGE='1')
     wm_env = dict(env)
     wm_env.pop('G_DEBUG', None)
     with (root / 'wm.log').open('w+') as log:

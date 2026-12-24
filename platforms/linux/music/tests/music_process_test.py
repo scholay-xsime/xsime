@@ -23,7 +23,7 @@ def wait(predicate, reason, seconds=15):
 with tempfile.TemporaryDirectory(prefix='xsime-music-process-') as temporary:
     root = Path(temporary)
     # No sound server: the window must say so, not fail.
-    env = dict(os.environ, RIMES_USER_DIR=str(root), XDG_RUNTIME_DIR=str(root), GTK_IM_MODULE='simple', NO_AT_BRIDGE='1')
+    env = dict(os.environ, RIMES_USER_DIR=str(root), XDG_RUNTIME_DIR=str(root), GTK_IM_MODULE='gtk-im-context-simple', NO_AT_BRIDGE='1')
 
     def change(operation):
         rows = json.loads(subprocess.check_output([plugins, '--list'], env=env))
