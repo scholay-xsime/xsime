@@ -113,7 +113,7 @@
     "plugins/codex-cli/plugin.json": "58f6be64bf0977eebbd400b214f18d1b31ff4c8157752f04dbdef43ea5ee6b84",
     "plugins/fly-chord-learning/plugin.json": "356d3ffa4ec9409da5cf4d32a49a7fb674e31bd6619a7e6b66d08d9ec2ed8869",
     "plugins/latex/plugin.json": "3c85e764cee9b560eca7461321556fc0df50d10499f125baf4d9b272d4950900",
-    "plugins/lexicon-review/plugin.json": "0fba669c6e67319e106c703b31c17bf9606dd09a820c60b8240a33ccec5de59d",
+    "plugins/lexicon-review/plugin.json": "f421ba70f56f924335a34a8e8d554a4c916091bcd65382362ce9e5a52d582c5e",
     "plugins/mailbox.chat/plugin.json": "6f3f9391c59d6edb8251494b098638335a68f60a467e7ff843a7bf705217e1e5",
     "plugins/mailbox.inbox/plugin.json": "91801be8a90c5e39657e807b5220c518998e4c8ad774da240857b604582fbd9d",
     "plugins/mailbox.mail/plugin.json": "74305777ebdd11971595f43f860beb586c82fec5d1dc58ed0ff3c45b4bfe9675",
@@ -130,6 +130,6 @@
     "source-map.json": "6dcf116604f17b3aa689f23a05ea504f8df09b435a7775ed0a2671d97bd7b2dc"
   },
   "repository": "https://github.com/scholay-xsime/xsime-plugins",
-  "revision": "1fbd3f6e42b817e37ecf92429b6a4a7591614e3d",
+  "revision": "18d7f7c5ef1fd7128f9bfb9cc60f8a1725860451",
   "schemaVersion": 1
 }
