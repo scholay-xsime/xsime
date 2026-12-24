@@ -82,7 +82,7 @@ python3 "$SCRIPT_DIR/install_state.py" install --prefix "$PREFIX" \
     --stage "$WORK_DIR/root" --build-dir "$BUILD_DIR"
 
 cat <<EOF
-Installed the RIMES Fcitx5 addon, Buffer, Capsule and Mailbox workspaces.
+Installed the XSIME (犀术IME) Fcitx5 addon, Buffer, Capsule and Mailbox workspaces.
   prefix:  $PREFIX
   addon:   $PREFIX/lib/*/fcitx5/rimes.so (or lib64)
   buffer:  $PREFIX/libexec/rimes/rimes-buffer and $PREFIX/bin/rimes-buffer
@@ -93,7 +93,7 @@ Installed the RIMES Fcitx5 addon, Buffer, Capsule and Mailbox workspaces.
   data:    $PREFIX/share/rimes/data
   receipt: $PREFIX/share/rimes/ime-install-manifest.json
 Uninstall with: $SCRIPT_DIR/uninstall.sh --prefix "$PREFIX"
-Restart Fcitx5 (fcitx5 -r) and add "RIMES" in the input method list.
-Toggle Buffer with Alt+Shift+B and Capsule with Alt+Shift+C while RIMES is current.
+Restart Fcitx5 (fcitx5 -r) and add 犀术IME (XSIME) in the input method list.
+Toggle Buffer with Alt+Shift+B and Capsule with Alt+Shift+C while it is current.
 User schema/state lives in \$XDG_DATA_HOME/rimes, isolated from fcitx5-rime.
 EOF
