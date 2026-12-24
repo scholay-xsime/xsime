@@ -31,7 +31,6 @@ AI 功能可选。你配置自己的 HTTPS 服务地址、模型和 API Key，�
 请求并可能将它关联到其 API 账户；保留、训练和删除政策取决于你选用的服务，RIMES
 不能替该服务承诺。请仅配置你信任的服务。
 
-<!-- 待核对 A4 A18 T1 S1 -->
 犀术账号是可选的，1.2.1 及更早的版本没有。注册和登录在系统网页窗口里的 xsime.com 完成，密码不经过 App。
 在 iPhone 或手表上使用犀术AI 时，你提交的内容经 xsime.com 交给阿里云百炼，由通义千问大模型
 （备案号 ZheJiang-TongYiQianWen-20230901）生成回答；对话保存在服务器上，也用来改进回答。不愿意的可以在
@@ -86,7 +85,6 @@ The provider processes the request and may link it to its API account. Retention
 training and deletion depend on that provider's policy; RIMES cannot promise them on
 the provider's behalf. Configure only providers you trust.
 
-<!-- 待核对 A4 A18 T1 S1 -->
 An XSIME account is optional; versions up to 1.2.1 have none. You register and sign in on
 xsime.com in a system web sheet, so your password does not pass through the app. When you use
 XSIME AI, on the iPhone or on Apple Watch, what you submit goes through xsime.com to Alibaba Cloud
