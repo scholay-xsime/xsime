@@ -14,6 +14,7 @@
 #include "InputModeIndicator.h"
 #include "TsfInterfaces.h"
 #include "candidate_navigation.hpp"
+#include "shift_tap.hpp"
 
 namespace rimes::windows::tsf {
 
@@ -133,6 +134,11 @@ class TextService final : public ITfTextInputProcessorEx,
   void RefreshBrokerConnection() noexcept;
   void UpdateInputMode() noexcept;
   void ToggleInputMode() noexcept;
+  // Local bookkeeping for the modifier no callback ever claims.
+  void ObserveShift(bool down, WPARAM virtual_key, LPARAM key_data) noexcept;
+  void SwitchByShift() noexcept;
+  ShiftTap shift_tap_;
+  LPARAM pending_shift_tap_ = 0;
   InputModeIndicator* input_mode_ = nullptr;
   static LRESULT CALLBACK NotificationProcedure(HWND, UINT, WPARAM, LPARAM);
   HWND notification_window_ = nullptr;

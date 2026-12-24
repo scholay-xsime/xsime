@@ -41,6 +41,48 @@ $runtime = & (Join-Path $windowsRoot 'scripts/Fetch-RimesLibrime.ps1') -Architec
 $registrar = Join-Path $service 'RimesRecoveryRegistrar.exe'
 $dll = Join-Path $service 'RimesTsf.dll'
 $failures = @()
+$ni = [string][char]0x4F60
+# step -> what the window must have received, and the text it must hold.
+$shift = 'down:SHIFT up:SHIFT'
+$expected = [ordered]@{
+    'chinese-word' = @($null, $ni)
+    'double-left-shift' = @("$shift $shift", '')
+    'after-double' = @($null, $ni)
+    'double-right-shift' = @("$shift $shift", '')
+    'single-left-shift' = @($shift, '')
+    'after-single' = @('down:N up:N down:I up:I down:VK32 up:VK32', 'ni ')
+    'back-to-chinese' = @($shift, '')
+    'after-back' = @($null, $ni)
+    'after-shift-letter' = @($null, $ni)
+    'long-shift' = @($shift, '')
+    'after-long-shift' = @($null, $ni)
+    'tap-then-letter-at-once' = @("$shift down:N up:N down:I up:I down:VK32 up:VK32", 'ni ')
+    'tap-while-composing' = @($null, 'ni')
+}
+# Java writes its list between function keys.
+$expectedJava = [ordered]@{
+    'F6' = @($null, $ni)
+    'F7' = @('down:Shift up:Shift down:Shift up:Shift', '')
+    'F8' = @($null, $ni)
+    'F9' = @('down:Shift up:Shift', '')
+    'F11' = @($null, 'ni ')
+    'F12' = @($null, $ni)
+}
+function Get-StepFailures([string]$HostName, [string]$Path, $Steps) {
+    $found = @{}
+    if (Test-Path -LiteralPath $Path) {
+        foreach ($line in Get-Content -LiteralPath $Path -Encoding UTF8) {
+            $parts = $line -split ' \| (?:keys|text): ?', 3
+            if ($parts.Count -eq 3) { $found[$parts[0]] = @($parts[1].Trim(), $parts[2]) }
+        }
+    }
+    foreach ($step in $Steps.Keys) {
+        if (-not $found.ContainsKey($step)) { "${HostName}: $step was not reached"; continue }
+        $keys, $text = $Steps[$step]
+        if ($null -ne $keys -and $found[$step][0] -cne $keys) { "${HostName}: $step got keys '$($found[$step][0])', not '$keys'" }
+        if ($found[$step][1] -cne $text) { "${HostName}: $step left text '$($found[$step][1])', not '$text'" }
+    }
+}
 $broker = $null
 $previousAppData = $env:LOCALAPPDATA
 & $registrar register --dll $dll | Out-Host
@@ -64,6 +106,7 @@ try {
         if (-not $process.WaitForExit(60000)) { $process.Kill(); $failures += "$name did not finish" }
         Write-Host "=== $name (exit $($process.ExitCode))"
         Get-Content -LiteralPath $output -Encoding UTF8 | Write-Host
+        $failures += @(Get-StepFailures $name $output $expected)
     }
     if ($Java) {
         $env:RIMES_HOST_KEY_TRACE = Join-Path $report 'java-callbacks.log'
@@ -81,6 +124,7 @@ try {
         Write-Host '=== java'
         Get-Content -LiteralPath (Join-Path $report 'java-driver.log') | Write-Host
         if (Test-Path -LiteralPath $output) { Get-Content -LiteralPath $output -Encoding UTF8 | Write-Host }
+        $failures += @(Get-StepFailures 'java' $output $expectedJava)
         Get-Content -LiteralPath (Join-Path $report 'java-err.log') | Select-Object -First 20 | Write-Host
     }
     Get-ChildItem -LiteralPath $report -Filter '*-callbacks.log' | ForEach-Object {
@@ -94,3 +138,4 @@ try {
         Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction SilentlyContinue }
 }
 if ($failures.Count -and -not $Observe) { throw ($failures -join "`n") }
+Write-Host "Real window typing: $($failures.Count) differences."

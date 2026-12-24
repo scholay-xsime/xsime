@@ -74,23 +74,37 @@ class LogicalKeyboardState {
   BYTE saved_[256]{};
 };
 
-void TapLeftShift(rimes::windows::tsf::TextService* service, ITfContext* context) {
+// The mode changes once the host has got its callback back.
+void PumpPosted() {
+  MSG message{};
+  while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+    TranslateMessage(&message);
+    DispatchMessageW(&message);
+  }
+}
+
+// Hosts differ in what they call for a key nobody claims.
+enum class HostCalls { kAsk, kAskTwice, kAskAndDeliver, kDeliver };
+
+void TapLeftShift(rimes::windows::tsf::TextService* service, ITfContext* context,
+                  HostCalls calls = HostCalls::kAsk, bool pump = true) {
   LogicalKeyboardState keyboard;
-  keyboard.Shift(true);
-  BOOL eaten = FALSE;
-  service->OnTestKeyDown(context, VK_SHIFT, 0x2a0000, &eaten);
-  Expect(eaten, "Shift test callback offers the real event to the engine");
-  if (eaten) {
-    service->OnKeyDown(context, VK_SHIFT, 0x2a0000, &eaten);
-    Expect(!eaten, "unhandled Shift down remains a host modifier");
+  for (const bool down : {true, false}) {
+    keyboard.Shift(down);
+    const LPARAM data = down ? 0x2a0001 : static_cast<LPARAM>(0xc02a0001U);
+    BOOL eaten = TRUE;
+    for (int ask = calls == HostCalls::kDeliver ? 0 : calls == HostCalls::kAskTwice ? 2 : 1; ask > 0; --ask) {
+      down ? service->OnTestKeyDown(context, VK_SHIFT, data, &eaten)
+           : service->OnTestKeyUp(context, VK_SHIFT, data, &eaten);
+      Expect(!eaten, "Shift is never claimed: Java and IMM32 windows would lose it");
+    }
+    if (calls == HostCalls::kAskAndDeliver || calls == HostCalls::kDeliver) {
+      down ? service->OnKeyDown(context, VK_SHIFT, data, &eaten)
+           : service->OnKeyUp(context, VK_SHIFT, data, &eaten);
+      Expect(!eaten, "a delivered Shift stays a host modifier");
+    }
   }
-  keyboard.Shift(false);
-  service->OnTestKeyUp(context, VK_SHIFT, 0x2a0000, &eaten);
-  Expect(eaten, "unconsumed Shift down still receives its real release");
-  if (eaten) {
-    service->OnKeyUp(context, VK_SHIFT, 0x2a0000, &eaten);
-    Expect(!eaten, "Shift release mutation never consumes the host modifier");
-  }
+  if (pump) PumpPosted();
 }
 
 void TypeVirtualKey(rimes::windows::tsf::TextService* service,
@@ -266,8 +280,13 @@ void CheckUnavailablePassThroughAndNoReplay(bool legacy_broker) {
   LogicalKeyboardState keyboard;
   keyboard.Shift(true);
   Expect(client->HandleKey({BrokerKeyPhase::kTestKeyDown, VK_SHIFT, 0x2a0001}, nullptr) ==
-             (legacy_broker ? BrokerKeyResult::kPassThrough : BrokerKeyResult::kConsumed),
-         "independent Shift observation follows the peer capability");
+             BrokerKeyResult::kPassThrough,
+         "Shift is never offered, whatever the peer can do");
+  BrokerInputState legacy_toggle;
+  if (legacy_broker)
+    Expect(client->HandleKey({BrokerKeyPhase::kInputModeToggle, VK_SHIFT, 0x2a0000}, &legacy_toggle) ==
+               BrokerKeyResult::kUnavailable && !legacy_toggle.has_snapshot,
+           "a legacy Broker is never sent the newer mode change");
   BrokerInputState armed_shift;
   Expect(client->HandleKey({BrokerKeyPhase::kKeyDown, VK_SHIFT, 0x2a0001}, &armed_shift) ==
              BrokerKeyResult::kPassThrough && !armed_shift.has_snapshot,
@@ -479,6 +498,7 @@ int RunTypingScenarios(bool legacy_broker, bool chord = false) {
     service->OnTestKeyUp(context, VK_SHIFT, 0x2a0000, &eaten);
     Expect(!eaten, "legacy Broker does not offer Shift up");
     service->OnKeyUp(context, VK_SHIFT, 0x2a0000, &eaten);
+    PumpPosted();
     Expect(!eaten && document.text.empty() && document.composing &&
                document.composition == old_preedit,
            "legacy Broker keeps preedit and never receives new modifier requests");
@@ -498,13 +518,14 @@ int RunTypingScenarios(bool legacy_broker, bool chord = false) {
       keyboard.RightShift(true);
       BOOL eaten = FALSE;
       service->OnTestKeyDown(context, VK_SHIFT, 0x360000, &eaten);
-      Expect(eaten, "right Shift scan code observes a qualified physical tap");
+      Expect(!eaten, "right Shift is not claimed either");
       service->OnKeyDown(context, VK_SHIFT, 0x360000, &eaten);
       Expect(!eaten, "right Shift down remains a host modifier");
       keyboard.RightShift(false);
       service->OnTestKeyUp(context, VK_SHIFT, 0x360000, &eaten);
-      Expect(eaten, "right Shift observes its matching unconsumed release");
+      Expect(!eaten, "right Shift release stays with the host");
       service->OnKeyUp(context, VK_SHIFT, 0x360000, &eaten);
+      PumpPosted();
       Expect(!eaten && document.text.empty() && document.composing &&
                  document.composition == right_preedit,
              "right Shift noop style preserves preedit without committing or toggling ASCII");
@@ -551,6 +572,25 @@ int RunTypingScenarios(bool legacy_broker, bool chord = false) {
     Expect(document.text == L"你好",
            "Chinese typing resumes in the same context after an idle Shift toggle");
     ResetDocument(&document);
+    for (const auto calls : {HostCalls::kAskTwice, HostCalls::kAskAndDeliver, HostCalls::kDeliver}) {
+      TapLeftShift(service, context, calls);
+      service->OnTestKeyDown(context, 'A', 0, &ascii_eaten);
+      Expect(!ascii_eaten, "one tap switches once, however the host calls");
+      TapLeftShift(service, context, calls);
+      service->OnTestKeyDown(context, 'A', 0, &ascii_eaten);
+      Expect(ascii_eaten, "the next tap switches back once");
+    }
+    // The letter is there before the posted switch was handled.
+    TypeLatin(service, context, "ni");
+    TapLeftShift(service, context, HostCalls::kAsk, false);
+    service->OnTestKeyDown(context, 'A', 0, &ascii_eaten);
+    Expect(!ascii_eaten && document.text == L"ni" && !document.composing,
+           "a letter right after the tap already belongs to the new mode");
+    PumpPosted();
+    service->OnTestKeyDown(context, 'A', 0, &ascii_eaten);
+    Expect(!ascii_eaten && document.text == L"ni", "the late message does not switch again");
+    TapLeftShift(service, context);
+    ResetDocument(&document);
   }
 
   if (!legacy_broker) {
@@ -564,7 +604,7 @@ int RunTypingScenarios(bool legacy_broker, bool chord = false) {
       keyboard.Shift(true);
       BOOL eaten = FALSE;
       service->OnTestKeyDown(context, VK_SHIFT, 0x2a0000, &eaten);
-      Expect(eaten, "Shift observation begins before a host shortcut");
+      Expect(!eaten, "Shift before a host shortcut stays with the host");
       service->OnKeyDown(context, VK_SHIFT, 0x2a0000, &eaten);
       if (command) keyboard.Command(command, true);
       service->OnTestKeyDown(context, key, 0, &eaten);
@@ -572,8 +612,9 @@ int RunTypingScenarios(bool legacy_broker, bool chord = false) {
       if (command) keyboard.Command(command, false);
       keyboard.Shift(false);
       service->OnTestKeyUp(context, VK_SHIFT, 0x2a0000, &eaten);
-      Expect(eaten, "canceled Shift still observes its matching release");
+      Expect(!eaten, "the release after a host shortcut stays with the host");
       service->OnKeyUp(context, VK_SHIFT, 0x2a0000, &eaten);
+      PumpPosted();
       Expect(!eaten && document.text.empty() && document.composing &&
                  document.composition == before,
              "canceled Shift shortcut cannot commit raw text or toggle ASCII");
@@ -582,7 +623,7 @@ int RunTypingScenarios(bool legacy_broker, bool chord = false) {
       Expect(document.text == L"你好", "typing continues after canceled Shift shortcut");
       ResetDocument(&document);
     }
-    for (const int cancellation : {0, 1, 2}) {
+    for (const int cancellation : {0, 1}) {
       TypeLatin(service, context, "ni");
       const auto before = document.composition;
       LogicalKeyboardState keyboard;
@@ -593,9 +634,6 @@ int RunTypingScenarios(bool legacy_broker, bool chord = false) {
       if (cancellation == 0) {
         // Only this test waits: physical holds must not become synthetic taps.
         Sleep(510);
-      } else if (cancellation == 1) {
-        service->OnTestKeyDown(context, VK_SHIFT, 0x402a0001, &eaten);
-        service->OnKeyDown(context, VK_SHIFT, 0x402a0001, &eaten);
       } else {
         keyboard.RightShift(true);
         service->OnTestKeyDown(context, VK_SHIFT, 0x360000, &eaten);
@@ -607,11 +645,12 @@ int RunTypingScenarios(bool legacy_broker, bool chord = false) {
       keyboard.Shift(false);
       service->OnTestKeyUp(context, VK_SHIFT, 0x2a0000, &eaten);
       service->OnKeyUp(context, VK_SHIFT, 0x2a0000, &eaten);
+      PumpPosted();
       Expect(!eaten && document.text.empty() && document.composition == before,
-             "held, repeated or dual Shift cannot become an ASCII tap");
+             "held or dual Shift cannot become an ASCII tap");
       TypeLatin(service, context, "hao");
       TypeVirtualKey(service, context, VK_SPACE, true);
-      Expect(document.text == L"你好", "typing continues after held/repeated/dual Shift");
+      Expect(document.text == L"你好", "typing continues after held/dual Shift");
       ResetDocument(&document);
     }
     {
@@ -629,6 +668,7 @@ int RunTypingScenarios(bool legacy_broker, bool chord = false) {
       service->OnTestKeyUp(context, VK_SHIFT, 0x2a0000, &eaten);
       Expect(!eaten, "retired context never owns the old Shift release");
       service->OnKeyUp(context, VK_SHIFT, 0x2a0000, &eaten);
+      PumpPosted();
       Expect(!eaten && document.text.empty(), "focus retirement never replays Shift into a new session");
       TypeVirtualKey(service, context, VK_SPACE, true);
       Expect(document.text == L"你好", "new context preserves normal Chinese input after old Shift release");

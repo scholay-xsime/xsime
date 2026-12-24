@@ -760,9 +760,6 @@ class NamedPipeBrokerClient final : public BrokerClient {
       std::unique_lock lock(io_mutex_, std::defer_lock);
       if (!lock.try_lock_for(std::chrono::milliseconds(2))) {
         // TSF fails open before HandleKey when binding cannot be confirmed.
-        // Retire only the locally observed modifier, not consumed key pairs.
-        CancelShiftTap();
-        for (auto& held : held_shift_) held.store(false);
         return false;
       }
       if (!connected_.load() || pipe_ == INVALID_HANDLE_VALUE) {
@@ -784,8 +781,6 @@ class NamedPipeBrokerClient final : public BrokerClient {
       pending_chord_.store(false);
       ascii_mode_.store(false);
       for (auto& pressed : pressed_keys_) pressed.store(false);
-      for (auto& observed : observed_shift_) observed.store(false);
-      for (auto& held : held_shift_) held.store(false);
       context_id_ = context_id;
       if (context_id == 0) return true;
       protocol::OpenInputSession open{context_id, {}};
@@ -888,31 +883,27 @@ class NamedPipeBrokerClient final : public BrokerClient {
     }
     if (event.phase == BrokerKeyPhase::kPreservedKey ||
         event.virtual_key == 0 || event.virtual_key > 0xffU) {
-      CancelShiftTap();
       return BrokerKeyResult::kPassThrough;
     }
     const bool toggle = event.phase == BrokerKeyPhase::kInputModeToggle;
     if (toggle && (event.virtual_key != VK_SHIFT || !modifier_capable_.load()))
       return BrokerKeyResult::kUnavailable;
-    const bool shift = IsShiftKey(event.virtual_key);
-    const std::size_t key_index = shift && event.virtual_key == VK_SHIFT
-        ? (((event.key_data >> 16U) & 0xffU) == 0x36U ? VK_RSHIFT : VK_LSHIFT)
-        : static_cast<std::size_t>(event.virtual_key);
+    // Physical Shift always stays with the host. TextService recognises a tap
+    // and reports it as kInputModeToggle, whose scan code tells left from right.
+    if (IsShiftKey(event.virtual_key) && !toggle) return BrokerKeyResult::kPassThrough;
+    const auto key_index = static_cast<std::size_t>(event.virtual_key);
 
     if (event.phase == BrokerKeyPhase::kTestKeyUp) {
       if (!connected_.load(std::memory_order_acquire)) {
         return BrokerKeyResult::kUnavailable;
       }
-      return (pressed_keys_[key_index].load(std::memory_order_acquire) ||
-              held_shift_[key_index].load(std::memory_order_acquire))
+      return pressed_keys_[key_index].load(std::memory_order_acquire)
                  ? BrokerKeyResult::kConsumed
                  : BrokerKeyResult::kPassThrough;
     }
 
     const std::uint32_t modifiers = toggle ? 0 : ReadModifiers();
     const bool composing = composing_.load(std::memory_order_acquire) || pending_chord_.load();
-    const bool observe_shift = shift && modifier_capable_.load() &&
-                               !HasCommandModifiers(modifiers);
     const auto chords = buffer_chords_.load();
     const auto send_chord = static_cast<unsigned>(chords & 0xffffU);
     const auto previous_chord = static_cast<unsigned>((chords >> 16U) & 0xffffU);
@@ -937,69 +928,40 @@ class NamedPipeBrokerClient final : public BrokerClient {
            event.virtual_key == VK_HOME || event.virtual_key == VK_END || event.virtual_key == VK_DELETE ||
            event.virtual_key == VK_ESCAPE)));
     if (event.phase == BrokerKeyPhase::kTestKeyDown) {
-      // A filtered host shortcut may never receive OnKeyDown. This is local
-      // gesture bookkeeping only: test callbacks never send input to Rime.
-      if (!shift || HasCommandModifiers(modifiers)) CancelShiftTap();
       if (!connected_.load(std::memory_order_acquire)) {
         return BrokerKeyResult::kUnavailable;
       }
-      return (observe_shift || ShouldOfferKey(event.virtual_key, modifiers, composing,
-                                             capturing_.load(), ascii_mode_.load()) || capture_key)
+      return (ShouldOfferKey(event.virtual_key, modifiers, composing,
+                             capturing_.load(), ascii_mode_.load()) || capture_key)
                  ? BrokerKeyResult::kConsumed
                  : BrokerKeyResult::kPassThrough;
     }
 
     const bool key_down = event.phase == BrokerKeyPhase::kKeyDown;
     const bool key_up = event.phase == BrokerKeyPhase::kKeyUp || toggle;
-    if (key_down && (!shift || HasCommandModifiers(modifiers))) CancelShiftTap();
     if ((!key_down && !key_up) ||
-        (key_down && !observe_shift &&
+        (key_down &&
          !ShouldOfferKey(event.virtual_key, modifiers, composing,
                          capturing_.load(), ascii_mode_.load()) && !capture_key) ||
-        (key_up && !toggle && !pressed_keys_[key_index].load(std::memory_order_acquire) &&
-         !held_shift_[key_index].load(std::memory_order_acquire))) {
+        (key_up && !toggle && !pressed_keys_[key_index].load(std::memory_order_acquire))) {
       return BrokerKeyResult::kPassThrough;
     }
 
     try {
       std::unique_lock lock(io_mutex_, std::defer_lock);
-      if (!lock.try_lock_for(std::chrono::milliseconds(2))) {
-        // This physical event has already failed open. Retire its gesture;
-        // a repeated release must never become a later synthetic tap.
-        CancelShiftTap();
-        if (shift && key_up && !toggle) held_shift_[key_index].store(false);
+      // A mode change is a single deliberate action that no typed letter waits
+      // for. Do not lose it to the control worker's short state exchange.
+      if (!lock.try_lock_for(std::chrono::milliseconds(toggle ? 50 : 2)))
         return BrokerKeyResult::kUnavailable;
-      }
-      if (toggle) CancelShiftTap();
       const bool owned_up = key_up && !toggle && pressed_keys_[key_index].exchange(
           false, std::memory_order_acq_rel);
-      const bool observed_up = key_up && !toggle && observed_shift_[key_index].exchange(
-          false, std::memory_order_acq_rel);
-      const bool held_up = key_up && !toggle && held_shift_[key_index].exchange(false);
-      if (key_up && !toggle && !owned_up && !held_up) {
+      if (key_up && !toggle && !owned_up) {
         return BrokerKeyResult::kPassThrough;
       }
       if (!connected_.load(std::memory_order_acquire) ||
           pipe_ == INVALID_HANDLE_VALUE || input_session_id_ == 0) {
         return BrokerKeyResult::kUnavailable;
       }
-      if (shift && key_down) {
-        const bool another_shift = held_shift_[VK_LSHIFT].load() ||
-                                   held_shift_[VK_RSHIFT].load();
-        if (another_shift) CancelShiftTap();
-        const bool repeat = (static_cast<std::uint64_t>(event.key_data) & (1ULL << 30)) != 0 ||
-                            (event.key_data & 0xffffU) > 1;
-        held_shift_[key_index].store(true);
-        observed_shift_[key_index].store(observe_shift && !another_shift && !repeat);
-        shift_down_at_[key_index] = GetTickCount64();
-        // Do not arm ascii_composer until a real, uninterrupted release is
-        // known. Physical Shift remains with the host throughout the gesture.
-        return BrokerKeyResult::kPassThrough;
-      }
-      if (shift && !toggle && (!observed_up || HasCommandModifiers(modifiers) ||
-                    !modifier_capable_.load() ||
-                    GetTickCount64() - shift_down_at_[key_index] >= 500))
-        return BrokerKeyResult::kPassThrough;
       if (next_request_id_ == 0 ||
           next_request_id_ == std::numeric_limits<std::uint32_t>::max() ||
           next_sequence_id_ == 0 ||
@@ -1025,7 +987,7 @@ class NamedPipeBrokerClient final : public BrokerClient {
                     1, static_cast<std::uint32_t>(event.key_data & 0xffffU))
               : 1;
       key.modifiers = modifiers;
-      if (shift) key.event_flags |= static_cast<std::uint32_t>(protocol::KeyEventFlags::kShiftTap);
+      if (toggle) key.event_flags |= static_cast<std::uint32_t>(protocol::KeyEventFlags::kShiftTap);
       if (key_down) {
         key.event_flags |=
             static_cast<std::uint32_t>(protocol::KeyEventFlags::kKeyDown);
@@ -1098,7 +1060,7 @@ class NamedPipeBrokerClient final : public BrokerClient {
                                      protocol::InputStateFlags::kHandled)) != 0;
       const bool modifier_snapshot = (decoded.state_flags &
           static_cast<std::uint32_t>(protocol::InputStateFlags::kModifierSnapshot)) != 0;
-      if (modifier_snapshot && (!modifier_capable_.load() || !shift)) {
+      if (modifier_snapshot && (!modifier_capable_.load() || !toggle)) {
         FailConnectionLocked();
         return BrokerKeyResult::kUnavailable;
       }
@@ -1199,10 +1161,6 @@ class NamedPipeBrokerClient final : public BrokerClient {
   }
 
  private:
-  void CancelShiftTap() noexcept {
-    for (auto& observed : observed_shift_) observed.store(false);
-  }
-
   void ConnectWorker() noexcept {
     struct Finished {
       std::atomic_bool& value;
@@ -1614,8 +1572,6 @@ class NamedPipeBrokerClient final : public BrokerClient {
     for (auto& pressed : pressed_keys_) {
       pressed.store(false, std::memory_order_release);
     }
-    for (auto& observed : observed_shift_) observed.store(false);
-    for (auto& held : held_shift_) held.store(false);
     if (const auto window = notification_window_.load())
       PostMessageW(window, kBrokerNotification, 0, 0);
   }
@@ -1680,11 +1636,6 @@ class NamedPipeBrokerClient final : public BrokerClient {
   std::atomic_bool reconnecting_{false};
   std::atomic_bool composing_{false};
   std::array<std::atomic_bool, 256> pressed_keys_{};
-  std::array<std::atomic_bool, 256> observed_shift_{};
-  std::array<std::atomic_bool, 256> held_shift_{};
-  // Written/read only by the owning TSF thread; worker resets only the atomic
-  // eligibility flags, so a disconnect can retire but never revive a tap.
-  std::array<ULONGLONG, 256> shift_down_at_{};
   std::uint64_t input_session_id_ = 0;
   std::uint32_t next_request_id_ = 1;
   std::uint64_t next_sequence_id_ = 1;

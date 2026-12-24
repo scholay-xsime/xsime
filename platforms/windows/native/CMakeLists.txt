@@ -534,6 +534,10 @@ if(RIMES_BUILD_TESTS)
     )
     rimes_harden_target(RimesCandidateLayoutTests)
 
+    add_executable(RimesShiftTapTests src/tsf/shift_tap_tests.cpp)
+    target_include_directories(RimesShiftTapTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tsf")
+    rimes_harden_target(RimesShiftTapTests)
+
     # Own-window mouse/no-activation contracts; never touches an installed IME
     # or a user's input window and is safe in the SSH test session.
     add_executable(RimesCandidateWindowTests
@@ -699,6 +703,7 @@ if(RIMES_BUILD_TESTS)
              COMMAND RimesBrokerKeyTranslationTests)
     add_test(NAME RimesBrokerOptions COMMAND RimesBrokerOptionsTests)
     add_test(NAME RimesCandidateLayout COMMAND RimesCandidateLayoutTests)
+    add_test(NAME RimesShiftTap COMMAND RimesShiftTapTests)
     add_test(NAME RimesBrokerClientContract
              COMMAND RimesBrokerClientContractTests)
     add_test(NAME RimesRegistrarMetadata COMMAND RimesRegistrar metadata)

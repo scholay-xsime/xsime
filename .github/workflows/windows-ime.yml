@@ -84,7 +84,7 @@ jobs:
         run: |
           ./platforms/windows/tests/Test-RimesHostKeys.ps1 -Architecture '${{ matrix.architecture }}' `
             -ArtifactDirectory platforms/windows/native/out/build/windows-${{ matrix.architecture }}/Release `
-            -ReportDirectory "$env:RUNNER_TEMP/rimes-host-keys" -Observe `
+            -ReportDirectory "$env:RUNNER_TEMP/rimes-host-keys" `
             -Java $(if ('${{ matrix.architecture }}' -eq 'x64') { "$env:JAVA_HOME_17_X64\bin\java.exe" } else { '' })
       - name: Upload key reports
         if: always()
@@ -221,6 +221,8 @@ jobs:
             platforms/windows/native/out/build/windows-${{ matrix.architecture }}/Release/RimesRecoveryTsf.dll
             platforms/windows/native/out/build/windows-${{ matrix.architecture }}/Release/RimesRecoveryCategoryFixture.exe
             platforms/windows/native/out/build/windows-${{ matrix.architecture }}/Release/RimesTsfE2E.exe
+            platforms/windows/native/out/build/windows-${{ matrix.architecture }}/Release/RimesHostKeysTsf.dll
+            platforms/windows/native/out/build/windows-${{ matrix.architecture }}/Release/RimesHostKeysProbe.exe
             platforms/windows/native/out/build/windows-${{ matrix.architecture }}/Release/RimesSandboxProbe.exe
             platforms/windows/native/out/build/windows-${{ matrix.architecture }}/Release/RimesAppContainerLauncher.exe
             platforms/windows/native/out/build/windows-${{ matrix.architecture }}/Release/RimesTsfTestHost.exe
@@ -326,6 +328,14 @@ jobs:
             -Configuration Release `
             -WorkDirectory "$env:RUNNER_TEMP/rimes-ime-e2e" `
             -ProbeDesktop -AppContainer
+
+      - name: Type into real windows
+        shell: powershell
+        run: |
+          ./platforms/windows/tests/Test-RimesHostKeys.ps1 -Architecture '${{ matrix.architecture }}' `
+            -ArtifactDirectory platforms/windows/native/out/build/windows-${{ matrix.architecture }}/Release `
+            -ReportDirectory "$env:RUNNER_TEMP/rimes-ime-e2e/real-windows" `
+            -Java $(if ('${{ matrix.architecture }}' -eq 'x64') { "$env:JAVA_HOME_17_X64\bin\java.exe" } else { '' })
 
       - name: Upload typing-test diagnostics
         if: always()

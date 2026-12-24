@@ -36,8 +36,7 @@ class StubBroker final : public rimes::windows::tsf::BrokerClient {
   rimes::windows::tsf::BrokerKeyResult HandleKey(
       const rimes::windows::tsf::BrokerKeyEvent& event, State* state) noexcept override {
     using namespace rimes::windows::tsf;
-    if (event.phase == BrokerKeyPhase::kInputModeToggle ||
-        (event.phase == BrokerKeyPhase::kKeyUp && event.virtual_key == VK_SHIFT)) {
+    if (event.phase == BrokerKeyPhase::kInputModeToggle) {
       ascii = !ascii;
       if (state) { *state = {}; state->has_snapshot = true; }
       return BrokerKeyResult::kPassThrough;
@@ -256,8 +255,11 @@ int main() {
   expect(mode_status & TF_LBI_STATUS_DISABLED, "unknown mode starts disabled");
   tsf::CandidateUIRegressionProbe::Apply(*service, context, {});
   expect(mode_text() == L"中", "mode is obtained from the authoritative broker session");
-  BOOL eaten = FALSE;
-  service->OnKeyUp(context, VK_SHIFT, 0, &eaten);
+  BOOL eaten = TRUE;
+  service->OnTestKeyDown(context, VK_SHIFT, 0x2a0001, &eaten);
+  if (!eaten) service->OnTestKeyUp(context, VK_SHIFT, static_cast<LPARAM>(0xc02a0001U), &eaten);
+  MSG message{};
+  while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&message);
   expect(mode_text() == L"英" && !eaten, "Shift updates indicator without eating host modifier");
   mode->OnClick(TF_LBI_CLK_LEFT, {}, nullptr);
   expect(mode_text() == L"中" && data.text.empty(), "indicator click changes mode through a validated edit without inserting text");
