@@ -739,6 +739,53 @@ func L(_ zh: String, _ en: String) -> String { RIMES.L(zh, en) }
         XCTAssertEqual(settled.count, 2)
         if settled.count == 2 { XCTAssertLessThanOrEqual(settled[0].maxX, settled[1].minX + 0.5) }
     }
+    /// What an AI wrote is labelled for as long as it is on the output line, at the end of the line and off the text.
+    func testAnswersOfAnAIStayLabelled() throws {
+        let (window, controller) = host(); defer { window.isHidden = true }
+        let line = controller.layoutViews.result, buffer = controller.layoutViews.buffer
+        let mark = try XCTUnwrap(buffer.subviews.compactMap { $0 as? AIGeneratedMark }.first)
+        let answer = String(repeating: "春风拂面柳丝长。", count: 12)
+        for plugin: KeyboardPlugin in [.ask, .polish, .poem, .art] {
+            controller.developmentPlugin(plugin, source: "春")
+            XCTAssertTrue(mark.isHidden, "nothing written yet"); XCTAssertEqual(line.trailingAccessoryWidth, 0)
+            controller.developmentPlugin(plugin, source: "春", generating: true)
+            XCTAssertFalse(mark.isHidden, "on its way")
+            controller.developmentPlugin(plugin, source: "春", output: answer)
+            window.layoutIfNeeded(); line.layoutIfNeeded()
+            XCTAssertFalse(mark.isHidden)
+            XCTAssertEqual(mark.frame.maxX, line.frame.maxX, accuracy: 0.5); XCTAssertEqual(mark.frame.midY, line.frame.midY, accuracy: 0.5)
+            XCTAssertGreaterThanOrEqual(line.trailingAccessoryWidth, mark.intrinsicContentSize.width)
+            // The end of a long answer can be scrolled clear of the label.
+            XCTAssertGreaterThanOrEqual(line.contentSize.width - line.trailingAccessoryWidth, try XCTUnwrap(line.blockFrames.last).maxX)
+        }
+        XCTAssertTrue(try XCTUnwrap(mark.text).contains("AI"))
+        // Apple's translation on the device and the user's own words are not an AI's.
+        controller.developmentPlugin(.translate, source: "今天", output: "Today"); XCTAssertTrue(mark.isHidden)
+        controller.developmentPlugin(nil, source: "今天"); XCTAssertTrue(mark.isHidden); XCTAssertEqual(line.trailingAccessoryWidth, 0)
+    }
+    /// A question's answers stay in reach however long the text above them is; other choices scroll along.
+    func testAnswersToAQuestionStayInViewBelowALongText() throws {
+        for size in [CGSize(width: 393, height: 206), CGSize(width: 320, height: 160)] {
+            let panel = KeyboardPanel(frame: CGRect(origin: .zero, size: size))
+            let long = String(repeating: "你提交给犀术AI 的文字会发到服务，再由它交给模型生成回答。", count: 14)
+            var answered: [String] = []
+            panel.show(title: "发送到犀术AI", sections: [PanelSection(title: "", note: long, items: [
+                PanelItem(id: "cancel", title: "取消", symbol: "xmark"), PanelItem(id: "agree", title: "同意并发送", symbol: "paperplane")
+            ], customKey: "1", pinned: true) { answered.append($0) }])
+            panel.layoutIfNeeded()
+            let scroll = try XCTUnwrap(panel.subviews.compactMap { $0 as? UIScrollView }.first)
+            XCTAssertGreaterThan(scroll.contentSize.height, scroll.bounds.height); XCTAssertGreaterThan(scroll.bounds.height, 60)
+            XCTAssertEqual(panel.chips.map(\.item.id), ["cancel", "agree"])
+            for chip in panel.chips {
+                XCTAssertTrue(chip.superview === panel); XCTAssertTrue(panel.bounds.contains(chip.frame), "\(chip.frame)")
+                XCTAssertGreaterThanOrEqual(chip.frame.minY, scroll.frame.maxY)
+            }
+            panel.chips[1].sendActions(for: .touchUpInside); XCTAssertEqual(answered, ["agree"])
+            panel.show(title: "Buffer 设置", sections: [PanelSection(title: "插件", note: long, items: [PanelItem(id: "a", title: "甲")])])
+            XCTAssertEqual(panel.chips.count, 1); XCTAssertTrue(panel.chips[0].superview === scroll)
+            XCTAssertEqual(scroll.frame.maxY, panel.bounds.height); XCTAssertFalse(panel.subviews.contains { $0 is PanelChip })
+        }
+    }
     func testEntranceBarFollowsTheUsersAssistantPresetsAndOrder() throws {
         let (window, controller) = host(); defer { window.isHidden = true }
         let bar = controller.developmentShortcuts
@@ -1667,7 +1714,7 @@ func L(_ zh: String, _ en: String) -> String { RIMES.L(zh, en) }
         XCTAssertEqual(controller.layoutProxy.insertions, ["😀", "😀"])
     }
     /// Renders the nine-key keyboard, idle and composing, in light and dark for review next to the reference.
-    /// The nine-key layout follows docs/plans/assets/nine-key-reference.webp:
+    /// The nine-key layout follows the reference shown in pull request 369:
     /// punctuation | 3×3 letters | ⌫ 重输 换行, then 符号 | 123 space 中/英 | 换行.
     func testNineKeyGeometryFollowsTheReferenceProportions() throws {
         for (width, landscape) in [(320.0, false), (393.0, false), (430.0, false), (852.0, true)] as [(CGFloat, Bool)] {

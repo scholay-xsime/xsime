@@ -833,6 +833,7 @@ enum BufferWorkbenchControl: String, Equatable {
     case functionMenu
     case pluginActions
     case exchangeEdit
+    case sendToPhone
     case autoSend
     case autoSendCloseAfterLast
     case close
@@ -993,6 +994,7 @@ enum BufferWorkbenchShelfLayout {
                           flexibleSpace: NSView,
                           statusIndicators: NSView,
                           exchangeEdit: NSView,
+                          sendToPhone: NSView,
                           autoSend: NSView,
                           autoSendCloseAfterLast: NSView,
                           targetAssociation: NSView,
@@ -1024,8 +1026,8 @@ enum BufferWorkbenchShelfLayout {
                                                               for: .horizontal)
 
         [functionMenu, pluginActions, status, flexibleSpace, statusIndicators,
-         exchangeEdit, autoSend, autoSendCloseAfterLast, targetAssociation,
-         close].forEach {
+         exchangeEdit, sendToPhone, autoSend, autoSendCloseAfterLast,
+         targetAssociation, close].forEach {
             shelf.addArrangedSubview($0)
         }
     }
@@ -1038,12 +1040,12 @@ enum BufferWorkbenchLayout {
         .clipboardImport, .copyResult, .send,
     ]
     static let toolbar: [BufferWorkbenchControl] = [
-        .functionMenu, .pluginActions, .status, .exchangeEdit,
+        .functionMenu, .pluginActions, .status, .exchangeEdit, .sendToPhone,
         .autoSend, .autoSendCloseAfterLast, .targetAssociation, .close,
     ]
     static let hoverControls: Set<BufferWorkbenchControl> = [
         .copyResult, .send, .clipboardImport, .functionMenu,
-        .pluginActions, .exchangeEdit, .autoSend, .close,
+        .pluginActions, .exchangeEdit, .sendToPhone, .autoSend, .close,
     ]
     static let passiveControls: Set<BufferWorkbenchControl> = [
         .bufferRail, .status, .targetAssociation,
@@ -1098,6 +1100,8 @@ enum BufferWorkbenchStatusText {
             if pluginFailure.contains("未保存") {
                 return "后台插件结果未进入收信箱；请清理收信箱后重新生成"
             }
+            // The same words would be turned down again.
+            if pluginFailure.contains("没有通过审核") { return "这段内容没有通过审核，请换个说法再试。" }
             return "插件生成没有完成，请重新生成"
         }
         switch availability {
@@ -1842,8 +1846,9 @@ private final class BufferWorkbenchStatusIndicatorView: NSStackView {
         switch tone {
         case .healthy: color = .systemGreen
         case .warning: color = .systemOrange
-        case .inactive: color = RimeUI.textMuted
+        case .inactive, .plain: color = RimeUI.textMuted
         }
+        dot.isHidden = tone == .plain
         dot.layer?.backgroundColor = color.cgColor
         label.textColor = tone == .inactive ? RimeUI.textMuted : RimeUI.textSecondary
         layer?.backgroundColor = RimeUI.surface2.withAlphaComponent(0.74).cgColor
@@ -2178,6 +2183,8 @@ final class BufferWindowController: NSObject, NSWindowDelegate {
     private let targetApplicationIndicator = BufferTargetApplicationIndicatorView()
     private let sendButton = FirstMouseButton(title: "", target: nil, action: nil)
     private let exchangeEditButton = FirstMouseButton(title: "", target: nil, action: nil)
+    /// Only there while a phone is paired with this Mac.
+    private let sendToPhoneButton = FirstMouseButton(title: "", target: nil, action: nil)
     private let autoSendButton = FirstMouseButton(title: "", target: nil, action: nil)
     /// A second, independent setting rather than a row inside the cycle: it
     /// answers a different question (what happens after delivery, not how
@@ -2421,7 +2428,7 @@ final class BufferWindowController: NSObject, NSWindowDelegate {
     private override init() {
         dispatchPrecondition(condition: .onQueue(.main))
         let initialWorkspace = DerivedBufferWorkspaceRouter.selectedWorkspace
-        let initialSnapshot = initialWorkspace?.railSnapshot
+        let initialSnapshot = initialWorkspace?.shownSnapshot
         let initialStyle = BufferDerivedPresentationRules.style(
             for: initialWorkspace?.workspacePluginKey
         )
@@ -2737,6 +2744,7 @@ final class BufferWindowController: NSObject, NSWindowDelegate {
         closeAfterLastDeliverySwitch.isHidden = true
         targetApplicationIndicator.isHidden = true
         exchangeEditSlot.isHidden = true
+        sendToPhoneButton.isHidden = true
         syncLayoutMode(.music(tracks: BufferMusicSession.shared.snapshot.loops.count))
         refreshPluginActions()
         applyAppearance()
@@ -3151,7 +3159,7 @@ final class BufferWindowController: NSObject, NSWindowDelegate {
                           railFoldedPreview: Bool = false) -> Bool {
         liveMetricsPreviewLine = liveMetricsPreview
         defer { liveMetricsPreviewLine = nil }
-        if railFoldedPreview { applyRailFold(true) }
+        applyRailFold(railFoldedPreview)
         defer { if railFoldedPreview { applyRailFold(false) } }
         setLiveMetricsRowAvailable(liveMetricsPreview?.isEmpty == false)
         liveMetricsLabel.stringValue = liveMetricsPreview ?? ""
@@ -3179,7 +3187,7 @@ final class BufferWindowController: NSObject, NSWindowDelegate {
         } else if let selectedWorkspace {
             previewMode = BufferDerivedPresentationRules.layoutMode(
                 style: previewStyle,
-                snapshot: selectedWorkspace.railSnapshot
+                snapshot: selectedWorkspace.shownSnapshot
             )
         } else {
             previewMode = .standard
@@ -3404,7 +3412,7 @@ final class BufferWindowController: NSObject, NSWindowDelegate {
             && (functionMenuButton.layer?.borderWidth ?? 0) > 0
         let interactiveAccessibilityLabelsAreReadable = [
             functionMenuButton, clipboardImportButton, copyResultButton,
-            sendButton, exchangeEditButton, closeButton,
+            sendButton, exchangeEditButton, sendToPhoneButton, closeButton,
         ].allSatisfy { button in
             guard let label = button.accessibilityLabel()?
                     .trimmingCharacters(in: .whitespacesAndNewlines),
@@ -3877,7 +3885,7 @@ final class BufferWindowController: NSObject, NSWindowDelegate {
             return
         }
         let workspace = DerivedBufferWorkspaceRouter.selectedWorkspace
-        let snapshot = workspace?.railSnapshot
+        let snapshot = workspace?.shownSnapshot
         let style = BufferDerivedPresentationRules.style(
             for: workspace?.workspacePluginKey
         )
@@ -4035,7 +4043,7 @@ final class BufferWindowController: NSObject, NSWindowDelegate {
         // geometry and rendering so row count cannot tear across a refresh.
         let derivedSnapshot = contentProtected
             ? nil
-            : derivedWorkspace?.railSnapshot
+            : derivedWorkspace?.shownSnapshot
         let inlineComposition: InlineCompositionProjection?
         if rimeOwnsInput,
            !contentProtected,
@@ -4160,7 +4168,12 @@ final class BufferWindowController: NSObject, NSWindowDelegate {
         case .danger: statusLabel.textColor = .systemRed
         }
         refreshContextualStatusIndicators(
-            contentProtected ? nil : derivedWorkspace
+            contentProtected ? nil : derivedWorkspace,
+            showsAIText: !contentProtected && AIGeneratedLabel.isNeeded(
+                workspace: derivedWorkspace,
+                snapshot: derivedSnapshot,
+                blocks: BufferModel.shared.blocks
+            )
         )
 
         assert(
@@ -4177,6 +4190,7 @@ final class BufferWindowController: NSObject, NSWindowDelegate {
             snapshot: derivedSnapshot,
             contentProtected: contentProtected
         )
+        refreshSendToPhone(contentProtected: contentProtected)
         refreshPluginActions()
         refreshInputOptionsControl(contentProtected: contentProtected)
         refreshRailActionOverlayGeometry()
@@ -4436,11 +4450,14 @@ final class BufferWindowController: NSObject, NSWindowDelegate {
     }
 
     private func refreshContextualStatusIndicators(
-        _ workspace: (any DerivedBufferWorkspace)?
+        _ workspace: (any DerivedBufferWorkspace)?,
+        showsAIText: Bool
     ) {
         let indicators = (workspace as? any WorkbenchStatusIndicatorProviding)?
             .workbenchStatusIndicators ?? []
-        reconcileContextualStatusIndicators(indicators)
+        reconcileContextualStatusIndicators(
+            indicators + (showsAIText ? [AIGeneratedLabel.indicator] : [])
+        )
     }
 
     private func setWorkbenchStatusText(_ text: String) {
@@ -4463,6 +4480,86 @@ final class BufferWindowController: NSObject, NSWindowDelegate {
         exchangeEditButton.toolTip = showsExchangeActions
             ? "返回编辑原文（保留原文，放弃当前结果）"
             : nil
+    }
+
+    private func refreshSendToPhone(contentProtected: Bool) {
+        let sending = MainActor.assumeIsolated { PhoneSending.current }
+        sendToPhoneButton.isHidden = sending == nil
+        guard let sending else { return }
+        MainActor.assumeIsolated {
+            sendToPhoneButton.isEnabled = sending.isAllowed && !contentProtected && textForPhone() != nil
+            sendToPhoneButton.toolTip = sending.help
+        }
+    }
+
+    var sendToPhoneButtonForSmoke: NSButton { sendToPhoneButton }
+
+    /// A menu has its width while there is room. In a narrow workbench its title is cut, rather
+    /// than the window made wider by what comes after it. The higher `order`, the sooner.
+    private static func setMenuWidth(of popup: NSPopUpButton, _ width: CGFloat, minimum: CGFloat, givesWay order: Int) {
+        popup.translatesAutoresizingMaskIntoConstraints = false
+        let preferred = popup.widthAnchor.constraint(equalToConstant: width)
+        // Below what holds the window at its size.
+        preferred.priority = NSLayoutConstraint.Priority(NSLayoutConstraint.Priority.windowSizeStayPut.rawValue - 10 - Float(order))
+        NSLayoutConstraint.activate([preferred, popup.widthAnchor.constraint(greaterThanOrEqualToConstant: minimum)])
+        popup.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        popup.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    }
+
+    /// What the toolbar's indicators say, as far as they can be read in full.
+    var indicatorsForSmoke: [String] {
+        panel.contentView?.layoutSubtreeIfNeeded()
+        guard !contextualStatusControl.isHidden, !utilityShelf.isHidden else { return [] }
+        return contextualStatusControl.arrangedSubviews.filter {
+            $0.frame.width + 0.5 >= $0.fittingSize.width && utilityShelf.bounds.contains($0.convert($0.bounds, to: utilityShelf))
+        }.compactMap { $0.accessibilityLabel() }
+    }
+
+    /// What the rail says, and what its marks say when the pointer rests on them.
+    var railForSmoke: (texts: [String], marks: [String]) { (bufferRail.renderedTextFragments, bufferRail.renderedTargetStatusDescriptions) }
+
+    func showCompositionForSmoke(_ preedit: String) { renderInlineRail(preedit: preedit, cursorPosUTF8: preedit.utf8.count) }
+
+    /// The selected plug-in's toolbar with all it can hold: a result to go back from, its label
+    /// and a paired phone. Gives what the indicators say, and how wide the window has to be for it.
+    func fullToolbarForSmoke(width: CGFloat, picture: String) -> (indicators: [String], width: CGFloat)? {
+        let frame = panel.frame, wasAdjusting = adjustingFrame
+        adjustingFrame = true
+        defer {
+            panel.setFrame(frame, display: false)
+            adjustingFrame = wasAdjusting
+        }
+        panel.setFrame(NSRect(origin: frame.origin, size: NSSize(width: width, height: frame.height)), display: false)
+        refresh()
+        exchangeEditSlot.setControlVisible(true)
+        sendToPhoneButton.isHidden = false
+        reconcileContextualStatusIndicators([AIGeneratedLabel.indicator])
+        let shown = indicatorsForSmoke
+        // The toolbar grows first, and takes the window along when it is next laid out.
+        return renderCurrentContent(to: picture, scale: 2) ? (shown, max(panel.frame.width, utilityShelf.frame.width)) : nil
+    }
+
+    /// What would be copied: the generated result if there is one, else what is staged. And
+    /// whether that is what an AI wrote.
+    private func textForPhone() -> (text: String, isByAI: Bool)? {
+        guard !sessionProtectionActive, !hiddenForSession,
+              !IsSecureEventInputEnabled() else { return nil }
+        if let result = BufferGeneratedResultCopyRules.freeze(protected: false) {
+            // An outside plug-in has a result of its own only where the connector wrote it.
+            let isByAI = (BufferDeliveryContentRouter.current() as? any DerivedBufferWorkspace)?.writesWithAI ?? true
+            return BufferGeneratedResultCopyRules.revalidatedText(for: result, protected: false).map { ($0, isByAI) }
+        }
+        let text = BufferModel.shared.stagedText
+        return text.contains { !$0.isWhitespace } ? (text, AIGeneratedLabel.isNeeded(blocks: BufferModel.shared.blocks)) : nil
+    }
+
+    /// The Buffer stays open and keeps its content: this is a copy for the phone.
+    @objc private func sendToPhoneTapped() {
+        MainActor.assumeIsolated {
+            PhoneSending.current?.send(from: sendToPhoneButton, subject: self.textForPhone()?.isByAI == true ? AIGeneratedLabel.title : "") {
+                [weak self] in self?.textForPhone()?.text
+            }
+        }
     }
 
     /// RIMES mode with a live application but no locked box: sending is
@@ -4748,6 +4845,13 @@ final class BufferWindowController: NSObject, NSWindowDelegate {
         )
         exchangeEditSlot.setControlVisible(false)
         configureIconButton(
+            sendToPhoneButton,
+            "iphone",
+            "发送到手机",
+            #selector(sendToPhoneTapped)
+        )
+        sendToPhoneButton.isHidden = true
+        configureIconButton(
             autoSendButton,
             "arrow.up.to.line.circle",
             "自动上屏",
@@ -4761,7 +4865,8 @@ final class BufferWindowController: NSObject, NSWindowDelegate {
             #selector(closeTapped)
         )
         [functionMenuButton, clipboardImportButton, copyResultButton,
-         sendButton, exchangeEditButton, autoSendButton, closeButton].forEach {
+         sendButton, exchangeEditButton, sendToPhoneButton, autoSendButton,
+         closeButton].forEach {
             $0.showsPersistentInteractionSurface = true
         }
 
@@ -4835,19 +4940,16 @@ final class BufferWindowController: NSObject, NSWindowDelegate {
 
         // CLI channel plug-ins allow model and effort selection here. The API
         // channel continues to show its Provider model as a read-only label.
-        let aiPopupWidths: [(FirstMousePopUpButton, CGFloat)] = [
-            (aiModelPopup, 132),
-            (aiEffortPopup, 88),
-            (aiSkillPopup, 118),
+        // The longest titles give way first.
+        let aiPopupWidths: [(FirstMousePopUpButton, CGFloat, CGFloat)] = [
+            (aiEffortPopup, 88, 60),
+            (aiSkillPopup, 118, 52),
+            (aiModelPopup, 132, 72),
         ]
-        for (popup, width) in aiPopupWidths {
+        for (order, (popup, width, minimum)) in aiPopupWidths.enumerated() {
             popup.controlSize = .mini
             popup.font = .systemFont(ofSize: 10)
-            popup.translatesAutoresizingMaskIntoConstraints = false
-            popup.widthAnchor.constraint(equalToConstant: width).isActive = true
-            popup.setContentHuggingPriority(.required, for: .horizontal)
-            popup.setContentCompressionResistancePriority(.required,
-                                                          for: .horizontal)
+            Self.setMenuWidth(of: popup, width, minimum: minimum, givesWay: order)
         }
         aiModelPopup.target = self
         aiModelPopup.action = #selector(aiModelChanged)
@@ -4859,19 +4961,15 @@ final class BufferWindowController: NSObject, NSWindowDelegate {
         aiSkillPopup.action = #selector(aiSkillChanged)
         aiSkillPopup.setAccessibilityLabel("AI 技能")
 
-        for (popup, width) in [
+        for (order, (popup, width)) in [
             (scholayProviderPopup, CGFloat(112)),
             (scholayStylePopup, CGFloat(110)),
             (academicProviderPopup, CGFloat(112)),
             (latexModePopup, CGFloat(138)),
-        ] {
+        ].enumerated() {
             popup.controlSize = .mini
             popup.font = .systemFont(ofSize: 10)
-            popup.translatesAutoresizingMaskIntoConstraints = false
-            popup.widthAnchor.constraint(equalToConstant: width).isActive = true
-            popup.setContentHuggingPriority(.required, for: .horizontal)
-            popup.setContentCompressionResistancePriority(.required,
-                                                          for: .horizontal)
+            Self.setMenuWidth(of: popup, width, minimum: 72, givesWay: order)
         }
         scholayProviderPopup.target = self
         scholayProviderPopup.action = #selector(scholayProviderChanged)
@@ -4991,6 +5089,7 @@ final class BufferWindowController: NSObject, NSWindowDelegate {
             flexibleSpace: shelfFlexibleSpace,
             statusIndicators: contextualStatusControl,
             exchangeEdit: exchangeEditSlot,
+            sendToPhone: sendToPhoneButton,
             autoSend: autoSendButton,
             autoSendCloseAfterLast: closeAfterLastDeliverySwitch,
             targetAssociation: targetApplicationIndicator,
@@ -5211,6 +5310,7 @@ final class BufferWindowController: NSObject, NSWindowDelegate {
         case .functionMenu: return functionMenuButton
         case .pluginActions: return pluginActionsControl
         case .exchangeEdit: return exchangeEditSlot
+        case .sendToPhone: return sendToPhoneButton
         case .autoSend: return autoSendButton
         case .autoSendCloseAfterLast: return closeAfterLastDeliverySwitch
         case .close: return closeButton
@@ -5230,7 +5330,8 @@ final class BufferWindowController: NSObject, NSWindowDelegate {
         pluginActionsControl.layer?.borderWidth = RimeUI.isLiquidGlass
             ? 0 : 1 / max(panel.backingScaleFactor, 1)
         [functionMenuButton, clipboardImportButton, exchangeEditButton,
-         autoSendButton, closeButton, copyResultButton, sendButton].forEach {
+         sendToPhoneButton, autoSendButton, closeButton, copyResultButton,
+         sendButton].forEach {
             $0.contentTintColor = $0.isEnabled
                 ? RimeUI.textSecondary
                 : RimeUI.textMuted
@@ -5274,7 +5375,7 @@ final class BufferWindowController: NSObject, NSWindowDelegate {
 
     private func applyPreviewPointerState(_ hoveredControl: BufferWorkbenchControl?) {
         [functionMenuButton, copyResultButton, sendButton, clipboardImportButton,
-         exchangeEditButton, autoSendButton, closeButton].forEach {
+         exchangeEditButton, sendToPhoneButton, autoSendButton, closeButton].forEach {
             $0.setPreviewPointerState(nil)
         }
         pluginSelector.setPreviewPointerState(nil)
@@ -5303,6 +5404,8 @@ final class BufferWindowController: NSObject, NSWindowDelegate {
             pluginSelector.setPreviewPointerState(.hovered)
         case .exchangeEdit:
             exchangeEditButton.setPreviewPointerState(.hovered)
+        case .sendToPhone:
+            sendToPhoneButton.setPreviewPointerState(.hovered)
         case .autoSend:
             autoSendButton.setPreviewPointerState(.hovered)
         case .close:
@@ -5584,7 +5687,7 @@ final class BufferWindowController: NSObject, NSWindowDelegate {
             style: BufferDerivedPresentationRules.style(
                 for: workspace.workspacePluginKey
             ),
-            snapshot: workspace.railSnapshot,
+            snapshot: workspace.shownSnapshot,
             contentProtected: lastSecureInputState || sessionProtectionActive
         )
         pluginLoadingIndicator.isHidden = !loading

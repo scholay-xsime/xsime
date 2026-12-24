@@ -2500,7 +2500,7 @@ final class BufferInlineView: NSView, NSGestureRecognizerDelegate {
         let workspace = DerivedBufferWorkspaceRouter.selectedWorkspace
         return refresh(preedit: preedit,
                        preeditCursorPosUTF8: preeditCursorPosUTF8,
-                       translation: workspace?.railSnapshot,
+                       translation: workspace?.shownSnapshot,
                        presentationStyle: BufferDerivedPresentationRules.style(
                             for: workspace?.workspacePluginKey
                        ))

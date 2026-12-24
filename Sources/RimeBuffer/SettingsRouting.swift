@@ -1,4 +1,5 @@
 import Foundation
+import RimesCore
 
 /// Stable navigation identity. UI code may persist this string, use it in
 /// render filenames, or restore it after rebuilding the dynamic extension
@@ -25,6 +26,7 @@ struct SettingsSubpageID: RawRepresentable, Hashable, Codable, CustomStringConve
 
 enum SettingsCoreRoute: String, CaseIterable, Codable {
     case rimes = "core.rimes"
+    case account = "core.account"
     case inputMethod = "core.input-method"
     case appearance = "core.appearance"
     case buffer = "core.buffer"
@@ -39,6 +41,7 @@ enum SettingsCoreRoute: String, CaseIterable, Codable {
     var title: String {
         switch self {
         case .rimes: return ProductBrand.name
+        case .account: return "账号"
         case .inputMethod: return "输入法"
         case .appearance: return "外观"
         case .buffer: return "Buffer"
@@ -53,6 +56,7 @@ enum SettingsCoreRoute: String, CaseIterable, Codable {
     var symbolName: String {
         switch self {
         case .rimes: return "house"
+        case .account: return "person.crop.circle"
         case .inputMethod: return "keyboard"
         case .appearance: return "paintpalette"
         case .buffer: return "square.grid.2x2"
@@ -93,6 +97,8 @@ enum CoreSettingsSubpages {
             values = [
                 ("about", ProductBrand.name), ("readme", "README"), ("license", "License"),
             ]
+        case .account:
+            values = AccountPage.allCases.map { ($0.rawValue, $0.title) }
         case .inputMethod:
             values = [
                 ("encoding", "输入方案"),
@@ -292,7 +298,7 @@ struct SettingsRouteCatalog: Equatable {
     }
 
     private static func makeCoreRoutes() -> [SettingsRouteDescriptor] {
-        SettingsCoreRoute.allCases.map { route in
+        SettingsCoreRoute.allCases.filter { $0 != .account || ServiceFeature.isEnabled() }.map { route in
             return SettingsRouteDescriptor(id: route.id,
                                            title: route.title,
                                            symbolName: route.symbolName,
@@ -531,6 +537,7 @@ func runSettingsRoutingSmokeTest() -> Bool {
               catalog.coreRoutes.map(\.title)
                 == [
                     ProductBrand.name,
+                    "账号",
                     "输入法",
                     "外观",
                     "Buffer",
@@ -543,6 +550,8 @@ func runSettingsRoutingSmokeTest() -> Bool {
               catalog.coreRoutes.first?.id == SettingsCoreRoute.rimes.id,
               catalog.route(for: SettingsCoreRoute.rimes.id)?.subpages.map(\.id.rawValue)
                 == ["about", "readme", "license"],
+              catalog.route(for: SettingsCoreRoute.account.id)?.subpages.map(\.title)
+                == ["账号", "我的设备", "设置同步"],
               catalog.extensionRoutes.map(\.id.rawValue)
                 == ["extension.statistics", "extension.feiyao-learning"],
               catalog.sections.map(\.id) == [.core, .extensions],

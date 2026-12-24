@@ -581,6 +581,10 @@ final class PluginShortcutBar: UIView {
     private let overflow = ShortcutCapButton()
     var overflowMenu: UIMenu? { didSet { overflow.menu = overflowMenu; overflow.isHidden = overflowMenu == nil; setNeedsLayout() } }
     var overflowSelected = false { didSet { overflow.isSelected = overflowSelected } }
+    /// 信箱, while it has something new. It stands still at the row's end, so that a text coming in
+    /// never moves the plugins under a finger.
+    private let inbox = ShortcutCapButton()
+    var onInbox: (() -> Void)?
     var onSelect: ((KeyboardPlugin) -> Void)?
     /// Holding a shortcut opens that plugin's settings.
     var onSettings: ((KeyboardPlugin) -> Void)?
@@ -590,7 +594,7 @@ final class PluginShortcutBar: UIView {
     /// Shortcuts are keys: they follow the keyboard skin like every other cap.
     var theme: StatusSkin = .rhino { didSet { if oldValue != theme { allCaps.forEach { $0.theme = theme } } } }
     var legacyKey = false { didSet { if oldValue != legacyKey { allCaps.forEach { $0.legacyKey = legacyKey } } } }
-    private var allCaps: [ShortcutCapButton] { buttons.compactMap { $0.button as? ShortcutCapButton } + [overflow] }
+    private var allCaps: [ShortcutCapButton] { buttons.compactMap { $0.button as? ShortcutCapButton } + [overflow, inbox] }
     override init(frame: CGRect) {
         super.init(frame: frame)
         scroll.showsHorizontalScrollIndicator = false; addSubview(scroll); scroll.hideEdgeEffects()
@@ -599,7 +603,22 @@ final class PluginShortcutBar: UIView {
         overflow.showsMenuAsPrimaryAction = true; overflow.accentCap = true; overflow.isHidden = true
         overflow.addAction(UIAction { [weak self] _ in self?.onPress?() }, for: .touchDown)
         scroll.addSubview(overflow)
+        inbox.setImage(UIImage(systemName: "tray.full"), for: .normal)
+        inbox.accessibilityIdentifier = "keyboard.shortcut.inbox"
+        inbox.accentCap = true; inbox.isHidden = true
+        inbox.addAction(UIAction { [weak self] _ in self?.onPress?() }, for: .touchDown)
+        inbox.addAction(UIAction { [weak self] _ in self?.onInbox?() }, for: .touchUpInside)
+        addSubview(inbox)
         setPlugins(KeyboardPlugin.builtIn)
+    }
+    /// Shown while there are new texts, and while their list is open.
+    func setInbox(new count: Int, isOpen: Bool) {
+        let title = count == 0 ? nil : count > 99 ? "99+" : "\(count)", isHidden = count == 0 && !isOpen
+        inbox.isSelected = isOpen
+        guard inbox.title(for: .normal) != title || inbox.isHidden != isHidden else { return }
+        inbox.setTitle(title, for: .normal); inbox.isHidden = isHidden
+        inbox.accessibilityLabel = count == 0 ? L("信箱", "Inbox") : L("信箱，\(count) 条新的", "Inbox, \(count) new")
+        setNeedsLayout()
     }
     /// Rebuilds the bar when the user's entrance list changes; unchanged lists keep their buttons.
     func setPlugins(_ plugins: [KeyboardPlugin]) {
@@ -635,15 +654,17 @@ final class PluginShortcutBar: UIView {
     }
     override func layoutSubviews() {
         super.layoutSubviews()
-        scroll.frame = bounds
         // Full-height caps on the row's left edge, 4 pt apart like the side keys.
         let height = bounds.height, gap: CGFloat = 4
+        let inboxWidth = inbox.isHidden ? 0 : max(height * 1.6, inbox.fittingWidth)
+        inbox.frame = CGRect(x: bounds.width - inboxWidth, y: 0, width: inboxWidth, height: height)
+        scroll.frame = CGRect(x: 0, y: 0, width: max(0, bounds.width - (inbox.isHidden ? 0 : inboxWidth + gap)), height: height)
         var x: CGFloat = 0
         for cap in buttons.compactMap({ $0.button as? ShortcutCapButton }) + (overflow.isHidden ? [] : [overflow]) {
             let width = max(height * 1.6, cap.fittingWidth)
             cap.frame = CGRect(x: x, y: 0, width: width, height: height); x += width + gap
         }
-        scroll.contentSize = CGSize(width: max(bounds.width, x - gap), height: bounds.height)
+        scroll.contentSize = CGSize(width: max(scroll.bounds.width, x - gap), height: bounds.height)
     }
 }
 
@@ -656,7 +677,7 @@ final class ShortcutCapButton: KeycapButton {
     }
     required init?(coder: NSCoder) { fatalError() }
     private var imageSize: CGSize { currentImage == nil ? .zero : (imageView?.intrinsicContentSize ?? .zero) }
-    private var textWidth: CGFloat { ceil(titleLabel?.intrinsicContentSize.width ?? 0) }
+    private var textWidth: CGFloat { currentTitle == nil ? 0 : ceil(titleLabel?.intrinsicContentSize.width ?? 0) }
     private var spacing: CGFloat { imageSize.width > 0 && textWidth > 0 ? 4 : 0 }
     /// Glyph, title and 10 pt either side.
     var fittingWidth: CGFloat { ceil(imageSize.width + spacing + textWidth) + 20 }
@@ -691,10 +712,12 @@ struct PanelSection {
     var customHeight: CGFloat = 0
     /// Changes whenever the custom row's content changes, so the panel knows to relayout.
     var customKey = ""
+    /// Keeps the items in view below everything that scrolls: the answers to a question.
+    var pinned = false
     var action: (String) -> Void
-    init(title: String, note: String? = nil, items: [PanelItem] = [], custom: UIView? = nil, customHeight: CGFloat = 0, customKey: String = "", action: @escaping (String) -> Void = { _ in }) {
+    init(title: String, note: String? = nil, items: [PanelItem] = [], custom: UIView? = nil, customHeight: CGFloat = 0, customKey: String = "", pinned: Bool = false, action: @escaping (String) -> Void = { _ in }) {
         self.title = title; self.note = note; self.items = items; self.custom = custom
-        self.customHeight = customHeight; self.customKey = customKey; self.action = action
+        self.customHeight = customHeight; self.customKey = customKey; self.pinned = pinned; self.action = action
     }
 }
 
@@ -747,7 +770,7 @@ final class KeyboardPanel: UIView {
     var onClose: (() -> Void)?
     var onPress: (() -> Void)?
     private let titleLabel = UILabel(), closeButton = UIButton(type: .custom), scroll = UIScrollView()
-    private var rows: [(title: UILabel, note: UILabel?, custom: UIView?, customHeight: CGFloat, chips: [PanelChip])] = []
+    private var rows: [(title: UILabel, note: UILabel?, custom: UIView?, customHeight: CGFloat, chips: [PanelChip], pinned: Bool)] = []
     private var sections: [PanelSection] = []
     private var signature = ""
     private(set) var chips: [PanelChip] = []
@@ -797,23 +820,38 @@ final class KeyboardPanel: UIView {
                     guard let self, let chip, chip.item.enabled, self.sections.indices.contains(index) else { return }
                     self.sections[index].action(chip.item.id)
                 }, for: .touchUpInside)
-                scroll.addSubview(chip); return chip
+                (section.pinned ? self : scroll).addSubview(chip); return chip
             }
             if let custom = section.custom, custom.superview !== scroll { scroll.addSubview(custom) }
-            rows.append((heading, note, section.custom, section.customHeight, row)); chips += row
+            rows.append((heading, note, section.custom, section.customHeight, row, section.pinned)); chips += row
         }
+        scroll.showsVerticalScrollIndicator = sections.contains(where: \.pinned)
         setNeedsLayout(); layoutIfNeeded()
         scroll.contentOffset = CGPoint(x: 0, y: min(offset.y, max(0, scroll.contentSize.height - scroll.bounds.height)))
+        if scroll.showsVerticalScrollIndicator { scroll.flashScrollIndicators() }
+    }
+    /// Lays chips out in lines and returns where the last line ends.
+    private func place(_ chips: [PanelChip], from top: CGFloat, inset: CGFloat, width: CGFloat) -> CGFloat {
+        var x = inset, y = top
+        for (i, chip) in chips.enumerated() {
+            let w = min(width, chip.fittingWidth())
+            if i > 0 && x + w > inset + width { x = inset; y += PanelChip.height + 8 }
+            chip.frame = CGRect(x: x, y: y, width: w, height: PanelChip.height); x += w + 8
+        }
+        return chips.isEmpty ? top : y + PanelChip.height
     }
     override func layoutSubviews() {
         super.layoutSubviews()
         let inset: CGFloat = 12, width = bounds.width - 2 * inset
         titleLabel.frame = CGRect(x: inset, y: 6, width: max(0, width - 36), height: 28)
         closeButton.frame = CGRect(x: bounds.width - inset - 28, y: 6, width: 28, height: 28)
-        scroll.frame = CGRect(x: 0, y: 38, width: bounds.width, height: max(0, bounds.height - 38))
+        let pinned = rows.filter(\.pinned).flatMap(\.chips)
+        let footer = pinned.isEmpty ? 0 : place(pinned, from: 8, inset: inset, width: width) + 10
+        pinned.forEach { $0.frame.origin.y += bounds.height - footer }
+        scroll.frame = CGRect(x: 0, y: 38, width: bounds.width, height: max(0, bounds.height - 38 - footer))
         var y: CGFloat = 4
         for row in rows {
-            row.title.frame = CGRect(x: inset, y: y, width: width, height: 18); y += 22
+            if row.title.text?.isEmpty == false { row.title.frame = CGRect(x: inset, y: y, width: width, height: 18); y += 22 }
             if let note = row.note {
                 let height = ceil(note.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height)
                 note.frame = CGRect(x: inset, y: y, width: width, height: height); y += height + 6
@@ -821,14 +859,8 @@ final class KeyboardPanel: UIView {
             if let custom = row.custom {
                 custom.frame = CGRect(x: inset, y: y, width: width, height: row.customHeight); y += row.customHeight + (row.chips.isEmpty ? 0 : 8)
             }
-            var x = inset
-            for (i, chip) in row.chips.enumerated() {
-                let w = min(width, chip.fittingWidth())
-                if i > 0 && x + w > inset + width { x = inset; y += PanelChip.height + 8 }
-                chip.frame = CGRect(x: x, y: y, width: w, height: PanelChip.height); x += w + 8
-            }
-            if !row.chips.isEmpty { y += PanelChip.height }
-            y += 14
+            if !row.pinned { y = place(row.chips, from: y, inset: inset, width: width) }
+            y += row.pinned ? 0 : 14
         }
         scroll.contentSize = CGSize(width: bounds.width, height: y)
     }

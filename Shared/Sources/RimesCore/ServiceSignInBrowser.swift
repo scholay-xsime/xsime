@@ -26,7 +26,7 @@ public final class ServiceSignInBrowser: NSObject, ASWebAuthenticationPresentati
                 } else if (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin || error == nil {
                     continuation.resume(throwing: ServiceError.signInCancelled)
                 } else {
-                    continuation.resume(throwing: ServiceError(status: 0, code: "network", message: error?.localizedDescription ?? ""))
+                    continuation.resume(throwing: ServiceError.signInUnavailable)
                 }
             }
             session.presentationContextProvider = self
@@ -36,7 +36,7 @@ public final class ServiceSignInBrowser: NSObject, ASWebAuthenticationPresentati
             self.session = session
             // When it cannot start, the completion handler is not called.
             if !session.start() {
-                continuation.resume(throwing: ServiceError(status: 0, code: "network", message: "The sign-in page could not be opened."))
+                continuation.resume(throwing: ServiceError.signInUnavailable)
             }
         }
     }

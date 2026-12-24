@@ -263,7 +263,8 @@ enum PluginConfigurationCatalog {
 
     static func makeStreamInputModel(
         defaults: UserDefaults = .standard,
-        notificationCenter: NotificationCenter = .default
+        notificationCenter: NotificationCenter = .default,
+        asksBuiltInAI: @escaping () -> Bool = { AITextConnectorSelectionStore.shared.asksBuiltInAI() }
     ) throws -> PluginConfigurationModel {
         let schema = PluginConfigurationSchema(
             pluginID: BuiltInPluginID.streamInput,
@@ -276,7 +277,12 @@ enum PluginConfigurationCatalog {
                     helpText: "意识流猜测完全由所选连接器完成；这是它自己的选择，不会改动其他插件的渠道。",
                     options: aiConnectorChoices,
                     defaultValue:
-                        AITextProviderKind.openAICompatible.rawValue
+                        AITextProviderKind.openAICompatible.rawValue,
+                    note: { snapshot in
+                        guard snapshot.string(StreamInputPluginConfigurationFieldID.connector) == AITextProviderKind.openAICompatible.rawValue,
+                              asksBuiltInAI() else { return nil }
+                        return MacBuiltInAI.typingNote
+                    }
                 ),
                 .number(
                     id: StreamInputPluginConfigurationFieldID.candidateCount,
@@ -611,13 +617,15 @@ enum PluginConfigurationCatalog {
         return min(max(value, 60), 600)
     }
 
-    private static let aiConnectorChoices =
+    /// Made anew for each form: what the generic connector is called can change.
+    private static var aiConnectorChoices: [PluginConfigurationChoice] {
         AITextProviderKind.allCases.map {
             PluginConfigurationChoice(
                 value: $0.rawValue,
                 title: $0.displayName
             )
         }
+    }
 
     static var defaultMyPromptDataRoot: URL {
         let environment = ProcessInfo.processInfo.environment
@@ -865,8 +873,11 @@ final class StreamInputConfiguredAITextProvider: AITextProvider {
             )))
             return AITextNoopCancellation()
         }
+        // Everything that comes this way was sent without the user asking for it.
+        var typed = request
+        typed.isSentWhileTyping = true
         return provider.generate(
-            request,
+            typed,
             onEvent: onEvent,
             completion: completion
         )

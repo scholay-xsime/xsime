@@ -72,7 +72,8 @@ final class AIProviderProfileTextProvider: AITextProvider {
             }
             let resolved = try resolvedTextRoute(reference)
             let makeConfiguration = sessionConfigurationFactory
-            let start: (String) throws -> any AITextCancellable = { apiKey in
+            let account = builtInAccount
+            let start: (_ apiKey: String, _ takesSource: Bool) throws -> any AITextCancellable = { apiKey, takesSource in
                 let configuration = OpenAICompatibleConfiguration(
                     baseURL: resolved.route.endpointOverride ?? resolved.profile.baseURL,
                     // A route's selected model is part of the frozen profile
@@ -90,10 +91,11 @@ final class AIProviderProfileTextProvider: AITextProvider {
                 // 犀术AI's service is asked in the messages format.
                 if resolved.profile.id == BuiltInAI.providerID {
                     return BuiltInAIMessagesOperation(
-                        request: try BuiltInAIMessagesOperation.request(from: urlRequest),
+                        request: try BuiltInAIMessagesOperation.request(from: urlRequest, whileTyping: request.isSentWhileTyping && takesSource),
                         outputContract: request.outputContract,
                         maximumAlternativeGuessCount: request.maximumAlternativeGuessCount,
                         sessionConfiguration: makeConfiguration(),
+                        explain: { [account = account()] in await account.explain($0, chinese: true) },
                         onEvent: onEvent,
                         completion: completion
                     )
@@ -113,11 +115,11 @@ final class AIProviderProfileTextProvider: AITextProvider {
             // 犀术AI has no stored key: it takes the account's access token, which
             // may need refreshing first, so the request starts a moment later.
             if resolved.profile.id == BuiltInAI.providerID {
-                return BuiltInAIDeferredRequest(account: builtInAccount(), start: start) { message in
+                return BuiltInAIDeferredRequest(account: account(), start: start) { message in
                     completion(.failure(.invalidConfiguration(message)))
                 }
             }
-            return try start(resolved.apiKey ?? "")
+            return try start(resolved.apiKey ?? "", false)
         } catch let error as AIProviderProfileStoreError {
             completion(.failure(.invalidConfiguration(error.localizedDescription)))
             return AITextNoopCancellation()

@@ -739,6 +739,7 @@ jobs:
             input-telemetry-smoke
             user-lexicon-smoke
             built-in-ai-smoke
+            account-smoke
           )
           for smoke in "${SMOKES[@]}"; do
             echo "::group::$smoke"
@@ -777,13 +778,13 @@ jobs:
             dimensions="$(sips -g pixelWidth -g pixelHeight "$OUTPUT"/*.png | \
               awk '/pixelWidth:/{w=$2}/pixelHeight:/{print w"x"$2}' | sort -u)"
             echo "mode=$MODE pngs=$png_count routes=$route_count dimensions=$dimensions"
-            # A clean profile renders 25 routes (including the built-in
-            # lexicon-review extension's page): XSIME content is inline and
+            # A clean profile renders 28 routes (including the account's three
+            # and the lexicon-review extension's page): XSIME content is inline and
             # typing history belongs to typing practice, not Statistics.
             # Optional Chording routes appear only after enablement.
             test "$png_count" = "$route_count"
-            test "$png_count" = '25'
-            test "$route_count" = '25'
+            test "$png_count" = '28'
+            test "$route_count" = '28'
             test "$translation_route_count" = '0'
             # bitmapImageRepForCachingDisplay follows the hosted runner's
             # backing scale. A headless 1x runner and a Retina 2x runner both

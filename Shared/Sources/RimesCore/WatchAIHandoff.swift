@@ -1,9 +1,9 @@
 import Foundation
 
 /// How the watch app gets to use 犀术AI. The watch asks the paired iPhone; the phone checks
-/// that the built-in AI is on offer and that the user already agreed to send text to it, then
-/// hands over the service address and a current access token. The watch calls the service
-/// itself with them. The refresh token never leaves the phone, so a grant ends with the token.
+/// that the built-in AI is on offer, then hands over the service address and a current access
+/// token. The watch calls the service itself with them. The refresh token never leaves the
+/// phone, so a grant ends with the token.
 public enum WatchAIHandoff {
     public static let version = 1
     /// The message the watch sends.
@@ -13,8 +13,6 @@ public enum WatchAIHandoff {
     public enum Refusal: String, Error, Equatable, Sendable {
         /// No 犀术AI on the phone: not signed in, or the service offers no AI.
         case noAI
-        /// Signed in, but the user has not yet agreed to send text to 犀术AI.
-        case noConsent
         /// The session ended; sign in again on the phone.
         case signedOut
         /// The phone is locked, so its keychain and settings cannot be read.
@@ -30,8 +28,10 @@ public enum WatchAIHandoff {
         public var baseURL: String
         public var token: String
         public var expiresAt: Date
-        public init(baseURL: String, token: String, expiresAt: Date) {
-            self.baseURL = baseURL; self.token = token; self.expiresAt = expiresAt
+        /// The model notice for the watch to show, when the phone has one.
+        public var model: ServiceAIModelNotice?
+        public init(baseURL: String, token: String, expiresAt: Date, model: ServiceAIModelNotice? = nil) {
+            self.baseURL = baseURL; self.token = token; self.expiresAt = expiresAt; self.model = model
         }
         /// The provider entry the watch builds its requests with.
         public func provider(name: String) -> ProviderConfiguration {
@@ -39,6 +39,13 @@ public enum WatchAIHandoff {
         }
         /// Still worth using: a request may take a while, so keep a margin.
         public func usable(at now: Date = Date()) -> Bool { expiresAt.timeIntervalSince(now) > 90 }
+        /// The requests the account has left, to say when a used-up period starts again. Nil
+        /// when the service cannot be asked.
+        public func allowance(transport: ServiceTransport = URLSessionServiceTransport()) async -> ServiceAIAllowance? {
+            guard let parts = URLComponents(string: baseURL), let scheme = parts.scheme, let host = parts.host else { return nil }
+            let origin = "\(scheme)://\(host)" + (parts.port.map { ":\($0)" } ?? "")
+            return try? await ServiceClient(address: origin, transport: transport).aiSession(token: token).allowance
+        }
     }
 
     public static func isRequest(_ message: [String: Any]) -> Bool {
@@ -46,15 +53,17 @@ public enum WatchAIHandoff {
     }
 
     /// The phone's decision before it fetches a token: the built-in provider, or why not.
-    public static func decide(providers: [ProviderConfiguration], consents: [String],
-                              serviceEnabled: Bool) -> Result<ProviderConfiguration, Refusal> {
+    public static func decide(providers: [ProviderConfiguration], serviceEnabled: Bool) -> Result<ProviderConfiguration, Refusal> {
         guard serviceEnabled, let provider = providers.first(where: { $0.id == BuiltInAI.providerID }) else { return .failure(.noAI) }
-        guard consents.contains(provider.consentIdentity) else { return .failure(.noConsent) }
         return .success(provider)
     }
 
     public static func reply(_ grant: Grant) -> [String: Any] {
-        ["version": version, "baseURL": grant.baseURL, "token": grant.token, "expiresAt": grant.expiresAt.timeIntervalSince1970]
+        var reply: [String: Any] = ["version": version, "baseURL": grant.baseURL, "token": grant.token,
+                                    "expiresAt": grant.expiresAt.timeIntervalSince1970]
+        // Left out when there is none. A watch app from before the notice reads neither.
+        if let model = grant.model { reply["modelName"] = model.name; reply["modelFiling"] = model.filing }
+        return reply
     }
     public static func reply(_ refusal: Refusal) -> [String: Any] { ["version": version, "refusal": refusal.rawValue] }
 
@@ -65,7 +74,8 @@ public enum WatchAIHandoff {
         guard let base = reply["baseURL"] as? String, let url = URL(string: base), url.scheme == "https", url.host != nil,
               let token = reply["token"] as? String, !token.isEmpty, token.count <= 4096,
               let seconds = reply["expiresAt"] as? Double else { return .failure(.failed) }
-        let grant = Grant(baseURL: base, token: token, expiresAt: Date(timeIntervalSince1970: seconds))
+        let model = (reply["modelName"] as? String).flatMap { $0.isEmpty ? nil : ServiceAIModelNotice(name: $0, filing: reply["modelFiling"] as? String ?? "") }
+        let grant = Grant(baseURL: base, token: token, expiresAt: Date(timeIntervalSince1970: seconds), model: model)
         return grant.usable(at: now) ? .success(grant) : .failure(.failed)
     }
 
@@ -74,7 +84,6 @@ public enum WatchAIHandoff {
         func pick(_ zh: String, _ en: String) -> String { chinese ? zh : en }
         switch refusal {
         case .noAI: return pick("请先在 iPhone 上的犀术 App 里登录犀术账号", "Sign in to your XSIME account in the iPhone app first")
-        case .noConsent: return pick("请先在 iPhone 上用一次犀术AI，同意发送文字后再试", "Use XSIME AI once on your iPhone and allow sending text, then try again")
         case .signedOut: return pick("登录已失效，请在 iPhone 上重新登录", "Signed out. Sign in again on your iPhone")
         case .locked: return pick("请先解锁 iPhone 再试", "Unlock your iPhone and try again")
         case .unreachable: return pick("连不上 iPhone，请让手机在附近再试", "Can't reach your iPhone. Keep it nearby and try again")

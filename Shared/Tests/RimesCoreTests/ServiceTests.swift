@@ -5,9 +5,26 @@ import XCTest
 private final class MemoryStore: ServiceSecretStore, @unchecked Sendable {
     private let lock = NSLock()
     private var items: [String: Data] = [:]
-    func read(_ key: String) throws -> Data? { lock.withLock { items[key] } }
-    func write(_ data: Data, key: String) throws { lock.withLock { items[key] = data } }
+    private var closed = false, refusal: Int?
+    /// Stands for the keychain of a locked device: nothing can be read, not even that nothing is there.
+    var isClosed: Bool { get { lock.withLock { closed } } set { lock.withLock { closed = newValue } } }
+    /// What the keychain answers to whatever it is given to keep, when it does not keep it.
+    var writingFails: Int? { get { lock.withLock { refusal } } set { lock.withLock { refusal = newValue } } }
+    func read(_ key: String) throws -> Data? {
+        try lock.withLock { if closed { throw NSError(domain: NSOSStatusErrorDomain, code: -25308) }; return items[key] }
+    }
+    func write(_ data: Data, key: String) throws {
+        try lock.withLock { if let refusal { throw NSError(domain: NSOSStatusErrorDomain, code: refusal) }; items[key] = data }
+    }
     func delete(_ key: String) throws { lock.withLock { items[key] = nil } }
+}
+
+/// Holds back whoever waits until it is opened.
+private actor Gate {
+    private var isOpen = false
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+    func wait() async { if !isOpen { await withCheckedContinuation { waiting.append($0) } } }
+    func open() { isOpen = true; waiting.forEach { $0.resume() }; waiting = [] }
 }
 
 private final class Clock: @unchecked Sendable {
@@ -18,18 +35,41 @@ private final class Clock: @unchecked Sendable {
 }
 
 /// Stands in for a site's `/api/account` and `/api/ai` routes, following the Center's rules
-/// for clients: a code works once and only with its verifier, a refresh replaces both tokens,
-/// and a refresh token shown twice ends the sign-in.
+/// for clients: a code works once and only with its verifier, and a refresh replaces both tokens.
+/// The refresh token it was made with stays good until the new pair is first used; shown after
+/// that, it ends the sign-in.
 private final class FakeSite: ServiceTransport, @unchecked Sendable {
     private let lock = NSLock()
     var models = ["fast", "deep"]
     var aiOff = false
+    var limit = 300, remaining = 298
+    /// What the answer lists under `windows`, or nil for a site that counts by the day alone.
+    var windows: [Any]?
+    /// What the answer says of the model under `disclosure`, or nil for a site that says nothing.
+    var modelNotice: Any?
     /// Answers every call with this status, as a service in trouble would.
     var failing: Int?
     var offline = false
     /// Makes a refresh slow enough for two callers to overlap.
     var refreshDelay: UInt64 = 0
+    /// Runs while the answer to a refresh is on its way, with how many were asked for by then.
+    /// Throwing loses the answer; the site has given it all the same.
+    var whileAnswering: (@Sendable (_ refresh: Int) async throws -> Void)?
     private(set) var refreshCalls = 0
+    /// Why the sign-in ended, where the site says so.
+    private var endReason: String?
+    /// How often the kept conversations were deleted.
+    private(set) var forgotten = 0
+    /// What the answers say of the account's choice under `improve`: true until its owner says
+    /// no, or nil for a site that leaves the field out.
+    var improve: Bool?
+    /// A site whose token answers say nothing of the choice, though `me` does.
+    var tokensLeaveImproveOut = false
+    /// What the choice was set to, and by which terms.
+    struct Improve: Equatable { var agree: Bool; var notice: String }
+    private(set) var improveAsked: [Improve] = []
+    /// The site takes the choice, but its answer does not arrive.
+    var losesImproveAnswer = false
     private(set) var revoked: [String] = []
     private(set) var deviceNames: [String] = []
     /// The account's password, which deleting it asks for again.
@@ -45,12 +85,18 @@ private final class FakeSite: ServiceTransport, @unchecked Sendable {
     var meAnswer: [String: Any]?
     /// Makes `me` slow enough for something else to happen meanwhile.
     var meDelay: UInt64 = 0
+    /// Runs before `me` is answered, to do something while the answer is on its way.
+    var beforeMe: (@Sendable () async -> Void)?
+    /// Runs once `me` has been answered, before the answer arrives.
+    var whileMeTravels: (@Sendable () async -> Void)?
     private(set) var meCalls = 0
     private(set) var deleted = false
     private var codes: [String: String] = [:] // code → challenge
     private var generation = 0
     private var live = false
     private var spent: Set<String> = []
+    /// The refresh token the newest pair was given for, until that pair is first used.
+    private var traded: String?
     var access: String { lock.withLock { "rssd_at_\(generation)" } }
     var refresh: String { lock.withLock { "rssd_rt_\(generation)" } }
 
@@ -67,6 +113,9 @@ private final class FakeSite: ServiceTransport, @unchecked Sendable {
     /// What the site's own page does when the visitor deletes the account there.
     func deleteOnSite() { lock.withLock { deleted = true; live = false } }
 
+    /// Another of the account's devices takes this one off the list, which ends its sign-in.
+    func removeDevice() { lock.withLock { live = false; endReason = "device_removed" } }
+
     /// Ends the access token without the client knowing, as a refresh elsewhere would.
     func expireAccessToken() { lock.withLock { generation += 1 } }
 
@@ -75,7 +124,12 @@ private final class FakeSite: ServiceTransport, @unchecked Sendable {
         let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any] ?? [:]
         if refreshDelay > 0, body["grantType"] as? String == "refresh_token" { try await Task.sleep(nanoseconds: refreshDelay) }
         if meDelay > 0, request.url?.path == "/api/account/me" { try await Task.sleep(nanoseconds: meDelay) }
-        return handle(request, body)
+        if let beforeMe, request.url?.path == "/api/account/me" { await beforeMe() }
+        let answer = handle(request, body)
+        if let whileMeTravels, request.url?.path == "/api/account/me" { await whileMeTravels() }
+        if losesImproveAnswer, request.url?.path == "/api/account/improve" { throw URLError(.networkConnectionLost) }
+        if let whileAnswering, body["grantType"] as? String == "refresh_token" { try await whileAnswering(lock.withLock { refreshCalls }) }
+        return answer
     }
 
     private func reply(_ request: URLRequest, _ status: Int, _ json: [String: Any]) -> (Data, HTTPURLResponse) {
@@ -83,8 +137,17 @@ private final class FakeSite: ServiceTransport, @unchecked Sendable {
          HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
     }
 
-    private func failure(_ request: URLRequest, _ status: Int, _ code: String) -> (Data, HTTPURLResponse) {
-        reply(request, status, ["error": ["code": code, "message": code]])
+    private func failure(_ request: URLRequest, _ status: Int, _ code: String, reason: String? = nil) -> (Data, HTTPURLResponse) {
+        var error = ["code": code, "message": code]
+        error["reason"] = reason
+        return reply(request, status, ["error": error])
+    }
+
+    /// The first call with the newest pair uses up the refresh token it was given for.
+    private func isSignedIn(_ bearer: String?) -> Bool {
+        guard live, bearer == "rssd_at_\(generation)" else { return false }
+        traded = nil
+        return true
     }
 
     /// The account as every answer describes it.
@@ -93,6 +156,7 @@ private final class FakeSite: ServiceTransport, @unchecked Sendable {
             ? ["email": NSNull(), "identities": [["platform": "linuxdo", "label": "neo"]]]
             : ["email": "reader@example.test", "identities": [[String: Any]]()]
         if let membership { json["membership"] = membership }
+        if let improve { json["improve"] = improve }
         return json
     }
 
@@ -100,8 +164,10 @@ private final class FakeSite: ServiceTransport, @unchecked Sendable {
         spent.insert("rssd_rt_\(generation)")
         generation += 1
         live = true
+        var account = account()
+        if tokensLeaveImproveOut { account["improve"] = nil }
         return reply(request, 201, ["tokenType": "Bearer", "accessToken": "rssd_at_\(generation)", "expiresIn": 3600,
-                                    "refreshToken": "rssd_rt_\(generation)", "account": account()])
+                                    "refreshToken": "rssd_rt_\(generation)", "account": account])
     }
 
     private func handle(_ request: URLRequest, _ body: [String: Any]) -> (Data, HTTPURLResponse) {
@@ -124,13 +190,19 @@ private final class FakeSite: ServiceTransport, @unchecked Sendable {
                         .replacingOccurrences(of: "=", with: "") == challenge
                 else { return failure(request, 400, "account_grant_invalid") }
                 if let name = body["deviceName"] as? String { deviceNames.append(name) }
+                traded = nil
+                endReason = nil
                 return issue(request)
             }
             guard body["grantType"] as? String == "refresh_token", body["clientId"] as? String == "xsime",
                   let token = body["refreshToken"] as? String else { return failure(request, 400, "account_invalid_request") }
             refreshCalls += 1
-            if spent.contains(token) { live = false } // a replay ends the sign-in
-            guard live, token == "rssd_rt_\(generation)" else { return failure(request, 400, "account_grant_invalid") }
+            let isNewest = token == "rssd_rt_\(generation)"
+            guard live, isNewest || token == traded else {
+                if spent.contains(token) { live = false } // a replay ends the sign-in
+                return failure(request, 400, "account_grant_invalid", reason: endReason)
+            }
+            if isNewest { traded = token }
             return issue(request)
         case ("POST", "/api/account/token/revoke"):
             if let token = body["refreshToken"] as? String {
@@ -141,10 +213,20 @@ private final class FakeSite: ServiceTransport, @unchecked Sendable {
         case ("GET", "/api/account/me"):
             meCalls += 1
             if withoutMe { return failure(request, 404, "not_found") }
-            guard live, bearer == "rssd_at_\(generation)" else { return failure(request, 401, "account_token_invalid") }
+            guard isSignedIn(bearer) else { return failure(request, 401, "account_token_invalid") }
             return reply(request, 200, meAnswer ?? ["account": account(), "client": ["id": "xsime"]])
+        case ("POST", "/api/account/improve"):
+            guard improve != nil else { return failure(request, 404, "not_found") }
+            guard isSignedIn(bearer) else { return failure(request, 401, "account_token_invalid") }
+            guard body.count == 2, let agree = body["agree"] as? Bool, let notice = body["notice"] as? String, !notice.isEmpty else {
+                return failure(request, 400, "account_invalid_request")
+            }
+            improveAsked.append(Improve(agree: agree, notice: notice))
+            improve = agree
+            if !agree { forgotten += 1 } // what was kept for it goes with it
+            return reply(request, 201, ["improve": agree])
         case ("POST", "/api/account/delete"):
-            guard live, bearer == "rssd_at_\(generation)" else { return failure(request, 401, "account_token_invalid") }
+            guard isSignedIn(bearer) else { return failure(request, 401, "account_token_invalid") }
             // An account without a password is deleted only from the site's page.
             if passwordless { return failure(request, 403, "account_reauth_required") }
             guard body["password"] as? String == password else { return failure(request, 403, "account_wrong_password") }
@@ -154,13 +236,68 @@ private final class FakeSite: ServiceTransport, @unchecked Sendable {
             return reply(request, 201, ["deleted": true, "signedIn": false, "account": NSNull()])
         case ("GET", "/api/ai/session"):
             if aiOff { return failure(request, 403, "service_unavailable") }
-            guard live, bearer == "rssd_at_\(generation)" else { return failure(request, 401, "account_token_invalid") }
-            var json: [String: Any] = ["signedIn": true, "day": "2026-12-15", "limit": 300, "remaining": 298, "ownKey": false]
+            guard isSignedIn(bearer) else { return failure(request, 401, "account_token_invalid") }
+            var json: [String: Any] = ["signedIn": true, "day": "2026-12-15", "limit": limit, "remaining": remaining, "ownKey": false]
+            if let windows { json["windows"] = windows }
+            if let modelNotice { json["disclosure"] = modelNotice }
             if !models.isEmpty { json["models"] = models; json["defaultModel"] = models[0] }
             return reply(request, 200, json)
+        case ("POST", "/api/ai/v1/messages"):
+            if aiOff { return failure(request, 403, "service_unavailable") }
+            guard isSignedIn(bearer) else { return failure(request, 401, "account_token_invalid") }
+            // Nothing else is asked through this stand-in: the answers are `FakeAI`'s.
+            guard body.count == 1, body["conversation_consent"] as? String == "withdrawn" else { return failure(request, 400, "ai_invalid_request") }
+            forgotten += 1
+            return reply(request, 200, ["conversations": "deleted"])
         default:
             return failure(request, 404, "not_found")
         }
+    }
+}
+
+/// Stands in for a site's AI route in front of `URLSession`: hands out one answer after
+/// another and keeps what it was asked.
+private final class FakeAI: URLProtocol {
+    struct Answer { var status: Int; var body: String }
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var answers: [Answer] = []
+    nonisolated(unsafe) private static var tokens: [String] = []
+    static func plan(_ next: [Answer]) { lock.withLock { answers = next; tokens = [] } }
+    static var askedWith: [String] { lock.withLock { tokens } }
+    static var client: AIClient {
+        AIClient(configuration: {
+            let configuration = URLSessionConfiguration.ephemeral
+            configuration.protocolClasses = [FakeAI.self]
+            return configuration
+        })
+    }
+    static func refusal(_ status: Int, _ code: String) -> Answer {
+        Answer(status: status, body: #"{"type":"error","error":{"type":"rate_limit_error","code":"\#(code)","message":"no"}}"#)
+    }
+    /// An answer with these events, in either format of the AI routes.
+    static func stream(_ events: [String]) -> Answer { Answer(status: 200, body: events.map { "data: \($0)\n\n" }.joined()) }
+    static let good = Answer(status: 200, body: """
+    data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"好的"}}
+
+    data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}
+
+    data: {"type":"message_stop"}
+
+
+    """)
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+    override func startLoading() {
+        let answer = Self.lock.withLock { () -> Answer in
+            Self.tokens.append(request.value(forHTTPHeaderField: "Authorization")?.replacingOccurrences(of: "Bearer ", with: "") ?? "")
+            return Self.answers.isEmpty ? Answer(status: 500, body: "") : Self.answers.removeFirst()
+        }
+        let response = HTTPURLResponse(url: request.url!, statusCode: answer.status, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(answer.body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
     }
 }
 
@@ -261,6 +398,212 @@ final class ServiceMembershipTests: XCTestCase {
         XCTAssertNil(ServiceClient.account(nil))
     }
 
+    /// The example of the Center's contract, asked in Shanghai at 14:02 that day.
+    private let counted: [Any] = [
+        ["period": "fiveHours", "limit": 100, "remaining": 37, "resetsAt": "2026-12-23T11:02:10.000Z"],
+        ["period": "week", "limit": 1000, "remaining": 640, "resetsAt": "2026-12-30T06:02:10.000Z"],
+        ["period": "month", "limit": 3000, "remaining": 2640, "resetsAt": "2027-01-22T06:02:10.000Z"],
+    ]
+    private let asked = Date(timeIntervalSince1970: 1_798_005_730) // 2026-12-23T06:02:10Z
+
+    /// Whether conversations may be used to improve the answers: yes, no, or not offered.
+    func testTheChoiceToImproveIsReadAsTheServiceSaysIt() {
+        func read(_ improve: Any?) -> Bool? {
+            var account: [String: Any] = ["email": "reader@example.test"]
+            if let improve { account["improve"] = improve }
+            return ServiceClient.account(account)?.improvement
+        }
+        XCTAssertEqual(read(true), true)
+        XCTAssertEqual(read(false), false)
+        XCTAssertNil(read(nil), "an older site leaves the field out")
+        XCTAssertNil(read(NSNull())); XCTAssertNil(read("yes"), "what cannot be read is no choice")
+    }
+
+    func testAllowancePeriodsAreReadAsTheServiceListsThem() throws {
+        let windows = try XCTUnwrap(ServiceClient.windows(counted))
+        XCTAssertEqual(windows.map(\.period), [.fiveHours, .week, .month])
+        XCTAssertEqual(windows[0], ServiceAIWindow(period: .fiveHours, limit: 100, remaining: 37, resetsAt: asked + 5 * 3600))
+        XCTAssertEqual(windows[2].resetsAt, asked + 30 * 86_400)
+
+        // Nothing counted yet: the period has no end to name.
+        let fresh = try XCTUnwrap(ServiceClient.windows([["period": "month", "limit": 30, "remaining": 30, "resetsAt": NSNull()] as [String: Any]]))
+        XCTAssertEqual(fresh, [ServiceAIWindow(period: .month, limit: 30, remaining: 30)])
+
+        // A period of a later service, and an entry that is not whole, are left out; the rest
+        // still shows, the shortest first whatever the order.
+        let mixed: [Any] = [counted[2], ["period": "year", "limit": 9, "remaining": 9], "?", ["period": "week", "limit": "many"], counted[0]]
+        XCTAssertEqual(ServiceClient.windows(mixed)?.map(\.period), [.fiveHours, .month])
+        XCTAssertEqual(ServiceClient.windows([["period": "year", "limit": 9, "remaining": 9] as [String: Any]]), [])
+
+        // An older service lists none: its two numbers are the day's.
+        XCTAssertNil(ServiceClient.windows(nil))
+        XCTAssertEqual(ServiceAIAllowance(limit: 300, remaining: 298).windows, [ServiceAIWindow(period: .day, limit: 300, remaining: 298)])
+        XCTAssertEqual(ServiceAIAllowance(limit: 9, remaining: 9, windows: []).windows, [])
+    }
+
+    func testAllowanceTexts() throws {
+        let shanghai = try XCTUnwrap(TimeZone(identifier: "Asia/Shanghai"))
+        let windows = try XCTUnwrap(ServiceClient.windows(counted))
+        func reset(_ window: ServiceAIWindow, _ chinese: Bool, at now: Date? = nil) -> String? {
+            ServiceText.allowanceReset(window, now: now ?? asked, chinese: chinese, timeZone: shanghai)
+        }
+        XCTAssertEqual(windows.map { reset($0, true) }, ["19:02 恢复", "12月30日 14:02 恢复", "1月22日 14:02 恢复"])
+        XCTAssertEqual(windows.map { reset($0, false) }, ["Back at 7:02 PM", "Back on Dec 30 at 2:02 PM", "Back on Jan 22 at 2:02 PM"])
+        XCTAssertEqual(reset(windows[1], true, at: asked + 6 * 86_400), "明天 14:02 恢复")
+        // The end of the site's day is midnight there.
+        let day = ServiceAIWindow(period: .day, limit: 30, remaining: 3, resetsAt: Date(timeIntervalSince1970: 1_798_041_600))
+        XCTAssertEqual(reset(day, true), "明天 00:00 恢复")
+        // A time that has passed is not shown as one to wait for.
+        XCTAssertNil(reset(windows[0], true, at: asked + 5 * 3600))
+        // No time given: the day of an older service, or a period that has not begun.
+        XCTAssertEqual(reset(ServiceAIWindow(period: .day, limit: 30, remaining: 3), true), "每天恢复")
+        XCTAssertNil(reset(ServiceAIWindow(period: .week, limit: 30, remaining: 30), true))
+        XCTAssertNotNil(ServiceText.allowanceNote(ServiceAIAllowance(limit: 100, remaining: 37, windows: windows), chinese: true))
+        XCTAssertNil(ServiceText.allowanceNote(ServiceAIAllowance(limit: 30, remaining: 3), chinese: true))
+
+        XCTAssertEqual(Set(ServiceAIPeriod.allCases.map { ServiceText.allowanceTitle($0, chinese: true) }).count, 4)
+        XCTAssertEqual(ServiceText.allowanceCount(limit: 100, remaining: 37, chinese: true), "还剩 37 次，共 100 次")
+    }
+
+    func testEachRefusalSaysWhatRanOut() throws {
+        let shanghai = try XCTUnwrap(TimeZone(identifier: "Asia/Shanghai"))
+        let allowance = ServiceAIAllowance(limit: 100, remaining: 0, windows: ServiceClient.windows(counted))
+        func say(_ code: String, _ status: Int = 429, _ allowance: ServiceAIAllowance? = nil, chinese: Bool = true) -> String {
+            BuiltInAI.message(for: ServiceError(status: status, code: code, message: "service words"), allowance: allowance,
+                              now: asked, chinese: chinese, timeZone: shanghai)
+        }
+        XCTAssertEqual(say("ai_five_hour_limit", 429, allowance), "犀术AI 5 小时内的次数已用完，19:02 恢复")
+        XCTAssertEqual(say("ai_weekly_limit", 429, allowance), "犀术AI 7 天内的次数已用完，12月30日 14:02 恢复")
+        XCTAssertEqual(say("ai_monthly_limit", 429, allowance), "犀术AI 30 天内的次数已用完，1月22日 14:02 恢复")
+        XCTAssertEqual(say("ai_monthly_limit", 429, allowance, chinese: false),
+                       "XSIME AI requests for these 30 days are used up. They are back on Jan 22 at 2:02 PM")
+        // Without the time, or with the allowance of another period, it still names what ran out.
+        XCTAssertEqual(say("ai_daily_limit"), "犀术AI 今天的次数已用完，请明天再试")
+        XCTAssertEqual(say("ai_weekly_limit", 429, ServiceAIAllowance(limit: 30, remaining: 0)), "犀术AI 7 天内的次数已用完，请稍后再试")
+
+        // Every refusal of the contract has words of its own or its status's, never the code
+        // or the service's text.
+        let refusals = [("ai_rate_limited", 429), ("ai_site_budget", 429), ("ai_busy", 503), ("ai_request_too_large", 413),
+                        ("ai_invalid_request", 400), ("ai_request_rejected", 400), ("service_unavailable", 403), ("ai_sign_in_required", 403),
+                        ("ai_upstream_unreachable", 502), ("ai_upstream_error", 502), ("ai_upstream_rejected", 502),
+                        ("account_token_invalid", 401), ("signed_out", 401), ("ai_new_reason", 418)]
+        for (code, status) in refusals {
+            for chinese in [true, false] {
+                let text = say(code, status, chinese: chinese)
+                XCTAssertFalse(text.isEmpty || text.contains(code) || text.contains("service words"), code)
+            }
+        }
+        // Too fast, and the service's own budget, are not the account's requests running out.
+        XCTAssertFalse(say("ai_rate_limited").contains("用完"))
+        XCTAssertFalse(say("ai_site_budget").contains("用完"))
+    }
+
+    func testTheModelNoticeIsShownAsTheServiceWordsIt() {
+        XCTAssertEqual(ServiceClient.modelNotice(["model": " 某某大模型 ", "filing": "某地-某某-2026"]),
+                       ServiceAIModelNotice(name: "某某大模型", filing: "某地-某某-2026"))
+        XCTAssertEqual(ServiceClient.modelNotice(["model": "某某大模型", "filing": NSNull()] as [String: Any]), ServiceAIModelNotice(name: "某某大模型"))
+        for nothing: Any? in [nil, NSNull(), "text", ["filing": "某地-某某-2026"], ["model": " "], ["model": NSNull(), "filing": NSNull()]] {
+            XCTAssertNil(ServiceClient.modelNotice(nothing))
+        }
+
+        // A service that names its model without a number is not given the bundled number.
+        XCTAssertEqual(BuiltInAI.modelNotice(from: ServiceAIModelNotice(name: "甲")), ServiceAIModelNotice(name: "甲"))
+        XCTAssertEqual(BuiltInAI.modelNotice(from: nil), BuiltInAI.bundledModelNotice)
+
+        // The number is the one of the filed model, not of the algorithm behind it.
+        XCTAssertFalse(BuiltInAI.bundledModelNotice.filing.contains("网信算备"))
+        XCTAssertFalse(BuiltInAI.bundledModelNotice.name.isEmpty || BuiltInAI.bundledModelNotice.filing.isEmpty)
+
+        // Both words the labelling rules ask for.
+        XCTAssertTrue(ServiceText.aiGenerated(chinese: true).contains("AI") && ServiceText.aiGenerated(chinese: true).contains("生成"))
+    }
+
+    func testARefusalIsReadFromEitherShape() {
+        let chat = Data(#"{"error":{"code":"ai_weekly_limit","message":"m"}}"#.utf8)
+        let messages = Data(#"{"type":"error","error":{"type":"rate_limit_error","code":"ai_weekly_limit","message":"m"}}"#.utf8)
+        for body in [chat, messages] { XCTAssertEqual(ServiceError(status: 429, body: body), ServiceError(status: 429, code: "ai_weekly_limit", message: "m")) }
+        XCTAssertEqual(ServiceError(status: 502, body: Data("<html>".utf8)), ServiceError(status: 502, code: "http_502", message: ""))
+    }
+
+    private func question(_ token: String) throws -> URLRequest {
+        let provider = BuiltInAI.provider(for: ServiceAIOffer(baseURL: "https://svc.test/api/ai/v1"), name: "犀术AI")
+        return try AIRequest.make(provider: provider, key: token, source: "你好", instruction: "", consent: provider.consentIdentity)
+    }
+
+    func testARefusedRequestSaysWhyOnlyWhenAsked() async throws {
+        let request = try question("t")
+        FakeAI.plan([FakeAI.refusal(429, "ai_five_hour_limit"), FakeAI.refusal(429, "ai_five_hour_limit"), .init(status: 502, body: "<html>")])
+        do { _ = try await FakeAI.client.generate(request) { _, _ in }; XCTFail("answered") }
+        catch CoreError.response(let status) { XCTAssertEqual(status, 429) }
+        do { _ = try await FakeAI.client.generate(request, explained: true) { _, _ in }; XCTFail("answered") }
+        catch let error as ServiceError { XCTAssertEqual(error.status, 429); XCTAssertEqual(error.code, "ai_five_hour_limit") }
+        do { _ = try await FakeAI.client.generate(request, explained: true) { _, _ in }; XCTFail("answered") }
+        catch let error as ServiceError { XCTAssertEqual(error, ServiceError(status: 502, code: "http_502", message: "")) }
+    }
+
+    /// The safety review can stop an answer that has begun. Whoever asked for reasons learns that
+    /// it was the review, so the part on the screen can go; any other request still only fails.
+    func testAnAnswerTheReviewStopsSaysSo() async throws {
+        let started = #"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"从前"}}"#
+        let thought = #"{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"想"}}"#
+        let stopped = #"{"type":"error","error":{"type":"permission_error","code":"ai_content_refused","message":"no"}}"#
+        let failed = #"{"type":"error","error":{"type":"api_error","message":"回答中断了"}}"#
+        let messages = try question("t")
+        var chat = messages
+        chat.url = URL(string: "https://svc.test/api/ai/v1/chat/completions")
+        let chatStarted = #"{"choices":[{"delta":{"content":"从前"}}]}"#, chatStopped = #"{"error":{"code":"ai_content_refused","message":"no"}}"#
+
+        func refusal(_ request: URLRequest, _ events: [String]) async throws -> ServiceError? {
+            FakeAI.plan([FakeAI.stream(events)])
+            do { _ = try await FakeAI.client.generate(request, explained: true) { _, _ in }; return nil } catch let error as ServiceError { return error }
+        }
+        for (request, events) in [(messages, [thought, started, stopped]), (messages, [thought, stopped]), (messages, [stopped]),
+                                  (chat, [chatStarted, chatStopped]), (chat, [chatStopped])] {
+            let error = try await refusal(request, events)
+            XCTAssertEqual(error?.isContentRefused, true)
+        }
+
+        // Without a code nothing is known but that the answer is not whole, and an own provider's
+        // errors are read as before.
+        for (request, events, explained) in [(messages, [started, failed], true), (messages, [started, stopped], false), (chat, [chatStarted, chatStopped], false)] {
+            FakeAI.plan([FakeAI.stream(events)])
+            do { _ = try await FakeAI.client.generate(request, explained: explained) { _, _ in }; XCTFail("answered") }
+            catch CoreError.incomplete {}
+        }
+    }
+
+    func testRefusedTextIsWordedAndNotSentAgain() {
+        // One sentence, whether the answer had begun or not, and whatever the status.
+        for status in [200, 400, 403, 422, 451] {
+            let refusal = ServiceError(status: status, code: "ai_content_refused", message: "service words")
+            XCTAssertEqual(BuiltInAI.message(for: refusal, chinese: true), "这段内容没有通过审核，请换个说法再试。")
+            XCTAssertEqual(BuiltInAI.message(for: refusal, chinese: false), "This text did not pass review. Please rephrase it and try again.")
+            XCTAssertFalse(refusal.mayBeSpelling)
+        }
+        // A request the service cannot read may be written another way. Refused text is sent once.
+        XCTAssertTrue(ServiceError(status: 400, code: "ai_request_rejected", message: "").mayBeSpelling)
+        XCTAssertTrue(ServiceError(status: 422, code: "http_422", message: "").mayBeSpelling)
+        XCTAssertFalse(ServiceError(status: 429, code: "ai_rate_limited", message: "").mayBeSpelling)
+    }
+
+    /// The user agrees once, where they sign in, so one sentence has to do here. These are the
+    /// facts it may not lose: who answers, how long the copy for the review stays, and where the
+    /// notice with the rest of it stands.
+    func testTheAccountTextsKeepToTheFacts() throws {
+        for chinese in [true, false] {
+            let days = chinese ? "30 天" : "30 days"
+            XCTAssertTrue(ServiceText.signedOutNote(chinese: chinese).contains("xsime.com"))
+            XCTAssertTrue(ServiceText.signedOutNote(chinese: chinese).contains(chinese ? "阿里云" : "Alibaba Cloud"))
+            XCTAssertTrue(ServiceText.improveNote(chinese: chinese).contains(days))
+            XCTAssertTrue(ServiceText.conversationsDeleted(chinese: chinese).text.contains(days))
+            // Not everything goes with the account, and not only the account goes.
+            for part in chinese ? ["会员", "对话", "同步", "法律要求留存的记录除外"] : ["membership", "conversations", "synced", "except records the law requires"] {
+                XCTAssertTrue(ServiceText.deleteConsequences(chinese: chinese).contains(part), part)
+            }
+        }
+        XCTAssertEqual(try ServiceClient(address: "https://xsime.example").privacyPage.absoluteString, "https://xsime.example/privacy/")
+    }
+
     func testMembershipTexts() throws {
         let utc = try XCTUnwrap(TimeZone(identifier: "UTC")), shanghai = try XCTUnwrap(TimeZone(identifier: "Asia/Shanghai"))
         // It ends as June 30 begins in UTC, so June 29 is the last day it covers there. In
@@ -286,8 +629,23 @@ final class ServiceMembershipTests: XCTestCase {
 }
 
 final class ServiceAccountTests: XCTestCase {
-    private func make(_ site: FakeSite, store: MemoryStore = MemoryStore(), clock: Clock = Clock(), lock: URL? = nil) -> ServiceAccount {
-        ServiceAccount(store: store, transport: site, refreshLock: lock, now: { clock.now })
+    private func make(_ site: FakeSite, store: MemoryStore = MemoryStore(), clock: Clock = Clock(), lock: URL? = nil,
+                      patience: TimeInterval = 10, time: BackgroundTime = .unlimited) -> ServiceAccount {
+        ServiceAccount(store: store, transport: site, refreshLock: lock, patience: patience, backgroundTime: time, now: { clock.now })
+    }
+
+    /// A lock file's place for one test.
+    private func lockFile() -> URL {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("refresh-\(UUID()).lock")
+        addTeardownBlock { try? FileManager.default.removeItem(at: file) }
+        return file
+    }
+
+    /// Holds the lock as another process would, until the descriptor is closed.
+    private func hold(_ lock: URL) throws -> Int32 {
+        let file = open(lock.path, O_CREAT | O_RDWR, 0o600)
+        guard file >= 0, flock(file, LOCK_EX | LOCK_NB) == 0 else { throw POSIXError(.EWOULDBLOCK) }
+        return file
     }
 
     @discardableResult
@@ -369,10 +727,10 @@ final class ServiceAccountTests: XCTestCase {
         let site = FakeSite(), store = MemoryStore(), clock = Clock(), account = make(site, store: store, clock: clock)
         let first = try await signIn(account, site)
         clock.advance(3590)
-        _ = try await account.accessToken()
+        _ = try await account.aiStatus()
         XCTAssertEqual(site.refreshCalls, 1)
 
-        // An old copy of the session is put back, as a restored backup would do.
+        // The new pair is in use. An old copy of the session is put back, as a restored backup would do.
         try store.write(try JSONEncoder().encode(first), key: ServiceAccount.credentialsKey)
         do { _ = try await account.accessToken(); XCTFail("a spent refresh token was accepted") }
         catch let error as ServiceError { XCTAssertTrue(error.isUnauthorized); XCTAssertEqual(error.code, "account_grant_invalid") }
@@ -450,6 +808,242 @@ final class ServiceAccountTests: XCTestCase {
         XCTAssertEqual(saved?.refreshToken, "rssd_rt_2")
     }
 
+    /// The other process takes longer over its answer than this one waits. Going ahead without the
+    /// lock would show the service the same refresh token twice, and the sign-in would be over.
+    func testWaitingTooLongForAnotherProcessKeepsTheSession() async throws {
+        let site = FakeSite(), store = MemoryStore(), clock = Clock(), lock = lockFile(), asked = Gate(), answer = Gate()
+        let app = make(site, store: store, clock: clock, lock: lock), keyboard = make(site, store: store, clock: clock, lock: lock, patience: 0.3)
+        let saved = try await signIn(app, site)
+        clock.advance(3590)
+        site.whileAnswering = { refresh in
+            guard refresh == 1 else { return }
+            await asked.open()
+            await answer.wait()
+        }
+        async let first = app.accessToken()
+        await asked.wait()
+        await expect("refresh_busy") { _ = try await keyboard.accessToken() }
+        await expect("refresh_busy") { _ = try await keyboard.aiStatus() }
+        XCTAssertEqual(site.refreshCalls, 1, "one refresh token must not be shown twice")
+        let kept = await keyboard.credentials()
+        XCTAssertEqual(kept, saved)
+        XCTAssertFalse(ServiceError.refreshBusy.isUnauthorized || ServiceError.refreshBusy.endsSession)
+
+        await answer.open()
+        let token = try await first.token
+        XCTAssertEqual(token, "rssd_at_2")
+        // Its turn comes, and the new pair is there.
+        let taken = try await keyboard.accessToken().token
+        XCTAssertEqual(taken, "rssd_at_2")
+        XCTAssertEqual(site.refreshCalls, 1)
+    }
+
+    /// The other process has stored its answer but not let go of the lock yet.
+    func testTokensStoredDuringTheWaitAreTaken() async throws {
+        let site = FakeSite(), store = MemoryStore(), clock = Clock(), lock = lockFile()
+        let keyboard = make(site, store: store, clock: clock, lock: lock, patience: 0.5)
+        var saved = try await signIn(keyboard, site)
+        clock.advance(3590)
+        let held = try hold(lock)
+        defer { close(held) }
+        async let token = keyboard.accessToken().token
+        try await Task.sleep(nanoseconds: 200_000_000)
+        saved.accessToken = "rssd_at_other"; saved.refreshToken = "rssd_rt_other"; saved.accessExpiresAt = clock.now.addingTimeInterval(3600)
+        try store.write(JSONEncoder().encode(saved), key: ServiceAccount.credentialsKey)
+        let taken = try await token
+        XCTAssertEqual(taken, "rssd_at_other")
+        XCTAssertEqual(site.refreshCalls, 0)
+    }
+
+    /// What the service says of the account is written only in turn. Written at any other time it
+    /// could put tokens back that the other process has just replaced.
+    func testTheAccountIsWrittenOnlyInTurn() async throws {
+        let site = FakeSite(), store = MemoryStore(), clock = Clock(), lock = lockFile()
+        let account = make(site, store: store, clock: clock, lock: lock, patience: 0.2)
+        let saved = try await signIn(account, site)
+        site.membership = memberJSON
+        let held = try hold(lock)
+        var known = try await account.refreshAccount()
+        XCTAssertEqual(known, saved)
+        var stored = await account.credentials()
+        XCTAssertEqual(stored, saved)
+        close(held)
+        known = try await account.refreshAccount()
+        XCTAssertEqual(known.membership, member)
+        stored = await account.credentials()
+        XCTAssertEqual(stored, known)
+
+        // A lock file that cannot be opened is no turn either. Tokens are still traded, because
+        // there would be no signed-in use at all otherwise.
+        let nowhere = lock.appendingPathComponent("refresh.lock"), other = MemoryStore()
+        let unguarded = make(site, store: other, clock: clock, lock: nowhere)
+        site.membership = NSNull()
+        try await signIn(unguarded, site)
+        site.membership = memberJSON
+        known = try await unguarded.refreshAccount()
+        XCTAssertNil(known.membership)
+        clock.advance(3590)
+        let token = try await unguarded.accessToken().token
+        XCTAssertEqual(token, site.access)
+        XCTAssertEqual(site.refreshCalls, 1)
+    }
+
+    /// The service gave new tokens and the answer never came. The old refresh token is good until
+    /// the new pair is used, so asking again goes on with the sign-in.
+    func testALostAnswerIsAskedForAgain() async throws {
+        let site = FakeSite(), clock = Clock(), account = make(site, clock: clock)
+        let saved = try await signIn(account, site)
+        clock.advance(3590)
+        site.whileAnswering = { refresh in if refresh == 1 { throw URLError(.networkConnectionLost) } }
+        do { _ = try await account.accessToken(); XCTFail("an answer that was lost came") } catch { XCTAssertTrue(error is URLError, "\(error)") }
+        let kept = await account.credentials()
+        XCTAssertEqual(kept, saved)
+        let status = try await account.aiStatus()
+        XCTAssertNotNil(status.offer)
+        XCTAssertEqual(site.refreshCalls, 2)
+        let next = await account.credentials()
+        XCTAssertEqual(next?.refreshToken, "rssd_rt_3")
+    }
+
+    /// Signed out in the app while the keyboard's new tokens are on their way: they are not stored.
+    func testTokensThatComeAfterSigningOutAreDropped() async throws {
+        let site = FakeSite(), store = MemoryStore(), clock = Clock(), asked = Gate(), answer = Gate()
+        let app = make(site, store: store, clock: clock), keyboard = make(site, store: store, clock: clock)
+        try await signIn(app, site)
+        clock.advance(3590)
+        site.whileAnswering = { _ in await asked.open(); await answer.wait() }
+        let refresh = Task { try await keyboard.accessToken().token }
+        await asked.wait()
+        await app.signOut()
+        await answer.open()
+        await expect("signed_out") { _ = try await refresh.value }
+        let left = await keyboard.credentials()
+        XCTAssertNil(left)
+    }
+
+    /// Removed from the account on another device. The keyboard is the first to be told, and the app
+    /// says why on the account page until there is a new sign-in.
+    @MainActor
+    func testARemovedDeviceIsToldWhy() async throws {
+        let site = FakeSite(), store = MemoryStore()
+        let app = make(site, store: store), keyboard = make(site, store: store)
+        try await signIn(app, site)
+        site.removeDevice()
+        do { _ = try await keyboard.aiStatus(); XCTFail("a removed device was served") } catch let error as ServiceError {
+            XCTAssertEqual(error, ServiceError(status: 401, code: "account_grant_invalid", message: "account_grant_invalid", reason: "device_removed"))
+            XCTAssertTrue(error.isDeviceRemoved)
+            XCTAssertEqual(BuiltInAI.message(for: error, chinese: true), "这台设备已从账号里移除，请在 App 里重新登录")
+        }
+        let model = ServiceAccountModel(account: app, address: "https://svc.test", deviceName: nil)
+        await model.load()
+        XCTAssertEqual(model.phase, .signedOut)
+        XCTAssertTrue(model.loaded)
+        XCTAssertEqual(ServiceText.message(for: try XCTUnwrap(model.error), chinese: true), "这台设备已从账号里移除，请重新登录。")
+
+        await model.signIn { page, _ in
+            let state = URLComponents(url: page, resolvingAgainstBaseURL: false)!.queryItems!.first { $0.name == "state" }!.value!
+            return site.agree(to: ServiceSignInRequest(address: "https://svc.test", state: state, codeVerifier: "", url: page))
+        }
+        XCTAssertEqual(model.phase, .signedIn)
+        XCTAssertNil(model.error)
+        var ending = await app.ending()
+        XCTAssertNil(ending)
+
+        // Any other end gives no reason. Signing out leaves nothing to explain.
+        site.expireAccessToken()
+        await model.refresh()
+        XCTAssertEqual(model.phase, .signedOut)
+        XCTAssertEqual(model.error?.code, "account_grant_invalid")
+        XCTAssertEqual(model.error?.isDeviceRemoved, false)
+        ending = await app.ending()
+        XCTAssertEqual(ending?.code, "account_grant_invalid")
+        await model.signOut()
+        ending = await app.ending()
+        XCTAssertNil(ending)
+    }
+
+    // MARK: Time in the background
+
+    /// Stands in for the system that gives time and takes it back.
+    private final class FakeSystem: @unchecked Sendable {
+        private let lock = NSLock()
+        private var asked: [String] = [], expire: (@Sendable () -> Void)?
+        /// There is no time to have: the system says so before the work starts.
+        var isOutOfTime = false
+        /// Runs when the time is given back.
+        var onEnd: (@Sendable () -> Void)?
+        var log: [String] { lock.withLock { asked } }
+
+        var time: BackgroundTime {
+            BackgroundTime { [self] reason, expire in
+                lock.withLock { asked.append(reason); self.expire = expire }
+                if isOutOfTime { expire() }
+                return { [self] in
+                    onEnd?()
+                    lock.withLock { asked.append("end") }
+                }
+            }
+        }
+        func runOut() { lock.withLock { expire }?() }
+    }
+
+    /// The process is kept from being suspended from before the refresh is sent until its answer is
+    /// stored and the lock is free again.
+    func testTokensAreTradedAndStoredInTimeAskedFor() async throws {
+        let site = FakeSite(), store = MemoryStore(), clock = Clock(), lock = lockFile(), system = FakeSystem()
+        let account = make(site, store: store, clock: clock, lock: lock, time: system.time)
+        try await signIn(account, site)
+        XCTAssertEqual(system.log, [])
+        clock.advance(3590)
+        site.whileAnswering = { _ in XCTAssertEqual(system.log, ["Refresh the sign-in"]) }
+        system.onEnd = {
+            let stored = (try? store.read(ServiceAccount.credentialsKey)).flatMap { try? JSONDecoder().decode(ServiceCredentials.self, from: $0) }
+            XCTAssertEqual(stored?.refreshToken, "rssd_rt_2")
+            let file = open(lock.path, O_RDWR)
+            XCTAssertEqual(flock(file, LOCK_EX | LOCK_NB), 0, "still locked")
+            close(file)
+        }
+        _ = try await account.accessToken()
+        XCTAssertEqual(system.log, ["Refresh the sign-in", "end"])
+    }
+
+    /// The time runs out before the answer is there: the request is dropped, the lock is let go of
+    /// and the sign-in stays for the next try.
+    func testRunningOutOfTimeKeepsTheSession() async throws {
+        let site = FakeSite(), store = MemoryStore(), clock = Clock(), lock = lockFile(), system = FakeSystem(), asked = Gate()
+        let account = make(site, store: store, clock: clock, lock: lock, time: system.time)
+        let saved = try await signIn(account, site)
+        clock.advance(3590)
+        site.whileAnswering = { refresh in
+            guard refresh == 1 else { return }
+            await asked.open()
+            // As `URLSession` reports a request that was called off.
+            do { try await Task.sleep(nanoseconds: 60_000_000_000) } catch { throw URLError(.cancelled) }
+        }
+        let refresh = Task { try await account.accessToken().token }
+        await asked.wait()
+        system.runOut()
+        await expect("refresh_busy") { _ = try await refresh.value }
+        XCTAssertEqual(system.log, ["Refresh the sign-in", "end"])
+        let kept = await account.credentials()
+        XCTAssertEqual(kept, saved)
+        close(try hold(lock))
+        let token = try await account.accessToken().token
+        XCTAssertEqual(token, site.access)
+    }
+
+    func testNothingIsAskedWithoutTime() async throws {
+        let site = FakeSite(), clock = Clock(), system = FakeSystem()
+        let account = make(site, clock: clock, lock: lockFile(), time: system.time)
+        let saved = try await signIn(account, site)
+        clock.advance(3590)
+        system.isOutOfTime = true
+        await expect("refresh_busy") { _ = try await account.accessToken() }
+        XCTAssertEqual(site.refreshCalls, 0)
+        let kept = await account.credentials()
+        XCTAssertEqual(kept, saved)
+    }
+
     func testAIStatusFollowsTheService() async throws {
         let site = FakeSite(), account = make(site)
         try await signIn(account, site)
@@ -471,41 +1065,229 @@ final class ServiceAccountTests: XCTestCase {
         XCTAssertNotNil(saved)
     }
 
+    func testAIStatusCarriesThePeriodsAndTheModelNotice() async throws {
+        let site = FakeSite(), account = make(site)
+        try await signIn(account, site)
+        site.limit = 100; site.remaining = 0
+        site.windows = [["period": "fiveHours", "limit": 100, "remaining": 0, "resetsAt": "2026-12-23T11:02:10.000Z"],
+                        ["period": "month", "limit": 3000, "remaining": 2640, "resetsAt": "2027-01-22T06:02:10.000Z"]]
+        site.modelNotice = ["model": "某某大模型", "filing": "某地-某某-2026"]
+        var status = try await account.aiStatus()
+        XCTAssertNotNil(status.offer, "used up for now is not the same as not offered")
+        XCTAssertEqual(status.allowance?.windows.map(\.period), [.fiveHours, .month])
+        XCTAssertEqual(status.allowance?.remaining, 0)
+        XCTAssertEqual(status.model, ServiceAIModelNotice(name: "某某大模型", filing: "某地-某某-2026"))
+        let limit = ServiceError(status: 429, code: "ai_five_hour_limit", message: "")
+        XCTAssertEqual(status.allowance?.window(for: limit)?.period, .fiveHours)
+        XCTAssertNil(status.allowance?.window(for: ServiceError(status: 429, code: "ai_rate_limited", message: "")))
+
+        // Allowed nothing at all: there is no AI for this account, and the numbers stay so the
+        // account page can say why.
+        site.limit = 0
+        site.windows = [["period": "month", "limit": 0, "remaining": 0, "resetsAt": NSNull()] as [String: Any]]
+        status = try await account.aiStatus()
+        XCTAssertNil(status.offer)
+        XCTAssertEqual(status.allowance?.limit, 0)
+    }
+
+    /// Taking the agreement back deletes what the service kept, whatever is left of the requests.
+    @MainActor
+    func testKeptConversationsAreDeletedOnRequest() async throws {
+        let site = FakeSite(), account = make(site)
+        try await signIn(account, site)
+        site.limit = 0; site.remaining = 0
+        site.expireAccessToken()
+        await expect("account_grant_invalid") { try await account.forgetConversations() }
+        XCTAssertEqual(site.forgotten, 0)
+
+        try await signIn(account, site)
+        try await account.forgetConversations()
+        XCTAssertEqual(site.forgotten, 1)
+
+        let model = ServiceAccountModel(account: account, address: "https://svc.test", deviceName: nil)
+        await model.load()
+        let gone = await model.forgetConversations()
+        XCTAssertTrue(gone); XCTAssertNil(model.error); XCTAssertEqual(site.forgotten, 2)
+        // Not done is not said to be done, and the sign-in stands.
+        site.offline = true
+        let kept = await model.forgetConversations()
+        XCTAssertFalse(kept); XCTAssertEqual(model.error?.code, "network"); XCTAssertEqual(model.phase, .signedIn)
+        XCTAssertEqual(site.forgotten, 2)
+    }
+
+    /// The choice is the account's: made on one device, it holds on all of them.
+    func testTheChoiceToImproveFollowsTheAccount() async throws {
+        let site = FakeSite(), clock = Clock(), account = make(site, clock: clock)
+        site.improve = true
+        let saved = try await signIn(account, site)
+        XCTAssertEqual(saved.improvement, true, "on until its owner says no")
+
+        // The service is told which words the user was shown, and deletes what it kept for this.
+        try await account.setImprovement(false)
+        XCTAssertEqual(site.improveAsked, [.init(agree: false, notice: BuiltInAI.improveNotice)])
+        XCTAssertEqual(site.forgotten, 1)
+        var stored = await account.credentials()
+        XCTAssertEqual(stored?.improvement, false)
+        XCTAssertEqual(stored?.refreshToken, saved.refreshToken)
+
+        // Turned on again on another device: the next look shows it.
+        site.improve = true
+        var known = try await account.refreshAccount()
+        XCTAssertEqual(known.improvement, true)
+        XCTAssertEqual(site.refreshCalls, 0)
+
+        // A token answer that says nothing of it changes nothing. A site that no longer offers the
+        // choice says so by leaving it out where it describes the account.
+        site.tokensLeaveImproveOut = true
+        clock.advance(3590)
+        _ = try await account.accessToken()
+        XCTAssertEqual(site.refreshCalls, 1)
+        stored = await account.credentials()
+        XCTAssertEqual(stored?.improvement, true)
+        site.improve = nil
+        known = try await account.refreshAccount()
+        XCTAssertNil(known.improvement)
+        await expect("not_found") { try await account.setImprovement(false) }
+
+        // Another account starts with its own choice.
+        site.improve = false; site.tokensLeaveImproveOut = false
+        let other = try await signIn(account, site)
+        XCTAssertEqual(other.improvement, false)
+    }
+
+    /// The page asks how the account is while the user turns the switch: what the service said a
+    /// moment before does not turn it back.
+    func testAnOlderAnswerDoesNotUndoTheChoice() async throws {
+        let site = FakeSite(), account = make(site)
+        site.improve = true
+        try await signIn(account, site)
+        site.membership = memberJSON
+        site.whileMeTravels = { _ = try? await account.setImprovement(false) }
+        let known = try await account.refreshAccount()
+        XCTAssertEqual(site.improveAsked.count, 1)
+        XCTAssertEqual(known.improvement, false)
+        XCTAssertEqual(known.membership, member, "the rest of the answer counts")
+        let stored = await account.credentials()
+        XCTAssertEqual(stored, known)
+    }
+
+    @MainActor
+    func testModelHasTheSwitchToImprove() async throws {
+        let site = FakeSite(), account = make(site)
+        try await signIn(account, site)
+        let model = ServiceAccountModel(account: account, address: "https://svc.test", deviceName: nil)
+        await model.load()
+        XCTAssertEqual(model.privacyPage?.absoluteString, "https://svc.test/privacy/")
+        // An older service: there is no switch.
+        XCTAssertNil(model.improvement)
+        site.improve = true
+        await model.refresh()
+        XCTAssertEqual(model.improvement, true)
+
+        // Deleting what was kept is not the same as saying no.
+        var done = await model.forgetConversations()
+        XCTAssertTrue(done); XCTAssertEqual(site.forgotten, 1)
+        XCTAssertEqual(model.improvement, true); XCTAssertEqual(site.improveAsked, [])
+
+        // The choice is about what was kept as well, so it can be made while there is no AI to ask.
+        site.aiOff = true
+        await model.refresh()
+        XCTAssertNil(model.ai); XCTAssertEqual(model.improvement, true)
+        done = await model.setImprovement(false)
+        XCTAssertTrue(done); XCTAssertNil(model.error); XCTAssertEqual(model.improvement, false)
+        XCTAssertEqual(site.forgotten, 2)
+
+        // Not reached: nothing changes, the reason is there, and the sign-in stands.
+        site.offline = true
+        done = await model.setImprovement(true)
+        XCTAssertFalse(done); XCTAssertEqual(model.error?.code, "network")
+        XCTAssertEqual(model.improvement, false); XCTAssertEqual(model.phase, .signedIn)
+        XCTAssertEqual(site.improveAsked.count, 1)
+    }
+
+    /// The service took the choice and its answer was lost: what is shown is what it holds to.
+    @MainActor
+    func testALostAnswerDoesNotHideWhatTheServiceTook() async throws {
+        let site = FakeSite(), account = make(site)
+        site.improve = true
+        try await signIn(account, site)
+        let model = ServiceAccountModel(account: account, address: "https://svc.test", deviceName: nil)
+        await model.load()
+        site.losesImproveAnswer = true
+        let done = await model.setImprovement(false)
+        XCTAssertFalse(done); XCTAssertNotNil(model.error)
+        for _ in 0..<300 where model.improvement != false { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(model.improvement, false)
+    }
+
+    func testAskingTheAIReplacesATokenOnce() async throws {
+        let site = FakeSite(), account = make(site)
+        try await signIn(account, site)
+        let make: @Sendable (String) throws -> URLRequest = { token in
+            let provider = BuiltInAI.provider(for: ServiceAIOffer(baseURL: "https://svc.test/api/ai/v1"), name: "犀术AI")
+            return try AIRequest.make(provider: provider, key: token, source: "你好", instruction: "", consent: provider.consentIdentity)
+        }
+        FakeAI.plan([FakeAI.refusal(401, "account_token_invalid"), FakeAI.good])
+        let answer = try await account.askAI(using: FakeAI.client, request: make) { _, _ in }
+        XCTAssertEqual(answer, "好的")
+        XCTAssertEqual(FakeAI.askedWith, ["rssd_at_1", "rssd_at_2"])
+        XCTAssertEqual(site.refreshCalls, 1)
+
+        // Out of requests: said once, with the reason, and the sign-in stays.
+        FakeAI.plan([FakeAI.refusal(429, "ai_monthly_limit"), FakeAI.good])
+        await expect("ai_monthly_limit") { _ = try await account.askAI(using: FakeAI.client, request: make) { _, _ in } }
+        XCTAssertEqual(FakeAI.askedWith, ["rssd_at_2"])
+        site.windows = [["period": "month", "limit": 300, "remaining": 0, "resetsAt": "2100-01-22T12:00:00.000Z"] as [String: Any]]
+        let words = await account.explain(ServiceError(status: 429, code: "ai_monthly_limit", message: ""), chinese: true)
+        XCTAssertTrue(words.hasPrefix("犀术AI 30 天内的次数已用完，2100年1月22日"), words)
+        var saved = await account.credentials()
+        XCTAssertNotNil(saved)
+
+        // The service has ended the sign-in: nothing more is asked, and the session is cleared.
+        site.deleteOnSite()
+        FakeAI.plan([FakeAI.refusal(401, "account_token_invalid"), FakeAI.good])
+        await expect("account_grant_invalid") { _ = try await account.askAI(using: FakeAI.client, request: make) { _, _ in } }
+        saved = await account.credentials()
+        XCTAssertNil(saved)
+        FakeAI.plan([FakeAI.good])
+        await expect("signed_out") { _ = try await account.askAI(using: FakeAI.client, request: make) { _, _ in } }
+        XCTAssertEqual(FakeAI.askedWith, [])
+    }
+
     func testBuiltInProviderFollowsTheService() throws {
         let own = ProviderConfiguration(name: "Mine", baseURL: "https://api.example.com/v1", model: "m")
-        var providers = [ProviderConfiguration](), selected: UUID?, consents = [String]()
+        var providers = [ProviderConfiguration](), selected: UUID?
         let offer = ServiceAIOffer(baseURL: "https://svc.test/api/ai/v1")
 
         // First appearance: added, and selected only because nothing else was. Its model is
         // the fixed name the service maps to its own choice.
-        XCTAssertTrue(BuiltInAI.sync(offer: offer, name: "Built-in", providers: &providers, selected: &selected, consents: &consents))
+        XCTAssertTrue(BuiltInAI.sync(offer: offer, name: "Built-in", providers: &providers, selected: &selected))
         XCTAssertEqual(providers.map(\.id), [BuiltInAI.providerID])
         XCTAssertEqual(providers[0].model, BuiltInAI.model)
         XCTAssertEqual(selected, BuiltInAI.providerID)
-        XCTAssertEqual(providers[0].consentIdentity, "https://svc.test/api/ai/v1/chat/completions")
-        XCTAssertFalse(BuiltInAI.sync(offer: offer, name: "Built-in", providers: &providers, selected: &selected, consents: &consents))
+        XCTAssertFalse(BuiltInAI.sync(offer: offer, name: "Built-in", providers: &providers, selected: &selected))
+        // Signing in was the agreement to it. Before text goes to a provider of the user's own, they are asked.
+        XCTAssertFalse(providers[0].needsConsent)
+        XCTAssertTrue(own.needsConsent)
 
-        // An entry saved by an older build with a real model name is rewritten, keeping consent.
+        // An entry saved by an older build with a real model name is rewritten.
         providers[0].model = "some-real-model"
-        consents = [providers[0].consentIdentity, own.consentIdentity]
-        XCTAssertTrue(BuiltInAI.sync(offer: offer, name: "Built-in", providers: &providers, selected: &selected, consents: &consents))
+        XCTAssertTrue(BuiltInAI.sync(offer: offer, name: "Built-in", providers: &providers, selected: &selected))
         XCTAssertEqual(providers[0].model, BuiltInAI.model)
-        XCTAssertEqual(consents.count, 2, "same address keeps its consent")
 
-        // A different address needs consent again; the user's own provider is untouched.
+        // A different address replaces the old one; the user's own provider is untouched.
         providers.insert(own, at: 0)
-        XCTAssertTrue(BuiltInAI.sync(offer: .init(baseURL: "https://other.test/api/ai/v1"), name: "Built-in",
-                                     providers: &providers, selected: &selected, consents: &consents))
-        XCTAssertEqual(consents, [own.consentIdentity])
+        XCTAssertTrue(BuiltInAI.sync(offer: .init(baseURL: "https://other.test/api/ai/v1"), name: "Built-in", providers: &providers, selected: &selected))
+        XCTAssertEqual(providers.map(\.baseURL), [own.baseURL, "https://other.test/api/ai/v1"])
 
         // Signed out or no longer offered: removed, selection falls back to the user's own.
-        XCTAssertTrue(BuiltInAI.sync(offer: nil, name: "Built-in", providers: &providers, selected: &selected, consents: &consents))
+        XCTAssertTrue(BuiltInAI.sync(offer: nil, name: "Built-in", providers: &providers, selected: &selected))
         XCTAssertEqual(providers, [own])
         XCTAssertEqual(selected, own.id)
-        XCTAssertFalse(BuiltInAI.sync(offer: nil, name: "Built-in", providers: &providers, selected: &selected, consents: &consents))
+        XCTAssertFalse(BuiltInAI.sync(offer: nil, name: "Built-in", providers: &providers, selected: &selected))
 
         // Present but not selected when the user already uses their own provider.
-        XCTAssertTrue(BuiltInAI.sync(offer: offer, name: "Built-in", providers: &providers, selected: &selected, consents: &consents))
+        XCTAssertTrue(BuiltInAI.sync(offer: offer, name: "Built-in", providers: &providers, selected: &selected))
         XCTAssertEqual(selected, own.id)
     }
 
@@ -668,6 +1450,8 @@ final class ServiceAccountTests: XCTestCase {
         await model.load()
         XCTAssertEqual(model.phase, .signedIn)
         XCTAssertNotNil(model.ai)
+        var leaves = 0
+        model.onLeave = { leaves += 1 }
 
         var gone = await model.deleteAccount(password: "")
         XCTAssertFalse(gone)
@@ -678,9 +1462,11 @@ final class ServiceAccountTests: XCTestCase {
         XCTAssertFalse(ServiceText.message(for: try XCTUnwrap(model.error), chinese: true).contains("account_wrong_password"))
         model.clearError()
         XCTAssertNil(model.error)
+        XCTAssertEqual(leaves, 0)
 
         gone = await model.deleteAccount(password: site.password)
         XCTAssertTrue(gone)
+        XCTAssertEqual(leaves, 1)
         XCTAssertEqual(model.phase, .signedOut)
         XCTAssertTrue(model.accountDeleted)
         XCTAssertNil(model.credentials)
@@ -715,6 +1501,9 @@ final class ServiceAccountTests: XCTestCase {
         XCTAssertEqual(model.phase, .signedIn)
         XCTAssertNotNil(model.ai)
 
+        var leaves = 0
+        model.onLeave = { leaves += 1 }
+
         // The service refuses a client's deletion of such an account; the session stays.
         var gone = await model.deleteAccount(password: "anything")
         XCTAssertFalse(gone)
@@ -737,10 +1526,12 @@ final class ServiceAccountTests: XCTestCase {
         XCTAssertEqual(model.phase, .signedIn)
         XCTAssertEqual(model.error?.code, "network")
         site.offline = false
+        XCTAssertEqual(leaves, 0)
 
         site.deleteOnSite()
         gone = await model.confirmDeletedOnSite()
         XCTAssertTrue(gone)
+        XCTAssertEqual(leaves, 1)
         XCTAssertEqual(model.phase, .signedOut)
         XCTAssertTrue(model.accountDeleted)
         XCTAssertNil(model.credentials)
@@ -756,11 +1547,13 @@ final class ServiceAccountTests: XCTestCase {
         let read = try JSONDecoder().decode(ServiceCredentials.self, from: Data(old.utf8))
         XCTAssertNil(read.identities)
         XCTAssertNil(read.membership)
+        XCTAssertNil(read.improvement)
         XCTAssertTrue(read.hasPassword)
         XCTAssertEqual(read.displayName, "reader@example.test")
-        // A membership survives being stored.
+        // A membership and the choice survive being stored.
         var granted = read
         granted.membership = member
+        granted.improvement = true
         XCTAssertEqual(try JSONDecoder().decode(ServiceCredentials.self, from: JSONEncoder().encode(granted)), granted)
     }
 
@@ -808,6 +1601,175 @@ final class ServiceAccountTests: XCTestCase {
         XCTAssertEqual(site.meCalls, 1)
     }
 
+    /// The watch can start the app while the phone is locked: the session is still there, only
+    /// out of reach, so nothing may be taken away.
+    @MainActor
+    func testALockedDeviceIsNotSignedOut() async throws {
+        let site = FakeSite(), store = MemoryStore(), clock = Clock(), account = make(site, store: store, clock: clock)
+        try await signIn(account, site)
+        let model = ServiceAccountModel(account: account, address: "https://svc.test", deviceName: nil, now: { clock.now })
+        store.isClosed = true
+        await model.load()
+        XCTAssertFalse(model.loaded)
+        XCTAssertFalse(model.aiChecked, "nothing was learned, so the provider list stays as it is")
+
+        store.isClosed = false
+        await model.load()
+        XCTAssertTrue(model.loaded)
+        XCTAssertEqual(model.phase, .signedIn)
+        let asked = site.meCalls
+        store.isClosed = true
+        await model.refresh()
+        XCTAssertEqual(model.phase, .signedIn)
+        XCTAssertNotNil(model.ai)
+        store.isClosed = false
+
+        // Coming back into view asks again only after a while.
+        await model.refresh(ifOlderThan: 600)
+        XCTAssertEqual(site.meCalls, asked)
+        clock.advance(601)
+        await model.refresh(ifOlderThan: 600)
+        XCTAssertEqual(site.meCalls, asked + 1)
+        XCTAssertNil(model.error)
+    }
+
+    /// Asking the service again does not hold up the user, and an answer that comes after a
+    /// sign-out does not bring the account back.
+    @MainActor
+    func testAnAnswerAfterSigningOutIsDropped() async throws {
+        let site = FakeSite(), account = make(site)
+        try await signIn(account, site)
+        let model = ServiceAccountModel(account: account, address: "https://svc.test", deviceName: nil)
+        await model.load()
+        XCTAssertNotNil(model.ai)
+        let asked = expectation(description: "asked"), answer = Gate()
+        site.beforeMe = { asked.fulfill(); await answer.wait() }
+        let refresh = Task { await model.refresh() }
+        await fulfillment(of: [asked], timeout: 5)
+        XCTAssertFalse(model.busy)
+        await model.signOut()
+        XCTAssertEqual(model.phase, .signedOut)
+        site.beforeMe = nil
+        await answer.open()
+        await refresh.value
+        XCTAssertEqual(model.phase, .signedOut)
+        XCTAssertNil(model.credentials)
+        XCTAssertNil(model.ai)
+        XCTAssertNil(model.error, "signing out is not a failure to report")
+    }
+
+    /// A sign-out that could not be done now must not look done: the keyboard would go on using
+    /// a sign-in that no page shows any more.
+    @MainActor
+    func testASignOutInTheMiddleOfSomethingElseIsNotShownAsDone() async throws {
+        let site = FakeSite(), account = make(site)
+        try await signIn(account, site)
+        let model = ServiceAccountModel(account: account, address: "https://svc.test", deviceName: nil)
+        var left = 0
+        model.onLeave = { left += 1 }
+        await model.load()
+        let asked = expectation(description: "asked"), answer = Gate()
+        site.whileAnswering = { _ in asked.fulfill(); await answer.wait() }
+        let other = Task { await model.confirmDeletedOnSite() }
+        await fulfillment(of: [asked], timeout: 5)
+        XCTAssertTrue(model.busy)
+        await model.signOut()
+        XCTAssertEqual(model.phase, .signedIn)
+        XCTAssertEqual(left, 0)
+        site.whileAnswering = nil
+        await answer.open()
+        _ = await other.value
+        await model.signOut()
+        XCTAssertEqual(model.phase, .signedOut)
+        XCTAssertEqual(left, 1)
+        let stored = await account.credentials()
+        XCTAssertNil(stored)
+    }
+
+    /// The page that asked was closed before the answer came. That says nothing about the service.
+    @MainActor
+    func testARefreshThatIsCalledOffIsNoFailure() async throws {
+        let site = FakeSite(), account = make(site)
+        try await signIn(account, site)
+        let model = ServiceAccountModel(account: account, address: "https://svc.test", deviceName: nil)
+        await model.load()
+        site.meDelay = 60_000_000_000
+        let page = Task { await model.refresh() }
+        try await Task.sleep(nanoseconds: 50_000_000)
+        page.cancel()
+        await page.value
+        XCTAssertNil(model.error)
+        XCTAssertEqual(model.phase, .signedIn)
+        XCTAssertNotNil(model.ai)
+
+        // It can be asked again at once, and one that does fail says so.
+        site.meDelay = 0
+        site.membership = memberJSON
+        await model.refresh()
+        XCTAssertNotNil(model.membership)
+        site.offline = true
+        await model.refresh()
+        XCTAssertEqual(model.error?.code, "network")
+    }
+
+    /// An old question that is still waiting for its answer does not keep a new sign-in from
+    /// being asked about, and its answer changes nothing when it comes.
+    @MainActor
+    func testANewSignInIsAskedAboutBeforeAnOldAnswerComes() async throws {
+        let site = FakeSite(), account = make(site)
+        try await signIn(account, site)
+        let model = ServiceAccountModel(account: account, address: "https://svc.test", deviceName: nil)
+        await model.load()
+        let asked = expectation(description: "asked"), answer = Gate()
+        site.beforeMe = { asked.fulfill(); await answer.wait() }
+        let old = Task { await model.refresh() }
+        await fulfillment(of: [asked], timeout: 5)
+        await model.signOut()
+        site.beforeMe = nil
+        await model.signIn { page, _ in
+            let state = URLComponents(url: page, resolvingAgainstBaseURL: false)!.queryItems!.first { $0.name == "state" }!.value!
+            return site.agree(to: ServiceSignInRequest(address: "https://svc.test", state: state, codeVerifier: "", url: page))
+        }
+        XCTAssertEqual(model.phase, .signedIn)
+        XCTAssertNotNil(model.ai)
+        await answer.open()
+        await old.value
+        XCTAssertEqual(model.phase, .signedIn)
+        XCTAssertNotNil(model.ai)
+        XCTAssertNil(model.error)
+    }
+
+    /// Only a missing network sends the user to look for one. The system's own words, which are
+    /// often in another language, are not shown.
+    @MainActor
+    func testTroubleOnTheDeviceIsNotCalledTheNetwork() async throws {
+        let site = FakeSite(), store = MemoryStore()
+        let model = ServiceAccountModel(account: make(site, store: store), address: "https://svc.test", deviceName: nil)
+        await model.load()
+        func signIn() async {
+            await model.signIn { page, _ in
+                let state = URLComponents(url: page, resolvingAgainstBaseURL: false)!.queryItems!.first { $0.name == "state" }!.value!
+                return site.agree(to: ServiceSignInRequest(address: "https://svc.test", state: state, codeVerifier: "", url: page))
+            }
+        }
+
+        store.writingFails = -34018
+        await signIn()
+        XCTAssertEqual(model.phase, .signedOut)
+        XCTAssertEqual(ServiceText.message(for: try XCTUnwrap(model.error), chinese: true), "操作失败（NSOSStatusErrorDomain -34018）。")
+
+        store.writingFails = nil
+        site.offline = true
+        await signIn()
+        XCTAssertEqual(ServiceText.message(for: try XCTUnwrap(model.error), chinese: true), "无法连接服务，请检查网络后再试。")
+        XCTAssertEqual(ServiceText.message(for: try XCTUnwrap(model.error), chinese: false), "Could not reach the service. Check the network and try again.")
+
+        site.offline = false
+        await signIn()
+        XCTAssertEqual(model.phase, .signedIn)
+        XCTAssertNil(model.error)
+    }
+
     @MainActor
     func testModelSignsInThroughTheBrowser() async throws {
         let site = FakeSite(), account = make(site)
@@ -842,6 +1804,10 @@ final class ServiceAccountTests: XCTestCase {
         XCTAssertEqual(model.credentials?.email, "reader@example.test")
         XCTAssertEqual(model.ai, ServiceAIOffer(baseURL: "https://svc.test/api/ai/v1"))
         XCTAssertEqual(model.aiAllowance?.remaining, 298)
+        XCTAssertNil(model.aiModel)
+        site.modelNotice = ["model": "某某大模型", "filing": "某地-某某-2026"]
+        await model.refresh()
+        XCTAssertEqual(model.aiModel?.filing, "某地-某某-2026")
 
         // A second model (the app opened again) finds the session.
         let again = ServiceAccountModel(account: account, address: "https://svc.test", deviceName: nil)
@@ -857,19 +1823,28 @@ final class ServiceAccountTests: XCTestCase {
         XCTAssertNotNil(model.ai)
         site.offline = false
 
-        // The sign-in ended at the service: the screen goes back to signed out.
+        // The sign-in ended at the service: the screen goes back to signed out. That is not the
+        // user giving the account up, which only signing out here is.
+        var leaves = 0
+        model.onLeave = { leaves += 1 }
+        again.onLeave = { leaves += 1 }
         site.expireAccessToken()
         await model.refresh()
         XCTAssertEqual(model.phase, .signedOut)
         XCTAssertNil(model.ai)
+        XCTAssertNil(model.aiModel)
+        XCTAssertEqual(leaves, 0)
 
         await again.signOut()
         XCTAssertEqual(again.phase, .signedOut)
+        XCTAssertEqual(leaves, 1)
     }
 
-    /// The whole sign-in against a running stand-in of a site (rssd's
-    /// `scripts/rssd-site-services-mock.mjs --client xsime=xsime://sign-in --daily-signed-in 30`),
-    /// with the page's part played over HTTP. Skipped unless XSIME_SITE_MOCK holds its address.
+    /// The whole sign-in against a running stand-in of a site: rssd's
+    /// `scripts/rssd-site-services-mock.mjs --client xsime=xsime://sign-in --daily-signed-in 30`, or
+    /// the Center's own code, `rssd/local-site/serve.cjs --client xsime=xsime://sign-in`, behind
+    /// something that forwards `/api/ai/v1/` to `/api/ai/` as the site does. The page's part is
+    /// played over HTTP. Skipped unless XSIME_SITE_MOCK holds the address.
     func testWholeSignInAgainstASiteStandIn() async throws {
         guard let address = ProcessInfo.processInfo.environment["XSIME_SITE_MOCK"], !address.isEmpty else {
             throw XCTSkip("XSIME_SITE_MOCK is not set")
@@ -941,12 +1916,23 @@ final class ServiceAccountTests: XCTestCase {
         XCTAssertNotEqual(rotated?.accessToken, saved.accessToken)
         XCTAssertNotNil(status.offer)
 
-        // The old access token died with the refresh; the old refresh token ends the sign-in.
+        // The old access token died with the refresh.
         let direct = try ServiceClient(address: address)
         do { _ = try await direct.aiSession(token: saved.accessToken); XCTFail("an old access token worked") }
         catch let error as ServiceError { XCTAssertEqual(error.code, "account_token_invalid") }
-        do { _ = try await direct.refresh(refreshToken: saved.refreshToken); XCTFail("a spent refresh token worked") }
-        catch let error as ServiceError { XCTAssertEqual(error.code, "account_grant_invalid") }
+        // The old refresh token ends the sign-in. At the Center it does so only two minutes later:
+        // until then it may be a request that took long to arrive, and is told to wait.
+        func replay() async throws -> String? {
+            do { _ = try await direct.refresh(refreshToken: saved.refreshToken); return nil } catch let error as ServiceError { return error.code }
+        }
+        var refused = try await replay()
+        if refused == "account_rate_limited" {
+            status = try await account.aiStatus()
+            XCTAssertNotNil(status.offer, "a late request ended the sign-in")
+            _ = try await page("/local/clock", body: ["advance": 120])
+            refused = try await replay()
+        }
+        XCTAssertEqual(refused, "account_grant_invalid", "a spent refresh token worked")
         do { _ = try await account.aiStatus(); XCTFail("the sign-in survived a replay") }
         catch let error as ServiceError { XCTAssertTrue(error.isUnauthorized) }
         let ended = await account.credentials()
@@ -989,14 +1975,17 @@ final class ServiceAccountTests: XCTestCase {
         XCTAssertNotEqual(after["signedIn"] as? Bool, true)
     }
 
+    /// A code without a sentence of its own is shown in brackets. None of these may be.
     func testMessagesCoverTheServiceCodes() {
-        for code in ["invalid_address", "bad_response", "sign_in_mismatch", "account_client_unknown", "account_grant_invalid",
-                     "account_rate_limited", "account_wrong_password", "account_reauth_required", "service_unavailable", "account_token_invalid", "signed_out"] {
+        for code in ["network", "invalid_address", "bad_response", "sign_in_unavailable", "sign_in_mismatch", "account_client_unknown", "account_grant_invalid", "refresh_busy",
+                     "account_rate_limited", "ai_rate_limited", "account_wrong_password", "account_reauth_required", "service_unavailable", "account_token_invalid", "signed_out"] {
             let error = ServiceError(status: 400, code: code, message: "")
-            XCTAssertFalse(ServiceText.message(for: error, chinese: true).contains(code), code)
-            XCTAssertFalse(ServiceText.message(for: error, chinese: false).contains(code), code)
+            XCTAssertFalse(ServiceText.message(for: error, chinese: true).contains("（\(code)）"), code)
+            XCTAssertFalse(ServiceText.message(for: error, chinese: false).contains("(\(code))"), code)
         }
-        XCTAssertTrue(ServiceText.message(for: ServiceError(status: 500, code: "new_code", message: ""), chinese: false).contains("new_code"))
+        let unknown = ServiceError(status: 500, code: "new_code", message: "")
+        XCTAssertTrue(ServiceText.message(for: unknown, chinese: true).contains("（new_code）"))
+        XCTAssertTrue(ServiceText.message(for: unknown, chinese: false).contains("(new_code)"))
         for status in [401, 403, 429, 502, 503] { XCTAssertNotNil(BuiltInAI.message(status: status, chinese: true)) }
         XCTAssertNil(BuiltInAI.message(status: 400, chinese: true))
     }
@@ -1028,11 +2017,10 @@ final class WatchAIHandoffTests: XCTestCase {
     private let offer = BuiltInAI.provider(for: ServiceAIOffer(baseURL: "https://xsime.com/api/ai/v1"), name: "犀术AI")
     private let other = ProviderConfiguration(id: UUID(), name: "Own", baseURL: "https://own.example/v1", model: "m")
 
-    func testThePhoneGrantsOnlyAnAgreedBuiltInAI() {
-        XCTAssertEqual(WatchAIHandoff.decide(providers: [other], consents: [other.consentIdentity], serviceEnabled: true), .failure(.noAI))
-        XCTAssertEqual(WatchAIHandoff.decide(providers: [offer], consents: [offer.consentIdentity], serviceEnabled: false), .failure(.noAI))
-        XCTAssertEqual(WatchAIHandoff.decide(providers: [other, offer], consents: [other.consentIdentity], serviceEnabled: true), .failure(.noConsent))
-        XCTAssertEqual(WatchAIHandoff.decide(providers: [other, offer], consents: [offer.consentIdentity], serviceEnabled: true), .success(offer))
+    func testThePhoneGrantsOnlyTheBuiltInAI() {
+        XCTAssertEqual(WatchAIHandoff.decide(providers: [other], serviceEnabled: true), .failure(.noAI))
+        XCTAssertEqual(WatchAIHandoff.decide(providers: [offer], serviceEnabled: false), .failure(.noAI))
+        XCTAssertEqual(WatchAIHandoff.decide(providers: [other, offer], serviceEnabled: true), .success(offer))
     }
 
     func testAGrantTravelsAndComesBackAsTheSameProvider() throws {
@@ -1047,6 +2035,25 @@ final class WatchAIHandoffTests: XCTestCase {
                                          instruction: WatchAIHandoff.instruction(chinese: true), consent: provider.consentIdentity)
         XCTAssertEqual(request.url?.absoluteString, "https://xsime.com/api/ai/v1/messages")
         XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer access")
+
+        // The model notice goes along when the phone has one.
+        let named = WatchAIHandoff.Grant(baseURL: offer.baseURL, token: "access", expiresAt: now + 3600,
+                                         model: ServiceAIModelNotice(name: "某某大模型", filing: "某地-某某-2026"))
+        XCTAssertEqual(try WatchAIHandoff.decode(WatchAIHandoff.reply(named), now: now).get(), named)
+        XCTAssertNil(WatchAIHandoff.reply(grant)["modelName"])
+    }
+
+    /// The watch asks the service itself what is left, with the token it was handed.
+    func testAGrantCanAskForTheAllowance() async throws {
+        let site = FakeSite(), account = ServiceAccount(store: MemoryStore(), transport: site)
+        let request = try await account.beginSignIn(address: "https://svc.test")
+        try await account.completeSignIn(request, callback: site.agree(to: request), deviceName: nil)
+        let grant = WatchAIHandoff.Grant(baseURL: "https://svc.test/api/ai/v1", token: site.access, expiresAt: Date() + 3600)
+        let allowance = await grant.allowance(transport: site)
+        XCTAssertEqual(allowance, ServiceAIAllowance(limit: 300, remaining: 298))
+        site.offline = true
+        let unreachable = await grant.allowance(transport: site)
+        XCTAssertNil(unreachable)
     }
 
     func testTheWatchRefusesWhatItCannotTrust() {

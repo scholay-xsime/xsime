@@ -2485,6 +2485,7 @@ final class ActionPluginHost {
     }
 
     private static func streamFailureSummary(_ message: String) -> String {
+        if message.contains("没有通过审核") { return "没有通过审核" }
         if message.contains("超时") { return "生成超时" }
         if message.contains("目标") { return "评论目标已变化" }
         if message.contains("取消") || message.contains("删除") { return "生成已取消" }
@@ -3491,10 +3492,11 @@ final class ActionPluginHost {
                                           origin: origin,
                                           pluginMetadata: metadata)
             } else {
+                let title = block.title ?? targetSummary ?? plugin.manifest.name
                 switch inboundBus.submitDetailed(
                     origin: origin,
                     text: block.text,
-                    title: block.title ?? targetSummary ?? plugin.manifest.name,
+                    title: invocation.action.preparePath == nil ? title : AIGeneratedLabel.titled(title),
                     pluginMetadata: metadata
                 ) {
                 case .pending, .staged:
@@ -3673,6 +3675,15 @@ extension ActionPluginHost: WorkbenchManualGenerationControls,
         // owner switch; BufferModel itself verifies that it is still a bound,
         // non-reviewed plugin block and never acts on a replacement UUID.
         return bufferModel.markPluginBlockStale(id: id)
+    }
+
+    /// The plug-in made only the prompt; the connector the user has chosen wrote the text. One that
+    /// waited in the Mailbox while the app was started again no longer knows which action it is from.
+    func isWrittenByAI(_ block: BufferModel.Block) -> Bool {
+        guard case let .plugin(id) = block.origin, let plugin = plugins[id] else { return false }
+        return plugin.manifest.actions.contains {
+            $0.preparePath != nil && (block.pluginMetadata == nil || $0.id == block.pluginMetadata?.actionId)
+        }
     }
 
     private func preparedDeliveryBlock(

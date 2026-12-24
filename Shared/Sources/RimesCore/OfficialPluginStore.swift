@@ -89,9 +89,13 @@ public final class OfficialPluginStore {
         guard let file = try? safeFile(id + ".state.json") else { return nil }
         if FileManager.default.fileExists(atPath: file.path) {
             guard let data = try? boundedRead(file, limit: 4096),
-                  let state = try? JSONDecoder().decode(State.self, from: data),
-                  state.sha256 == entry.sha256 else { return nil }
-            return state
+                  let state = try? JSONDecoder().decode(State.self, from: data) else { return nil }
+            guard state.sha256 != entry.sha256 else { return state }
+            // Written before an update of the app brought another package. What the user chose
+            // stays as it was; the content is the package in the app, never the older one.
+            guard Self.isWhole(state) else { return nil }
+            return State(installationID: state.installationID, installed: state.installed, enabled: state.enabled,
+                         bundled: true, sha256: entry.sha256)
         }
         var legacy = legacyProfile
         guard let migrationFile = try? safeFile("migration.json") else { return nil }
@@ -103,6 +107,12 @@ public final class OfficialPluginStore {
         let available = legacy || entry.platforms[platform]?.distribution == "bundled"
         return State(installationID: "bundled-" + entry.sha256, installed: available, enabled: available,
                      bundled: true, sha256: entry.sha256)
+    }
+
+    /// Whether a receipt for another package says something `write` could have put there.
+    private static func isWhole(_ state: State) -> Bool {
+        !state.installationID.isEmpty && (state.installed || !state.enabled)
+            && state.sha256.utf8.count == 64 && state.sha256.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
     }
 
     public func isEnabled(legacyID: String) -> Bool {

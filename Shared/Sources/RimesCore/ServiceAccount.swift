@@ -71,6 +71,9 @@ public struct ServiceCredentials: Codable, Equatable, Sendable {
     /// What the service's owner has granted the account, as the service last said. Absent for
     /// an ordinary account and in sessions stored before memberships existed.
     public var membership: ServiceMembership?
+    /// Whether the service may use the account's conversations to improve the answers. Absent
+    /// where the service does not offer the choice.
+    public var improvement: Bool?
 
     /// An account without an address has no password either: its owner signs in through a
     /// platform, and the service deletes it only from its own page.
@@ -86,33 +89,47 @@ public struct ServiceCredentials: Codable, Equatable, Sendable {
 
 /// What the signed-in service's AI offers the account now.
 public struct ServiceAIStatus: Equatable, Sendable {
-    /// Nil when the service has no AI for this account.
+    /// Nil when the service has no AI for this account: it is switched off, or it allows the
+    /// account no requests at all.
     public var offer: ServiceAIOffer?
     public var allowance: ServiceAIAllowance?
+    public var model: ServiceAIModelNotice?
 }
 
 /// Owns this device's session with one service: sign-in, token refresh and sign-out.
 /// Accounts are optional; nothing here runs unless the user signs in.
 public actor ServiceAccount {
     static let credentialsKey = "site-credentials"
+    /// Why the service ended the last sign-in on this device.
+    static let endingKey = "site-ending"
     /// Refresh this long before the access token expires.
     static let refreshMargin: TimeInterval = 60
 
     private let store: ServiceSecretStore
     private let transport: ServiceTransport
-    private let now: @Sendable () -> Date
+    let now: @Sendable () -> Date
     private var cached: ServiceCredentials?
     private var refreshing: Task<ServiceCredentials, Error>?
+    /// How often the account's choice was changed from here, to tell an older answer by.
+    private var choices = 0
     private let refreshLock: URL?
+    private let patience: TimeInterval
+    private let backgroundTime: BackgroundTime
 
     /// `refreshLock` is a file both the app and the keyboard extension can open. Holding a lock
     /// on it while refreshing keeps the two from presenting the same refresh token at once,
-    /// which the service treats as theft and answers by ending the session.
+    /// which the service treats as theft and answers by ending the session. `patience` is how
+    /// long to wait for the other one. `backgroundTime` is how this process asks not to be
+    /// suspended meanwhile.
     public init(store: ServiceSecretStore,
                 transport: ServiceTransport = URLSessionServiceTransport(),
                 refreshLock: URL? = nil,
+                patience: TimeInterval = 10,
+                backgroundTime: BackgroundTime = .unlimited,
                 now: @escaping @Sendable () -> Date = Date.init) {
         self.refreshLock = refreshLock
+        self.patience = patience
+        self.backgroundTime = backgroundTime
         self.store = store
         self.transport = transport
         self.now = now
@@ -131,6 +148,12 @@ public actor ServiceAccount {
         return cached
     }
 
+    /// False when the store itself cannot be read now, as while the device is locked. Nothing
+    /// is known of the session then, and it must not be taken for a signed-out one.
+    public func isReadable() -> Bool {
+        do { _ = try store.read(Self.credentialsKey); return true } catch { return false }
+    }
+
     private func save(_ credentials: ServiceCredentials?) throws {
         if let credentials {
             try store.write(try JSONEncoder().encode(credentials), key: Self.credentialsKey)
@@ -145,7 +168,7 @@ public actor ServiceAccount {
                            accessExpiresAt: now().addingTimeInterval(TimeInterval(tokens.expiresIn)),
                            refreshToken: tokens.refreshToken,
                            identities: tokens.account.identities.isEmpty ? nil : tokens.account.identities,
-                           membership: tokens.account.membership)
+                           membership: tokens.account.membership, improvement: tokens.account.improvement)
     }
 
     // MARK: Sign-in
@@ -163,7 +186,20 @@ public actor ServiceAccount {
         let client = try ServiceClient(address: request.address, transport: transport)
         let next = credentials(try await client.exchange(code: code, for: request, deviceName: deviceName), address: client.origin)
         try save(next)
+        try? store.delete(Self.endingKey)
         return next
+    }
+
+    /// Why the service ended the sign-in that was here, until there is a new one or the user
+    /// signs out. The keyboard is often the one that is told, and the app has the page to say it on.
+    public func ending() -> ServiceError? {
+        guard let data = try? store.read(Self.endingKey), let ending = try? JSONDecoder().decode(Ending.self, from: data) else { return nil }
+        return ServiceError(status: 401, code: ending.code, message: "", reason: ending.reason)
+    }
+
+    private struct Ending: Codable {
+        var code: String
+        var reason: String?
     }
 
     // MARK: Authorized calls
@@ -171,22 +207,12 @@ public actor ServiceAccount {
     private func refreshed(from stale: ServiceCredentials) async throws -> ServiceCredentials {
         if let refreshing { return try await refreshing.value }
         let task = Task { () throws -> ServiceCredentials in
-            let lock = await Self.acquire(self.refreshLock)
-            defer { if let lock { flock(lock, LOCK_UN); close(lock) } }
-            // Another process may already have rotated the tokens. Reusing a rotated refresh
-            // token ends the session on the server, so adopt the stored ones instead.
-            guard let stored = self.credentials() else { throw ServiceError.signedOut }
-            if stored.refreshToken != stale.refreshToken { return stored }
-            let client = try ServiceClient(address: stale.address, transport: self.transport)
             do {
-                let next = self.credentials(try await client.refresh(refreshToken: stale.refreshToken), address: stale.address)
-                try self.save(next)
-                return next
-            } catch let error as ServiceError where error.endsSession {
-                // The service has ended this sign-in. A failure of any other kind (no network,
-                // too many requests, a fault at the service) leaves the session in place.
-                try? self.save(nil)
-                throw ServiceError(status: 401, code: error.code, message: error.message)
+                return try await self.inTurn("Refresh the sign-in") { _ in try await self.trade(stale) }
+            } catch let error as ServiceError where error == .refreshBusy {
+                // The other process may have stored its answer by now.
+                guard let stored = self.credentials(), stored.refreshToken != stale.refreshToken else { throw error }
+                return stored
             }
         }
         refreshing = task
@@ -194,18 +220,84 @@ public actor ServiceAccount {
         return try await task.value
     }
 
-    /// Waits for the cross-process refresh lock. Best effort: when the file cannot be opened
-    /// (a keyboard without Full Access) or the wait runs out, the refresh goes ahead unlocked.
-    private static func acquire(_ url: URL?) async -> Int32? {
-        guard let url else { return nil }
-        let fd = open(url.path, O_CREAT | O_RDWR, 0o600)
-        guard fd >= 0 else { return nil }
-        for _ in 0..<100 {
-            if flock(fd, LOCK_EX | LOCK_NB) == 0 { return fd }
-            try? await Task.sleep(nanoseconds: 100_000_000)
+    /// Trades the refresh token for a new pair and stores it. Only ever run in turn.
+    private func trade(_ stale: ServiceCredentials) async throws -> ServiceCredentials {
+        // Another process may already have rotated the tokens. Reusing a rotated refresh
+        // token ends the session on the server, so adopt the stored ones instead.
+        guard let stored = credentials() else { throw ServiceError.signedOut }
+        if stored.refreshToken != stale.refreshToken { return stored }
+        let client = try ServiceClient(address: stale.address, transport: transport)
+        let tokens: ServiceTokens
+        do {
+            tokens = try await client.refresh(refreshToken: stale.refreshToken)
+        } catch let error as ServiceError where error.endsSession {
+            // The service has ended this sign-in. A failure of any other kind (no network,
+            // too many requests, a fault at the service) leaves the session in place.
+            if credentials()?.refreshToken == stale.refreshToken {
+                try? save(nil)
+                try? store.write(JSONEncoder().encode(Ending(code: error.code, reason: error.reason)), key: Self.endingKey)
+            }
+            throw ServiceError(status: 401, code: error.code, message: error.message, reason: error.reason)
         }
-        close(fd)
-        return nil
+        // Signing out, or in again, waits for no turn. What it left meanwhile stands.
+        guard let current = credentials() else { throw ServiceError.signedOut }
+        guard current.refreshToken == stale.refreshToken else { return current }
+        var next = credentials(tokens, address: stale.address)
+        // An answer that leaves the choice out does not take it back: `me` says whether it is still offered.
+        if next.improvement == nil { next.improvement = current.improvement }
+        try save(next)
+        return next
+    }
+
+    /// Whose turn it is to change the stored session.
+    private enum Turn {
+        /// This process has the lock on the shared file.
+        case held(Int32)
+        /// No file was given: there is no other process.
+        case alone
+        /// The file cannot be opened, as by a keyboard without Full Access.
+        case unguarded
+
+        func end() {
+            guard case .held(let file) = self else { return }
+            flock(file, LOCK_UN)
+            close(file)
+        }
+    }
+
+    /// Waits until no other process is changing the session. Going ahead when that takes too long
+    /// would show the service one refresh token twice and end the sign-in, so it throws instead.
+    private func turn() async throws -> Turn {
+        guard let refreshLock else { return .alone }
+        let file = open(refreshLock.path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
+        guard file >= 0 else { return .unguarded }
+        for attempt in 0...Int(max(patience, 0) * 10) {
+            if attempt > 0 {
+                do { try await Task.sleep(nanoseconds: 100_000_000) } catch { close(file); throw error }
+            }
+            if flock(file, LOCK_EX | LOCK_NB) == 0 { return .held(file) }
+        }
+        close(file)
+        throw ServiceError.refreshBusy
+    }
+
+    /// Runs `work` while no other process changes the session, and in time asked of the system: it
+    /// is not suspended with the lock, nor between an answer and storing it. `isGuarded` is
+    /// false when another process might be at it all the same. Throws `ServiceError.refreshBusy`
+    /// when there was no turn to have or the time ran out; the session is then as it was.
+    private func inTurn<T: Sendable>(_ reason: String, _ work: @escaping @Sendable (_ isGuarded: Bool) async throws -> T) async throws -> T {
+        do {
+            return try await backgroundTime.run(reason) {
+                let turn = try await self.turn()
+                defer { turn.end() }
+                // Nothing is asked of the service when there is no time to store its answer.
+                try Task.checkCancellation()
+                if case .unguarded = turn { return try await work(false) }
+                return try await work(true)
+            }
+        } catch where error is CancellationError || (error as? URLError)?.code == .cancelled {
+            throw ServiceError.refreshBusy
+        }
     }
 
     /// A valid access token for a request made outside `ServiceClient`, refreshed first when
@@ -235,18 +327,19 @@ public actor ServiceAccount {
         }
     }
 
-    /// The built-in AI the signed-in service offers this account, and today's allowance.
+    /// The built-in AI the signed-in service offers this account, and the requests it has left.
     /// A service whose AI is switched off answers 403: that is "no AI", not a failure.
     public func aiStatus() async throws -> ServiceAIStatus {
         do {
             return try await authorized { client, token in
                 let session = try await client.aiSession(token: token)
-                guard session.signedIn else { return ServiceAIStatus(offer: nil, allowance: nil) }
-                return ServiceAIStatus(offer: ServiceAIOffer(baseURL: client.aiBaseURL),
-                                       allowance: ServiceAIAllowance(limit: session.limit, remaining: session.remaining))
+                guard session.signedIn else { return ServiceAIStatus() }
+                // An allowance of nothing is kept, so the account page can say why there is no AI.
+                return ServiceAIStatus(offer: session.allowance.limit > 0 ? ServiceAIOffer(baseURL: client.aiBaseURL) : nil,
+                                       allowance: session.allowance, model: session.model)
             }
         } catch let error as ServiceError where error.status == 403 || error.status == 404 {
-            return ServiceAIStatus(offer: nil, allowance: nil)
+            return ServiceAIStatus()
         }
     }
 
@@ -260,28 +353,64 @@ public actor ServiceAccount {
     /// service throws what the transport reports.
     @discardableResult
     public func refreshAccount() async throws -> ServiceCredentials {
-        let info: ServiceAccountInfo
+        let asked = choices
+        var answer: ServiceAccountInfo
         do {
-            info = try await authorized { client, token in try await client.account(token: token) }
+            answer = try await authorized { client, token in try await client.account(token: token) }
         } catch let error as ServiceError where !error.isUnauthorized {
             guard let known = credentials() else { throw ServiceError.signedOut }
             return known
         }
+        guard let known = credentials() else { throw ServiceError.signedOut }
+        // Chosen here while this answer was on its way: it may be from before.
+        if asked != choices { answer.improvement = known.improvement }
+        let info = answer
         func differs(_ stored: ServiceCredentials) -> Bool {
             stored.email != info.email || (stored.identities ?? []) != info.identities || stored.membership != info.membership
+                || stored.improvement != info.improvement
         }
-        guard let known = credentials() else { throw ServiceError.signedOut }
         guard differs(known) else { return known }
-        // Under the refresh lock, and read again inside it: tokens another process has just
-        // traded must not be written back as they were before.
-        let lock = await Self.acquire(refreshLock)
-        defer { if let lock { flock(lock, LOCK_UN); close(lock) } }
+        return try await amend { current in
+            current.email = info.email
+            current.identities = info.identities.isEmpty ? nil : info.identities
+            current.membership = info.membership
+            current.improvement = info.improvement
+        }
+    }
+
+    /// Writes something the service said of the account into the stored session, and returns the
+    /// session as it is stored then.
+    private func amend(_ change: @escaping @Sendable (inout ServiceCredentials) -> Void) async throws -> ServiceCredentials {
+        do {
+            return try await inTurn("Store the account") { isGuarded in try await self.adopt(change, isGuarded: isGuarded) }
+        } catch let error as ServiceError where error == .refreshBusy {
+            // Not written this time. The service is asked again before long.
+            guard let current = credentials() else { throw ServiceError.signedOut }
+            return current
+        }
+    }
+
+    /// Read again in turn, and written only then: tokens another process has just traded must not
+    /// be put back as they were before.
+    private func adopt(_ change: @Sendable (inout ServiceCredentials) -> Void, isGuarded: Bool) throws -> ServiceCredentials {
         guard var current = credentials() else { throw ServiceError.signedOut }
-        current.email = info.email
-        current.identities = info.identities.isEmpty ? nil : info.identities
-        current.membership = info.membership
+        guard isGuarded else { return current }
+        change(&current)
         try save(current)
         return current
+    }
+
+    /// Says for the account whether the service may use its conversations to improve the answers,
+    /// and stores the choice. Saying no also has the service delete what it kept for this. A
+    /// failure to reach the service leaves the choice as it was here; whether it was made there
+    /// all the same, `refreshAccount` tells.
+    public func setImprovement(_ agree: Bool) async throws {
+        try await authorized { client, token in
+            try await client.setImprovement(agree, notice: BuiltInAI.improveNotice, token: token)
+        }
+        choices += 1
+        // The service has it. Where it cannot be written here now, the next look at the account brings it.
+        _ = try? await amend { $0.improvement = agree }
     }
 
     /// Asks the service whether this sign-in still stands, by trading the refresh token for a
@@ -300,7 +429,13 @@ public actor ServiceAccount {
     /// Data on this device is not touched.
     public func deleteAccount(password: String) async throws {
         try await authorized { client, token in try await client.deleteAccount(token: token, password: password) }
+        forget()
+    }
+
+    /// Forgets the sign-in because the user is done with it, not because the service ended it.
+    func forget() {
         try? save(nil)
+        try? store.delete(Self.endingKey)
     }
 
     // MARK: Sign-out
@@ -310,6 +445,6 @@ public actor ServiceAccount {
         if let current = credentials(), let client = try? ServiceClient(address: current.address, transport: transport) {
             try? await client.revoke(refreshToken: current.refreshToken)
         }
-        try? save(nil)
+        forget()
     }
 }

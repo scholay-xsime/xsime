@@ -28,6 +28,8 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<key>NSCameraUsageDescription</key>
+	<string>XSIME uses the camera only to scan the QR code that XSIME shows on your Mac, to pair the two devices. No picture is saved or sent.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Experimental voice input records only between your taps on the microphone key in the XSIME keyboard, to turn your speech into Buffer text.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>

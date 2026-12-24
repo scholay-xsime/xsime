@@ -66,6 +66,7 @@ targets:
       properties:
         CFBundleDisplayName: XSIME
         CFBundleDevelopmentRegion: en
+        NSCameraUsageDescription: XSIME uses the camera only to scan the QR code that XSIME shows on your Mac, to pair the two devices. No picture is saved or sent.
         NSPhotoLibraryAddUsageDescription: Save the typing statistics image you choose to your photo library. XSIME does not read your photos.
         NSMicrophoneUsageDescription: Experimental voice input records only between your taps on the microphone key in the XSIME keyboard, to turn your speech into Buffer text.
         NSSpeechRecognitionUsageDescription: Experimental voice input uses Apple speech recognition to turn what you say into Buffer text, on the device when it is supported.
@@ -179,6 +180,8 @@ targets:
       - Tests
       - path: Keyboard
         excludes: [ZinniaBridge.mm]
+      # The watch app has no test target of its own.
+      - path: Watch/AskModel.swift
     dependencies:
       - target: RIMES
       - package: RimesCore

@@ -88,6 +88,8 @@ private enum StandaloneRimeCommandRules {
         "gateway-settings-render",
         "codex-settings-render",
         "claude-settings-render",
+        "account-render",
+        "account-e2e",
         "codex-buffer-render",
     ]
 
@@ -951,6 +953,10 @@ if CommandLine.arguments.contains("scholay-academic-smoke") {
 if CommandLine.arguments.contains("built-in-ai-e2e") {
     exit(runBuiltInAIEndToEnd() ? 0 : 1)
 }
+if CommandLine.arguments.contains("account-smoke") {
+    Task { @MainActor in exit(await runAccountSmokeTest() ? 0 : 1) }
+    RunLoop.main.run()
+}
 if CommandLine.arguments.contains("built-in-ai-smoke") {
     exit(runBuiltInAIProviderSmokeTest() ? 0 : 1)
 }
@@ -1473,6 +1479,22 @@ if let i = CommandLine.arguments.firstIndex(of: "codex-buffer-render"), i + 1 < 
     guard controller.renderForPreview(to: CommandLine.arguments[i + 1], scale: 2, panelWidth: 760) else { exit(1) }
     exit(controller.imageResultMailboxButtonForSmoke(outputPath: CommandLine.arguments[i + 1]) ? 0 : 1)
 }
+if let i = CommandLine.arguments.firstIndex(of: "account-render"), i + 1 < CommandLine.arguments.count {
+    isolatePreviewUserDir()
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    let directory = CommandLine.arguments[i + 1]
+    Task { @MainActor in exit(await renderAccountPages(to: directory) ? 0 : 1) }
+    app.run()
+}
+if let i = CommandLine.arguments.firstIndex(of: "account-e2e"), i + 1 < CommandLine.arguments.count {
+    isolatePreviewUserDir()
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    let directory = CommandLine.arguments[i + 1]
+    Task { @MainActor in exit(await runAccountEndToEnd(to: directory) ? 0 : 1) }
+    app.run()
+}
 if let i = CommandLine.arguments.firstIndex(of: "claude-settings-render"), i + 1 < CommandLine.arguments.count {
     isolatePreviewUserDir()
     let app = NSApplication.shared
@@ -1843,6 +1865,9 @@ InboundBus.shared.onChange = {
     MailboxWindowController.refreshIfOpen()
 }
 LocalGateway.shared.startIfEnabled()
+
+// This Mac as one of the account's devices: connects only once it has been used as one.
+MainActor.assumeIsolated { MacAccount.startIfUsed() }
 
 // No standalone NSStatusItem: ETInput's commands are supplied by
 // RIMESController.menu() under the system input-source icon.
@@ -4683,6 +4708,7 @@ private func runPreparedActionConnectorSmokeTest() -> Bool {
     var epochs = FocusEpochState()
     focusBox.token = epochs.activate()
     let model = BufferModel()
+    let bus = InboundBus()
     let plugin = InstalledActionPlugin(
         manifest: manifest,
         directory: URL(fileURLWithPath: "/tmp/prepared.etplugin", isDirectory: true)
@@ -4692,7 +4718,7 @@ private func runPreparedActionConnectorSmokeTest() -> Bool {
         client: transport,
         focus: focusBox.access,
         bufferModel: model,
-        inboundBus: InboundBus(),
+        inboundBus: bus,
         pluginLoader: { _ in [plugin] },
         connectorProvider: { connector },
         runtimeBindingIsCurrent: { _, candidate in candidate == binding }
@@ -4824,6 +4850,17 @@ private func runPreparedActionConnectorSmokeTest() -> Bool {
           ],
           host.deliveryPendingBlocks[0].pluginMetadata?.pluginId == "prepared",
           host.deliveryPendingBlocks[0].pluginMetadata?.contextId == "prepared-context",
+          // The connector wrote these three. Not the user's text, nor what another action made.
+          model.blocks.filter(host.isWrittenByAI).map(\.text) == [
+            "stale primary result",
+            "连接器生成结果一",
+            "连接器生成结果二",
+            "连接器生成结果三",
+          ],
+          host.isWrittenByAI(BufferModel.Block(text: "重启前的结果", origin: .plugin(id: "prepared"))),
+          !host.isWrittenByAI(BufferModel.Block(text: "别的插件", origin: .plugin(id: "other"))),
+          AIGeneratedLabel.isNeeded(workspace: nil, snapshot: nil, blocks: model.blocks, host: host),
+          !AIGeneratedLabel.isNeeded(workspace: nil, snapshot: nil, blocks: Array(model.blocks.prefix(2)), host: host),
           !host.hasIncompleteDeliveryBlocks,
           host.primaryAction == .deliver,
           !host.generate() else {
@@ -5063,6 +5100,32 @@ private func runPreparedActionConnectorSmokeTest() -> Bool {
             == terminalResult.terminalDrain,
           host.deliveryPendingBlocks.isEmpty else {
         print("FAILED: prepared terminal result did not emit one deferred close context")
+        return false
+    }
+
+    // A result that comes after the page has changed waits in the Mailbox and says who wrote it.
+    connector.blocks = [AITextProviderBlock(index: 0, text: "迟到的结果", title: "候选")]
+    connector.holdsCompletion = true
+    let requestsBefore = connector.requests.count
+    guard host.generate(),
+          runMainLoopUntil({ connector.requests.count == requestsBefore + 1 }) else {
+        print("FAILED: prepared late result fixture did not start")
+        return false
+    }
+    transport.statusResult = .success(ActionPluginStatus(
+        available: true,
+        contextId: "another-page",
+        mode: "direct",
+        actionId: action.id,
+        label: "生成话术",
+        targetSummary: "直评目标",
+        updatedAt: Date().timeIntervalSince1970
+    ))
+    connector.complete()
+    guard runMainLoopUntil({ bus.pendingCount == 1 }),
+          bus.pending.first?.text == "迟到的结果",
+          bus.pending.first?.title == "AI 生成 · 候选" else {
+        print("FAILED: a late AI result does not say in the inbox what it is", bus.pending.map(\.title))
         return false
     }
     return true
@@ -6978,11 +7041,12 @@ private func runWorkbenchShelfAlignmentProbe() -> Bool {
     let statusIndicators = NSStackView()
     let functionMenu = NSView()
     let exchangeEdit = NSView()
+    let sendToPhone = NSView()
     let targetAssociation = NSView()
     let autoSend = NSView()
     let autoSendCloseAfterLast = NSView()
     let close = NSView()
-    for control in [functionMenu, exchangeEdit, autoSend,
+    for control in [functionMenu, exchangeEdit, sendToPhone, autoSend,
                     autoSendCloseAfterLast, targetAssociation, close] {
         control.translatesAutoresizingMaskIntoConstraints = false
         control.widthAnchor.constraint(equalToConstant: 22).isActive = true
@@ -6996,6 +7060,7 @@ private func runWorkbenchShelfAlignmentProbe() -> Bool {
         flexibleSpace: flexibleSpace,
         statusIndicators: statusIndicators,
         exchangeEdit: exchangeEdit,
+        sendToPhone: sendToPhone,
         autoSend: autoSend,
         autoSendCloseAfterLast: autoSendCloseAfterLast,
         targetAssociation: targetAssociation,
@@ -7965,11 +8030,11 @@ func runBufferWindowSmokeTest() -> Bool {
           BufferWorkbenchLayout.railOverlay
             == [.clipboardImport, .copyResult, .send],
           BufferWorkbenchLayout.toolbar
-            == [.functionMenu, .pluginActions, .status, .exchangeEdit,
+            == [.functionMenu, .pluginActions, .status, .exchangeEdit, .sendToPhone,
                 .autoSend, .autoSendCloseAfterLast, .targetAssociation, .close],
           BufferWorkbenchLayout.hoverControls
             == [.copyResult, .send, .clipboardImport, .functionMenu,
-                .pluginActions, .exchangeEdit, .autoSend, .close],
+                .pluginActions, .exchangeEdit, .sendToPhone, .autoSend, .close],
           BufferWorkbenchLayout.passiveControls
             == [.bufferRail, .status, .targetAssociation],
           BufferWorkbenchLayout.toolbarInitiallyExpanded,
@@ -12199,6 +12264,11 @@ func runBufferWindowSmokeTest() -> Bool {
             .appendingPathComponent("09-image-mailbox-button.png").path
     ) else {
         print("FAILED: image result Mailbox button")
+        return false
+    }
+
+    if let problem = MainActor.assumeIsolated({ aiGeneratedLabelProblem(pictures: transitionRoot) }) {
+        print("FAILED: the label for what an AI wrote:", problem)
         return false
     }
 

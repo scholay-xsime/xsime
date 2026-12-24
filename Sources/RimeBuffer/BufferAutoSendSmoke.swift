@@ -300,6 +300,39 @@ func runBufferAutoSendClockSmoke() -> Bool {
         print("FAILED: deferred auto-send survived explicit source pause")
         return false
     }
+    // Text from another device, and what was made of it, waits for the user: no countdown
+    // while it is next, whatever is behind it. The user's own send still delivers it.
+    let received = BufferModel.Block(text: "from the phone", origin: .remotePeer(deviceID: "phone", name: "iPhone"))
+    let derived = BufferModel.Block(text: "made of it", origin: .processor(id: "translate", allowsRemoteMirror: false))
+    let remote = AutoSendProbeSource()
+    var typed: [String] = []
+    let explicit = BufferDeliveryCoordinator(
+        model: BufferModel(),
+        dependencies: .init(
+            resolveTarget: { _ in
+                .init(token: token, compositionActive: false, resolveComposition: {},
+                      deliver: { block in typed.append(block.text); return true })
+            },
+            secureInputEnabled: { false },
+            validatePlugin: { _, _, completion in completion(.allowed) },
+            refreshUI: {}
+        ),
+        contentSourceResolver: { remote }
+    )
+    for head in [received, derived] {
+        remote.deliveryPendingBlocks = [head, first]
+        guard explicit.automaticDeliverySnapshot() == nil, explicit.availability() == .ready else {
+            print("FAILED: text from another device could be sent by the countdown")
+            return false
+        }
+    }
+    remote.deliveryPendingBlocks = [first, received]
+    guard explicit.automaticDeliverySnapshot() != nil,
+          explicit.sendAll(resolveCompositionIfNeeded: false, expectedToken: token).sentCount == 2,
+          typed == [first.text, received.text] else {
+        print("FAILED: text from another device could not be sent by the user")
+        return false
+    }
     // A live client whose box cannot be named is not a target: nothing is
     // offered for sending and the countdown never starts.
     let boxSource = AutoSendProbeSource()

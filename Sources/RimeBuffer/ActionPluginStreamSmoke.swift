@@ -1921,14 +1921,34 @@ private func runActionPluginStreamHostSmokeTest() -> Bool {
         return streamSmokeFail("closing the workbench did not clear only the failure status")
     }
 
+    // Text the service's review did not let through would be turned down again: the user learns
+    // that it is the words, not that something went wrong.
+    timeoutHost.invoke(timeoutKey)
+    guard timeoutTransport.invocations.count == 8 else {
+        return streamSmokeFail("refused-text invocation did not start")
+    }
+    timeoutTransport.invocations[7].completion(.failure(
+        ActionPluginStreamError.remote("这段内容没有通过审核，请换个说法再试。")
+    ))
+    guard streamSmokeRunLoopUntil({ timeoutTransport.invocations[7].task.cancelled }),
+          timeoutHost.workbenchFailureMessage == "没有通过审核",
+          BufferWorkbenchStatusText.help(
+              for: .ready,
+              secureInput: false,
+              pluginFailure: timeoutHost.workbenchFailureMessage
+          ) == "这段内容没有通过审核，请换个说法再试。" else {
+        return streamSmokeFail("a refused text looks like a fault")
+    }
+    timeoutHost.cancelActiveInvocationForWorkbench()
+
     // Session protection must revoke parked continuations too. Otherwise a
     // stream moved to the background just before lock/secure-input could write
     // into the inbox after the protected transition.
     timeoutHost.invoke(timeoutKey)
-    guard timeoutTransport.invocations.count == 8 else {
+    guard timeoutTransport.invocations.count == 9 else {
         return streamSmokeFail("protected-background invocation did not start")
     }
-    let protectedInvocation = timeoutTransport.invocations[7]
+    let protectedInvocation = timeoutTransport.invocations[8]
     var protectedEpochs = FocusEpochState()
     timeoutFocus.token = protectedEpochs.activate()
     timeoutHost.focusDidChange()

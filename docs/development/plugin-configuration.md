@@ -90,6 +90,8 @@ Plugin 提供的可信配置。插件设置必须通过
 
 ## 4. UI 与可访问性
 
+- AI 写的内容旁边必须一直有"内容由 AI 生成"。Buffer 里由宿主显示，插件不用自己画：`DerivedBufferWorkspace.writesWithAI` 默认为
+  `true`，结果确实不经过 AI 的插件才改成 `false`，并把它加进 `aiGeneratedLabelProblem` 里不标识的名单。
 - “设置 › 插件”中所有具有配置 schema 的插件统一显示“设置…”按钮。
 - 表单由宿主生成，密码使用 `NSSecureTextField`；普通文本和安全文本
   都在显式点击“保存”后才持久化。
