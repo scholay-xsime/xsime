@@ -16,10 +16,29 @@ final class MobileEngine: InputEngine {
     var currentSnapshot: EngineSnapshot {
         .init(preedit: rawSnapshot.preedit, candidates: rawSnapshot.candidates.map(output))
     }
-    init() {
+    /// Asleep, it keeps the user dictionary closed and only remembers what is chosen.
+    private(set) var isAsleep: Bool
+    private var chosenAsleep: (() -> Bool)?
+    /// The keyboard starts with the engine `asleep` and wakes it when it shows. iOS also loads the keyboard where
+    /// another one is in use, does not say when it is done with it, and ends a process that it suspends with the
+    /// user dictionary open (`0xdead10cc`).
+    init(asleep: Bool = false) {
+        isAsleep = asleep
         // Imported learned words stay on disk even if no imported scheme is selected again.
         try? Self.excludeImportedUserDataFromBackup()
-        _ = configureBuiltIn()
+        if !asleep { _ = configureBuiltIn() }
+    }
+    /// Opens what was chosen in the meantime. False when that fails; choosing it again then says why.
+    @discardableResult func wake() -> Bool {
+        isAsleep = false
+        defer { chosenAsleep = nil }
+        return chosenAsleep?() ?? true
+    }
+    private func choose(_ open: @escaping () -> Bool) -> Bool {
+        rawSnapshot = .init(); candidateReadings = []; provenance.reset(); lastError = ""
+        guard isAsleep else { return open() }
+        chosenAsleep = open; available = true
+        return true
     }
     private static var applicationSupport: URL { FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0] }
     /// Imported schemes learn into `RimeImported/<package>`, apart from the built-in RimeUser.
@@ -54,15 +73,19 @@ final class MobileEngine: InputEngine {
         } catch { available = false }
         return available
     }
-    func select(schema: String) -> Bool {
-        rawSnapshot = .init(); candidateReadings = []; provenance.reset(); lastError = ""
+    func select(schema: String) -> Bool { choose { [unowned self] in open(schema: schema) } }
+    private func open(schema: String) -> Bool {
         available = configureBuiltIn() && (bridge?.selectSchema(schema) ?? false)
         if available { bridge?.setInputOptions((mobileInputHabitsStore().load().schemes["builtin:" + schema] ?? [:]).mapValues { NSNumber(value: $0) }) }
         if !available { lastError = bridge?.lastError ?? "输入引擎不可用" }
         return available
     }
     func selectImported(_ selection: RimeSchemeSelection, store: RimeSchemeStore = .init(), schemaID: String? = nil) -> Bool {
-        rawSnapshot = .init(); candidateReadings = []; provenance.reset(); lastError = ""
+        // A package that was deleted is known without opening anything.
+        if isAsleep && store.resolve(selection) == nil { return false }
+        return choose { [unowned self] in openImported(selection, store: store, schemaID: schemaID) }
+    }
+    private func openImported(_ selection: RimeSchemeSelection, store: RimeSchemeStore, schemaID: String?) -> Bool {
         guard let resolved = store.resolve(selection) else { bridge = nil; resourceIdentity = nil; available = false; return false }
         do {
             // As with RimeUser, a scheme whose learned words cannot be kept out of backups does not load.
@@ -86,8 +109,10 @@ final class MobileEngine: InputEngine {
         if !available { lastError = bridge?.lastError ?? "导入方案无法加载" }
         return available
     }
-    func process(key: Int32) -> EngineSnapshot { snapshot(bridge?.processKey(key)) }
+    func process(key: Int32) -> EngineSnapshot { wake(); return snapshot(bridge?.processKey(key)) }
     func handledKey(_ key: Int32, generatedSeparator: Bool = false) -> (EngineSnapshot, Bool) {
+        // A key means that the keyboard shows, whatever it was told.
+        wake()
         let before = rawInput, caret = Int(bridge?.inputCaret ?? 0)
         let value = bridge?.processKey(key)
         let state = snapshot(value)
@@ -99,7 +124,9 @@ final class MobileEngine: InputEngine {
     }
     func candidate(_ index: Int) -> EngineSnapshot { snapshot(bridge?.selectCandidate(UInt(index))) }
     func clear() { bridge?.clear(); rawSnapshot = .init(); candidateReadings = []; provenance.reset() }
+    /// Closes the user dictionary and goes to sleep.
     func suspend() {
+        isAsleep = true
         bridge?.suspend()
         rawSnapshot = .init(); candidateReadings = []; provenance.reset(); lastError = ""
     }

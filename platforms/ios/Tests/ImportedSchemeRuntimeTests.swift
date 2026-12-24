@@ -237,6 +237,34 @@ import RimesCore
         XCTAssertTrue(controller.developmentRaw.isEmpty)
     }
 
+    /// The keyboard chooses its scheme when it loads and opens it only when it shows.
+    func testImportedChoiceThatNoLongerOpensFallsBackWhenTheKeyboardShows() async throws {
+        let choiceKey = "imported-rime-choice-v1"
+        let previousChoice = UserDefaults.standard.object(forKey: choiceKey)
+        defer {
+            if let previousChoice { UserDefaults.standard.set(previousChoice, forKey: choiceKey) }
+            else { UserDefaults.standard.removeObject(forKey: choiceKey) }
+        }
+        let root = temporaryRoot(); defer { try? FileManager.default.removeItem(at: root) }
+        let store = RimeSchemeStore(root: root)
+        let package = try await installFixture(schema: "fixture_broken", word: "星猫", store: store, luaFunctionKeys: true)
+        defer { removeUserData(for: package) }
+        let controller = KeyboardViewController(); controller.layoutNeedsInputModeSwitchKey = false
+        controller.loadViewIfNeeded(); controller.developmentResetPreferences()
+        let selection = RimeSchemeSelection(packageID: package.id, schemaID: "fixture_broken")
+        controller.developmentChooseImported(selection, store: store)
+        XCTAssertEqual(controller.developmentImportedSelection, selection)
+        try Data("return (".utf8).write(to: store.packageURL(id: package.id).appendingPathComponent("lua/fixture_space.lua"))
+
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 852))
+        window.rootViewController = controller; window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        XCTAssertNil(controller.developmentImportedSelection)
+        XCTAssertFalse(controller.developmentStatus.isEmpty, "A fallback must explain why the imported scheme did not load.")
+        controller.developmentType("nihao")
+        XCTAssertTrue(descendants(controller.layoutViews.candidates).contains { $0.accessibilityLabel == "你好" })
+    }
+
     func testImportedTopUpCommitsPreviousWordAndKeepsNewCompositionInHostAndBuffer() async throws {
         let root = temporaryRoot()
         defer { try? FileManager.default.removeItem(at: root) }
