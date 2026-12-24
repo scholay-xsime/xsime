@@ -347,6 +347,7 @@ struct Workspace::Impl {
     std::string module = "inbox", selected, theme = "night", rendered_revision;
     bool busy = false, ready = false, storage_available = false, restoring = false, narrow = false,
          sidebar_visible = false, overlay_sidebar = false, prefs_available = true;
+    std::function<void()> after_busy;
     int width = 1000, height = 700;
     GtkWidget* dialog = nullptr;
     std::map<std::string, bool> creating;
@@ -1172,7 +1173,7 @@ struct Workspace::Impl {
             Post([this, life, authorization, epoch, copied] {
                 if (!life->load())
                     return;
-                busy = false;
+                Idle();
                 bool current;
                 {
                     std::lock_guard<std::mutex> lock(authorization->mutex);
@@ -1226,12 +1227,11 @@ struct Workspace::Impl {
         gtk_file_filter_add_pattern(png, "*.png");
         gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(dialog), png);
         auto callback = new std::function<void(int)>([this, id, row](int response) {
-            if (response == GTK_RESPONSE_ACCEPT && Allowed() && Selected() &&
-                Revision(*Selected()) == Revision(row)) {
+            if (response == GTK_RESPONSE_ACCEPT) {
                 auto* raw = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dialog));
                 const std::filesystem::path path = raw ? raw : "";
                 g_free(raw);
-                Mutate(
+                Confirmed(row,
                     [id, path](Store& store, const Json& selected_row) {
                         ExportImage(store, selected_row.at("id"), Revision(selected_row), id, path,
                                     true);
@@ -1267,9 +1267,8 @@ struct Workspace::Impl {
         gtk_dialog_add_buttons(GTK_DIALOG(dialog), "取消", GTK_RESPONSE_CANCEL, "删除",
                                GTK_RESPONSE_ACCEPT, nullptr);
         auto callback = new std::function<void(int)>([this, row](int response) {
-            if (response == GTK_RESPONSE_ACCEPT && Allowed() && Selected() &&
-                Revision(*Selected()) == Revision(row))
-                Mutate([](Store& store, const Json& current) {
+            if (response == GTK_RESPONSE_ACCEPT)
+                Confirmed(row, [](Store& store, const Json& current) {
                     store.Remove(current.at("id"), Revision(current));
                 });
             if (dialog)
@@ -1439,7 +1438,7 @@ struct Workspace::Impl {
                           Post([this, life, authorization, epoch, status] {
                               if (!life->load())
                                   return;
-                              busy = false;
+                              Idle();
                               bool current;
                               {
                                   std::lock_guard<std::mutex> lock(authorization->mutex);
@@ -1451,9 +1450,31 @@ struct Workspace::Impl {
                               ComposerState();
                           });
                       })) {
-            busy = false;
+            Idle();
             ComposerState();
             Notice("后台正忙，请稍后重试");
+        }
+    }
+    void Idle() {
+        busy = false;
+        if (auto next = std::exchange(after_busy, {}))
+            Post([life = alive, next] {
+                if (life->load())
+                    next();
+            });
+    }
+    // What a dialog about this row was answered with. Marking the row as read,
+    // which happens whenever the window becomes active again, does not undo the
+    // answer, and a write that is still running only delays it.
+    void Confirmed(const Json& row, std::function<void(Store&, const Json&)> action,
+                   std::function<void()> completed = {}) {
+        if (!Allowed() || !Selected() ||
+            ConversationRevision(*Selected()) != ConversationRevision(row)) {
+            Notice("内容已变化，没有完成操作，请再试一次");
+        } else if (busy) {
+            after_busy = [this, row, action, completed] { Confirmed(row, action, completed); };
+        } else {
+            Mutate(action, completed);
         }
     }
     void Mutate(std::function<void(Store&, const Json&)> action,
@@ -1488,7 +1509,13 @@ struct Workspace::Impl {
                                                 authorization->epoch == epoch)
                                                 write();
                                         });
-                            action(store, row);
+                            // The row on screen may lag behind the last write.
+                            // Only a changed conversation refuses the action.
+                            const auto current = store.Get(row.at("id"));
+                            action(store,
+                                   ConversationRevision(current) == ConversationRevision(row)
+                                       ? current
+                                       : row);
                             ok = true;
                         },
                         false);
@@ -1497,7 +1524,7 @@ struct Workspace::Impl {
                 Post([this, life, authorization, epoch, ok, completed, committed, quiet] {
                     if (!life->load())
                         return;
-                    busy = false;
+                    Idle();
                     if (ok && committed)
                         committed();
                     bool current;
@@ -1516,7 +1543,7 @@ struct Workspace::Impl {
                     ComposerState();
                 });
             })) {
-            busy = false;
+            Idle();
             Notice("后台繁忙，请稍后重试");
             ComposerState();
         }
@@ -1709,10 +1736,9 @@ struct Workspace::Impl {
         gtk_container_add(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(dialog))),
                           Pad(input));
         auto callback = new std::function<void(int)>([this, input, row](int response) {
-            if (response == GTK_RESPONSE_ACCEPT && Allowed() && Selected() &&
-                Revision(*Selected()) == Revision(row)) {
+            if (response == GTK_RESPONSE_ACCEPT) {
                 const std::string title = gtk_entry_get_text(GTK_ENTRY(input));
-                Mutate([title](Store& store, const Json& selected_row) {
+                Confirmed(row, [title](Store& store, const Json& selected_row) {
                     store.Rename(selected_row.at("id"), Revision(selected_row), title);
                 });
             }

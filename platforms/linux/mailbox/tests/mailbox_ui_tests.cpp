@@ -13,7 +13,7 @@ void Check(bool ok, const char* message) {
     if (!ok)
         throw std::runtime_error(stage + ": " + message);
 }
-void Wait(const std::function<bool()>& condition, int milliseconds = 15000) {
+void Wait(const std::function<bool()>& condition, int milliseconds = 6000) {
     const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(milliseconds);
     do {
         while (gtk_events_pending())
@@ -302,6 +302,12 @@ int main(int argc, char** argv) {
             Check(!dialog(), "cancel left image chooser open");
             Click(image_action("save"));
             Wait([&] { return dialog() && GTK_IS_FILE_CHOOSER(dialog()); });
+            // Reading or renaming the row while the dialog is open keeps the answer.
+            Stable([&] {
+                return store.Rename(image_thread,
+                                    rimes::mailbox::Revision(store.Get(image_thread)), "另起的名字");
+            });
+            Wait([&] { return host.Inspect().at("revision") == store.Read().revision; });
             gtk_file_chooser_set_current_folder(GTK_FILE_CHOOSER(dialog()), root.c_str());
             gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(dialog()), "exported.png");
             // The chooser reads its folder in the background and has no file name before.
