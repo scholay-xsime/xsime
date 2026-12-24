@@ -124,11 +124,18 @@ CapsuleService::CapsuleService(Instance* instance, PostFn post)
       headless_(EnvFlag("RIMES_CAPSULE_HEADLESS")) {
     ReloadNotes();
     StartSocket();
+    if (instance_)
+        sync_ = std::make_unique<CapsuleSyncService>(instance_->eventLoop(), store_.root(), [this](bool changed) {
+            // The inotify watch usually reports downloads first; this also
+            // covers a library folder that cannot be watched.
+            if (changed) StorageChanged();
+            Publish();
+        });
     Publish();
 }
 
 CapsuleService::~CapsuleService() {
-    alive_->store(false); storage_jobs_.Shutdown();
+    alive_->store(false); sync_.reset(); storage_jobs_.Shutdown();
     CancelFocusGraceTimer();
     ui_respawn_timer_.reset();
     storage_timer_.reset();
@@ -263,6 +270,7 @@ void CapsuleService::Manage() {
     model_.set_managing(true); model_.Disarm("manage");
     pending_unfocus_token_.clear(); CancelFocusGraceTimer();
     ReloadNotes(); model_.set_visible(true); EnsureUi(); Publish();
+    if (sync_) sync_->SyncNow();
 }
 void CapsuleService::ReturnToRail() {
     model_.set_managing(false); model_.Disarm("rail");
@@ -311,6 +319,7 @@ void CapsuleService::OnPasswordField(InputContext* ic, bool password) {
 void CapsuleService::OnSessionProtection(bool protected_session) {
     if (session_protected_ == protected_session) return;
     session_protected_ = protected_session;
+    if (sync_) sync_->SetPaused(protected_session);
     pending_unfocus_token_.clear(); CancelFocusGraceTimer();
     if (protected_session) model_.Hide();
     model_.set_password_field(session_protected_ || field_protected_);
@@ -798,6 +807,15 @@ void CapsuleService::HandleCommand(const rimes::capsule::Command& command) {
             if (model_.module() == rimes::capsule::Module::Temporary)
                 ReloadHistory(0);
             break;
+        case rimes::capsule::CommandOp::SyncNow:
+            if (sync_) sync_->SyncNow();
+            break;
+        case rimes::capsule::CommandOp::SyncFolder:
+            if (sync_) sync_->Choose(command.text);
+            break;
+        case rimes::capsule::CommandOp::SyncOff:
+            if (sync_) sync_->TurnOff();
+            break;
         case rimes::capsule::CommandOp::Manage:
             Manage();
             break;
@@ -1207,6 +1225,19 @@ void CapsuleService::WriteAll(const std::string& payload, bool revoke) {
     }
 }
 
+rimes::capsule::cloud::Json CapsuleService::CloudSync(const std::string& request) {
+    using rimes::capsule::cloud::Json;
+    const auto value = Json::parse(request.substr(0, 8192), nullptr, false);
+    const auto op = value.is_object() && value.contains("op") && value["op"].is_string() ? value["op"].get<std::string>() : "";
+    if (!sync_ || session_protected_) return {{"ok", false}, {"message", "会话受保护，请解锁后重试。"}};
+    if (op == "now") sync_->SyncNow();
+    else if (op == "off") sync_->TurnOff();
+    else if (op == "folder" && value.contains("path") && value["path"].is_string() &&
+             value["path"].get<std::string>().rfind('/', 0) == 0) sync_->Choose(value["path"]);
+    else if (op != "status") return {{"ok", false}, {"message", "无法识别的同步操作。"}};
+    return {{"ok", true}, {"sync", rimes::capsule::cloud::Encode(sync_->status())}};
+}
+
 void CapsuleService::Publish() {
     const auto* action_card = model_.Selected();
     const auto action_scope =
@@ -1237,6 +1268,7 @@ void CapsuleService::Publish() {
     snapshot.restore_revision = restore_revision_;
     snapshot.restore_seq = restore_seq_;
     snapshot.restore_close = restore_close_;
+    if (sync_) snapshot.sync = sync_->status();
     if (model_.module() == rimes::capsule::Module::Temporary) {
         snapshot.offset += history_offset_;
         snapshot.count = history_count_;

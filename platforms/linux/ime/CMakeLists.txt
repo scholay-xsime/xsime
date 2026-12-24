@@ -103,7 +103,7 @@ target_include_directories(RimesCapsuleCore PUBLIC
     "${RIMES_CAPSULE_ROOT}/core"
     "${RIMES_BUFFER_ROOT}/core"
 )
-target_link_libraries(RimesCapsuleCore PUBLIC RimesBufferCore RimesProcess PkgConfig::CapsuleICU SQLite::SQLite3)
+target_link_libraries(RimesCapsuleCore PUBLIC RimesBufferCore RimesProcess RimesCapsuleCloud PkgConfig::CapsuleICU SQLite::SQLite3)
 target_compile_definitions(RimesCapsuleCore PRIVATE RIMES_CAPSULE_PREVIEW_PATH="${CMAKE_INSTALL_FULL_LIBEXECDIR}/rimes/rimes-capsule-preview")
 target_compile_definitions(RimesCapsuleCore PRIVATE RIMES_CAPSULE_CAPTURE_PATH="${CMAKE_INSTALL_FULL_LIBEXECDIR}/rimes/rimes-capsule-capture")
 set_target_properties(RimesCapsuleCore PROPERTIES POSITION_INDEPENDENT_CODE ON)
@@ -268,6 +268,7 @@ if(RIMES_BUILD_FCITX5)
         src/desktop/desktop_shortcuts.cpp
         ${RIMES_BUFFER_HOST}
         src/capsule/capsule_service.cpp
+        src/capsule/capsule_sync_service.cpp
         src/capsule/capsule_history_service.cpp
         src/capsule/capsule_capture_service.cpp
     )
@@ -286,6 +287,8 @@ if(RIMES_BUILD_FCITX5)
         RIMES_PRODUCT_VERSION="${RIMES_PRODUCT_VERSION}"
         RIMES_INSTALLED_SETTINGS="${CMAKE_INSTALL_FULL_BINDIR}/rimes-settings"
         RIMES_BUILD_SETTINGS="${CMAKE_BINARY_DIR}/runtime/rimes-settings"
+        RIMES_INSTALLED_CAPSULE_SYNC="${CMAKE_INSTALL_FULL_LIBEXECDIR}/rimes/rimes-capsule-sync"
+        RIMES_BUILD_CAPSULE_SYNC="$<TARGET_FILE:rimes-capsule-sync>"
         RIMES_INSTALLED_MAILBOX="${CMAKE_INSTALL_FULL_BINDIR}/rimes-mailbox"
         RIMES_BUILD_MAILBOX="${CMAKE_BINARY_DIR}/rimes-mailbox"
     )
@@ -825,6 +828,20 @@ if(RIMES_BUILD_TESTS)
         rimes_harden(rimes-buffer-morse-host-tests)
         add_test(NAME buffer-morse-host COMMAND rimes-buffer-morse-host-tests)
         set_tests_properties(buffer-morse-host PROPERTIES TIMEOUT 60)
+
+        # Capsule cloud-folder sync: two computers, one folder.
+        add_executable(rimes-capsule-sync-device tests/capsule_sync_device.cpp src/capsule/capsule_service.cpp
+            src/capsule/capsule_sync_service.cpp src/capsule/capsule_history_service.cpp src/capsule/capsule_capture_service.cpp)
+        target_include_directories(rimes-capsule-sync-device PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+        target_compile_definitions(rimes-capsule-sync-device PRIVATE RIMES_PRODUCT_VERSION="${RIMES_PRODUCT_VERSION}" RIMES_INSTALLED_CAPSULE_SYNC="" RIMES_BUILD_CAPSULE_SYNC="")
+        target_link_libraries(rimes-capsule-sync-device PRIVATE Fcitx5::Core RimesCapsuleCore)
+        rimes_harden(rimes-capsule-sync-device)
+        add_executable(rimes-capsule-sync-hanging "${RIMES_CAPSULE_ROOT}/sync/sync_main.cpp" "${RIMES_CAPSULE_ROOT}/tests/capsule_sync_hanging_files.cpp")
+        target_link_libraries(rimes-capsule-sync-hanging PRIVATE RimesCapsuleSyncServer PkgConfig::GTK3)
+        rimes_harden(rimes-capsule-sync-hanging)
+        add_test(NAME capsule-sync-devices COMMAND "${Python3_EXECUTABLE}" "${RIMES_CAPSULE_ROOT}/tests/capsule_sync_e2e.py"
+            $<TARGET_FILE:rimes-capsule-sync-device> $<TARGET_FILE:rimes-capsule-sync> $<TARGET_FILE:rimes-capsule-sync-hanging>)
+        set_tests_properties(capsule-sync-devices PROPERTIES TIMEOUT 300)
 
         add_executable(rimes-session-monitor-tests tests/session_monitor_tests.cpp src/session/session_monitor.cpp)
         target_include_directories(rimes-session-monitor-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")

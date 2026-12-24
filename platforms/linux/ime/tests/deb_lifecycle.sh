@@ -170,7 +170,7 @@ for name, digest in lock['files'].items():
     assert hashlib.sha256((data / name).read_bytes()).hexdigest() == digest, name
 PY
 [[ -f /usr/share/rimes/data/default.yaml ]]
-for program in /usr/bin/rimes-gateway /usr/bin/rimes-mailbox /usr/bin/rimes-mail-probe /usr/bin/rimes-schemes /usr/bin/rimes-buffer /usr/bin/rimes-capsule /usr/bin/rimes-settings /usr/bin/rimes-plugins /usr/bin/rimes-translation /usr/libexec/rimes/rimes-capsule-preview /usr/libexec/rimes/rimes-capsule-capture /usr/libexec/rimes/rimes-mailbox-file; do
+for program in /usr/bin/rimes-gateway /usr/bin/rimes-mailbox /usr/bin/rimes-mail-probe /usr/bin/rimes-schemes /usr/bin/rimes-buffer /usr/bin/rimes-capsule /usr/bin/rimes-settings /usr/bin/rimes-plugins /usr/bin/rimes-translation /usr/libexec/rimes/rimes-capsule-preview /usr/libexec/rimes/rimes-capsule-capture /usr/libexec/rimes/rimes-capsule-sync /usr/libexec/rimes/rimes-mailbox-file; do
     ldd "$program" > "$WORK/ldd.txt"
     if grep -q 'not found' "$WORK/ldd.txt"; then
         cat "$WORK/ldd.txt" >&2

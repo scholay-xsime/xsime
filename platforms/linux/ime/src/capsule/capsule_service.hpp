@@ -19,6 +19,7 @@
 #include "capsule_model.hpp"
 #include "capsule_protocol.hpp"
 #include "capsule_store.hpp"
+#include "capsule_sync_service.hpp"
 #include "capsule_transport.hpp"
 
 namespace fcitx {
@@ -62,6 +63,8 @@ public:
 
     std::string SocketPath() const { return socket_path_; }
     void Publish();
+    // Cloud-folder sync for the settings window: status, now, folder, off.
+    rimes::capsule::cloud::Json CloudSync(const std::string& request);
 
 private:
     bool AllowsModule();
@@ -155,6 +158,7 @@ private:
     int focus_grace_ms_ = 5000;
     std::string pending_unfocus_token_;
     bool headless_ = false;
+    std::unique_ptr<CapsuleSyncService> sync_;
 };
 
 }  // namespace fcitx

@@ -23,6 +23,9 @@ target_link_libraries(RimesRuntimeStorage PUBLIC OpenSSL::Crypto)
 set_target_properties(RimesRuntimeStorage PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_compile_options(RimesRuntimeStorage PRIVATE -Wall -Wextra -Wpedantic -Werror)
 
+# Settings and the Fcitx host both show the Capsule cloud-folder sync.
+add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../capsule/sync" "capsule-sync")
+
 add_library(RimesProcess STATIC core/process.cpp core/background_jobs.cpp core/cli_session.cpp)
 target_compile_features(RimesProcess PUBLIC cxx_std_17)
 target_include_directories(RimesProcess PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/core")
