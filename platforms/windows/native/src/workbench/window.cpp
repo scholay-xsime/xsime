@@ -1,4 +1,6 @@
 ﻿#include "ai_choices.hpp"
+#include "claude_cli.hpp"
+#include "official_features.hpp"
 #include "../core/product_brand.hpp"
 #include "rimes_version.hpp"
 #include "window.hpp"
@@ -230,10 +232,19 @@ ui::BufferPaintState Window::MakePaintState(const core::Json& state) const {
   paint.auto_send_seconds = state.value("auto_send_seconds", 0U);
   paint.close_after_send = state.value("close_after_send", false);
   paint.live_metrics = Wide(state.value("live_metrics", std::string()));
-  paint.show_ai_choices = state.value("plugin", "") == "builtin.codex-cli";
-  paint.ai_model = Wide(state.value("chatgpt_model", "gpt-6-sol"));
-  for (const auto& choice : kChatGPTModels) if (state.value("chatgpt_model", "") == choice.id) paint.ai_model = choice.title;
-  paint.ai_effort = Wide(state.value("chatgpt_effort", "medium"));
+  const auto plugin_id = state.value("plugin", ""), connector = state.value("connector", "");
+  const bool claude = connector == kClaudeKind, chatgpt = connector == kCodexKind;
+  paint.show_ai_choices = plugin_id == official::kCodex || plugin_id == official::kClaude || official::Academic(plugin_id);
+  paint.show_ai_effort = claude || chatgpt;
+  if (official::Academic(plugin_id)) {
+    // These plug-ins choose the connector; its model is set where it is used.
+    paint.ai_model = claude ? L"Claude" : chatgpt ? L"ChatGPT" : L"AI Provider";
+  } else {
+    paint.ai_model = Wide(state.value(claude ? "claude_model" : "chatgpt_model", ""));
+    for (const auto& choice : kChatGPTModels) if (chatgpt && state.value("chatgpt_model", "") == choice.id) paint.ai_model = choice.title;
+    for (const auto& choice : kClaudeModels) if (claude && state.value("claude_model", "") == choice.id) paint.ai_model = choice.title;
+  }
+  paint.ai_effort = Wide(state.value(claude ? "claude_effort" : "chatgpt_effort", "medium"));
   paint.translation_speech = state.value("translation_speech", false);
   paint.translation_controls_enabled = state.value("translation_controls_enabled", true);
   auto language_title = [](const std::string& value) {
@@ -567,8 +578,24 @@ std::uint64_t Window::SpeechBlockAt(float x, float y) {
 
 void Window::PopupAIChoice(bool model) {
   const auto config = runtime.Configuration();
+  const auto snapshot = runtime.Snapshot();
+  const auto plugin = snapshot.value("plugin", "");
+  const auto connector = snapshot.value("connector", "");
+  const bool claude = connector == kClaudeKind;
+  constexpr const char* connectors[] = {kCodexKind, kClaudeKind, kApiKind};
   std::vector<ui::OwnerMenuItem> items;
-  if (model) {
+  std::size_t count = 0;
+  if (model && official::Academic(plugin)) {
+    constexpr const wchar_t* names[] = {L"ChatGPT", L"Claude", L"AI Provider"};
+    for (UINT i = 0; i < 3; ++i) items.push_back({3100 + i, names[i], connector == connectors[i]});
+    count = 3;
+  } else if (claude) {
+    count = model ? kClaudeModels.size() : kClaudeEfforts.size();
+    for (std::size_t i = 0; i < count; ++i)
+      items.push_back({static_cast<UINT>(3100 + i),
+          model ? std::wstring(kClaudeModels[i].title) : Wide(std::string(kClaudeEfforts[i])),
+          model ? config.claude_model == kClaudeModels[i].id : config.claude_effort == kClaudeEfforts[i]});
+  } else if (model) {
     for (std::size_t i = 0; i < kChatGPTModels.size(); ++i)
       items.push_back({static_cast<UINT>(3100 + i), kChatGPTModels[i].title, config.chatgpt_model == kChatGPTModels[i].id});
   } else {
@@ -580,7 +607,18 @@ void Window::PopupAIChoice(bool model) {
   POINT cursor{}; GetCursorPos(&cursor);
   const auto command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, cursor.x, cursor.y, 0, window, nullptr);
   DestroyMenu(menu);
-  if (command < 3100 || static_cast<std::size_t>(command - 3100) >= (model ? kChatGPTModels.size() : kChatGPTEfforts.size())) return;
+  if (!count) count = model ? kChatGPTModels.size() : kChatGPTEfforts.size();
+  if (command < 3100 || static_cast<std::size_t>(command - 3100) >= count) return;
+  const auto chosen = static_cast<std::size_t>(command - 3100);
+  if (model && official::Academic(plugin)) {
+    if (!runtime.SetPluginConnector(plugin, connectors[chosen])) MessageBeep(MB_OK);
+    return;
+  }
+  if (claude) {
+    if (!runtime.SetClaudeInference(model ? kClaudeModels[chosen].id : config.claude_model,
+            model ? config.claude_effort : std::string(kClaudeEfforts[chosen]))) MessageBeep(MB_OK);
+    return;
+  }
   auto selected_model = model ? std::string(kChatGPTModels[command - 3100].id) : config.chatgpt_model;
   auto selected_effort = model ? config.chatgpt_effort : std::string(kChatGPTEfforts[command - 3100]);
   if (!ValidAIEffort(selected_model, selected_effort)) selected_effort = "max";

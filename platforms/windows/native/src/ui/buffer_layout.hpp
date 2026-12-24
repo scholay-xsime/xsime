@@ -46,7 +46,7 @@ struct BufferPaintState {
   BufferMode mode = BufferMode::kInput;
   std::wstring plugin_name;
   std::wstring live_metrics = L"— 字/分  ·  码长 —  ·  击键 —/秒";
-  bool show_ai_choices = false, ai_choices_enabled = true;
+  bool show_ai_choices = false, show_ai_effort = true, ai_choices_enabled = true;
   std::wstring ai_model, ai_effort;
   bool ai_text = false; // An AI wrote something of what the rails show.
   bool bound = false;
@@ -233,7 +233,8 @@ struct BufferLayout {
                        controls_right + gap + (width_dip < 620 ? 104.f : 138.f), layout.mode_chip.bottom};
     layout.ai_effort = {layout.ai_model.right + gap, layout.mode_chip.top,
                         layout.ai_model.right + gap + 72, layout.mode_chip.bottom};
-    controls_right = layout.ai_effort.right;
+    if (!state.show_ai_effort) layout.ai_effort = {};
+    controls_right = state.show_ai_effort ? layout.ai_effort.right : layout.ai_model.right;
   }
   layout.association = {layout.close_button.left - gap - icon, layout.mode_button.top,
                          layout.close_button.left - gap, layout.mode_button.bottom};

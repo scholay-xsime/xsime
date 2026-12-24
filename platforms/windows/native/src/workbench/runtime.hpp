@@ -115,6 +115,8 @@ class Runtime {
   bool SelectBufferPlugin(const std::string& id);
   bool SetTranslationLanguages(std::string source, std::string target);
   bool SetChatGPTInference(std::string model, std::string effort);
+  bool SetClaudeInference(std::string model, std::string effort);
+  bool SetPluginConnector(const std::string& plugin, const std::string& kind);
   void SetTranslationSpeech(bool enabled);
   void RequestTranslationSpeech(std::uint64_t block);
   core::Json TakeTranslationSpeech();

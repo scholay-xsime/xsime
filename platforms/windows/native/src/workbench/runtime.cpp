@@ -4,13 +4,33 @@
 #include "translation_languages.hpp"
 #include "official_features.hpp"
 #include "connector_ui.hpp"
+#include "claude_cli.hpp"
 #include "codex_cli.hpp"
+#include "../plugin_core/latex_core.hpp"
 #include "../core/buffer_keys.hpp"
 
 #include <algorithm>
 #include <chrono>
 namespace rimes::windows::workbench {
 using core::Json;
+namespace {
+std::string DefaultPlugin(const Settings& settings) {
+  return settings.ai_connector == kCodexKind ? official::kCodex
+      : settings.ai_connector == kClaudeKind ? official::kClaude : official::kAI;
+}
+// Which connector a Buffer plug-in works through.
+std::string PluginConnector(const Settings& settings, const std::string& plugin) {
+  if (plugin == official::kCodex) return kCodexKind;
+  if (plugin == official::kClaude) return kClaudeKind;
+  if (plugin == official::kAI) return kApiKind;
+  const auto& chosen = plugin == official::kPolisher ? settings.polisher_connector : settings.latex_connector;
+  return official::Academic(plugin) && !chosen.empty() ? chosen : settings.ai_connector;
+}
+// The connector's own official package must be allowed as well.
+std::string ConnectorPlugin(const std::string& kind) {
+  return kind == kCodexKind ? official::kCodex : kind == kClaudeKind ? official::kClaude : "";
+}
+}
 Runtime::Runtime(APIGenerator generate, TranslationResources resources,
                  std::function<std::uint64_t()> clock, std::function<std::uint32_t()> foreground,
                  ReadinessProbe readiness)
@@ -33,6 +53,13 @@ Runtime::Runtime(APIGenerator generate, TranslationResources resources,
           if (RunCodexControl(exe, {L"login", L"status"}, cancelled, &error)) return {true, {}};
           return {false, "请在设置 > 连接器中登录 ChatGPT。"};
         } catch (...) { return {false, "未找到 Codex CLI，请在设置 > 连接器中配置。"}; }
+      }
+      if (config.ai_connector == kClaudeKind) {
+        try {
+          const auto state = CheckClaude(ResolveClaude(config.claude_path), cancelled);
+          return {state.ready, state.ready ? "" : state.supported ? "请在设置 > 连接器中登录 Claude。"
+                                                                  : "Claude Code 版本过旧，请先更新。"};
+        } catch (...) { return {false, "未找到 Claude Code，请在设置 > 连接器中配置。"}; }
       }
       if (!ValidConnectionURL(config.base_url) || config.model.empty())
         return {false, "请在设置 > 连接器中配置地址和模型。"};
@@ -651,6 +678,8 @@ Json Runtime::Snapshot() {
           {"auto_send_seconds", settings_.auto_send_seconds},
           {"close_after_send", settings_.close_after_send},
           {"chatgpt_model", settings_.chatgpt_model}, {"chatgpt_effort", settings_.chatgpt_effort},
+          {"claude_model", settings_.claude_model}, {"claude_effort", settings_.claude_effort},
+          {"connector", ai_mode_ ? PluginConnector(settings_, SelectedBufferPluginLocked()) : ""},
           {"source_language", settings_.source_language},
           {"target_language", settings_.target_language},
           {"translation_speech", settings_.translation_speech},
@@ -1094,10 +1123,16 @@ void Runtime::PublishCaret(const RECT& caret) {
 bool Runtime::EffectiveGenerationSettings(bool translation, Settings* effective) {
   *effective = settings_;
   if (translation || ai_plugin_.empty()) return true;
-  const std::string kind = ai_plugin_ == official::kCodex ? "codex-cli" : "openai-compatible";
+  const std::string kind = PluginConnector(settings_, ai_plugin_);
   if (effective->ai_connector == kind) return true;
   const auto found = std::find_if(effective->connections.begin(), effective->connections.end(),
       [&](const auto& p) { return p.kind == kind; });
+  if (found == effective->connections.end() && kind == kClaudeKind) {
+    // Needs no set-up of its own: the program is found where it installs itself.
+    effective->ai_connector = kind; effective->active_connection = "claude";
+    effective->claude_path.clear(); effective->claude_cli_model.clear();
+    return true;
+  }
   return found != effective->connections.end() && SelectConnection(effective, found->id);
 }
 Runtime::Readiness Runtime::GenerationReadinessLocked(bool translation) {
@@ -1145,19 +1180,10 @@ void Runtime::StartGeneration(bool translation, bool complete_sentence_only) {
     return;
   CheckPluginAuthorization();
   const std::string plugin = translation ? official::kTranslation
-      : !ai_plugin_.empty() ? ai_plugin_
-      : settings_.ai_connector == "codex-cli" ? official::kCodex : official::kAI;
-  auto effective = settings_;
-  if (!translation && !ai_plugin_.empty()) {
-    const std::string kind = plugin == official::kCodex ? "codex-cli" : "openai-compatible";
-    if (effective.ai_connector != kind) {
-      const auto found = std::find_if(effective.connections.begin(), effective.connections.end(),
-          [&](const auto& p) { return p.kind == kind; });
-      if (found == effective.connections.end()) {
-        model_.status = "请先在设置 > 连接器中配置该插件的模型。"; Changed(); return;
-      }
-      SelectConnection(&effective, found->id);
-    }
+      : !ai_plugin_.empty() ? ai_plugin_ : DefaultPlugin(settings_);
+  Settings effective;
+  if (!EffectiveGenerationSettings(translation, &effective)) {
+    model_.status = "请先在设置 > 连接器中配置该插件的模型。"; Changed(); return;
   }
   const auto grant = plugins_.Grant(plugin);
   if (grant.empty()) { failed_translation_revision_ = model_.revision; model_.status = "Install and enable the plugin in Settings > Official plugins."; Changed(); return; }
@@ -1179,10 +1205,10 @@ void Runtime::StartGeneration(bool translation, bool complete_sentence_only) {
   const auto readiness = GenerationReadinessLocked(translation);
   if (!readiness.ready) { model_.status = readiness.message; Changed(); return; }
   translation_pending_ = false;
-  const std::string connector = !local && effective.ai_connector == "codex-cli" ? official::kCodex : "";
+  const std::string connector = local ? "" : ConnectorPlugin(effective.ai_connector);
   const auto connector_grant = connector.empty() ? std::string{} : plugins_.Grant(connector);
   if (!connector.empty() && connector_grant.empty()) {
-    failed_translation_revision_ = model_.revision; model_.status = "Enable the Codex connector in Settings > Official plugins."; Changed(); return;
+    failed_translation_revision_ = model_.revision; model_.status = connector == official::kCodex ? "请先在设置 > 插件中启用 ChatGPT。" : "请先在设置 > 插件中启用 Claude。"; Changed(); return;
   }
   std::string instruction;
   try { instruction = official::Instruction(plugins_.Package(plugin), settings_.target_language); }
@@ -1192,9 +1218,12 @@ void Runtime::StartGeneration(bool translation, bool complete_sentence_only) {
   if (!model_.busy) return;
   generation_started_ = clock_(); generation_elapsed_second_ = 0;
   if (local) model_.status = "正在本机翻译…";
-  job.by_ai = !local;
+  job.by_ai = !local; job.whole = official::Academic(plugin);
   job.plugin_id = plugin; job.plugin_grant = grant; job.instruction = instruction;
-  if (plugin == official::kCodex) { job.model = settings_.chatgpt_model; job.effort = settings_.chatgpt_effort; }
+  if (plugin == official::kCodex || official::Academic(plugin)) {
+    if (connector == official::kCodex) { job.model = settings_.chatgpt_model; job.effort = settings_.chatgpt_effort; }
+  }
+  if (connector == official::kClaude) { job.model = settings_.claude_model; job.effort = settings_.claude_effort; }
   job.connector_id = connector; job.connector_grant = connector_grant;
   job.target_language = settings_.target_language;
   if (translation && !local) job.instruction += "\nSource language: " + settings_.source_language;
@@ -1206,8 +1235,7 @@ void Runtime::StartGeneration(bool translation, bool complete_sentence_only) {
 }
 void Runtime::Generate(bool translation) {
   std::lock_guard lock(mutex_);
-  const std::string id = translation ? official::kTranslation : !ai_plugin_.empty() ? ai_plugin_ :
-      settings_.ai_connector == "codex-cli" ? official::kCodex : official::kAI;
+  const std::string id = translation ? official::kTranslation : !ai_plugin_.empty() ? ai_plugin_ : DefaultPlugin(settings_);
   if (!SelectBufferPluginLocked(id) || buffer_transition_) return;
   failed_translation_revision_ = 0;
   if (translation) translation_paused_ = false;
@@ -1215,8 +1243,7 @@ void Runtime::Generate(bool translation) {
 }
 std::string Runtime::SelectedBufferPluginLocked() const {
   if (model_.translate) return official::kTranslation;
-  return ai_mode_ ? (!ai_plugin_.empty() ? ai_plugin_ :
-      settings_.ai_connector == "codex-cli" ? official::kCodex : official::kAI) : "";
+  return ai_mode_ ? (!ai_plugin_.empty() ? ai_plugin_ : DefaultPlugin(settings_)) : "";
 }
 std::vector<PluginView> Runtime::BufferPluginsLocked() {
   std::vector<PluginView> entries{{"", "Default", "", "", true, true, true}};
@@ -1293,7 +1320,7 @@ bool Runtime::SelectBufferPlugin(const std::string& id) {
 }
 void Runtime::SelectAIMode() {
   std::lock_guard lock(mutex_);
-  SelectBufferPluginLocked(settings_.ai_connector == "codex-cli" ? official::kCodex : official::kAI);
+  SelectBufferPluginLocked(DefaultPlugin(settings_));
 }
 void Runtime::SelectTranslationMode() {
   std::lock_guard lock(mutex_);
@@ -1329,6 +1356,23 @@ bool Runtime::SetChatGPTInference(std::string model, std::string effort) {
   if (!SaveSettings(next, &error)) { model_.status = error; Changed(); return false; }
   // Already-running requests own their frozen model/effort. A preference edit
   // does not cancel them or invalidate completed output from this plugin.
+  settings_ = std::move(next); Changed(); return true;
+}
+bool Runtime::SetClaudeInference(std::string model, std::string effort) {
+  std::lock_guard lock(mutex_);
+  if (stopping_ || !settings_valid_ || !ValidClaudeModel(model) || !ValidClaudeEffort(effort)) return false;
+  auto next = settings_; next.claude_model = std::move(model); next.claude_effort = std::move(effort);
+  std::string error;
+  if (!SaveSettings(next, &error)) { model_.status = error; Changed(); return false; }
+  settings_ = std::move(next); Changed(); return true;
+}
+bool Runtime::SetPluginConnector(const std::string& plugin, const std::string& kind) {
+  std::lock_guard lock(mutex_);
+  if (stopping_ || !settings_valid_ || !official::Academic(plugin) || !ConnectorKind(kind)) return false;
+  auto next = settings_;
+  (plugin == official::kPolisher ? next.polisher_connector : next.latex_connector) = kind;
+  std::string error;
+  if (!SaveSettings(next, &error)) { model_.status = error; Changed(); return false; }
   settings_ = std::move(next); Changed(); return true;
 }
 void Runtime::SetTranslationSpeech(bool enabled) {
@@ -1522,11 +1566,24 @@ void Runtime::RunAPI() {
       else model_.status = text;
       Changed(); return true;
     };
+    // Polishing and formulas give one finished text. Their partial JSON would
+    // only flicker, so it waits here and the status line tells the progress.
+    const bool whole = official::Academic(job.plugin_id);
+    std::string answer;
+    if (whole) job.snapshot = [&answer, this, authorized](const std::string& text) {
+      std::lock_guard l(mutex_);
+      answer = text;
+      return authorized() && text.size() <= latex::kWireLimit;
+    };
     std::string error;
-    const bool ok = generate_(
+    bool ok = generate_(
         config, job,
         [&](const std::string& text) {
           std::lock_guard l(mutex_);
+          if (whole) {
+            answer += text;
+            return authorized() && answer.size() <= latex::kWireLimit;
+          }
           const bool accepted = plugins_.Grant(job.plugin_id) == job.plugin_grant &&
               (job.connector_id.empty() || plugins_.Grant(job.connector_id) == job.connector_grant) &&
               model_.Stream(job, settings_.revision, text);
@@ -1541,6 +1598,11 @@ void Runtime::RunAPI() {
         },
         &error);
     lock.lock();
+    if (ok && whole) {
+      try { ok = authorized() && model_.StreamSnapshot(identity, settings_.revision, latex::DecodeAnswer(answer)); }
+      catch (const latex::Failure& failure) { ok = false; error = std::string(failure.what()) + "，原文已保留。"; }
+      catch (...) { ok = false; }
+    }
     if (plugins_.Grant(job.plugin_id) == job.plugin_grant &&
         (job.connector_id.empty() || plugins_.Grant(job.connector_id) == job.connector_grant) && model_.Accepts(job, settings_.revision)) {
       const bool finished = model_.Finish(job, settings_.revision, ok);

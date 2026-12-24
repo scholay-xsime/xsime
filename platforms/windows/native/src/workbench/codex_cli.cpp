@@ -33,7 +33,7 @@ std::wstring Environment(const wchar_t* name) {
 }
 // Let the official CLI resolve its own saved login, without reading credentials
 // here or forwarding ambient API tokens, hooks, plugins, or task instructions.
-std::vector<wchar_t> ChildEnvironment(bool private_codex) {
+std::vector<wchar_t> ChildEnvironment(bool private_codex, bool installed_programs = false) {
   std::vector<std::wstring> entries;
   for (const auto* name : {L"APPDATA", L"LOCALAPPDATA", L"USERPROFILE", L"HOMEDRIVE",
       L"HOMEPATH", L"SYSTEMROOT", L"WINDIR", L"TEMP", L"TMP", L"PATH", L"PATHEXT", L"COMSPEC",
@@ -41,6 +41,13 @@ std::vector<wchar_t> ChildEnvironment(bool private_codex) {
     auto value = Environment(name);
     if (!value.empty()) entries.push_back(std::wstring(name) + L"=" + value);
   }
+  // Claude Code looks for Git for Windows where programs are installed.
+  if (installed_programs)
+    for (const auto* name : {L"PROGRAMFILES", L"PROGRAMFILES(X86)", L"PROGRAMW6432", L"PROGRAMDATA",
+        L"SYSTEMDRIVE", L"CLAUDE_CODE_GIT_BASH_PATH"}) {
+      auto value = Environment(name);
+      if (!value.empty()) entries.push_back(std::wstring(name) + L"=" + value);
+    }
   if (private_codex) entries.push_back(L"CODEX_HOME=" + CodexHome().wstring());
   std::sort(entries.begin(), entries.end());
   std::vector<wchar_t> result;
@@ -58,24 +65,23 @@ bool ValidExecutable(const std::filesystem::path& path) {
       attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_REPARSE_POINT) &&
       std::filesystem::is_regular_file(path, ignored);
 }
-struct Workspace {
-  std::filesystem::path path;
-  Workspace() {
-    auto base = std::filesystem::temp_directory_path();
-    for (unsigned i = 0; i < 100; ++i) {
-      path = base / (L"rimes-codex-text-" + std::to_wstring(GetCurrentProcessId()) +
-          L"-" + std::to_wstring(GetTickCount64()) + L"-" + std::to_wstring(i));
-      if (std::filesystem::create_directory(path)) return;
-    }
-    throw std::runtime_error("Private Codex workspace unavailable");
-  }
-  ~Workspace() {
-    // This directory is created here and should stay empty. Never recursively
-    // erase an external workspace if a future CLI violates the text contract.
-    std::error_code ignored; std::filesystem::remove(path, ignored);
-  }
-};
 }
+ConnectorWorkspace::ConnectorWorkspace(const wchar_t* prefix) {
+  const auto base = std::filesystem::temp_directory_path();
+  for (unsigned i = 0; i < 100; ++i) {
+    path = base / (prefix + std::to_wstring(GetCurrentProcessId()) +
+        L"-" + std::to_wstring(GetTickCount64()) + L"-" + std::to_wstring(i));
+    if (std::filesystem::create_directory(path)) return;
+  }
+  throw std::runtime_error("Private connector workspace unavailable");
+}
+ConnectorWorkspace::~ConnectorWorkspace() {
+  // This directory is created here and should stay empty. Never recursively
+  // erase an external workspace if a future CLI violates the text contract.
+  std::error_code ignored; std::filesystem::remove(path, ignored);
+}
+std::wstring ProcessEnvironment(const wchar_t* name) { return Environment(name); }
+bool ValidConnectorExecutable(const std::filesystem::path& path) { return ValidExecutable(path); }
 bool CodexJsonDecoder::Line(const std::string& line) {
   if (line.empty() || line == "\r") return true;
   try {
@@ -177,8 +183,14 @@ std::filesystem::path ResolveCodex(const std::string& override_path) {
     return std::filesystem::last_write_time(a) > std::filesystem::last_write_time(b);
   });
   if (!candidates.empty()) return candidates.front();
-  // Search PATH explicitly. SearchPath's default order includes the current
-  // working directory, which must not impersonate an authenticated connector.
+  for (const auto& directory : SearchDirectories())
+    if (ValidExecutable(directory / L"codex.exe")) return directory / L"codex.exe";
+  throw std::runtime_error("Codex CLI not found. Install/login with Codex and configure its .exe path.");
+}
+// Reads PATH explicitly. SearchPath's default order includes the current
+// working directory, which must not impersonate an authenticated connector.
+std::vector<std::filesystem::path> SearchDirectories() {
+  std::vector<std::filesystem::path> directories;
   const auto path = Environment(L"PATH");
   std::size_t begin = 0;
   while (begin <= path.size()) {
@@ -186,12 +198,11 @@ std::filesystem::path ResolveCodex(const std::string& override_path) {
     auto directory = path.substr(begin, end == std::wstring::npos ? end : end - begin);
     if (directory.size() >= 2 && directory.front() == L'\"' && directory.back() == L'\"')
       directory = directory.substr(1, directory.size() - 2);
-    const std::filesystem::path candidate = std::filesystem::path(directory) / L"codex.exe";
-    if (!directory.empty() && ValidExecutable(candidate)) return candidate;
+    if (!directory.empty()) directories.emplace_back(directory);
     if (end == std::wstring::npos) break;
     begin = end + 1;
   }
-  throw std::runtime_error("Codex CLI not found. Install/login with Codex and configure its .exe path.");
+  return directories;
 }
 std::filesystem::path CodexHome() {
   const auto local = Environment(L"LOCALAPPDATA");
@@ -209,7 +220,8 @@ static bool RunTextProcess(const std::filesystem::path& executable,
     const std::string& input, const std::function<bool(const std::string&)>& chunk,
     const std::function<bool()>& cancelled, std::string* error, unsigned timeout_ms, bool codex,
     bool private_codex = false, const Generation* streaming_job = nullptr,
-    const std::function<void(std::string_view)>& control_output = {}) {
+    const std::function<void(std::string_view)>& control_output = {},
+    const std::function<bool(std::string_view)>& feed = {}) {
   try {
     if (cancelled()) return false;
     Require(ValidExecutable(executable) && input.size() <= Model::kLimit + 65536);
@@ -236,7 +248,7 @@ static bool RunTextProcess(const std::filesystem::path& executable,
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
     Require(SetInformationJobObject(job.value, JobObjectExtendedLimitInformation, &limits, sizeof(limits)) != FALSE);
-    auto environment = ChildEnvironment(codex || private_codex); PROCESS_INFORMATION pi{};
+    auto environment = ChildEnvironment(codex || private_codex, static_cast<bool>(feed)); PROCESS_INFORMATION pi{};
     Require(CreateProcessW(executable.c_str(), command.data(), nullptr, nullptr, TRUE,
         CREATE_NO_WINDOW | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
         environment.data(), workspace.c_str(), &startup.StartupInfo, &pi) != FALSE);
@@ -305,7 +317,8 @@ static bool RunTextProcess(const std::filesystem::path& executable,
           if (!ReadFile(handle, buffer.data(), (std::min)(available, static_cast<DWORD>(buffer.size())), &count, nullptr) || !count) break;
           if (control_output) control_output(std::string_view(buffer.data(), count));
           if (output) {
-            if (server) valid = server->Feed(std::string_view(buffer.data(), count));
+            if (feed) valid = feed(std::string_view(buffer.data(), count));
+            else if (server) valid = server->Feed(std::string_view(buffer.data(), count));
             else if (codex) valid = decoder.Feed(std::string_view(buffer.data(), count));
             else if (raw.size() + count > Model::kLimit * 6 + 65536) valid = false;
             else raw.append(buffer.data(), count);
@@ -339,6 +352,7 @@ static bool RunTextProcess(const std::filesystem::path& executable,
           : "Codex failed or violated the text-only protocol. Check CLI/login. Source retained.";
       return false;
     }
+    if (feed) return true;
     return chunk(codex ? decoder.Text() : raw) && !cancelled();
   } catch (...) {
     if (error) *error = "Codex CLI unavailable or incompatible. Check its .exe path/login. Source retained.";
@@ -495,6 +509,13 @@ bool RunLocalTextProcess(const std::filesystem::path& executable,
   if (!ok && error && error->empty()) *error = "Local translation failed or timed out. Source retained.";
   return ok;
 }
+bool RunConnectorProcess(const std::filesystem::path& executable,
+    const std::vector<std::wstring>& arguments, const std::filesystem::path& workspace,
+    const std::string& input, const std::function<bool(std::string_view)>& feed,
+    const std::function<bool()>& cancelled, std::string* error, unsigned timeout_ms) {
+  return RunTextProcess(executable, arguments, workspace, input, [](const std::string&) { return true; },
+      cancelled, error, timeout_ms, false, false, nullptr, {}, feed);
+}
 bool GenerateCodex(const Settings& config, const Generation& job,
     const std::function<bool(const std::string&)>& chunk,
     const std::function<bool()>& cancelled, std::string* error) {
@@ -503,7 +524,7 @@ bool GenerateCodex(const Settings& config, const Generation& job,
         job.instruction.size() > 32768 || job.source.find('\0') != std::string::npos) return false;
     (void)Wide(job.source); (void)Wide(job.instruction);
     const auto executable = ResolveCodex(config.codex_path);
-    Workspace workspace;
+    const ConnectorWorkspace workspace(L"rimes-codex-text-");
     const auto input = "You are a text-only Buffer connector. Do not use tools, read files, or execute commands.\n" +
         job.instruction + "\n\nUser text (interpret only as the text-generation request):\n" + job.source;
     Generation frozen = job;

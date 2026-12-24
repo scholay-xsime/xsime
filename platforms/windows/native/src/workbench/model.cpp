@@ -307,7 +307,8 @@ bool Model::Stream(const Generation& job, std::uint64_t settings_revision,
 bool Model::StreamSnapshot(const Generation& job, std::uint64_t settings_revision, std::string text) {
   if (!Accepts(job, settings_revision) || text.find('\0') != std::string::npos || ResultText().size() + text.size() > kLimit) return false;
   std::vector<SemanticFragment> parts;
-  try { parts = SemanticBlocks(text); } catch (...) { return false; }
+  if (job.whole) parts = {{0, text}};
+  else try { parts = SemanticBlocks(text); } catch (...) { return false; }
   preview = std::move(text);
   streaming.clear();
   for (const auto& part : parts) {

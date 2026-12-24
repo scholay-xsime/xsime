@@ -161,6 +161,9 @@ std::vector<workbench::PluginView> Plugins() {
            {"builtin.statistics", "统计", "extension"},
            {"builtin.apple-translation", "实时翻译", "buffer"},
            {"builtin.codex-cli", "Codex CLI", "buffer"},
+           {"builtin.claude-code-cli", "Claude", "buffer"},
+           {"builtin.polisher", "Polisher", "buffer"},
+           {"builtin.latex", "LaTeX", "buffer"},
            {"builtin.openai-compatible", "AI 生成", "buffer"},
            {"builtin.capsule.temporary", "临时", "capsule"},
            {"builtin.capsule.capture", "收录", "capsule"},
@@ -504,6 +507,8 @@ int Run(const std::filesystem::path& output) {
           Export(host.hwnd(), output / (prefix + L"-ready.png"));
           SendMessageW(GetDlgItem(host.hwnd(),6067),BM_CLICK,0,0); Pump(host);
           Export(host.hwnd(), output / (prefix + L"-advanced.png"));
+          SendMessageW(GetDlgItem(host.hwnd(),6061), BM_CLICK, 0, 0); Pump(host,120);
+          Export(host.hwnd(), output / (prefix + L"-claude.png"));
           SendMessageW(GetDlgItem(host.hwnd(),6062), BM_CLICK, 0, 0);
         }
         if (page == ui::SettingsPage::kApi && sub == 1) {

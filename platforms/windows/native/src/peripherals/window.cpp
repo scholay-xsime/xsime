@@ -3681,8 +3681,10 @@ void Windows::Impl::Generate(Pane& pane) {
   }
   auto record = pane.selected;
   auto config = ResolveRoute(record.at("route"), runtime.Configuration());
-  connector = config.ai_connector == "codex-cli" ? "builtin.codex-cli"
-                                                 : "builtin.openai-compatible";
+  connector = config.ai_connector == workbench::kCodexKind ? "builtin.codex-cli"
+              : config.ai_connector == workbench::kClaudeKind
+                  ? "builtin.claude-code-cli"
+                  : "builtin.openai-compatible";
   grant.clear();
   connector_grant.clear();
   for (const auto& p : runtime.Plugins())

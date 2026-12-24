@@ -1,0 +1,3 @@
+# Copied from OfficialPlugins/native/shared by scripts/prepare-official-plugins.py.
+*
+!.gitignore

@@ -877,11 +877,13 @@ void RevealGate::Change(const std::vector<std::string>& first,
   Reset();
 }
 Json FreezeRoute(const workbench::Settings& s) {
+  const bool codex = s.ai_connector == workbench::kCodexKind,
+             claude = s.ai_connector == workbench::kClaudeKind;
   return {{"id", s.active_connection},
           {"kind", s.ai_connector},
-          {"url", s.ai_connector == "codex-cli" ? "" : s.base_url},
-          {"model", s.ai_connector == "codex-cli" ? s.codex_model : s.model},
-          {"executable", s.ai_connector == "codex-cli" ? s.codex_path : ""}};
+          {"url", codex || claude ? "" : s.base_url},
+          {"model", codex ? s.codex_model : claude ? s.claude_cli_model : s.model},
+          {"executable", codex ? s.codex_path : claude ? s.claude_path : ""}};
 }
 workbench::Settings ResolveRoute(const Json& route,
                                  const workbench::Settings& current) {

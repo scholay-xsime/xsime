@@ -857,6 +857,60 @@ void TestCodexConnectorAndReturn() {
   Check(runtime.Snapshot()["result"] == "" && runtime.Snapshot()["source"] == "Another request.", "connector revocation rejects completed results from another plugin owner");
   runtime.Stop();
 }
+// Polisher and LaTeX: any connector, one finished text, nothing half-written.
+void TestAcademicPlugins() {
+  std::atomic<bool> release{false};
+  std::string answer = R"({"blocks":[{"text":"A clear, rigorous sentence. And a second one.","title":null}]})";
+  std::string expected = workbench::kCodexKind;
+  workbench::Runtime runtime([&](const workbench::Settings& config, const workbench::Generation& job,
+      const std::function<bool(const std::string&)>& chunk, const std::function<bool()>&, std::string*) {
+    const bool codex = config.ai_connector == workbench::kCodexKind, claude = config.ai_connector == workbench::kClaudeKind;
+    Check(config.ai_connector == expected && official::Academic(job.plugin_id) && job.whole && job.by_ai, "chosen connector serves the plugin");
+    Check(job.connector_id == (codex ? official::kCodex : claude ? official::kClaude : ""), "the connector's own package is checked too");
+    Check(!claude || (job.model == "sonnet" && job.effort == "low"), "Claude keeps its own model and depth");
+    Check(job.instruction.find(job.plugin_id == official::kPolisher ? "academic language" : "LaTeX formula") != std::string::npos &&
+          job.instruction.find("exactly one JSON block") != std::string::npos, "package instruction and the answer's form");
+    if (codex) Check(job.snapshot(answer.substr(0, 20)), "partial answer is accepted");
+    while (!release) Sleep(2);
+    return codex ? job.snapshot(answer) : chunk(answer.substr(0, 9)) && chunk(answer.substr(9));
+  });
+  const auto original = runtime.Configuration(); auto config = original;
+  Check(workbench::SelectConnection(&config, "codex") && runtime.Configure(config, {}, false, nullptr), "current connector is ChatGPT");
+  const auto peer = GetCurrentProcessId() + 1; const auto target = runtime.Register(peer, 996, 996);
+  runtime.Focus(target); runtime.Bind(peer); runtime.Paste("make this better");
+  Check(!runtime.SelectBufferPlugin(official::kPolisher) && !runtime.SelectBufferPlugin(official::kLatex) &&
+        !runtime.SelectBufferPlugin(official::kClaude), "an update switches none of them on");
+  for (const auto* id : {official::kPolisher, official::kLatex, official::kClaude})
+    Check(runtime.ManagePlugin(id, "install", nullptr) && runtime.ManagePlugin(id, "enable", nullptr), "bundled packages install offline");
+  Check(runtime.SelectBufferPlugin(official::kPolisher) && runtime.Snapshot()["connector"] == workbench::kCodexKind, "Polisher follows the current connector");
+  runtime.Generate(false);
+  Wait([&] { return runtime.Snapshot().value("busy", false); }, "polishing started");
+  Sleep(50);
+  Check(runtime.Snapshot()["preview"] == "" && runtime.Snapshot()["stream_blocks"].empty(), "partial JSON is never shown");
+  release = true;
+  Wait([&] { return !runtime.Snapshot().value("busy", false); }, "polishing finished");
+  Check(runtime.Snapshot()["result"] == "A clear, rigorous sentence. And a second one." &&
+        runtime.Snapshot()["result_blocks"].size() == 1 && runtime.Snapshot().value("ai_text", false), "one labelled result");
+  Check(!runtime.SetPluginConnector(official::kCodex, workbench::kApiKind) && !runtime.SetPluginConnector(official::kLatex, "other"), "only these plugins choose, only known connectors");
+  Check(runtime.SetClaudeInference("sonnet", "low") && !runtime.SetClaudeInference("sonnet", "ultra") &&
+        !runtime.SetClaudeInference("gpt-6-sol", "low"), "Claude model and depth are checked");
+  Check(runtime.SelectBufferPlugin(official::kLatex) && runtime.SetPluginConnector(official::kLatex, workbench::kClaudeKind), "LaTeX through Claude");
+  Check(runtime.Snapshot()["connector"] == workbench::kClaudeKind, "the choice belongs to this plugin");
+  expected = workbench::kClaudeKind; answer = "```latex\nx^2 + y^2 = r^2\n```";
+  runtime.Generate(false);
+  Wait([&] { return !runtime.Snapshot().value("busy", false) && runtime.Snapshot()["result"] != ""; }, "formula ready");
+  Check(runtime.Snapshot()["result"] == "x^2 + y^2 = r^2", "a fence is not part of the formula");
+  runtime.ReturnToEdit(); answer = R"({"blocks":[]})"; runtime.Generate(false);
+  Wait([&] { return !runtime.Snapshot().value("busy", false) && runtime.Snapshot().value("status", "").find("原文已保留") != std::string::npos; }, "an unusable answer is reported");
+  Check(runtime.Snapshot()["result"] == "" && runtime.Snapshot()["source"] == "make this better", "an unusable answer keeps the text");
+  workbench::Settings stored;
+  Check(workbench::LoadSettings(&stored, nullptr) && stored.latex_connector == workbench::kClaudeKind &&
+        stored.polisher_connector.empty() && stored.claude_model == "sonnet" && stored.claude_effort == "low", "choices survive a restart");
+  for (const auto* id : {official::kPolisher, official::kLatex, official::kClaude})
+    Check(runtime.ManagePlugin(id, "uninstall", nullptr), "remove fixture plugins");
+  Check(runtime.Configure(original, {}, false, nullptr), "restore settings");
+  runtime.Stop();
+}
 void TestStreamingInferenceAndRetirement() {
   std::atomic<bool> entered=false, release=false, finished=false, stale_body=true, stale_summary=true;
   workbench::Runtime runtime([&](const workbench::Settings&, const workbench::Generation& job,
@@ -1661,6 +1715,7 @@ int main() {
   run(TestChordFallback);
   run(TestCodexConnectorAndReturn);
   run(TestStreamingInferenceAndRetirement);
+  run(TestAcademicPlugins);
   run(TestReadinessConfigurationCancellationAndWaitingClock);
   run(TestResetOnApplicationSwitchPreservesExternalDrafts);
   std::filesystem::remove_all(root);

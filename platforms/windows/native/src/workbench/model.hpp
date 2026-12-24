@@ -43,6 +43,7 @@ struct Generation {
   std::function<bool(const std::string&)> snapshot;
   std::function<bool(bool, const std::string&)> progress;
   bool by_ai = true;  // Only a local translator says it is not.
+  bool whole = false;  // One finished text, never split into pieces.
 };
 // Pure state machine. Broker serializes calls. Nothing here persists source
 // text.

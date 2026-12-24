@@ -202,7 +202,7 @@ inline void DrawBufferWorkbench(const BufferPaintContext& ctx,
           {box.right - 13, box.top + 4, box.right - 3, box.bottom - 4}, p.text_muted);
     };
     choice(layout.ai_model, BufferHitKind::kAIModel, state.ai_model);
-    choice(layout.ai_effort, BufferHitKind::kAIEffort, state.ai_effort);
+    if (state.show_ai_effort) choice(layout.ai_effort, BufferHitKind::kAIEffort, state.ai_effort);
   }
   if (layout.show_ai_label) {
     const auto box = layout.ai_label;

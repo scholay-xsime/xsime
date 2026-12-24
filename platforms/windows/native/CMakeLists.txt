@@ -141,6 +141,7 @@ add_library(RimesWorkbench STATIC
     src/workbench/parity_settings.cpp
     src/workbench/connection_probe.cpp
     src/workbench/codex_cli.cpp src/workbench/local_translation.cpp
+    src/workbench/claude_cli.cpp src/plugin_core/latex_core.cpp
     src/workbench/runtime.cpp
     src/workbench/settings_ui.cpp src/workbench/application_update.cpp
     src/workbench/user_lexicon.cpp src/workbench/user_lexicon_ui.cpp
@@ -165,7 +166,7 @@ add_library(RimesWorkbench STATIC
     src/peripherals/mail_platform.cpp
     src/peripherals/mail_view.cpp
 )
-target_link_libraries(RimesWorkbench PUBLIC RimesMailCore secur32 dnsapi RimesProductDocuments RimesCore RimesEngine RimesSchemeImport RimesTypingMaterials comdlg32 winhttp ws2_32 bcrypt crypt32 advapi32 user32 d2d1 dwrite shell32 wtsapi32 ole32 oleaut32 uuid comctl32 gdi32 msimg32 dwmapi windowscodecs icu normaliz imm32)
+target_link_libraries(RimesWorkbench PUBLIC RimesMailCore secur32 dnsapi RimesProductDocuments RimesCore RimesEngine RimesSchemeImport RimesTypingMaterials comdlg32 winhttp ws2_32 bcrypt crypt32 advapi32 user32 d2d1 dwrite shell32 wtsapi32 ole32 oleaut32 uuid comctl32 gdi32 msimg32 dwmapi windowscodecs icu normaliz imm32 mfuuid runtimeobject)
 target_include_directories(RimesWorkbench SYSTEM PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/third_party")
 rimes_harden_target(RimesWorkbench)
 
@@ -438,6 +439,10 @@ if(RIMES_BUILD_TESTS)
     rimes_harden_target(RimesCodexFixture)
     rimes_use_unicode_console_entrypoint(RimesCodexFixture)
     add_test(NAME RimesCodexConnector COMMAND RimesCodexTests $<TARGET_FILE:RimesCodexFixture>)
+    add_executable(RimesClaudeTests src/workbench/claude_cli_tests.cpp)
+    target_link_libraries(RimesClaudeTests PRIVATE RimesWorkbench)
+    rimes_harden_target(RimesClaudeTests)
+    add_test(NAME RimesClaudeConnector COMMAND RimesClaudeTests $<TARGET_FILE:RimesCodexFixture>)
     add_executable(RimesCodexProbe src/workbench/codex_cli_probe.cpp)
     add_executable(RimesConnectorProbe src/workbench/connector_probe.cpp)
     target_link_libraries(RimesConnectorProbe PRIVATE RimesWorkbench)
@@ -653,6 +658,7 @@ if(RIMES_BUILD_TESTS)
         src/workbench/chord_profile.cpp
         src/workbench/provider.cpp
         src/workbench/codex_cli.cpp src/workbench/local_translation.cpp
+        src/workbench/claude_cli.cpp
         src/workbench/model.cpp
         src/tsf/CandidateWindow.cpp
         src/tsf/ModuleState.cpp

@@ -900,7 +900,7 @@ void TestCodexConnectorSelector() {
   Click(window, Layout(window, draft).nav[3]);
   Check(!GetDlgItem(window, 6005) && IsVisibleWithinFixture(GetDlgItem(window, 6060), window) &&
       IsVisibleWithinFixture(GetDlgItem(window, 6062), window), "connector selection uses three cards");
-  Check(!IsWindowEnabled(GetDlgItem(window, 6061)), "unimplemented Claude connector stays disabled");
+  Check(IsWindowEnabled(GetDlgItem(window, 6061)), "Claude can be chosen");
   Check(IsVisibleWithinFixture(GetDlgItem(window,6040),window) &&
       !IsVisibleWithinFixture(GetDlgItem(window,6008),window) &&
       !IsVisibleWithinFixture(GetDlgItem(window,6006),window), "Codex detail prioritizes authorization and hides API secrets");
@@ -1381,9 +1381,9 @@ void TestConnectorInteractions() {
   const auto tick = [&] { SendMessageW(window,WM_TIMER,13,0); };
   Check(!IsWindowEnabled(h(6009)) && !IsWindowEnabled(h(6042)), "missing API config gates discovery and activation");
   const int initial = saves; press(6061);
-  Check(saves == initial, "disabled Claude cannot alter settings");
+  Check(current.ai_connector == workbench::kClaudeKind && saves == initial+1 && visible(6040) && !visible(6008), "Claude card activates immediately, without an API key field");
   press(6060);
-  Check(current.ai_connector == "codex-cli" && saves == initial+1, "ChatGPT card activates immediately");
+  Check(current.ai_connector == "codex-cli" && saves == initial+2, "ChatGPT card activates immediately");
   WaitUntil([&] { tick(); return IsWindowEnabled(h(6040)); }, "authorization status check completes");
   press(6040);
   WaitUntil([&] { tick(); return visible(6065); }, "login publishes copy link during waiting");
@@ -1392,7 +1392,7 @@ void TestConnectorInteractions() {
   WaitUntil([&] { tick(); return IsWindowEnabled(h(6040)) && !visible(6065); }, "cancel retires login and removes URL");
   allow_login = true; press(6040);
   WaitUntil([&] { tick(); return authorized && IsWindowEnabled(h(6040)); }, "login can succeed after cancellation");
-  Check(login_attempts == 2 && saves == initial+1, "authorization progress never rewrites settings");
+  Check(login_attempts == 2 && saves == initial+2, "authorization progress never rewrites settings");
   press(6062);
   Check(current.ai_connector == "openai-compatible", "API card reactivates saved provider immediately");
   press(6001);
@@ -1408,7 +1408,7 @@ void TestConnectorInteractions() {
   const int before_delete = saves; press(6003);
   Check(confirms == 1 && saves == before_delete && current.active_connection == created, "cancelled deletion preserves settings without saving");
   confirm = true; press(6003);
-  Check(confirms == 2 && current.active_connection != created && current.connections.size() == 2, "confirmed deletion removes only selected provider");
+  Check(confirms == 2 && current.active_connection != created && current.connections.size() == 3, "confirmed deletion removes only selected provider");
   host.OpenPage(nullptr,ui::SettingsPage::kApi,1,false);
   const bool was_enabled = current.gateway_enabled; press(6050);
   Check(current.gateway_enabled != was_enabled && !IsWindowEnabled(h(6056)), "gateway switch applies immediately and disables copy when off");
