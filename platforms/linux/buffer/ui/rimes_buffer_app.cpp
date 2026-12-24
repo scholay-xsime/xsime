@@ -108,6 +108,7 @@ struct App {
     GtkWidget* preedit = nullptr;
     GtkWidget* caret = nullptr;
     GtkWidget* status = nullptr;
+    GtkWidget* status_space = nullptr;
     GtkWidget* ai_label = nullptr;
     GtkWidget* send = nullptr;
     GtkWidget* progress = nullptr;
@@ -396,9 +397,9 @@ void Refresh(App* app) {
     else if (s.phase == rimes::buffer::DerivedPhase::Failed) status = "生成失败，可重试";
     else if (!s.capturing) status = "已暂停";
     gtk_label_set_text(GTK_LABEL(app->status), status.c_str());
-    gtk_label_set_max_width_chars(GTK_LABEL(app->status), s.width < kWindowWidth ? 8 : 24);
     gtk_widget_set_tooltip_text(app->status, status.c_str());
     gtk_widget_set_visible(app->status, !status.empty());
+    gtk_widget_set_visible(app->status_space, status.empty());
     gtk_widget_set_visible(app->ai_label, s.ai_text && !s.secure);
     gtk_label_set_max_width_chars(GTK_LABEL(app->target), s.width < kWindowWidth ? 8 : 16);
     gtk_label_set_text(GTK_LABEL(app->target), s.secure ? "" : s.target.c_str());
@@ -899,8 +900,12 @@ void BuildUi(App* app) {
     app->status = Label("");
     gtk_widget_set_name(app->status, "rimes-status");
     gtk_label_set_ellipsize(GTK_LABEL(app->status), PANGO_ELLIPSIZE_END);
-    Add(tools, app->status);
-    Add(tools, Label(""), true);
+    // It takes the room that is left, so no font makes the window wider.
+    gtk_label_set_max_width_chars(GTK_LABEL(app->status), 1);
+    gtk_label_set_xalign(GTK_LABEL(app->status), 0);
+    Add(tools, app->status, true);
+    app->status_space = Label("");
+    Add(tools, app->status_space, true);
     app->ai_label = Label(rimes::branding::kAIGenerated);
     gtk_widget_set_name(app->ai_label, "rimes-ai-label");
     Add(tools, app->ai_label);
