@@ -20,6 +20,7 @@ class DesktopEntries(unittest.TestCase):
                            check=True, stdout=subprocess.DEVNULL)
             entries = sorted(Path(directory).rglob("applications/*.desktop"))
             self.assertGreaterEqual(len(entries), 4)
+            names = []
             for path in entries:
                 with self.subTest(path.name):
                     prefix = path.parents[2]
@@ -29,6 +30,7 @@ class DesktopEntries(unittest.TestCase):
                     entry = file["Desktop Entry"]
                     self.assertEqual(entry["Type"], "Application")
                     self.assertTrue(entry["Name"] and entry["Name[zh_CN]"])
+                    names += [entry["Name"], entry["Name[zh_CN]"]] if entry["Name"] != entry["Name[zh_CN]"] else [entry["Name"]]
                     self.assertTrue(entry["Categories"].endswith(";"))
                     program, *words = shlex.split(entry["Exec"])
                     self.assertTrue(os.access(prefix / "bin" / program, os.X_OK), f"{program} is not installed")
@@ -40,6 +42,7 @@ class DesktopEntries(unittest.TestCase):
                     if shutil.which("desktop-file-validate"):
                         checked = subprocess.run(["desktop-file-validate", path], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
                         self.assertEqual(checked.returncode, 0, checked.stdout)
+            self.assertEqual(len(names), len(set(names)), "two entries of one name")
 
 
 if __name__ == "__main__":
