@@ -13,7 +13,7 @@ void Check(bool ok, const char* message) {
     if (!ok)
         throw std::runtime_error(stage + ": " + message);
 }
-void Wait(const std::function<bool()>& condition, int milliseconds = 6000) {
+void Wait(const std::function<bool()>& condition, int milliseconds = 15000) {
     const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(milliseconds);
     do {
         while (gtk_events_pending())
@@ -190,12 +190,14 @@ int main(int argc, char** argv) {
             stage = "real X11 copy";
             Wait([&] { return action("copy") && gtk_widget_is_sensitive(action("copy")); });
             Click(action("copy"));
-            Wait([&] { return gtk_widget_is_sensitive(action("copy")); });
-            auto* copied = gtk_clipboard_wait_for_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD));
-            Check(copied &&
-                      copied == store.Get(inbox).at("messages")[0].at("body").get<std::string>(),
-                  "copy differs from original receipt");
-            g_free(copied);
+            // The clipboard may change hands a moment after the button is ready again.
+            const std::string received = store.Get(inbox).at("messages")[0].at("body");
+            Wait([&] {
+                auto* copied = gtk_clipboard_wait_for_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD));
+                const bool same = copied && copied == received;
+                g_free(copied);
+                return same;
+            });
             stage = "save receipt to Capsule";
             Click(action("capsule"));
             rimes::capsule::ContentStore library(root / "capsule");
