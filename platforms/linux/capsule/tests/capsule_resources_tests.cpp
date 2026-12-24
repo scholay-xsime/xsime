@@ -135,15 +135,16 @@ int main() {
         std::ofstream(root / "source" / "clip.webm") << "invented";
         for (const auto kind : {Kind::Video, Kind::Skill}) {
             auto kept = value;
+            Record stored;
             kept.kind = kind;
             kept.reference = {};
             kept.content = (root / "source" / "clip.webm").string();
-            Check(store.Put(kept, "", &saved, &error) == StoreStatus::Ok, "save video or skill");
-            kept = saved;
+            Check(store.Put(kept, "", &stored, &error) == StoreStatus::Ok, "save video or skill");
+            kept = stored;
             kept.title = "Renamed";
             Record read;
-            Check(store.Put(kept, saved.revision, &saved, &error) == StoreStatus::Ok &&
-                      store.Get(saved.id, &read, &error) == StoreStatus::Ok && read.kind == kind &&
+            Check(store.Put(kept, stored.revision, &stored, &error) == StoreStatus::Ok &&
+                      store.Get(stored.id, &read, &error) == StoreStatus::Ok && read.kind == kind &&
                       read.title == "Renamed" && read.content == kept.content &&
                       read.extra_header == value.extra_header,
                   "video or skill changed by a save");
