@@ -4,6 +4,7 @@
 #include <deque>
 #include <functional>
 #include <filesystem>
+#include <list>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -19,6 +20,7 @@
 #include "buffer_metrics.hpp"
 #include "buffer_auto_send.hpp"
 #include "../../../../../Shared/InputHabits/rime_options.hpp"
+#include "../plugin_core/stream_core.hpp"
 namespace rimes::windows::workbench {
 class UserLexiconService;
 class Runtime {
@@ -117,6 +119,7 @@ class Runtime {
   bool SetChatGPTInference(std::string model, std::string effort);
   bool SetClaudeInference(std::string model, std::string effort);
   bool SetPluginConnector(const std::string& plugin, const std::string& kind);
+  bool SetStreamChoices(unsigned candidates, const std::string& pace);
   void SetTranslationSpeech(bool enabled);
   void RequestTranslationSpeech(std::uint64_t block);
   core::Json TakeTranslationSpeech();
@@ -247,6 +250,30 @@ class Runtime {
   bool QueueBufferTransitionLocked(bool close, const std::string& plugin = {});
   void ClearBufferTransitionLocked();
   void BindLocked(std::uint32_t foreground_process);
+  // 意识流输入, see runtime_stream.cpp. All of it runs with the mutex held.
+  struct StreamWorker { std::uint64_t request = 0; bool done = false; std::jthread thread; };
+  struct StreamDelivery { std::uint64_t request = 0, segment = 0, generation = 0; bool all = false; };
+  stream::Session stream_;
+  std::list<StreamWorker> stream_workers_;  // at most two run, cancelled ones retire
+  std::optional<StreamDelivery> stream_delivery_;
+  Target stream_target_;
+  std::string stream_held_, stream_identity_;
+  bool stream_arrows_ = false;
+  stream::Time StreamNow() const { return static_cast<stream::Time>(clock_()); }
+  bool StreamSelected() const;
+  std::string StreamConnectorPlugin() const;
+  void ApplyStream(stream::Step step);
+  void StartStream(const stream::Action& action);
+  void SyncStream();
+  void CheckStream();
+  void TickStream();
+  void StreamInsert(const std::string& text, bool direct);
+  std::optional<bool> StreamKey(const core::KeyEvent& key, bool down, bool composing, bool send);
+  std::optional<Delivery> SendStream(bool all);
+  void StreamDelivered(std::uint64_t request, bool accepted);
+  bool StreamDeliveryCurrent(std::uint64_t request) const;
+  core::Json CopyStreamTicket() const;
+  void ShowStream(core::Json* snapshot) const;
   void StartGeneration(bool translation, bool complete_sentence_only = false);
   void RunAPI();
   core::Json CopyTicketLocked();

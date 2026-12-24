@@ -180,6 +180,7 @@ bool ValidSettings(const Settings& value) {
          ConnectorKind(value.ai_connector) &&
          (value.polisher_connector.empty() || ConnectorKind(value.polisher_connector)) &&
          (value.latex_connector.empty() || ConnectorKind(value.latex_connector)) &&
+         ConnectorKind(value.stream_connector) && ValidStreamChoices(value.stream_candidates, value.stream_pace) &&
          ValidClaudeModel(value.claude_model) && ValidClaudeEffort(value.claude_effort) &&
          value.codex_path.size() <= 8192 && value.codex_path.find('\0') == std::string::npos &&
          ValidAIModel(value.chatgpt_model) && ValidAIEffort(value.chatgpt_model, value.chatgpt_effort) &&
@@ -219,6 +220,11 @@ bool LoadSettings(Settings* value, std::string* error) {
     candidate.latex_connector = j.value("latex_connector", "");
     for (auto* choice : {&candidate.polisher_connector, &candidate.latex_connector})
       if (!ConnectorKind(*choice)) choice->clear();
+    candidate.stream_connector = j.value("stream_connector", candidate.stream_connector);
+    if (!ConnectorKind(candidate.stream_connector)) candidate.stream_connector = kApiKind;
+    candidate.stream_candidates = j.value("stream_candidates", candidate.stream_candidates);
+    candidate.stream_pace = j.value("stream_pace", candidate.stream_pace);
+    if (!ValidStreamChoices(candidate.stream_candidates, candidate.stream_pace)) { candidate.stream_candidates = 5; candidate.stream_pace = "balanced"; }
     candidate.active_connection = j.value("active_connection", "");
     candidate.gateway_enabled = j.value("gateway_enabled", true);
     if (j.contains("connections")) for (const auto& p : j.at("connections")) {
@@ -377,6 +383,7 @@ bool SaveSettings(const Settings& value, std::string* error) {
               {"chatgpt_model", value.chatgpt_model}, {"chatgpt_effort", value.chatgpt_effort},
               {"claude_model", value.claude_model}, {"claude_effort", value.claude_effort},
               {"polisher_connector", value.polisher_connector}, {"latex_connector", value.latex_connector},
+              {"stream_connector", value.stream_connector}, {"stream_candidates", value.stream_candidates}, {"stream_pace", value.stream_pace},
               {"target_language", value.target_language}};
     j["connections"] = Json::array();
     for (const auto& p : value.connections) j["connections"].push_back({{"id",p.id},{"name",p.name},{"kind",p.kind},{"base_url",p.base_url},{"model",p.model},{"executable",p.executable},{"documentation_url",p.documentation_url}});
@@ -544,7 +551,7 @@ bool GenerateWithKey(const Settings& config, const Generation& job,
                  {"messages",
                   Json::array({{{"role", "system"}, {"content", instruction}},
                                {{"role", "user"}, {"content", job.source}}})}};
-    auto data = body.dump();
+    auto data = job.request_body.empty() ? body.dump() : job.request_body;
     if (cancelled()) return false;
     if (!WinHttpSendRequest(request.get(), headers.c_str(),
                             static_cast<DWORD>(headers.size()), data.data(),

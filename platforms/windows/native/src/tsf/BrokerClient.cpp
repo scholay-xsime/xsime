@@ -773,6 +773,7 @@ class NamedPipeBrokerClient final : public BrokerClient {
       }
       input_session_id_ = 0;
       capturing_.store(false);
+      buffer_arrows_.store(false);
       {
         std::lock_guard pending(notification_mutex_);
         notifications_.clear();
@@ -913,6 +914,9 @@ class NamedPipeBrokerClient final : public BrokerClient {
           ((!HasCommandModifiers(modifiers) && (event.virtual_key == VK_UP || event.virtual_key == VK_DOWN || event.virtual_key == VK_TAB)) ||
            ((modifiers & ~static_cast<unsigned>(protocol::KeyModifiers::kCapsLock)) == static_cast<unsigned>(protocol::KeyModifiers::kControl) &&
             (event.virtual_key == 'F' || event.virtual_key == 'N')))) ||
+         // 意识流输入 chooses between its readings with them.
+         (buffer_arrows_.load() && !(modifiers & static_cast<unsigned>(protocol::KeyModifiers::kShift)) &&
+          !HasCommandModifiers(modifiers) && (event.virtual_key == VK_UP || event.virtual_key == VK_DOWN)) ||
          (!peripheral_input_.load() && core::BufferPluginCycleDirection(
              static_cast<std::uint32_t>(event.virtual_key), modifiers,
              previous_chord & 0xffU, previous_chord >> 8U,
@@ -1508,7 +1512,9 @@ class NamedPipeBrokerClient final : public BrokerClient {
                 (std::uint64_t(next_key | (next_modifiers << 8U)) << 32U));
             capturing_.store(message->value("enabled", false));
             peripheral_input_.store(message->value("enabled", false) && message->value("inputRoute", 1U) >= 2);
+            buffer_arrows_.store(message->value("enabled", false) && message->value("arrows", false));
           }
+          if (kind == "buffer_arrows") buffer_arrows_.store(capturing_.load() && message->value("enabled", false));
           if (kind == "capture" || kind == "deliver" || kind == "buffer_caret" || kind == "buffer_transition") {
             (*message)["connectionGeneration"] = generation;
             std::lock_guard lock(notification_mutex_);
@@ -1613,6 +1619,7 @@ class NamedPipeBrokerClient final : public BrokerClient {
   std::atomic<HWND> notification_window_{nullptr};
   std::atomic_bool capturing_{false}, control_capable_{false};
   std::atomic_bool peripheral_input_{false};
+  std::atomic_bool buffer_arrows_{false};
   std::atomic_uint64_t buffer_chords_{
       std::uint64_t(VK_RETURN | ((MOD_ALT | MOD_SHIFT) << 8U)) |
       (std::uint64_t(VK_UP | ((MOD_ALT | MOD_SHIFT) << 8U)) << 16U) |

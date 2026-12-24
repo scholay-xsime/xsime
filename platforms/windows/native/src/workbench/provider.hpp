@@ -43,6 +43,9 @@ struct Settings {
   std::string claude_model = "claude-opus-5-5", claude_effort = "medium";
   // Which connector polishes and writes formulas; empty is the current one.
   std::string polisher_connector, latex_connector;
+  // 意识流输入 asks often, so it keeps its own connector like on the Mac.
+  std::string stream_connector = "openai-compatible", stream_pace = "balanced";
+  unsigned stream_candidates = 5;
   std::string translation_provider = "local";
   std::string source_language = "Chinese";
   bool translation_speech = false;
@@ -67,6 +70,9 @@ inline constexpr const char* kClaudeKind = "claude-code-cli";
 inline constexpr const char* kApiKind = "openai-compatible";
 inline bool ConnectorKind(const std::string& kind) {
   return kind == kCodexKind || kind == kClaudeKind || kind == kApiKind;
+}
+inline bool ValidStreamChoices(unsigned candidates, const std::string& pace) {
+  return candidates >= 1 && candidates <= 5 && (pace == "fast" || pace == "balanced" || pace == "stable");
 }
 void MigrateConnections(Settings* settings);
 bool SelectConnection(Settings* settings, const std::string& id);

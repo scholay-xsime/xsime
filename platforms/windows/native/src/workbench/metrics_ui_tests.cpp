@@ -164,6 +164,7 @@ std::vector<workbench::PluginView> Plugins() {
            {"builtin.claude-code-cli", "Claude", "buffer"},
            {"builtin.polisher", "Polisher", "buffer"},
            {"builtin.latex", "LaTeX", "buffer"},
+           {"builtin.stream-input", "意识流输入", "buffer"},
            {"builtin.openai-compatible", "AI 生成", "buffer"},
            {"builtin.capsule.temporary", "临时", "capsule"},
            {"builtin.capsule.capture", "收录", "capsule"},

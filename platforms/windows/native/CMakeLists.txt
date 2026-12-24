@@ -142,6 +142,9 @@ add_library(RimesWorkbench STATIC
     src/workbench/connection_probe.cpp
     src/workbench/codex_cli.cpp src/workbench/local_translation.cpp
     src/workbench/claude_cli.cpp src/plugin_core/latex_core.cpp
+    src/plugin_core/stream_core.cpp src/plugin_core/stream_session.cpp
+    src/plugin_core/semantic_segments.cpp src/plugin_core/pinyin_hints.cpp
+    src/plugin_core/unicode_text.cpp src/workbench/runtime_stream.cpp
     src/workbench/runtime.cpp
     src/workbench/settings_ui.cpp src/workbench/application_update.cpp
     src/workbench/user_lexicon.cpp src/workbench/user_lexicon_ui.cpp

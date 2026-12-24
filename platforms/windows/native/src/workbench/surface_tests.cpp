@@ -42,6 +42,48 @@ int wmain(int argc, wchar_t** argv) {
       Check(ui::MeasureBufferCaret(write.Get(), body.Get(), composition) > start,
           "Buffer editing caret still advances independently of candidate placement");
     }
+    // 意识流输入 while it waits, with one reading and with five.
+    for (const int dpi : {96, 144}) for (const int theme : {0, 1}) for (const int count : {0, 1, 5}) {
+      ui::BufferPaintState state; state.theme = static_cast<ui::ThemeId>(theme);
+      state.visible = state.bound = state.capturing = true;
+      state.mode = ui::BufferMode::kGenerate; state.stream = state.show_ai_choices = true;
+      state.plugin_name = L"意识流输入"; state.ai_model = L"AI Provider"; state.ai_effort = L"平衡 · 5";
+      state.source_blocks = {{L"jintiantianqihenhaowomenchuquzouzou", false}}; state.insertion = 1;
+      state.live_metrics = count ? L"↑↓ 选择 · Alt+Shift+Enter 确认" : L"停顿后由 AI 解码";
+      state.result_hint = L"等待解码"; state.ai_text = state.copy_enabled = state.send_enabled = count > 0;
+      const wchar_t* readings[] = {L"今天天气很好，我们出去走走。", L"今天天气很好我们出去坐坐", L"今天天气很好，我们出去揍揍。",
+          L"今天天气恨好，我们出去走走。", L"今天天气很好，我们出去奏奏。"};
+      for (int i = 0; i < count; ++i)
+        state.readings.push_back({count > 1 ? std::to_wstring(i + 1) : L"", {{readings[i], false}}, i == 0});
+      const auto layout = ui::LayoutBuffer(state, 760);
+      const int width = MulDiv(760, dpi, 96), height = MulDiv(static_cast<int>(layout.height_dip), dpi, 96);
+      ui::LayeredFrame frame; Check(frame.Resize(width, height), "stream frame");
+      ComPtr<ID2D1DCRenderTarget> target; ComPtr<ID2D1SolidColorBrush> brush;
+      const auto properties = D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+          D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), float(dpi), float(dpi));
+      Check(SUCCEEDED(factory->CreateDCRenderTarget(&properties, &target)), "stream target");
+      RECT rect{0, 0, width, height}; target->BindDC(frame.dc(), &rect);
+      target->CreateSolidColorBrush(D2D1::ColorF(0), &brush);
+      target->BeginDraw(); target->Clear(D2D1::ColorF(0, 0));
+      target->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+      ui::DrawBufferWorkbench({target.Get(), write.Get(), body.Get(), label.Get(), brush.Get(), float(dpi)}, state, layout);
+      Check(SUCCEEDED(target->EndDraw()), "stream draw"); GdiFlush();
+      // Each reading must leave more than its flat background in its own line.
+      for (int i = 0; i < count; ++i) {
+        const auto& rail = i ? layout.more_rails[static_cast<std::size_t>(i - 1)] : layout.result_rail;
+        const float scale = dpi / 96.f;
+        const int row = static_cast<int>((rail.top + rail.bottom) / 2 * scale);
+        const auto ground = frame.pixels()[row * width + static_cast<int>((rail.left + rail.right) / 2 * scale)];
+        unsigned ink = 0;
+        for (int column = static_cast<int>((rail.left + 6) * scale); column < static_cast<int>((rail.left + 160) * scale); ++column)
+          if (frame.pixels()[row * width + column] != ground) ++ink;
+        Check(ink > 10, "every reading is drawn in its own line");
+      }
+      if (argc == 2) {
+        std::filesystem::create_directories(argv[1]);
+        Save(frame, std::filesystem::path(argv[1]) / (L"stream-" + std::to_wstring(count) + L"-" + std::to_wstring(theme) + L"-" + std::to_wstring(dpi) + L".png"));
+      }
+    }
     const HWND window = CreateWindowExW(WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
         L"STATIC", L"Surface fixture", WS_POPUP, 0, 0, 760, 120, nullptr, nullptr, nullptr, nullptr);
     Check(window != nullptr, "layered fixture window");

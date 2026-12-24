@@ -247,6 +247,34 @@ inline void DrawBufferWorkbench(const BufferPaintContext& ctx,
         D2D1::RectF(box.left, box.top, box.right, box.bottom), brush, D2D1_DRAW_TEXT_OPTIONS_CLIP);
   }
 
+  // 意识流输入 numbers its readings; the arrow keys move between them.
+  const auto paint_reading = [&](const BufferReadingView& reading, const DipRect& rail, float right) {
+    const auto text = [&](const std::wstring& value, IDWriteTextFormat* face, float left, std::uint32_t color) {
+      IDWriteTextLayout* line = nullptr;
+      if (value.empty() || FAILED(write->CreateTextLayout(value.c_str(), static_cast<UINT32>(value.size()), face, 8000, rail.height(), &line))) return 0.0f;
+      line->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+      line->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+      DWRITE_TEXT_METRICS size{};
+      line->GetMetrics(&size);
+      brush->SetColor(ColorF(color));
+      target->DrawTextLayout(D2D1::Point2F(left, rail.top), line, brush, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+      line->Release();
+      return size.widthIncludingTrailingWhitespace;
+    };
+    brush->SetColor(ColorF(reading.selected && !reading.number.empty() ? p.buffer_chip_selected : p.buffer_target_rail));
+    const auto shape = D2D1::RoundedRect(D2D1::RectF(rail.left, rail.top, rail.right, rail.bottom), 6, 6);
+    target->FillRoundedRectangle(shape, brush);
+    target->PushAxisAlignedClip(D2D1::RectF(rail.left + 5, rail.top, right, rail.bottom), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+    float left = rail.left + 5 - (reading.selected ? state.scroll_result : 0);
+    if (!reading.number.empty()) left += text(reading.number, label, left, p.text_muted) + 7;
+    for (const auto& block : reading.blocks) {
+      const auto width = text(block.text, body, left, block.streaming ? p.text_muted : p.text_primary);
+      brush->SetColor(ColorF(block.streaming ? p.accent : p.border_strong));
+      target->DrawLine(D2D1::Point2F(left, rail.bottom - 4), D2D1::Point2F(left + width, rail.bottom - 4), brush, hairline);
+      left += width + 5;
+    }
+    target->PopAxisAlignedClip();
+  };
   auto paint_rail = [&](const DipRect& rail, const DipRect& text_box,
                         std::uint32_t fill,
                         const std::vector<BufferBlockView>& blocks,
@@ -319,7 +347,11 @@ inline void DrawBufferWorkbench(const BufferPaintContext& ctx,
   if (layout.show_source) paint_rail(layout.source_rail, layout.source_text,
              layout.show_result ? p.buffer_source_rail : p.candidate,
              state.source_blocks, state.preedit, false, state.scroll_source);
-  if (layout.show_result) {
+  if (layout.show_result && !state.readings.empty()) {
+    for (std::size_t i = 0; i < state.readings.size() && i <= layout.more_rails.size(); ++i)
+      paint_reading(state.readings[i], i ? layout.more_rails[i - 1] : layout.result_rail,
+                    i ? layout.more_rails[i - 1].right - 5 : layout.result_text.right);
+  } else if (layout.show_result) {
     // Preview is drawn as the streaming tail only — callers must not also
     // append it into result_blocks.
     paint_rail(layout.result_rail, layout.result_text, p.buffer_target_rail,

@@ -234,9 +234,9 @@ ui::BufferPaintState Window::MakePaintState(const core::Json& state) const {
   paint.live_metrics = Wide(state.value("live_metrics", std::string()));
   const auto plugin_id = state.value("plugin", ""), connector = state.value("connector", "");
   const bool claude = connector == kClaudeKind, chatgpt = connector == kCodexKind;
-  paint.show_ai_choices = plugin_id == official::kCodex || plugin_id == official::kClaude || official::Academic(plugin_id);
+  paint.show_ai_choices = plugin_id == official::kCodex || plugin_id == official::kClaude || official::ChoosesConnector(plugin_id);
   paint.show_ai_effort = claude || chatgpt;
-  if (official::Academic(plugin_id)) {
+  if (official::ChoosesConnector(plugin_id)) {
     // These plug-ins choose the connector; its model is set where it is used.
     paint.ai_model = claude ? L"Claude" : chatgpt ? L"ChatGPT" : L"AI Provider";
   } else {
@@ -245,6 +245,20 @@ ui::BufferPaintState Window::MakePaintState(const core::Json& state) const {
     for (const auto& choice : kClaudeModels) if (claude && state.value("claude_model", "") == choice.id) paint.ai_model = choice.title;
   }
   paint.ai_effort = Wide(state.value(claude ? "claude_effort" : "chatgpt_effort", "medium"));
+  if (const auto stream = state.find("stream"); stream != state.end()) {
+    paint.stream = paint.show_ai_effort = true;
+    paint.ai_effort = Wide(stream->value("pace", std::string())) + L" · " + std::to_wstring(stream->value("candidates", 5U));
+    paint.live_metrics = Wide(stream->value("status", std::string()));
+    for (const auto& row : stream->at("rows")) {
+      ui::BufferReadingView reading;
+      for (const auto& chip : row) {
+        if (const auto number = chip.value("ordinal", 0ULL)) reading.number = std::to_wstring(number);
+        reading.selected = reading.selected || chip.value("selected", false);
+        reading.blocks.push_back({Wide(chip.value("text", std::string())), chip.value("old", false)});
+      }
+      if (!reading.blocks.empty()) paint.readings.push_back(std::move(reading));
+    }
+  }
   paint.translation_speech = state.value("translation_speech", false);
   paint.translation_controls_enabled = state.value("translation_controls_enabled", true);
   auto language_title = [](const std::string& value) {
@@ -331,6 +345,17 @@ ui::BufferPaintState Window::MakePaintState(const core::Json& state) const {
   else if (!paint.busy && paint.mode != ui::BufferMode::kInput && !has_result &&
            !state.value("generation_ready", true))
     paint.result_hint = Wide(state.value("generation_unavailable", std::string()));
+  if (paint.stream) {
+    paint.status = messages.contains(status) ? messages.at(status) : Wide(status);
+    paint.live_metrics = paint.status;
+    paint.empty_hint = paint.capturing ? L"连续输入全拼" : paint.empty_hint;
+    paint.result_hint = state.value("generation_ready", true) ? L"等待解码" : Wide(state.value("generation_unavailable", std::string()));
+    // Before a reading is complete the button asks once more.
+    const bool ready = state.value("complete_result", false);
+    paint.send_enabled = paint.capturing && paint.bound && has_source && (ready || !paint.busy) &&
+        !state.value("pending", false) && !state.value("uncertain", false);
+    paint.copy_enabled = ready && !state.value("pending", false);
+  }
   return paint;
 }
 
@@ -585,7 +610,23 @@ void Window::PopupAIChoice(bool model) {
   constexpr const char* connectors[] = {kCodexKind, kClaudeKind, kApiKind};
   std::vector<ui::OwnerMenuItem> items;
   std::size_t count = 0;
-  if (model && official::Academic(plugin)) {
+  if (!model && plugin == official::kStream) {
+    constexpr const char* paces[] = {"fast", "balanced", "stable"};
+    constexpr const wchar_t* names[] = {L"灵敏", L"平衡", L"稳定"};
+    for (UINT i = 0; i < 3; ++i) items.push_back({3100 + i, names[i], config.stream_pace == paces[i]});
+    items.push_back({0, L"", false, true});
+    for (UINT i = 1; i <= 5; ++i)
+      items.push_back({3102 + i, L"最多 " + std::to_wstring(i) + L" 个候选", config.stream_candidates == i});
+    const auto choices = BuildOwnerMenu(items);
+    POINT at{}; GetCursorPos(&at);
+    const auto picked = TrackPopupMenu(choices, TPM_RETURNCMD | TPM_NONOTIFY, at.x, at.y, 0, window, nullptr);
+    DestroyMenu(choices);
+    if (picked < 3100 || picked > 3107) return;
+    const auto pace = picked < 3103 ? std::string(paces[picked - 3100]) : config.stream_pace;
+    if (!runtime.SetStreamChoices(picked < 3103 ? config.stream_candidates : static_cast<unsigned>(picked - 3102), pace)) MessageBeep(MB_OK);
+    return;
+  }
+  if (model && official::ChoosesConnector(plugin)) {
     constexpr const wchar_t* names[] = {L"ChatGPT", L"Claude", L"AI Provider"};
     for (UINT i = 0; i < 3; ++i) items.push_back({3100 + i, names[i], connector == connectors[i]});
     count = 3;
@@ -610,7 +651,7 @@ void Window::PopupAIChoice(bool model) {
   if (!count) count = model ? kChatGPTModels.size() : kChatGPTEfforts.size();
   if (command < 3100 || static_cast<std::size_t>(command - 3100) >= count) return;
   const auto chosen = static_cast<std::size_t>(command - 3100);
-  if (model && official::Academic(plugin)) {
+  if (model && official::ChoosesConnector(plugin)) {
     if (!runtime.SetPluginConnector(plugin, connectors[chosen])) MessageBeep(MB_OK);
     return;
   }
@@ -840,7 +881,7 @@ void Window::ApplyHit(ui::BufferHitKind hit) {
       Copy();
       break;
     case ui::BufferHitKind::kSend:
-      if (state.mode != ui::BufferMode::kInput && state.result_blocks.empty())
+      if (state.mode != ui::BufferMode::kInput && (state.result_blocks.empty() || (state.stream && !state.copy_enabled)))
         runtime.Generate(state.mode == ui::BufferMode::kTranslate);
       else runtime.Send(false);
       break;

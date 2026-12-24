@@ -398,6 +398,13 @@ std::optional<Delivery> Model::Send(bool all) {
   status = "Sending...";
   return pending_;
 }
+std::optional<Delivery> Model::SendText(Block block) {
+  if (!visible || !capture || !bound || bound != live || pending_ || uncertain || block.text.empty()) return {};
+  send_all_ = false;
+  pending_ = Delivery{next_request_++, bound, std::move(block), false, true};
+  status = "Sending...";
+  return pending_;
+}
 void Model::RemoveSourcePrefix(std::size_t bytes) {
   while (bytes && !source.empty()) {
     auto& b = source.front();
@@ -423,6 +430,7 @@ std::optional<Delivery> Model::Acknowledge(std::uint64_t request, Target target,
     status = "Delivery failed. Content retained.";
     return {};
   }
+  if (delivered.separate) { status = "Delivered"; return {}; }
   if (blocks.empty() || blocks.front().id != delivered.block.id ||
       blocks.front().text != delivered.block.text) {
     uncertain = true;

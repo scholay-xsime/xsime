@@ -195,6 +195,11 @@ jobs:
             & $tests $mode $output
             if ($LASTEXITCODE -ne 0) { throw "Rendering the capture windows failed: $mode" }
           }
+          # Only the pictures of 意识流输入 are kept; the others repeat the fixtures above.
+          $surfaces = Join-Path $env:RUNNER_TEMP 'rimes-surfaces'
+          & (Join-Path $env:GITHUB_WORKSPACE 'platforms/windows/native/out/build/windows-x64/Release/RimesSurfaceTests.exe') $surfaces
+          if ($LASTEXITCODE -ne 0) { throw 'Rendering the Buffer surfaces failed.' }
+          Copy-Item (Join-Path $surfaces 'stream-*.png') $output
 
       - name: Upload native visual fixtures
         if: matrix.architecture == 'x64'

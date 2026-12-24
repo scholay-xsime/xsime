@@ -40,6 +40,12 @@ struct BufferBlockView {
   bool streaming = false;
   float countdown = 0;
 };
+// One complete reading of 意识流输入. Several are shown below each other.
+struct BufferReadingView {
+  std::wstring number;  // empty when it is the only one
+  std::vector<BufferBlockView> blocks;
+  bool selected = false;
+};
 
 struct BufferPaintState {
   ThemeId theme = ThemeId::kNight;
@@ -74,6 +80,8 @@ struct BufferPaintState {
   std::wstring empty_hint = L"等待输入";
   std::vector<BufferBlockView> source_blocks;
   std::vector<BufferBlockView> result_blocks;
+  bool stream = false;  // 意识流输入: pinyin above, readings below
+  std::vector<BufferReadingView> readings;
   float scroll_source = 0;
   float scroll_result = 0;
   // Hover/pressed control for icon affordances (-1 = none).
@@ -116,6 +124,7 @@ struct BufferLayout {
   DipRect source_language{}, swap_languages{}, target_language{}, speech{};
   DipRect ai_model{}, ai_effort{}, live_metrics{}, reasoning{};
   bool show_reasoning = false;
+  std::vector<DipRect> more_rails;  // second and later readings
   DipRect ai_label{};
   bool show_ai_label = false;
   bool show_ai_choices = false, show_live_metrics = false;
@@ -130,7 +139,7 @@ struct BufferLayout {
 
 [[nodiscard]] inline bool BufferNeedsResultRail(
     const BufferPaintState& state) noexcept {
-  return (state.mode == BufferMode::kTranslate && !state.source_blocks.empty()) || state.busy ||
+  return state.stream || (state.mode == BufferMode::kTranslate && !state.source_blocks.empty()) || state.busy ||
          !state.result_blocks.empty() ||
          !state.preview.empty();
 }
@@ -174,9 +183,9 @@ struct BufferLayout {
 
   const bool show_result = BufferNeedsResultRail(state);
   layout.show_result = show_result;
-  layout.show_source = !(show_result && (state.mode == BufferMode::kGenerate ||
-                                        state.source_blocks.empty()));
-  layout.show_edit = state.mode == BufferMode::kGenerate && !state.result_blocks.empty();
+  layout.show_source = !(show_result && ((state.mode == BufferMode::kGenerate && !state.stream) ||
+                                        (state.source_blocks.empty() && !state.stream)));
+  layout.show_edit = state.mode == BufferMode::kGenerate && !state.stream && !state.result_blocks.empty();
   const bool two_rails = show_result && layout.show_source;
   layout.toolbar_only = state.folded;
 
@@ -192,9 +201,13 @@ struct BufferLayout {
     layout.height_dip = static_cast<float>(metrics.ordinary_height_dip);
   }
 
-  layout.show_live_metrics = state.mode == BufferMode::kInput && !state.folded;
+  // The same line tells 意识流输入 what the next key does.
+  layout.show_live_metrics = (state.mode == BufferMode::kInput || state.stream) && !state.folded;
+  const auto more = state.folded || state.readings.empty() ? std::size_t{0} : state.readings.size() - 1;
+  const float more_height = static_cast<float>(more) * (preferred_rail_h + static_cast<float>(metrics.rail_spacing_dip));
   layout.show_reasoning = state.busy && !state.folded && !state.reasoning_summary.empty();
   if (layout.show_live_metrics || layout.show_reasoning) layout.height_dip += 16;
+  layout.height_dip += more_height;
   layout.chrome = {inset, inset, width_dip - inset, layout.height_dip - inset};
   layout.toolbar = {inset, inset, width_dip - inset, inset + toolbar_h};
   // Divider is one DIP at layout time; paint strokes 1 physical pixel.
@@ -274,7 +287,7 @@ struct BufferLayout {
   if (layout.show_live_metrics)
     layout.live_metrics = {rail_left + 9, main_bottom, rail_right - 5, layout.chrome.bottom};
   if (layout.show_reasoning) layout.reasoning = {rail_left + 9, main_bottom, rail_right - 5, layout.chrome.bottom};
-  const float available = main_bottom - vertical_inset - rail_top;
+  const float available = main_bottom - vertical_inset - rail_top - more_height;
   const float rail_h = (std::min)(preferred_rail_h,
       two_rails ? (available - rail_gap) * 0.5f : available);
   if (layout.show_source)
@@ -282,6 +295,10 @@ struct BufferLayout {
   if (show_result) {
     const float top = two_rails ? layout.source_rail.bottom + rail_gap : rail_top;
     layout.result_rail = {rail_left, top, rail_right, top + rail_h};
+    for (std::size_t i = 1; i <= more; ++i) {
+      const float next = top + static_cast<float>(i) * (rail_h + rail_gap);
+      layout.more_rails.push_back({rail_left, next, rail_right, next + rail_h});
+    }
   }
 
   layout.show_paste = true;
@@ -347,6 +364,7 @@ struct BufferLayout {
   }
   if (!RectInside(layout.source_rail, layout.chrome)) return false;
   if (!RectInside(layout.source_text, bounds)) return false;
+  for (const auto& rail : layout.more_rails) if (!RectInside(rail, layout.chrome)) return false;
   if (layout.show_paste && !RectInside(layout.paste, bounds)) return false;
   if (layout.show_result) {
     if (!RectInside(layout.result_rail, layout.chrome)) return false;

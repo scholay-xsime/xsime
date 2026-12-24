@@ -911,6 +911,105 @@ void TestAcademicPlugins() {
   Check(runtime.Configure(original, {}, false, nullptr), "restore settings");
   runtime.Stop();
 }
+// 意识流输入: pinyin in, whole readings out, sent piece by piece.
+void TestStreamInput() {
+  std::atomic<std::uint64_t> now{1000};
+  std::atomic<unsigned> calls{0};
+  std::atomic<bool> hold{false}, cancelled_one{false};
+  std::mutex text_mutex; std::string prompt;
+  const auto body = [](const char* first, const char* second) {
+    return core::Json{{"blocks", {{{"text", first}, {"title", nullptr}}, {{"text", second}, {"title", nullptr}}}}}.dump();
+  };
+  workbench::Runtime runtime([&](const workbench::Settings& config, const workbench::Generation& job,
+      const std::function<bool(const std::string&)>& chunk, const std::function<bool()>& cancelled, std::string*) {
+    Check(config.ai_connector == workbench::kCodexKind && job.plugin_id == official::kStream && job.connector_id == official::kCodex &&
+          !job.plugin_grant.empty() && !job.connector_grant.empty(), "stream request is granted and uses its own connector");
+    Check(job.instruction.find("Return 1 to 3 complete") != std::string::npos && job.request_body.empty(), "candidate limit reaches the instruction");
+    { std::lock_guard lock(text_mutex); prompt = job.source; }
+    ++calls;
+    while (hold && !cancelled()) Sleep(2);
+    if (cancelled()) { cancelled_one = true; return false; }
+    const auto answer = body("今天天气很好，我们出去走走。然后吃饭。", "今天天气很好我们出去坐坐然后吃饭");
+    return chunk(answer.substr(0, 30)) && chunk(answer.substr(30));
+  }, {}, [&] { return now.load(); });
+  const auto original = runtime.Configuration();
+  Check(!runtime.SelectBufferPlugin(official::kStream), "an update does not switch it on");
+  Check(runtime.ManagePlugin(official::kStream, "install", nullptr) && runtime.ManagePlugin(official::kStream, "enable", nullptr), "bundled package installs offline");
+  const auto peer = GetCurrentProcessId() + 1; const auto target = runtime.Register(peer, 1040, 1041);
+  runtime.Focus(target); runtime.Bind(peer); runtime.Paste("An ordinary draft.");
+  Check(runtime.SelectBufferPlugin(official::kStream) && runtime.Snapshot()["connector"] == workbench::kApiKind, "starts with its own connector");
+  Check(runtime.SetPluginConnector(official::kStream, workbench::kCodexKind) && runtime.SetStreamChoices(3, "fast") &&
+        !runtime.SetStreamChoices(6, "fast") && !runtime.SetStreamChoices(3, "other"), "choices are checked");
+  Check(runtime.Snapshot()["source"] == "" && runtime.Snapshot()["stream"]["candidates"] == 3, "the draft of the other mode is not its input");
+  const auto type = [&](const std::string& text, bool direct) {
+    engine::EngineSnapshot commit; commit.commit_text = text; runtime.Capture(target, &commit, direct);
+    Check(commit.commit_text.empty(), "typed text never reaches the application");
+  };
+  const auto press = [&](unsigned code, unsigned modifiers = 0) {
+    core::KeyEvent key; key.virtual_key = code; key.modifiers = modifiers;
+    key.event_flags = static_cast<unsigned>(core::KeyEventFlags::kKeyDown);
+    const bool owned = runtime.BeforeKey(target, key, false);
+    key.event_flags = 0; runtime.BeforeKey(target, key, false);
+    return owned;
+  };
+  const auto send = [&] { return press(VK_RETURN, core::ShortcutModifiers(MOD_ALT | MOD_SHIFT)); };
+  const auto next = [&](const char* kind) {
+    core::Json event;
+    for (int i = 0; i < 50; ++i) { event = runtime.Control({{"op", "wait"}, {"session", 1040}}, peer); if (event["kind"] == kind) break; }
+    Check(event["kind"] == kind, kind); return event;
+  };
+  Check(!press(VK_UP) && !press('A'), "keys it does not need stay with the application and Rime");
+  for (const char letter : std::string("jintian")) type(std::string(1, letter), true);
+  runtime.Tick();
+  Check(calls == 0 && runtime.Snapshot()["source"] == "jintian", "a fast burst does not ask for every letter");
+  Check(next("buffer_arrows")["enabled"] == true, "the text service learns that the arrows are needed");
+  Check(press(VK_BACK) && runtime.Snapshot()["source"] == "jintia" && press(VK_SPACE) && runtime.Snapshot()["source"] == "jintia ", "backspace and pause");
+  Wait([&] { return runtime.Snapshot()["complete_result"] == true; }, "a pause asks and readings arrive");
+  { std::lock_guard lock(text_mutex); Check(prompt.find("jintia ") != std::string::npos, "the whole line is asked"); }
+  auto state = runtime.Snapshot();
+  Check(state["stream"]["rows"].size() == 2 && state.value("ai_text", false) && state["stream"]["rows"][0][0]["selected"] == true, "both readings are shown and labelled");
+  Check(press(VK_DOWN) && runtime.Snapshot()["result"] == "今天天气很好我们出去坐坐然后吃饭" && press(VK_UP), "arrows choose a reading");
+  Check(runtime.PrepareCopy()["text"] == "今天天气很好，我们出去走走。然后吃饭。", "the chosen reading can be copied");
+  Check(send(), "send chord");
+  auto event = next("deliver");
+  const auto first = event["text"].get<std::string>();
+  Check(std::string("今天天气很好，我们出去走走。然后吃饭。").starts_with(first) && runtime.Snapshot()["stream"]["rows"].size() == 1, "the first piece is sent, the other reading is gone");
+  Check(runtime.Control({{"op", "delivery_guard"}, {"session", 1040}, {"request", event["request"]}}, peer)["kind"] == "ok", "guard accepts the confirmed piece");
+  type("mingtian", false);
+  Check(runtime.Snapshot()["source"] == "jintia ", "typing during a delivery waits");
+  runtime.Control({{"op", "ack"}, {"session", 1040}, {"request", event["request"]}, {"accepted", true}}, peer);
+  Check(runtime.Snapshot()["source"] == "mingtian", "and starts the next line, without the text already sent");
+  Wait([&] { return runtime.Snapshot()["complete_result"] == true; }, "next line answered");
+  Check(send(), "send again");
+  std::string sent;
+  for (int i = 0; i < 20 && runtime.Snapshot()["source"] != ""; ++i) {
+    event = next("deliver"); sent += event["text"].get<std::string>();
+    runtime.Control({{"op", "ack"}, {"session", 1040}, {"request", event["request"]}, {"accepted", true}}, peer);
+    if (runtime.Snapshot()["source"] != "") send();
+  }
+  Check(sent == "今天天气很好，我们出去走走。然后吃饭。", "every piece exactly once, in order");
+  type("houtian", false);
+  Wait([&] { return runtime.Snapshot()["complete_result"] == true; }, "third line answered");
+  send(); event = next("deliver");
+  runtime.Control({{"op", "ack"}, {"session", 1040}, {"request", event["request"]}, {"accepted", false}}, peer);
+  Check(runtime.Snapshot()["source"] == "houtian" && runtime.Snapshot()["complete_result"] == true, "a refused piece is kept");
+  hold = true; const auto before = calls.load(); type("zai", false);
+  Wait([&] { return calls > before; }, "a held request");
+  Check(runtime.SelectBufferPlugin(""), "leave the mode");
+  Wait([&] { return cancelled_one.load(); }, "leaving stops the request");
+  Check(runtime.Snapshot()["source"] == "An ordinary draft." && !runtime.Snapshot().contains("stream"), "the ordinary draft is back");
+  Check(runtime.SelectBufferPlugin(official::kStream) && runtime.Snapshot()["source"] == "", "what was typed is not kept");
+  hold = false; type("yi", false);
+  const auto other = runtime.Register(peer, 1042, 1043);
+  runtime.Focus(other); runtime.Bind(peer);
+  Check(runtime.Snapshot()["source"] == "", "pinyin belongs to the field it was typed for");
+  workbench::Settings stored;
+  Check(workbench::LoadSettings(&stored, nullptr) && stored.stream_connector == workbench::kCodexKind && stored.stream_candidates == 3 &&
+        stored.stream_pace == "fast", "choices survive a restart");
+  Check(runtime.ManagePlugin(official::kStream, "disable", nullptr) && runtime.Snapshot()["plugin"] == "", "switching it off returns to the draft");
+  Check(runtime.ManagePlugin(official::kStream, "uninstall", nullptr) && runtime.Configure(original, {}, false, nullptr), "restore fixture");
+  runtime.Stop();
+}
 void TestStreamingInferenceAndRetirement() {
   std::atomic<bool> entered=false, release=false, finished=false, stale_body=true, stale_summary=true;
   workbench::Runtime runtime([&](const workbench::Settings&, const workbench::Generation& job,
@@ -1716,6 +1815,7 @@ int main() {
   run(TestCodexConnectorAndReturn);
   run(TestStreamingInferenceAndRetirement);
   run(TestAcademicPlugins);
+  run(TestStreamInput);
   run(TestReadinessConfigurationCancellationAndWaitingClock);
   run(TestResetOnApplicationSwitchPreservesExternalDrafts);
   std::filesystem::remove_all(root);

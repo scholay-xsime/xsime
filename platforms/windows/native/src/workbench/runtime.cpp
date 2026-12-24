@@ -23,6 +23,7 @@ std::string PluginConnector(const Settings& settings, const std::string& plugin)
   if (plugin == official::kCodex) return kCodexKind;
   if (plugin == official::kClaude) return kClaudeKind;
   if (plugin == official::kAI) return kApiKind;
+  if (plugin == official::kStream) return settings.stream_connector;
   const auto& chosen = plugin == official::kPolisher ? settings.polisher_connector : settings.latex_connector;
   return official::Academic(plugin) && !chosen.empty() ? chosen : settings.ai_connector;
 }
@@ -85,6 +86,8 @@ Runtime::~Runtime() {
   if (api_worker_.joinable()) api_worker_.join();
   if (plugin_worker_.joinable()) plugin_worker_.join();
   if (translation_worker_.joinable()) translation_worker_.join();
+  for (auto& worker : stream_workers_) worker.thread.request_stop();
+  stream_workers_.clear();
 }
 void Runtime::PrepareTranslationResources() {
   if (stopping_ || !settings_valid_ || !translation_resources_.ready ||
@@ -115,6 +118,7 @@ void Runtime::PrepareTranslationResources() {
   });
 }
 void Runtime::Changed() {
+  CheckStream();
   auto_clock_.Synchronize(model_.source);
   if (notify_) notify_();
 }
@@ -227,6 +231,7 @@ void Runtime::CaptureChanged(bool follow_focus) {
          {"openingRevision", opening_revision_},
          {"focusRequest", focus_request_ && focus_request_->target == entry.target ? focus_request_->request : 0},
          {"focusFollow", focus_follow_ && model_.visible},
+         {"arrows", stream_arrows_ && entry.target == model_.bound},
          {"font", settings_.font_size},
          {"candidateWidth", settings_.candidate_width}, {"candidateHeight", settings_.candidate_height},
          {"candidateLabelSize", settings_.candidate_label_size},
@@ -358,7 +363,8 @@ bool Runtime::BeforeKey(Target target, const core::KeyEvent& key,
       modifiers == static_cast<unsigned>(core::KeyModifiers::kControl) &&
       (key.virtual_key == 'A' || key.virtual_key == 'V' || key.virtual_key == 'C')) {
     if (down && !composing) {
-      if (key.virtual_key == 'A') model_.SelectAll();
+      if (key.virtual_key == 'A' && StreamSelected()) ApplyStream(stream_.SelectAll());
+      else if (key.virtual_key == 'A') model_.SelectAll();
       else { clipboard_action_ = key.virtual_key; clipboard_target_ = target; }
       Changed();
     }
@@ -367,6 +373,8 @@ bool Runtime::BeforeKey(Target target, const core::KeyEvent& key,
   if (core::HasHostCommandModifier(key.modifiers) && !send) return false;
   if (!model_.capture || model_.bound != target || model_.live != target)
     return false;
+  if (StreamSelected())
+    if (const auto owned = StreamKey(key, down, composing, send)) return *owned;
   if (!composing && !core::HasHostCommandModifier(key.modifiers) &&
       (key.virtual_key == VK_LEFT || key.virtual_key == VK_RIGHT ||
        key.virtual_key == VK_HOME || key.virtual_key == VK_END || key.virtual_key == VK_DELETE)) {
@@ -454,10 +462,14 @@ void Runtime::CaptureLocked(Target target, engine::EngineSnapshot* snapshot, boo
   }
   if (!model_.capture || model_.bound != target || model_.live != target)
     return;
-  if (ai_mode_ && (!snapshot->composition.empty() || !snapshot->commit_text.empty()) &&
+  if (ai_mode_ && !StreamSelected() && (!snapshot->composition.empty() || !snapshot->commit_text.empty()) &&
       (model_.busy || !model_.result.empty())) model_.ReturnToEdit();
   model_.preedit = snapshot->composition;
   preedit_caret_ = snapshot->caret_utf16;
+  if (StreamSelected() && !snapshot->commit_text.empty()) {
+    StreamInsert(std::exchange(snapshot->commit_text, {}), direct_input);
+    edited_at_ = clock_();
+  }
   if (!snapshot->commit_text.empty()) {
     if (!model_.Append(snapshot->commit_text,
                        direct_input ? InputKind::kDirect : InputKind::kCommit))
@@ -531,7 +543,7 @@ Json Runtime::Control(const Json& message, std::uint32_t process) {
     const auto request = message.value("request", 0ULL);
     const bool peripheral = request && peripheral_delivery_ == request && peripheral_target_ == target && model_.live == target;
     const bool buffer = model_.visible && model_.capture && model_.bound == target && model_.live == target &&
-        delivery_opening_revision_ == opening_revision_ && model_.OwnsDelivery(request, target);
+        delivery_opening_revision_ == opening_revision_ && model_.OwnsDelivery(request, target) && StreamDeliveryCurrent(request);
     return {{"kind", peripheral || buffer ? "ok" : "stale"}};
   }
   if (op == "geometry") {
@@ -605,12 +617,13 @@ Json Runtime::Control(const Json& message, std::uint32_t process) {
     const auto spoken = !model_.result.empty() ? model_.result.front() : Block{};
     Queue(model_.Acknowledge(message.value("request", 0ULL), target,
                              message.value("accepted", false)));
+    if (was_pending && !model_.Pending()) StreamDelivered(message.value("request", 0ULL), message.value("accepted", false));
     const bool speak_delivered = was_pending && same_opening && spoken.id && model_.translate &&
         settings_.translation_speech && message.value("accepted", false) &&
         std::none_of(model_.result.begin(), model_.result.end(),
                      [&](const Block& block) { return block.id == spoken.id; });
     CheckPluginAuthorization();
-    if (was_pending && same_opening && settings_.close_after_send && !model_.Pending() && !model_.busy &&
+    if (was_pending && same_opening && !StreamSelected() && settings_.close_after_send && !model_.Pending() && !model_.busy &&
         model_.source.empty() && model_.result.empty() && model_.preedit.empty()) {
       model_.Close(); CaptureChanged();
     }
@@ -646,7 +659,7 @@ Json Runtime::Snapshot() {
   for (const auto& b : model_.result)
     result.push_back({{"id", b.id}, {"text", b.text}});
   for (const auto& b : model_.streaming) streaming.push_back({{"id", b.id}, {"text", b.text}});
-  return {{"generation_ready", readiness.ready}, {"generation_unavailable", readiness.message},
+  Json out{{"generation_ready", readiness.ready}, {"generation_unavailable", readiness.message},
           {"waiting_seconds", model_.busy ? (clock_() - generation_started_) / 1000 : 0},
           {"stream_blocks", streaming}, {"reasoning_summary", model_.reasoning_summary},
           {"ai_text", model_.ShowsAIText()},
@@ -695,6 +708,8 @@ Json Runtime::Snapshot() {
           {"placement_revision", placement_revision_},
           {"target_pid", model_.capture && model_.bound == model_.live
                              ? model_.bound.process : 0}};
+  if (StreamSelected()) ShowStream(&out);
+  return out;
 }
 Target Runtime::PlacementTarget() {
   std::lock_guard lock(mutex_);
@@ -1002,6 +1017,7 @@ void Runtime::DiscardBuffer() {
 }
 void Runtime::Paste(std::string text) {
   std::lock_guard lock(mutex_);
+  if (model_.visible && StreamSelected()) { StreamInsert(text, false); Changed(); return; }
   if (model_.visible) {
     if (!model_.Append(std::move(text), InputKind::kExternal))
       model_.status = "Paste exceeds Buffer capacity or delivery is pending.";
@@ -1013,6 +1029,8 @@ bool Runtime::StageExternal(std::string text, bool by_ai) {
   std::lock_guard lock(mutex_);
   if (text.empty() || model_.Pending() || !model_.preedit.empty() || model_.uncertain ||
       model_.SourceText().size() + text.size() > Model::kLimit) return false;
+  // Staged text is sent as it is; 意识流输入 would hide it.
+  if (StreamSelected() && !SelectBufferPluginLocked("")) return false;
   RevokePeripheral();
   model_.selected = false;
   model_.SetInsertion(model_.source.size());
@@ -1059,7 +1077,7 @@ void Runtime::ShortcutUp() {
 }
 void Runtime::SetInsertion(std::size_t index) {
   std::lock_guard lock(mutex_);
-  if (model_.preedit.empty() && model_.capture) {
+  if (model_.preedit.empty() && model_.capture && !StreamSelected()) {
     model_.SetInsertion(index); Changed();
   }
 }
@@ -1084,6 +1102,7 @@ unsigned Runtime::TakeClipboardAction() {
 }
 Json Runtime::CopyTicketLocked() {
   CheckPluginAuthorization();
+  if (StreamSelected()) return CopyStreamTicket();
   if (!model_.visible || model_.busy || model_.Pending() || model_.uncertain || !model_.preedit.empty()) return {};
   const bool result = !model_.result.empty();
   if (result && !model_.CompleteResult()) return {};
@@ -1175,6 +1194,10 @@ void Runtime::RefreshReadinessLocked(bool translation) {
   });
 }
 void Runtime::StartGeneration(bool translation, bool complete_sentence_only) {
+  if (!translation && StreamSelected()) {
+    if (!stopping_ && !model_.Pending()) { SyncStream(); ApplyStream(stream_.Refresh(StreamNow())); }
+    return;
+  }
   if (!settings_valid_ || stopping_ || model_.busy || model_.Pending() ||
       (!translation && !model_.result.empty()))
     return;
@@ -1368,9 +1391,9 @@ bool Runtime::SetClaudeInference(std::string model, std::string effort) {
 }
 bool Runtime::SetPluginConnector(const std::string& plugin, const std::string& kind) {
   std::lock_guard lock(mutex_);
-  if (stopping_ || !settings_valid_ || !official::Academic(plugin) || !ConnectorKind(kind)) return false;
+  if (stopping_ || !settings_valid_ || !official::ChoosesConnector(plugin) || !ConnectorKind(kind)) return false;
   auto next = settings_;
-  (plugin == official::kPolisher ? next.polisher_connector : next.latex_connector) = kind;
+  (plugin == official::kPolisher ? next.polisher_connector : plugin == official::kLatex ? next.latex_connector : next.stream_connector) = kind;
   std::string error;
   if (!SaveSettings(next, &error)) { model_.status = error; Changed(); return false; }
   settings_ = std::move(next); Changed(); return true;
@@ -1415,6 +1438,7 @@ void Runtime::Tick() {
   if (clock_() - metrics_save_at_ > 5000) { metrics_->Save(); metrics_save_at_ = clock_(); }
   std::lock_guard lock(mutex_);
   CheckPluginAuthorization();
+  TickStream();
   PrepareTranslationResources();
   if (translation_pending_ && translation_ready_ && model_.translate && model_.visible && !translation_paused_)
     StartGeneration(true);
@@ -1491,6 +1515,7 @@ void Runtime::CheckPluginAuthorization() {
   }
 }
 std::optional<Delivery> Runtime::SendAuthorized(bool all) {
+  if (StreamSelected()) return SendStream(all);
   const bool revoked = (!result_plugin_.empty() && plugins_.Grant(result_plugin_) != result_grant_) ||
       (!result_connector_.empty() && plugins_.Grant(result_connector_) != result_connector_grant_);
   CheckPluginAuthorization();

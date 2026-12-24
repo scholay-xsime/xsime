@@ -154,7 +154,7 @@ Json OfficialPluginStore::State(const std::string& id) {
   const bool optional_codex = id == "builtin.codex-cli" && !legacy &&
       migration.value("defaultsVersion", 1) >= 2;
   // Added after 1.2.2. People switch these on themselves, new or not.
-  const bool added = id == official::kClaude || official::Academic(id);
+  const bool added = id == official::kClaude || official::ChoosesConnector(id);
   const bool available = !added && !optional_codex && (legacy || entry.at("platforms").at("windows").at("distribution") == "bundled");
   return {{"grant", "bundled-" + entry.at("sha256").get<std::string>()}, {"installed", available},
           {"enabled", available}, {"bundled", true}, {"sha256", entry.at("sha256")}};
