@@ -23,6 +23,8 @@ public final class KeyboardSettings {
     public static final String KEY_WIDE_SPACE="wide_space";
     public static final String KEY_PORTRAIT_HEIGHT="portrait_height";
     public static final String KEY_LANDSCAPE_HEIGHT="landscape_height";
+    /** Revision of the own layout in use; absent while a standard layout is chosen. */
+    public static final String KEY_CUSTOM_LAYOUT="custom_layout_v1";
     public static final String KEY_ASSOCIATIONS="associations";
     public static final String KEY_ASSOCIATION_RESET="association_reset";
     public static final String KEY_INPUT_HABITS="input_habits_v1";
@@ -116,7 +118,8 @@ public final class KeyboardSettings {
             String layout=snapshot().layout;
             if("isaac2026".equals(schema)) layout="orthogonal";
             else if("nineKey".equals(layout) && !DEFAULT_SCHEMA.equals(schema)) layout=DEFAULT_LAYOUT;
-            preferences.edit().putString(KEY_SCHEMA,schema).putString(KEY_LAYOUT,layout).apply();
+            SharedPreferences.Editor edit=preferences.edit().putString(KEY_SCHEMA,schema).putString(KEY_LAYOUT,layout);
+            if(!DEFAULT_LAYOUT.equals(layout)) edit.remove(KEY_CUSTOM_LAYOUT); edit.apply();
         }
     }
     /** Nine-key selects Pinyin. Chord layout retains the ordinary schema for later restoration. */
@@ -124,9 +127,12 @@ public final class KeyboardSettings {
         String layout=normalized(value,LAYOUT_VALUES,DEFAULT_LAYOUT);
         synchronized(preferences) {
             String schema="nineKey".equals(layout)?DEFAULT_SCHEMA:snapshot().schema;
-            preferences.edit().putString(KEY_SCHEMA,schema).putString(KEY_LAYOUT,layout).apply();
+            preferences.edit().putString(KEY_SCHEMA,schema).putString(KEY_LAYOUT,layout).remove(KEY_CUSTOM_LAYOUT).apply();
         }
     }
+    /** An own layout replaces the letter page of the 26-key keyboard and nothing else. */
+    void useCustomLayout(String revision) { preferences.edit().putString(KEY_LAYOUT,"qwerty").putString(KEY_CUSTOM_LAYOUT,revision).apply(); }
+    String customLayoutRevision() { Object value=preferences.getAll().get(KEY_CUSTOM_LAYOUT); return value instanceof String && "qwerty".equals(getLayout())?(String)value:null; }
     public void setTheme(String value) {
         preferences.edit().putString(KEY_THEME,normalized(value,THEME_VALUES,DEFAULT_THEME)).apply();
     }

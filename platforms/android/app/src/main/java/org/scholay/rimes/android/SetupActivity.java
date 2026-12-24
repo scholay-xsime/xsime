@@ -381,12 +381,13 @@ public final class SetupActivity extends SettingsActivity {
         });
     }
     private void preview(LinearLayout group) {
-        SettingsKeyboardPreview preview=new SettingsKeyboardPreview(this,settings.getLayout(),KeyboardTheme.named(settings.getTheme())); preview.setTag("settings.preview");
+        SettingsKeyboardPreview preview=new SettingsKeyboardPreview(this,settings.getLayout(),KeyboardTheme.named(settings.getTheme()),new KeyboardLayoutStore(this).active()); preview.setTag("settings.preview");
         LinearLayout.LayoutParams frame=new LinearLayout.LayoutParams(-1,-2); frame.setMargins(dp(12),dp(4),dp(12),dp(12)); group.addView(preview,frame);
     }
     private void appearance() {
         LinearLayout standard=group(t("标准键盘","Standard keyboard"));
         segments(standard,new String[]{"qwerty","nineKey","orthogonal"},new String[]{t("26 键","26 keys"),t("9 键","9 keys"),t("正交","Orthogonal")},settings.getLayout(),"settings.layout.",id -> { settings.setLayout(id); render(); }); preview(standard);
+        row(standard,KeyboardIcon.KEYBOARD,t("自由排列与导入布局","Own layouts and import"),null,null,"settings.open.layouts",() -> startActivity(new Intent(this,KeyboardLayoutsActivity.class)));
         LinearLayout behavior=group(t("普通键盘输入","Standard keyboard input"));
         String[] gestures={"off","hold","swipe"}, labels={t("关闭","Off"),t("长按后上滑","Hold then swipe"),t("直接上滑","Swipe directly")};
         segments(behavior,gestures,labels,settings.symbolGesture(),"settings.gesture.",id -> { settings.setSymbolGesture(id); render(); });

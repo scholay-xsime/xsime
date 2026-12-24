@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.List;
 import org.scholay.rimes.core.KeyboardLayout;
 import org.scholay.rimes.core.KeyboardGeometry;
+import org.scholay.rimes.core.CustomKeyboardLayout;
 import org.scholay.rimes.core.OrdinaryKeyAlternates;
 
 /** Measured geometry owns every key width. Candidate refreshes never rebuild the touch surface. */
@@ -40,6 +41,8 @@ final class KeyboardSurface extends ViewGroup {
     private String keyStyle="flat";
     private int portraitHeight=100,landscapeHeight=100;
     private List<KeyboardLayout.Key> frames;
+    /** Replaces the letter page; numbers, symbols and emoji keep their own pages. */
+    private CustomKeyboardLayout custom;
     private final Handler handler;
     private KeyboardTheme theme=KeyboardTheme.ALL[0];
     private int themeUiMode=-1;
@@ -58,7 +61,13 @@ final class KeyboardSurface extends ViewGroup {
         portraitHeight=settings.heightPercent(false); landscapeHeight=settings.heightPercent(true);
         requestLayout();
     }
-    float desiredHeight() { return KeyboardLayout.height(landscape())*(landscape()?landscapeHeight:portraitHeight)/100f; }
+    void custom(CustomKeyboardLayout layout) { if(custom!=layout) { cancelTouches(); custom=layout; mode=null; requestLayout(); } }
+    private List<KeyboardLayout.Key> keys(float width) {
+        return usesCustom()?custom.keyboard(width,landscape()):KeyboardLayout.keys(width,landscape(),mode,chinese,numericGrid,wideSpace);
+    }
+    private boolean usesCustom() { return custom!=null && mode==KeyboardLayout.Mode.QWERTY; }
+    private float naturalHeight() { return usesCustom()?custom.height(landscape()):KeyboardLayout.height(landscape()); }
+    float desiredHeight() { return naturalHeight()*(landscape()?landscapeHeight:portraitHeight)/100f; }
     void render(KeyboardLayout.Mode mode,KeyboardTheme theme) { render(mode,false,theme); }
     void render(KeyboardLayout.Mode mode,boolean chinese,KeyboardTheme theme) {
         // Letter-key alternates also depend on language; retire them when it changes.
@@ -69,7 +78,7 @@ final class KeyboardSurface extends ViewGroup {
         themeUiMode=uiMode;
         if(rebuild) {
             this.mode=mode; this.chinese=chinese; removeAllViews(); deleteRepeats.clear(); alternates.clear();
-            spaces.clear(); marks=null; frames=KeyboardLayout.keys(400,landscape(),mode,chinese,numericGrid,wideSpace);
+            spaces.clear(); marks=null; frames=keys(400);
             for(KeyboardLayout.Key key:frames) {
                 KeyButton button=new KeyButton(getContext());
                 button.setOnClickListener(v -> handler.press(key));
@@ -95,9 +104,11 @@ final class KeyboardSurface extends ViewGroup {
             button.setAlpha("flat".equals(keyStyle) && !functional?0.78f:1);
             int font=glyph?(mode==KeyboardLayout.Mode.NINE_KEY?20:mode==KeyboardLayout.Mode.NUMERIC || mode==KeyboardLayout.Mode.SYMBOLS?21:25)
                     :key.action==KeyboardLayout.Action.LANGUAGE?18:key.action==KeyboardLayout.Action.RESET?16:system?18:14;
+            // Own layouts may have narrow function keys.
+            if(usesCustom() && !letter && key.visualWidth<48) font=Math.min(font,14);
             button.fontStyle(false,font,!glyph && (!system || key.action==KeyboardLayout.Action.LANGUAGE));
             button.icon(key.action==KeyboardLayout.Action.SHIFT?(handler.shiftLocked()?KeyboardIcon.SHIFT_FILL:KeyboardIcon.SHIFT)
-                    :key.action==KeyboardLayout.Action.DELETE?KeyboardIcon.DELETE:key.action==KeyboardLayout.Action.EMOJI && mode!=KeyboardLayout.Mode.EMOJI?KeyboardIcon.SMILE:null);
+                    :key.action==KeyboardLayout.Action.DELETE?KeyboardIcon.DELETE:key.action==KeyboardLayout.Action.EMOJI && mode!=KeyboardLayout.Mode.EMOJI?KeyboardIcon.SMILE:key.action==KeyboardLayout.Action.BUFFER?KeyboardIcon.STACK_LAYERS:null);
             String label=handler.label(key); if(!android.text.TextUtils.equals(button.getText(),label)) button.setText(label);
             String description=handler.description(key);
             if(!android.text.TextUtils.equals(button.getContentDescription(),description)) button.setContentDescription(description);
@@ -176,8 +187,8 @@ final class KeyboardSurface extends ViewGroup {
         int height=Math.round(desiredHeight()*density);
         setMeasuredDimension(width,resolveSize(height,heightSpec));
         if(mode==null) return;
-        frames=KeyboardGeometry.fitHeight(KeyboardLayout.keys(Math.max(1,width/density),landscape(),mode,chinese,numericGrid,wideSpace),
-                KeyboardLayout.height(landscape()),getMeasuredHeight()/density);
+        // The chosen height stretches the rows themselves; a smaller window shrinks them.
+        frames=KeyboardGeometry.scale(keys(Math.max(1,width/density)),Math.min(getMeasuredHeight()/density,desiredHeight())/naturalHeight());
         for(int i=0;i<frames.size();i++) {
             KeyboardLayout.Key key=frames.get(i);
             int w=Math.round((key.x+key.width)*density)-Math.round(key.x*density);

@@ -82,6 +82,8 @@ final class ServiceDeliveryContract {
                 contract.editorClassPolicy();
                 contract.repeatDeleteAuthorization();
                 contract.ordinaryShiftDelivery();
+                contract.ownLayout();
+                contract.privateFieldsLeaveNoTrace();
             } catch(Throwable error) { failure.set(error); }
         });
         if(failure.get()!=null) throw new AssertionError("Service delivery contract failed",failure.get());
@@ -495,6 +497,35 @@ final class ServiceDeliveryContract {
             set(reference.get().service,"ready",false);
             });
         } finally { onMain(instrumentation,() -> { if(reference.get()!=null) reference.get().close(); }); engineIdle(instrumentation); }
+    }
+
+    private static List<String> labels(ViewGroup keys) { List<String> all=new ArrayList<>(); for(int i=0;i<keys.getChildCount();i++) if(keys.getChildAt(i) instanceof KeyButton) all.add(String.valueOf(keys.getChildAt(i).getContentDescription())); return all; }
+    private void ownLayout() throws Exception {
+        try(Fixture fixture=new Fixture(false)) {
+            KeyboardLayoutStore store=new KeyboardLayoutStore(fixture.pluginContext); set(fixture.service,"layoutStore",store);
+            org.scholay.rimes.core.CustomKeyboardLayout layout=org.scholay.rimes.core.CustomKeyboardLayout.templates().get(1); layout.id="mine"; layout.rows.get(0).get(0).text="p"; layout.rows.get(0).get(9).text="q";
+            store.save(layout); check(store.active()==null && store.load().active==null,"a saved draft does not reach the keyboard");
+            layout.rows.get(0).get(0).text=""; boolean refused=false; try { store.apply(layout); } catch(IllegalArgumentException expected) { refused=true; } check(refused && store.load().active==null,"an incomplete layout is refused");
+            layout.rows.get(0).get(0).text="p"; store.apply(layout); check(store.active().rows.get(0).get(0).text.equals("p"),"the applied copy is read back");
+            // The service follows its own preferences, before any key was drawn.
+            fixture.settings.useCustomLayout("first"); set(fixture.service,"ready",true); fixture.service.onCreateInputView();
+            KeyboardSurface keys=(KeyboardSurface)get(fixture.service,"keys"); List<String> shown=labels(keys);
+            check(shown.size()==33 && shown.get(0).equals("p") && shown.get(9).equals("q"),"the own layout is shown when the keyboard is first built");
+            View switcher=keys.getChildAt(28); boolean before=fixture.buffer.isEnabled(); fixture.buffer.clear(); switcher.performClick(); check(fixture.buffer.isEnabled()!=before,"its Buffer key switches the Buffer");
+            set(fixture.service,"numeric",true); invoke(fixture.service,"rebuildKeys",new Class<?>[0]); check(labels(keys).get(0).equals("1"),"numbers keep their own page"); set(fixture.service,"numeric",false);
+            fixture.settings.setLayout("qwerty"); invoke(fixture.service,"rebuildKeys",new Class<?>[0]); check(labels(keys).get(0).equals("q"),"choosing the standard keys leaves the own layout at once");
+            fixture.settings.useCustomLayout("second"); invoke(fixture.service,"rebuildKeys",new Class<?>[0]); check(labels(keys).get(0).equals("p"),"it can be applied again");
+            store.remove("mine"); check(store.load().layouts.isEmpty() && store.load().active==null && store.active()==null,"deleting the layout in use leaves nothing behind");
+        }
+    }
+    private void privateFieldsLeaveNoTrace() throws Exception {
+        try(Fixture fixture=new Fixture(false)) {
+            set(fixture.service,"ready",true); fixture.service.onCreateInputView();
+            check((Boolean)invoke(fixture.service,"countsTyping",new Class<?>[0]),"typing is counted in an ordinary Buffer");
+            set(fixture.service,"privateField",true); check(!(Boolean)invoke(fixture.service,"countsTyping",new Class<?>[0]),"typing is not counted in private fields");
+            int changes=(Integer)get(fixture.service,"associationChanges"); invoke(fixture.service,"committed",new Class<?>[]{String.class,boolean.class},"你好",true); invoke(fixture.service,"committed",new Class<?>[]{String.class,boolean.class},"世界",true);
+            check((Integer)get(fixture.service,"associationChanges")==changes,"private fields teach no word continuations");
+        }
     }
 
     private void nineKeyCompositionProjection() throws Exception {

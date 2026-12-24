@@ -23,17 +23,20 @@ final class SettingsKeyboardPreview extends View {
     private final java.util.List<ChordLayout.Key> chordKeys;
     private final RectF frame=new RectF();
     private final java.util.EnumMap<KeyboardIcon,Drawable> icons=new java.util.EnumMap<>(KeyboardIcon.class);
-    SettingsKeyboardPreview(Context context,String layout,KeyboardTheme theme) {
-        super(context); this.layout=layout; this.theme=theme;
+    private final org.scholay.rimes.core.CustomKeyboardLayout custom;
+    SettingsKeyboardPreview(Context context,String layout,KeyboardTheme theme) { this(context,layout,theme,null); }
+    /** An own layout, in use when it is not null, stands in for the 26-key page. */
+    SettingsKeyboardPreview(Context context,String layout,KeyboardTheme theme,org.scholay.rimes.core.CustomKeyboardLayout custom) {
+        super(context); this.custom=custom; this.layout=layout; this.theme=theme;
         split=layout.equals("splitOrthogonal"); chord=split || layout.equals("orthogonal");
-        keys=chord?java.util.Collections.emptyList():KeyboardLayout.keys(WIDTH-8,false,layout.equals("nineKey")?KeyboardLayout.Mode.NINE_KEY:KeyboardLayout.Mode.QWERTY);
+        keys=chord?java.util.Collections.emptyList():custom!=null?custom.keyboard(WIDTH-8,false):KeyboardLayout.keys(WIDTH-8,false,layout.equals("nineKey")?KeyboardLayout.Mode.NINE_KEY:KeyboardLayout.Mode.QWERTY);
         chordKeys=chord?ChordLayout.keys(WIDTH-8,split):java.util.Collections.emptyList();
-        for(KeyboardIcon icon:new KeyboardIcon[]{KeyboardIcon.CHEVRON_RIGHT,KeyboardIcon.DELETE,KeyboardIcon.SHIFT,KeyboardIcon.SMILE}) icons.put(icon,icon.drawable(context));
+        for(KeyboardIcon icon:new KeyboardIcon[]{KeyboardIcon.CHEVRON_RIGHT,KeyboardIcon.DELETE,KeyboardIcon.SHIFT,KeyboardIcon.SMILE,KeyboardIcon.STACK_LAYERS}) icons.put(icon,icon.drawable(context));
         paint.setTypeface(Typeface.create("sans-serif",Typeface.NORMAL));
         setContentDescription(context.getString(R.string.app_name)+" "+layout+" · "+theme.title); setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
         setLayoutDirection(LAYOUT_DIRECTION_LTR);
     }
-    private float logicalHeight() { return CANDIDATES+(chord?ChordLayout.height(WIDTH,split):KeyboardLayout.height(false))+8; }
+    private float logicalHeight() { return CANDIDATES+(chord?ChordLayout.height(WIDTH,split):custom!=null?custom.height(false):KeyboardLayout.height(false))+8; }
     @Override protected void onMeasure(int widthSpec,int heightSpec) {
         int width=MeasureSpec.getSize(widthSpec);
         setMeasuredDimension(width,resolveSize(Math.round(width*logicalHeight()/WIDTH),heightSpec));
@@ -66,7 +69,7 @@ final class SettingsKeyboardPreview extends View {
                     for(int i=0;i<KeyboardLayout.VISIBLE_MARKS;i++) drawText(canvas,org.scholay.rimes.core.PunctuationLayout.NINE_MARKS.get(i),frame.centerX(),frame.top+step*(i+0.5f));
                     continue;
                 }
-                KeyboardIcon icon=key.action==KeyboardLayout.Action.DELETE?KeyboardIcon.DELETE:key.action==KeyboardLayout.Action.SHIFT?KeyboardIcon.SHIFT:key.action==KeyboardLayout.Action.EMOJI?KeyboardIcon.SMILE:null;
+                KeyboardIcon icon=key.action==KeyboardLayout.Action.DELETE?KeyboardIcon.DELETE:key.action==KeyboardLayout.Action.SHIFT?KeyboardIcon.SHIFT:key.action==KeyboardLayout.Action.EMOJI?KeyboardIcon.SMILE:key.action==KeyboardLayout.Action.BUFFER?KeyboardIcon.STACK_LAYERS:null;
                 if(icon!=null) drawIcon(canvas,icon,frame.centerX(),frame.centerY(),18,color);
                 else {
                     String label=label(key,nine); paint.setTextSize(nine?14:16); paint.setColor(color);

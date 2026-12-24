@@ -141,6 +141,8 @@ public final class RimesInputMethodService extends InputMethodService {
     private ChordGesture.Preview heldPreview;
     private String renderedRaw="";
     private int renderedPage=-1;
+    private String customLayoutRevision;
+    private KeyboardLayoutStore layoutStore;
     private Button bufferButton, retryButton, previous, next, insertNext;
     private final List<Button> candidates=new ArrayList<>();
     private boolean uppercase, numeric, directOnly, privateField, english, ready, failed, destroyed;
@@ -227,7 +229,7 @@ public final class RimesInputMethodService extends InputMethodService {
     }
     @Override public void onStartInputView(EditorInfo info,boolean restarting) {
         super.onStartInputView(info,restarting);
-        if(keys!=null) keys.applyPreferences(settings);
+        if(keys!=null) { keys.applyPreferences(settings); loadCustomLayout(); }
         if(target==null) { target=getCurrentInputConnection(); configure(info); }
         if(ready && target!=null && !privateField) {
             final InputEpoch.Ticket ticket=epoch.issue();
@@ -377,6 +379,7 @@ public final class RimesInputMethodService extends InputMethodService {
             associationHistory=new org.scholay.rimes.core.Associations.History(); associationRevision=settings.associationRevision(); associationChanges=0; breakAssociations(); render(); return;
         }
         if(KeyboardSettings.KEY_KEY_STYLE.equals(key)) { if(keys!=null) keys.applyPreferences(settings); render(); return; }
+        if(KeyboardSettings.KEY_CUSTOM_LAYOUT.equals(key)) { loadCustomLayout(); render(); return; }
         if(KeyboardSettings.KEY_THEME.equals(key)) { theme=KeyboardTheme.named(saved.theme); render(); return; }
         if(KeyboardSettings.KEY_SCHEMA.equals(key) || KeyboardSettings.KEY_LAYOUT.equals(key)) {
             // Both per-key notifications see the same atomic pair. Settle the old code only once.
@@ -890,6 +893,19 @@ public final class RimesInputMethodService extends InputMethodService {
             uppercase=ordinaryShift.uppercase();
         });
     }
+    private void toggleBuffer() {
+        if(pending!=0 || snapshot.composing() || !retained.isEmpty()) return;
+        cancelChord(); buffer.setEnabled(!buffer.isEnabled());
+        if(!buffer.isEnabled()) { cancelPlugin(); pluginSession.clear(); activePlugin=null; pluginSettingsOpen=false; }
+        render();
+    }
+    /** The layout in use is a checked copy of its own; editing a draft never changes the keyboard. */
+    private void loadCustomLayout() {
+        String revision=settings.customLayoutRevision();
+        if(java.util.Objects.equals(revision,customLayoutRevision) || keys==null) return;
+        customLayoutRevision=revision; if(layoutStore==null) layoutStore=new KeyboardLayoutStore(this);
+        keys.custom(revision==null?null:layoutStore.load().active);
+    }
     private void toggleNumbers() {
         settleAndSwitch(() -> { numeric=!numeric; numberPageFresh=numeric; symbols=false; emoji=false; punctuationOpen=false; });
     }
@@ -992,6 +1008,7 @@ public final class RimesInputMethodService extends InputMethodService {
                 case SYMBOLS: return numeric && symbols?"123":nineKeyVisible()?"符号":"#+=";
                 case LANGUAGE: return english || directOnly?"英":"中";
                 case EMOJI: return emoji?"ABC":"☺";
+                case BUFFER: return "缓冲区";
                 case SPACE: return english || directOnly?"space":"空格";
                 case RESET: return "重输";
                 case PUNCTUATION: return key.text.isEmpty()?"":chinesePages()?(key.text.equals(",")?"，":"。"):key.text;
@@ -1008,6 +1025,7 @@ public final class RimesInputMethodService extends InputMethodService {
                 case SYMBOLS: return "符号页";
                 case LANGUAGE: return "中英切换";
                 case EMOJI: return "表情";
+                case BUFFER: return getString(buffer.isEnabled()?R.string.buffer_on:R.string.buffer_off);
                 case SPACE: return getString(R.string.space);
                 case RESET: return "重输，清除未完成的拼音";
                 case PUNCTUATION: return key.text.isEmpty()?"中文标点":label(key);
@@ -1016,10 +1034,11 @@ public final class RimesInputMethodService extends InputMethodService {
         }
         @Override public boolean enabled(KeyboardLayout.Key key) {
             if(key.action==KeyboardLayout.Action.LANGUAGE) return !directOnly;
+            if(key.action==KeyboardLayout.Action.BUFFER) return bufferButton.isEnabled();
             return true;
         }
         @Override public boolean selected(KeyboardLayout.Key key) {
-            return key.action==KeyboardLayout.Action.SHIFT && uppercase
+            return key.action==KeyboardLayout.Action.SHIFT && uppercase || key.action==KeyboardLayout.Action.BUFFER && buffer.isEnabled()
                     || key.action==KeyboardLayout.Action.RETURN && returnSelected();
         }
         @Override public void onAlternate(String text) { countKey(); punctuate(text); }
@@ -1054,6 +1073,7 @@ public final class RimesInputMethodService extends InputMethodService {
                 case EMOJI: settleAndSwitch(() -> { emoji=!emoji; numeric=false; }); break;
                 case SPACE: type(" "); break;
                 case RESET: clearComposition(); break;
+                case BUFFER: toggleBuffer(); break;
                 case PUNCTUATION: punctuate(label(key)); break;
                 default: throw new IllegalStateException();
             }
@@ -1153,7 +1173,7 @@ public final class RimesInputMethodService extends InputMethodService {
         expandCandidates=button(candidateRow,"⌃",this::toggleCandidateMatrix,0);
         fixedWidth(expandCandidates,32); expandCandidates.plain(true);
         expandCandidates.setTag("keyboard.candidates.expand");
-        bufferButton=button(candidateRow,"▤",() -> { if(pending==0 && !snapshot.composing() && retained.isEmpty()) { cancelChord(); buffer.setEnabled(!buffer.isEnabled()); if(!buffer.isEnabled()) { cancelPlugin(); pluginSession.clear(); activePlugin=null; pluginSettingsOpen=false; } render(); } },0);
+        bufferButton=button(candidateRow,"▤",this::toggleBuffer,0);
         fixedWidth(bufferButton,32); gapLeft(bufferButton,4); ((KeyButton)bufferButton).appearance(false,false,true); ((KeyButton)bufferButton).icon(KeyboardIcon.STACK_LAYERS);
         spellingRow=new HorizontalScrollView(this); spellingRow.setHorizontalScrollBarEnabled(false); spellingRow.setTag("keyboard.nineKey.spellings"); spellingButtons.clear();
         spellingStrip=new LinearLayout(this); spellingRow.addView(spellingStrip,new HorizontalScrollView.LayoutParams(-2,-1));
@@ -1162,7 +1182,7 @@ public final class RimesInputMethodService extends InputMethodService {
         retryButton=new KeyButton(this); chromeButtons.add((KeyButton)retryButton); retryButton.setText(R.string.retry);
         retryButton.setOnClickListener(v -> { if(failed) initialize(); else retryRetained(); }); keyboard.addView(retryButton,new LinearLayout.LayoutParams(-1,dp(44)));
         surfaceContainer=new FrameLayout(this);
-        keys=new KeyboardSurface(this,keyHandler); keys.applyPreferences(settings); surfaceContainer.addView(keys,new FrameLayout.LayoutParams(-1,-1));
+        keys=new KeyboardSurface(this,keyHandler); keys.applyPreferences(settings); customLayoutRevision=null; loadCustomLayout(); surfaceContainer.addView(keys,new FrameLayout.LayoutParams(-1,-1));
         chords=new ChordSurface(this,new ChordSurface.Handler() {
             public void onChord(String code) { countKey(); chordPreview=""; typeChord(code); }
             public void onKey(String text) { countKey(); type(uppercase?text.toUpperCase(Locale.ROOT):text); }
