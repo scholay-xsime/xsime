@@ -195,9 +195,13 @@ folder that is copied to another machine does not become a second copy of the sa
 ## Encryption
 
 `crypto.hpp` is the one interface: Ed25519, X25519, ChaCha20-Poly1305, HKDF and HMAC with SHA-256,
-always from a library. Linux has OpenSSL 3. **Windows and Android have no adapter yet**: Windows 10
-and Android before 13 lack Ed25519. Until there is one everything compiles there, the adapters are
-tested, and a program does not link.
+always from a library. Linux has OpenSSL 3. Windows 10 and Android before 13 lack Ed25519, so
+Windows and Android take libsodium 1.0.23. CMake fetches its official source archive, refuses one
+with another checksum (`libsodium/libsodium.lock.json`) and links it in: there is no file more to
+ship. Without a network, `-DFETCHCONTENT_SOURCE_DIR_XSIME_LIBSODIUM=<unpacked archive>` names a copy.
+
+With `-DXSIME_SERVICE_LIBSODIUM=ON` Linux takes it too. The tests then hold the two libraries
+against each other.
 
 ## Not in here
 
