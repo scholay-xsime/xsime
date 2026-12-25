@@ -93,7 +93,7 @@ enum PresetBufferPluginCatalog {
             defaultInstalled: false,
             defaultEnabled: false,
             downloadAssetName: "preset-plugin-builtin.claude-code-cli-1.2.0.json",
-            sha256: "2f9308a1a7f7ba098c3ad960f0f2dfab3da8633f025de9b32db3412aa0ca132f"
+            sha256: "2c0e8ca250f3736373dcd926c4cd21bef5c5d411d524a8b49e4ae769d56370e6"
         ),
         PresetBufferPluginCatalogEntry(
             id: "builtin.codex-cli",
@@ -132,20 +132,20 @@ enum PresetBufferPluginCatalog {
             defaultInstalled: false,
             defaultEnabled: false,
             downloadAssetName: "preset-plugin-builtin.latex-1.1.0.json",
-            sha256: "dcaedd65f820353a2658f129763df943f9bd509747354176dea9b536e7becfb0"
+            sha256: "19f8c5306ddde8c532fe1bfd8c33ee9350ee0f01eba51d400934b29d64dca204"
         ),
         PresetBufferPluginCatalogEntry(
             id: "builtin.lexicon-review",
             nameZH: "词库学习",
             nameEN: "Lexicon learning",
             version: "1.1.0",
-            summaryZH: "词库学习官方插件；学习词由 RIMES 宿主的 Rime 用户词典保存，回顾记录只存本机。",
-            summaryEN: "Lexicon learning official plugin; learned words stay in the RIMES host's Rime user dictionaries and review records stay on this Mac.",
+            summaryZH: "词库学习官方插件；学习词保存在 Rime 用户词典里，回顾记录只存本机。",
+            summaryEN: "Lexicon learning official plugin; learned words stay in Rime's user dictionaries and review records stay on this computer.",
             producerID: "official",
             defaultInstalled: true,
             defaultEnabled: true,
             downloadAssetName: "preset-plugin-builtin.lexicon-review-1.1.0.json",
-            sha256: "0eda9d4bceb490ba06ec1912278375b472a43fe3361a977707ca94fdc6605268"
+            sha256: "a557776acfcbb7d65ca2828c2badb6b24dd4f7f7ad624d7899af9e4ce5aaf56c"
         ),
         PresetBufferPluginCatalogEntry(
             id: "builtin.mailbox.chat",
@@ -210,20 +210,20 @@ enum PresetBufferPluginCatalog {
             defaultInstalled: false,
             defaultEnabled: false,
             downloadAssetName: "preset-plugin-builtin.morse-0.1.0.json",
-            sha256: "1202745091cd10b886c41ddce0fa398d3b7c60108736a7da0e7e284d93114451"
+            sha256: "0d01372aef14c52995f0d9d2d586a09b39c9ead9635960d2750e87b306d9248b"
         ),
         PresetBufferPluginCatalogEntry(
             id: "builtin.music",
             nameZH: "电音演奏",
             nameEN: "Electronic Music",
             version: "0.2.3",
-            summaryZH: "用 AudioKit 演奏四弦贝斯排列的 40 键电音，搭配真实采样架子鼓、八种加花和两轨 Loop；演奏键仅在音乐面板获焦时生效。",
+            summaryZH: "演奏四弦贝斯排列的 40 键电音，搭配真实采样架子鼓、八种加花和两轨 Loop；演奏键仅在音乐面板获焦时生效。",
             summaryEN: "Electronic Music official plugin; user data remains owned by the RIMES host.",
             producerID: "official",
             defaultInstalled: false,
             defaultEnabled: false,
             downloadAssetName: "preset-plugin-builtin.music-0.2.3.json",
-            sha256: "a2eee315b889792ed280d697f77df426dea9cd1694aee5f678b271a6f070a82a"
+            sha256: "a4db37bb7e24da87421e3cd3e4eb815d5956514c5e954136686cdb7dad28345d"
         ),
         PresetBufferPluginCatalogEntry(
             id: "builtin.openai-compatible",
@@ -249,7 +249,7 @@ enum PresetBufferPluginCatalog {
             defaultInstalled: false,
             defaultEnabled: false,
             downloadAssetName: "preset-plugin-builtin.polisher-1.1.0.json",
-            sha256: "c0508cc699b818dd98ec86b7a18d415c557cf6c8861927ef4193a4e591971089"
+            sha256: "49e38b28b8597df83abb4728d2938b97f42e67f3d061dfd9897b4a6409946959"
         ),
         PresetBufferPluginCatalogEntry(
             id: "builtin.scholay",
@@ -262,7 +262,7 @@ enum PresetBufferPluginCatalog {
             defaultInstalled: false,
             defaultEnabled: false,
             downloadAssetName: "preset-plugin-builtin.scholay-0.1.0.json",
-            sha256: "e63d54a01be22bede0279113372368acc698e18e8e430c781a677f8fa4e895d7"
+            sha256: "80b48af924f9ad24833a30c1116f66f3f3831e764ba1e5c800b9af731e17edc6"
         ),
         PresetBufferPluginCatalogEntry(
             id: "builtin.statistics",
@@ -288,7 +288,7 @@ enum PresetBufferPluginCatalog {
             defaultInstalled: true,
             defaultEnabled: true,
             downloadAssetName: "preset-plugin-builtin.stream-input-1.4.0.json",
-            sha256: "f40e344dc1ca8c9a15dc3c509254c40aa8795fe4970ecce7e4799f4d9b5ab390"
+            sha256: "f38ff5db66e30e5edad9c16640786010cea8aa1cde16db4acff53a10b729e968"
         ),
         PresetBufferPluginCatalogEntry(
             id: "builtin.typing-speed",

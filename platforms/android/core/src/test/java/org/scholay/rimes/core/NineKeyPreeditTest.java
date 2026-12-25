@@ -74,4 +74,12 @@ public final class NineKeyPreeditTest {
         assertEquals("ni'426",raw);
         assertEquals("ni'42",NineKeyPinyin.backspace(raw));
     }
+    @Test public void spellingChoicesStartWithTheFirstCandidatesSyllable() {
+        NineKeyPinyin pinyin=new NineKeyPinyin(java.util.Arrays.asList("ni","mi","min","nin"));
+        assertEquals(java.util.Arrays.asList("mi","ni"),pinyin.choices("64"));
+        assertEquals(java.util.Arrays.asList("ni","mi"),pinyin.choices("64","ni"));
+        assertEquals(java.util.Arrays.asList("ni","mi"),pinyin.choices("64426","ni hao"));
+        assertEquals(java.util.Arrays.asList("mi","ni"),pinyin.choices("64",null));
+        assertEquals(java.util.Arrays.asList("mi","ni"),pinyin.choices("64","xi"));
+    }
 }

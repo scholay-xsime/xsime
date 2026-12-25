@@ -1,0 +1,130 @@
+name: Service core
+
+on:
+  pull_request:
+    branches: [main]
+    paths: ['Shared/ServiceCore/**', 'docs/protocols/**', 'platforms/windows/native/third_party/**', '.github/workflows/service-core.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: service-core-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: Linux ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Release
+            type: Release
+            flags: ''
+          - name: with memory checks
+            type: Debug
+            flags: -fsanitize=address,undefined -fno-sanitize-recover=undefined
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install the system's libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake dbus g++ gnome-keyring libcurl4-openssl-dev libsecret-1-dev libssl-dev ninja-build pkg-config
+      - name: Build
+        run: |
+          cmake -S Shared/ServiceCore -B build -G Ninja -DCMAKE_BUILD_TYPE=${{ matrix.type }} -DCMAKE_CXX_FLAGS='${{ matrix.flags }}' -DXSIME_SERVICE_JNI=ON
+          cmake --build build
+      - name: Test, with a keyring of its own
+        env:
+          XSIME_TEST_SECRET_SERVICE: '1'
+          XSIME_TEST_PATIENCE: '3'
+        run: |
+          dbus-run-session -- bash -c '
+            echo -n test | gnome-keyring-daemon --unlock --components=secrets > /dev/null
+            ctest --test-dir build --output-on-failure --parallel 8 --timeout 300'
+      # A Java machine does not start with the memory checks in its libraries.
+      - name: Test once more from Java
+        if: matrix.type == 'Release'
+        env:
+          XSIME_TEST_PATIENCE: '3'
+        run: Shared/ServiceCore/tests/android/jvm.sh build platform bridge account service site_cloud user_service link
+
+  windows:
+    name: Windows ${{ matrix.architecture }}
+    runs-on: windows-2022
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - architecture: x64
+            platform: x64
+          - architecture: x86
+            platform: Win32
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build
+        run: |
+          cmake -S Shared/ServiceCore -B build -G 'Visual Studio 17 2022' -A ${{ matrix.platform }}
+          cmake --build build --config Release --parallel
+      - name: Test
+        env:
+          XSIME_TEST_PATIENCE: '3'
+        run: ctest --test-dir build --build-config Release --output-on-failure --parallel 4 --timeout 300
+
+  android:
+    name: Android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      NDK: 29.0.14206865
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install the Android tools
+        run: |
+          "${ANDROID_HOME:?}/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.2' 'build-tools;36.0.0' "ndk;$NDK" 'cmake;3.22.1' \
+            'platform-tools' 'emulator' 'system-images;android-35;google_apis;x86_64'
+      - name: Build for both ABIs and pack the tests
+        run: |
+          tools="$ANDROID_HOME/cmake/3.22.1/bin"
+          for abi in arm64-v8a x86_64; do
+            "$tools/cmake" -S Shared/ServiceCore -B "build-$abi" -G Ninja -DCMAKE_MAKE_PROGRAM="$tools/ninja" -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI="$abi" -DANDROID_PLATFORM=android-26 -DANDROID_STL=c++_static
+            "$tools/cmake" --build "build-$abi"
+          done
+          Shared/ServiceCore/tests/android/device.sh apk tests.apk arm64-v8a=build-arm64-v8a x86_64=build-x86_64
+      - name: Test on an emulator
+        timeout-minutes: 20
+        run: |
+          export PATH="$ANDROID_HOME/platform-tools:$PATH" ANDROID_USER_HOME="$RUNNER_TEMP/android" ANDROID_AVD_HOME="$RUNNER_TEMP/android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          sudo chmod 666 /dev/kvm
+          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd --name tests --package 'system-images;android-35;google_apis;x86_64'
+          "$ANDROID_HOME/emulator/emulator" -avd tests -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &
+          emulator=$!
+          trap 'adb emu kill || true' EXIT
+          for attempt in $(seq 1 180); do
+            kill -0 "$emulator" || { tail -n 50 emulator.log; exit 1; }
+            [[ "$(adb shell getprop sys.boot_completed 2> /dev/null | tr -d '\r')" == 1 ]] && break
+            sleep 2
+          done
+          test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
+          Shared/ServiceCore/tests/android/device.sh run tests.apk

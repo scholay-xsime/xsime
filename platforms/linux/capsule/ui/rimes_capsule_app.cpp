@@ -111,6 +111,8 @@ struct App {
     std::vector<CardRow> card_rows;
     int last_press_index = -1;
     std::int64_t last_press_ms = -1;
+    std::string detail_content;
+    std::vector<GtkWidget*> detail_widgets;
     bool seen_copy_seq = false;
     gint64 detail_copy_until = 0;
     int detail_copy_index = -1;
@@ -690,10 +692,45 @@ void ApplyCopiedText(App* app, const rimes::capsule::ClipboardWriteDecision& dec
 
 void LoadCss(const std::string& theme, GdkScreen* screen);
 
+// Everything the open note shows, apart from which row is chosen.
+std::string DetailContent(const App* app) {
+    const auto& state = app->snapshot;
+    if (!state.detail || !state.visible || state.password_field)
+        return "";
+    auto rows = rimes::desktop::Json::array();
+    for (const auto& row : state.detail_rows)
+        rows.push_back({row.type, row.label, row.value});
+    return rimes::desktop::Json{state.selected_id, state.detail_revision, state.selected_title,
+                                state.selected_preview, state.detail_notice, state.detail_offset,
+                                state.detail_headings, rows}
+        .dump();
+}
+
+// Choosing a row keeps its widget: a new one under the pointer would swallow
+// the second press of a double click.
+void ChooseDetailRow(App* app) {
+    for (std::size_t i = 0; i < app->detail_widgets.size(); ++i) {
+        auto* row = app->detail_widgets[i];
+        auto* style = gtk_widget_get_style_context(row);
+        if (app->snapshot.detail_offset + static_cast<int>(i) != app->snapshot.detail_selected) {
+            gtk_style_context_remove_class(style, "selected");
+            continue;
+        }
+        gtk_style_context_add_class(style, "selected");
+        GtkAllocation place{};
+        gtk_widget_get_allocation(row, &place);
+        auto* scroll = gtk_widget_get_ancestor(row, GTK_TYPE_SCROLLED_WINDOW);
+        gtk_adjustment_clamp_page(gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(scroll)),
+                                  place.y, place.y + place.height);
+    }
+}
+
 void RebuildDetail(App* app) {
     using namespace rimes::desktop;
     Clear(app->detail_box);
-    if (!app->snapshot.detail || !app->snapshot.visible || app->snapshot.password_field)
+    app->detail_widgets.clear();
+    app->detail_content = DetailContent(app);
+    if (app->detail_content.empty())
         return;
     const auto& state = app->snapshot;
     auto send = [app, id = state.selected_id, revision = state.detail_revision](const char* op,
@@ -770,6 +807,7 @@ void RebuildDetail(App* app) {
         }
         last_heading = heading;
         auto* event = Class(gtk_event_box_new(), "capsule-detail-row");
+        app->detail_widgets.push_back(event);
         gtk_widget_set_size_request(event, -1, 24);
         if (index == state.detail_selected) {
             Class(event, "selected");
@@ -909,8 +947,10 @@ void ApplySnapshot(App* app) {
     SyncCards(app);
     RequestThumbnails(app);
     gtk_widget_set_visible(app->clear_history, app->snapshot.module == "temporary");
-    if (app->snapshot.detail && app->seen_copy_seq &&
-        app->snapshot.copy_seq != app->handled_copy_seq && !app->snapshot.last_copied.empty()) {
+    const bool row_copied = app->snapshot.detail && app->seen_copy_seq &&
+                            app->snapshot.copy_seq != app->handled_copy_seq &&
+                            !app->snapshot.last_copied.empty();
+    if (row_copied) {
         app->detail_copy_index = app->snapshot.detail_selected;
         app->detail_copy_id = app->snapshot.selected_id;
         app->detail_copy_until = g_get_monotonic_time() + 1200000;
@@ -926,7 +966,10 @@ void ApplySnapshot(App* app) {
             },
             app);
     }
-    RebuildDetail(app);
+    if (row_copied || DetailContent(app) != app->detail_content)
+        RebuildDetail(app);
+    else
+        ChooseDetailRow(app);
     const bool wayland = DisplayIsWayland();
     const bool have_wl_copy = wayland && !rimes::capsule::FindOnPath("wl-copy").empty();
     rimes::capsule::ClipboardApplyState copy_state{app->seen_copy_seq, app->handled_copy_seq};
@@ -1311,6 +1354,7 @@ void BuildUi(App* app) {
     gtk_widget_set_valign(close, GTK_ALIGN_CENTER);
     gtk_widget_set_can_focus(close, FALSE);
     gtk_widget_set_tooltip_text(close, "关闭 Capsule");
+    atk_object_set_name(gtk_widget_get_accessible(close), "关闭 Capsule");
     g_signal_connect(close, "clicked", G_CALLBACK(+[](GtkButton*, gpointer data) {
                          SendCommand(static_cast<App*>(data), R"({"v":1,"op":"close"})");
                      }),
@@ -1358,7 +1402,7 @@ void BuildUi(App* app) {
 int main(int argc, char** argv) {
     gtk_init(&argc, &argv);
     std::string socket_path = DefaultSocketPath();
-    bool resources_preview = false, capture_preview = false, password_preview = false;
+    bool sync_preview = false, resources_preview = false, capture_preview = false, password_preview = false;
     std::string capture_image, capture_kind="image";
     bool preview = false, manager_preview = false, detail_preview = false,
          clipboard_preview = false;
@@ -1382,6 +1426,8 @@ int main(int argc, char** argv) {
             preview = true; manager_preview = true; resources_preview = true;
         } else if (std::strcmp(argv[index], "--password-preview") == 0) {
             preview = true; manager_preview = true; password_preview = true;
+        } else if (std::strcmp(argv[index], "--sync-preview") == 0) {
+            preview = true; manager_preview = true; sync_preview = true;
         } else if (std::strcmp(argv[index], "--manager-preview") == 0) {
             preview = true; manager_preview = true;
         } else if (std::strcmp(argv[index], "--render") == 0 && index + 1 < argc) {
@@ -1451,6 +1497,12 @@ int main(int argc, char** argv) {
             card.title="公开测试账号";card.preview="仅供测试";card.filter="login";card.revision=std::string(64,'a');card.payload.clear();
             app.snapshot.cards={card};app.snapshot.module="passwords";app.snapshot.tab="password";app.snapshot.count=1;app.snapshot.selected_id=card.id;
             app.snapshot.hint="↩ UNLOCK DETAILS   ESC CLOSE · 密码不会自动上屏";
+        }
+        if (sync_preview) {
+            rimes::capsule::cloud::SyncStatus status;
+            status.phase = rimes::capsule::cloud::Phase::Synced;
+            status.configured = true; status.folder = "Capsule"; status.message = "已同步"; status.synced_at = 1767225600;
+            app.snapshot.sync = status;
         }
         if (resources_preview) {
             auto card=demo; card.kind=rimes::capsule::Kind::Pdf; card.module=rimes::capsule::Module::Resources;

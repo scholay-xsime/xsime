@@ -290,9 +290,10 @@ int main(int argc,char** argv) {
             Check(store.Put(reference,"",&reference,&error)==StoreStatus::Ok,"resource manager fixture");
             CapsuleModel resource_model; resource_model.EnableModule(Module::Resources,true); resource_model.set_module(Module::Resources);
             resource_model.set_visible(true); resource_model.set_managing(true); resource_model.LoadCards({reference});
-            ManagerWindow* current=nullptr; int saved_count=0, copied_files=0; std::string copied_citation;
+            ManagerWindow* current=nullptr; int saved_count=0, closed=0, copied_files=0; std::string copied_citation;
             ManagerWindow resource_ui([&](const std::string& raw) {
                 const auto command=Json::parse(raw);
+                if (command.at("op")=="close") {Check(saved_count==1,"window closed before the save"); ++closed;}
                 if (command.at("op")=="refresh") {
                     ++saved_count; Check(store.Get(reference.id,&reference,&error)==StoreStatus::Ok,"read saved resource");
                     resource_model.LoadCards({reference}); current->Apply(MakeSnapshot(resource_model));
@@ -307,6 +308,10 @@ int main(int argc,char** argv) {
             Check(gtk_widget_is_visible(find("capsule-resource-form")) && !gtk_widget_is_visible(find("capsule-body")),"resource uses note editor");
             Check(std::string(gtk_label_get_text(GTK_LABEL(citation)))==*FormatReference(reference.title,reference.reference,"gbt7714"),"resource citation preview drift");
             gtk_button_clicked(GTK_BUTTON(find("capsule-resource-citation-copy")));
+            auto* modules=gtk_bin_get_child(GTK_BIN(gtk_bin_get_child(GTK_BIN(find("capsule-modules")))));
+            const auto first=[&] {auto* rows=gtk_container_get_children(GTK_CONTAINER(modules)); auto* item=rows?rows->data:nullptr; g_list_free(rows); return item;};
+            auto* pressed=first(); resource_ui.Apply(MakeSnapshot(resource_model));
+            Check(pressed && first()==pressed,"a refresh replaced the button under the mouse");
             Check(copied_citation==*FormatReference(reference.title,reference.reference,"gbt7714"),"citation button copied wrong text");
             gtk_button_clicked(GTK_BUTTON(find("capsule-resource-copy"))); Check(copied_files==1,"resource file button disconnected");
             gtk_entry_set_text(GTK_ENTRY(authors),"Changed Author"); gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(import),TRUE);
@@ -315,13 +320,16 @@ int main(int argc,char** argv) {
             gtk_button_clicked(GTK_BUTTON(find("capsule-resource-copy"))); Check(copied_files==1,"protected resource copied file");
             resource_ui.Apply(MakeSnapshot(resource_model));
             Check(std::string(gtk_entry_get_text(GTK_ENTRY(authors)))=="Changed Author" && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(import)),"protection lost resource draft or attachment choice");
-            gtk_button_clicked(GTK_BUTTON(resource_save));
+            const auto press_close=[&] {gboolean handled=FALSE; g_signal_emit_by_name(resource_ui.Window(),"delete-event",nullptr,&handled);};
+            gtk_button_clicked(GTK_BUTTON(resource_save)); press_close();
+            Wait([&] {return closed==1;});
             Wait([&] {return saved_count==1 && std::string(gtk_entry_get_text(GTK_ENTRY(authors)))=="Changed Author";});
             Check(reference.reference.Get("authors")=="Changed Author" && !reference.attachment.empty(),"resource save failed metadata/import");
             auto external=reference; external.title="External"; Check(store.Put(external,external.revision,&external,&error)==StoreStatus::Ok,"external reference edit");
-            gtk_entry_set_text(GTK_ENTRY(authors),"Local Draft"); gtk_button_clicked(GTK_BUTTON(resource_save));
+            gtk_entry_set_text(GTK_ENTRY(authors),"Local Draft"); gtk_button_clicked(GTK_BUTTON(resource_save)); press_close();
             Wait([&] {return std::string(gtk_label_get_text(GTK_LABEL(find("capsule-status")))).find("条目已被修改")!=std::string::npos;});
             Check(std::string(gtk_entry_get_text(GTK_ENTRY(authors)))=="Local Draft","stale resource save lost draft");
+            Check(closed==1,"a failed save closed the window");
             // Unicode search includes reference metadata in the actual host model.
             resource_model.set_query("Changed Author"); Check(resource_model.cards().size()==1,"resource metadata search failed");
         }

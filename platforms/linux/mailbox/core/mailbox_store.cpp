@@ -194,6 +194,9 @@ void Validate(Json& document, const Limits& limits) {
         throw std::runtime_error("Mailbox 数据格式无效");
     }
 }
+bool WrittenByAI(const Json& thread, const Json& message) {
+    return message.at("role") == "inbound" && message.at("kind") == "content" && AI(thread.at("source"));
+}
 std::string Module(const Json& thread) {
     if (!Optional(thread, "workspace"))
         return thread.at("workspace");

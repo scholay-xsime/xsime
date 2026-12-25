@@ -22,6 +22,10 @@
   "nameZH": "词库学习",
   "notice": "RIMES Official Plugins\nCopyright 2026 scholay\n\nCore maintainer / 核心维护者: 学术海\nMaintainer homepage: https://pm.scholay.com\nPlugin repository: https://github.com/scholay/rimes-plugins\nHost project: https://github.com/scholay/rimes\n\nThis repository is maintained for official free plugins for RIMES.\nRIMES provides Chinese text input using the Rime Input Method Engine (librime).\nRime / librime: https://github.com/rime/librime\n\nThe Rime reference identifies the host platform's input engine. Individual\nplugins have their own component dependencies and attribution records.\nSee THIRD_PARTY_NOTICES.md and individual plugin documentation.\n",
   "platforms": {
+    "linux": {
+      "distribution": "bundled",
+      "legacyID": "builtin.lexicon-review"
+    },
     "macos": {
       "distribution": "bundled",
       "legacyID": "builtin.lexicon-review"
@@ -34,7 +38,7 @@
   "runtime": "host-interpreted",
   "schemaVersion": 2,
   "sdkVersion": 1,
-  "summaryEN": "Lexicon learning official plugin; learned words stay in the RIMES host's Rime user dictionaries and review records stay on this Mac.",
-  "summaryZH": "词库学习官方插件；学习词由 RIMES 宿主的 Rime 用户词典保存，回顾记录只存本机。",
+  "summaryEN": "Lexicon learning official plugin; learned words stay in Rime's user dictionaries and review records stay on this computer.",
+  "summaryZH": "词库学习官方插件；学习词保存在 Rime 用户词典里，回顾记录只存本机。",
   "version": "1.1.0"
 }

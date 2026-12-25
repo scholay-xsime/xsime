@@ -45,7 +45,7 @@ final class PluginShortcutBar extends HorizontalScrollView {
             AssistantSettings.Preset preset=library.preset(id);
             String label=builtIn>=0?LABELS[builtIn]:preset==null?"":preset.name;
             KeyButton button=new KeyButton(getContext());
-            button.setText(label); button.setContentDescription("Buffer 插件："+label);
+            button.setText(label); button.setContentDescription("缓冲区插件："+label);
             button.fontStyle(false,13,true); button.appearance(true,true,true); button.shortcut(true);
             button.icon(builtIn>=0?ICONS[builtIn]:KeyboardIcon.CHAT_QUESTION,12,true); button.theme(theme);
             button.setOnClickListener(view -> { if(button.isEnabled() && displayedRevision.equals(assistants.revision())) listener.onPluginTap(id); });

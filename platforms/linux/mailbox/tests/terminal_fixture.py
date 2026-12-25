@@ -45,7 +45,9 @@ while True:
             if not child:
                 os.setpgid(0, 0)  # Different foreground/job-control process group.
                 signal.signal(signal.SIGTERM, signal.SIG_IGN)
-                Path('child.pid').write_text(str(os.getpid()))
+                # Complete when it appears: the test reads it at once.
+                Path('child.tmp').write_text(str(os.getpid()))
+                os.replace('child.tmp', 'child.pid')
                 while True:
                     time.sleep(1)
             signal.signal(signal.SIGTERM, signal.SIG_IGN)

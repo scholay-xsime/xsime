@@ -1,3 +1,4 @@
+#include "audio_output.hpp"
 #include "../../product_brand.hpp"
 #include "buffer_placement.hpp"
 #include "buffer_protocol.hpp"
@@ -43,7 +44,40 @@ constexpr int kWindowHeight = rimes::native::bufferHeight;
 constexpr int kToolbarHeight = 30;
 constexpr int kGapAroundCaret = 10;
 
+struct ToolbarOption { const char* id; int width; const char* title; };
+constexpr ToolbarOption kToolbarOptions[] = {
+    {"connector", 112, "选择 AI 连接器"}, {"citationStyle", 118, "引用格式；投稿前请核对"}, {"timing", 88, "速度"},
+    {"model", 132, "AI 模型"}, {"effort", 88, "推理深度"}, {"skill", 118, "AI 技能"}};
+int OptionWidth(const std::string& id) {
+    for (const auto& option : kToolbarOptions) if (id == option.id) return option.width;
+    return 88;
+}
+
+// The tone of 摩斯电码. The device opens at the first sound and closes by itself.
+struct SideTone {
+    rimes::morse::Sidetone tone;
+    std::unique_ptr<rimes::audio::Output> output;
+    void Play(const std::string& name) {
+        using rimes::morse::Sound;
+        if (name == "shutdown") { tone.Handle(Sound::Shutdown); if (output) output->Stop(); return; }
+        const auto sound = name == "key_down" ? Sound::KeyDown : name == "letter" ? Sound::Letter : name == "reject" ? Sound::Reject : Sound::KeyUp;
+        if (!output) {
+            if (sound == Sound::KeyUp) return;
+            rimes::audio::Output::Options options;
+            options.channels = 1;
+            options.idle = std::chrono::milliseconds(static_cast<int>(rimes::morse::Sidetone::kIdleShutdown * 1000));
+            output = std::make_unique<rimes::audio::Output>(options, [this, rate = static_cast<double>(options.rate)](float* samples, std::size_t frames) { tone.Render(samples, frames, rate); });
+        }
+        tone.Handle(sound);
+        output->Play();
+    }
+};
+
 struct App {
+    std::unique_ptr<SideTone> side_tone;
+    GtkWidget* morse_bar = nullptr;
+    guint morse_frames = 0;
+    double morse_now = 0; // pictures: a fixed time
     GtkWidget* window = nullptr;
     GtkWidget* root = nullptr;
     GtkWidget* chip_box = nullptr;
@@ -74,6 +108,8 @@ struct App {
     GtkWidget* preedit = nullptr;
     GtkWidget* caret = nullptr;
     GtkWidget* status = nullptr;
+    GtkWidget* status_space = nullptr;
+    GtkWidget* ai_label = nullptr;
     GtkWidget* send = nullptr;
     GtkWidget* progress = nullptr;
     GtkWidget* target = nullptr;
@@ -95,6 +131,8 @@ struct App {
     double drag_x = 0, drag_y = 0;
     double drag_root_x = 0, drag_root_y = 0;
     rimes::runtime::WindowRect drag_origin;
+    std::string notice; // a refusal which the next snapshots must not wipe at once
+    guint notice_id = 0;
     guint drag_poll_id = 0;
     guint drag_cap_id = 0;
 };
@@ -136,6 +174,95 @@ void PlacePanel(App* app, bool opening) {
     app->placed = true;
 }
 
+double MorseNow(App* app) { return app->morse_now > 0 ? app->morse_now : g_get_monotonic_time() / 1e6; }
+// [ A ] [ .- ]  ----==--====--|-------------  o
+gboolean DrawMorse(GtkWidget* widget, cairo_t* cr, gpointer data) {
+    using namespace rimes::morse;
+    auto* app = static_cast<App*>(data);
+    if (app->snapshot.secure || !app->snapshot.morse.shown) return TRUE;
+    const auto view = app->snapshot.morse.At(MorseNow(app));
+    const double width = gtk_widget_get_allocated_width(widget), height = gtk_widget_get_allocated_height(widget);
+    const auto& theme = app->snapshot.theme;
+    const auto& palette = rimes::desktop::Visuals().at("palettes").at(theme == "liquidGlass" ? "day" : theme);
+    const auto color = [&](const char* name) { GdkRGBA value; gdk_rgba_parse(&value, palette.at(name).get<std::string>().c_str()); gdk_cairo_set_source_rgba(cr, &value); };
+    const auto rounded = [&](double x, double y, double w, double h, double r) {
+        r = std::min({r, w / 2, h / 2});
+        cairo_new_sub_path(cr);
+        cairo_arc(cr, x + w - r, y + r, r, -G_PI_2, 0); cairo_arc(cr, x + w - r, y + h - r, r, 0, G_PI_2);
+        cairo_arc(cr, x + r, y + h - r, r, G_PI_2, G_PI); cairo_arc(cr, x + r, y + r, r, G_PI, 3 * G_PI_2);
+        cairo_close_path(cr);
+    };
+    const auto words = [&](const std::string& text, double x, double w, int size, bool bold) {
+        auto* layout = gtk_widget_create_pango_layout(widget, text.c_str());
+        auto* font = pango_font_description_copy(pango_context_get_font_description(pango_layout_get_context(layout)));
+        pango_font_description_set_absolute_size(font, size * PANGO_SCALE);
+        if (bold) { pango_font_description_set_family(font, "monospace"); pango_font_description_set_weight(font, PANGO_WEIGHT_BOLD); }
+        pango_layout_set_font_description(layout, font);
+        int tw = 0, th = 0; pango_layout_get_pixel_size(layout, &tw, &th);
+        cairo_move_to(cr, x + (w - tw) / 2, (height - th) / 2);
+        pango_cairo_show_layout(cr, layout);
+        pango_font_description_free(font); g_object_unref(layout);
+    };
+    const double top = (height - bar::kSlotHeight) / 2, middle = height / 2, combine = bar::CombineWidth(view.pending);
+    const auto slot = [&](double x, double w) {
+        rounded(x + 0.5, top + 0.5, w - 1, bar::kSlotHeight - 1, 4);
+        color("surfaceSecondary"); cairo_fill_preserve(cr);
+        color("border"); cairo_set_line_width(cr, 0.5); cairo_stroke(cr);
+    };
+    slot(0, bar::kMappingWidth);
+    color((view.last_rejected && view.pending.empty()) || view.dead_end ? "brandRed" : view.candidate ? "textPrimary" : "textMuted");
+    words(bar::MappingText(view), 0, bar::kMappingWidth, 12, true);
+    const double combine_x = bar::kMappingWidth + bar::kSlotGap;
+    slot(combine_x, combine);
+    if (view.pending.empty()) { color("textMuted"); words(bar::kCombineEmpty, combine_x, combine, 10, false); }
+    else {
+        double total = bar::kSymbolGap * (view.pending.size() - 1);
+        for (const auto symbol : view.pending) total += symbol == Symbol::Dot ? bar::kDotSize : bar::kDashWidth;
+        double x = combine_x + (combine - total) / 2;
+        color(view.dead_end ? "brandRed" : "textPrimary");
+        for (const auto symbol : view.pending) {
+            const double w = symbol == Symbol::Dot ? bar::kDotSize : bar::kDashWidth, h = symbol == Symbol::Dot ? bar::kDotSize : bar::kDashHeight;
+            rounded(x, middle - h / 2, w, h, h / 2); cairo_fill(cr);
+            x += w + bar::kSymbolGap;
+        }
+    }
+    const double light = width - bar::kLightInset, left = combine_x + combine + bar::kTapeGap, length = light - bar::kLightGap - left;
+    if (length > bar::kMinimumTapeWidth) {
+        const auto tape = bar::TapePicture(view);
+        color("borderStrong"); cairo_rectangle(cr, left, middle - 0.5, length, 1); cairo_fill(cr);
+        for (const auto& mark : tape.marks) {
+            color(mark.dash ? "accentSecondary" : "accentBlue");
+            rounded(left + mark.left * length, middle - bar::kMarkHeight / 2, std::max(bar::kMinimumMarkWidth, (mark.right - mark.left) * length), bar::kMarkHeight, 2);
+            cairo_fill(cr);
+        }
+        color("textMuted");
+        for (const auto tick : tape.ticks) { cairo_rectangle(cr, left + tick * length - 0.5, top + 1, 1, bar::kSlotHeight - 2); cairo_fill(cr); }
+        color(view.pressed ? "accentBlue" : "textSecondary");
+        cairo_rectangle(cr, left + tape.cursor * length - bar::kCursorWidth / 2, top, bar::kCursorWidth, bar::kSlotHeight); cairo_fill(cr);
+    }
+    cairo_new_sub_path(cr); cairo_arc(cr, light + bar::kLightSize / 2, middle, bar::kLightSize / 2 - 0.5, 0, 2 * G_PI);
+    if (view.pressed) { color(view.press_is_dash ? "accentSecondary" : "accentBlue"); cairo_fill(cr); }
+    else { color("borderStrong"); cairo_set_line_width(cr, 1); cairo_stroke(cr); }
+    return TRUE;
+}
+// Frames only while the line moves.
+void RefreshMorse(App* app) {
+    const auto& bar = app->snapshot.morse;
+    gtk_widget_set_visible(app->morse_bar, bar.shown && !app->snapshot.secure);
+    gtk_widget_queue_draw(app->morse_bar);
+    if (bar.shown) {
+        atk_object_set_description(gtk_widget_get_accessible(app->morse_bar), rimes::morse::bar::AccessibilityText(bar.At(MorseNow(app))).c_str());
+    }
+    if (app->morse_frames || app->render || !app->snapshot.visible || app->folded || !bar.Moving(MorseNow(app))) return;
+    app->morse_frames = g_timeout_add(static_cast<guint>(rimes::morse::kFrameSeconds * 1000), +[](gpointer data) -> gboolean {
+        auto* target = static_cast<App*>(data);
+        gtk_widget_queue_draw(target->morse_bar);
+        if (target->snapshot.visible && !target->snapshot.secure && target->snapshot.morse.Moving(MorseNow(target))) return G_SOURCE_CONTINUE;
+        target->morse_frames = 0;
+        return G_SOURCE_REMOVE;
+    }, app);
+}
+
 void RebuildChips(App* app) {
     GList* children = gtk_container_get_children(GTK_CONTAINER(app->chip_box));
     for (GList* cursor = children; cursor != nullptr; cursor = cursor->next) {
@@ -151,7 +278,7 @@ void RebuildChips(App* app) {
         return;
     }
 
-    const bool idle = app->snapshot.blocks.empty() && app->snapshot.preedit.empty() &&
+    const bool idle = !app->snapshot.morse.shown && app->snapshot.blocks.empty() && app->snapshot.preedit.empty() &&
                       !app->snapshot.capturing;
     if (idle) {
         gtk_label_set_text(GTK_LABEL(app->placeholder), app->snapshot.placeholder.c_str());
@@ -197,8 +324,8 @@ void Refresh(App* app) {
     const bool output = s.phase == rimes::buffer::DerivedPhase::Running ||
                         s.phase == rimes::buffer::DerivedPhase::Failed || !s.results.empty() ||
                         (s.mailbox_image && s.phase == rimes::buffer::DerivedPhase::Ready);
-    const bool source = s.secure ? gtk_widget_get_visible(app->source_row) : !derived || (s.live_expand ? !s.blocks.empty() || !output : !output);
-    const bool target = s.secure ? gtk_widget_get_visible(app->result_row) : derived && (output || (s.live_expand && !s.blocks.empty()));
+    const bool source = s.secure ? gtk_widget_get_visible(app->source_row) : s.morse.shown || !derived || (s.live_expand ? !s.blocks.empty() || !output : !output);
+    const bool target = s.secure ? gtk_widget_get_visible(app->result_row) : s.morse.shown || (derived && (output || (s.live_expand && !s.blocks.empty())));
     const int height = app->folded ? rimes::native::bufferToolbarOnlyHeight : s.secure ? app->height : source && target ? rimes::native::bufferDerivedHeight : kWindowHeight;
     app->height = height;
     if (app->render) {
@@ -213,14 +340,16 @@ void Refresh(App* app) {
         app->placed = false;
     }
     RebuildChips(app);
+    RefreshMorse(app);
     if (s.secure) app->pending_copy.clear();
     gtk_widget_set_sensitive(app->source_actions, !s.secure);
     gtk_widget_set_sensitive(app->result_actions, !s.secure);
-    gtk_widget_set_visible(app->caret, s.capturing && !s.secure);
+    gtk_widget_set_visible(app->caret, s.capturing && !s.secure && !s.morse.shown);
     gtk_widget_set_visible(app->source_row, source);
     gtk_widget_set_visible(app->result_row, target);
     gtk_widget_set_visible(app->source_actions, source && !target);
-    gtk_widget_set_visible(app->edit, derived && output);
+    // 意识流输入 shows its line all the time: there is nothing to return to.
+    gtk_widget_set_visible(app->edit, derived && output && !s.morse.shown && s.active_plugin != "builtin.stream-input");
     gtk_widget_set_visible(app->auto_send, !derived);
     gtk_widget_set_sensitive(app->auto_send, !s.secure);
     gtk_widget_set_visible(app->close_after_last, !derived);
@@ -238,7 +367,7 @@ void Refresh(App* app) {
     const bool result_action = derived && (s.can_deliver || s.phase == rimes::buffer::DerivedPhase::Ready);
     gtk_widget_set_visible(app->send, !s.mailbox_image && (!derived || result_action));
     gtk_widget_set_sensitive(app->send, !s.secure && s.preedit.empty() && (derived ? s.can_deliver : s.capturing && !s.blocks.empty()));
-    gtk_widget_set_visible(app->generate, derived && (!result_action || s.mailbox_image));
+    gtk_widget_set_visible(app->generate, derived && !s.morse.shown && (!result_action || s.mailbox_image));
     gtk_widget_set_visible(app->mailbox_open, s.mailbox_image && !s.mailbox_thread.empty() && !s.secure);
     gtk_widget_set_sensitive(app->generate, !s.secure && (s.can_generate || s.phase == rimes::buffer::DerivedPhase::Running));
     const char* action = s.phase == rimes::buffer::DerivedPhase::Running ? "停止生成" : "生成结果";
@@ -254,22 +383,33 @@ void Refresh(App* app) {
         if (option != s.plugin_options.end()) {
             for (const auto& choice : option->choices) if (choice.id == option->value)
                 gtk_button_set_label(GTK_BUTTON(button), (choice.name + "  ⌄").c_str());
+            // In a narrow window the menus give way, as on the Mac.
+            // The window cannot be resized, so it takes the natural width of what is in it.
+            auto* label = GTK_LABEL(gtk_bin_get_child(GTK_BIN(button)));
+            gtk_label_set_ellipsize(label, PANGO_ELLIPSIZE_END); gtk_label_set_max_width_chars(label, 1);
+            const int width = OptionWidth(id);
+            gtk_widget_set_size_request(button, s.width < kWindowWidth ? width * 2 / 5 : width, rimes::native::controlSize);
         }
     }
 
     std::string status;
     if (s.secure) status = "内容已隐藏";
+    else if (!app->notice.empty()) status = app->notice;
     else if (!s.message.empty() && !s.mailbox_image) status = s.message;
     else if (s.phase == rimes::buffer::DerivedPhase::Running) status = "正在生成…";
     else if (s.phase == rimes::buffer::DerivedPhase::Failed) status = "生成失败，可重试";
     else if (!s.capturing) status = "已暂停";
     gtk_label_set_text(GTK_LABEL(app->status), status.c_str());
+    gtk_widget_set_tooltip_text(app->status, status.c_str());
     gtk_widget_set_visible(app->status, !status.empty());
+    gtk_widget_set_visible(app->status_space, status.empty());
+    gtk_widget_set_visible(app->ai_label, s.ai_text && !s.secure);
+    gtk_label_set_max_width_chars(GTK_LABEL(app->target), s.width < kWindowWidth ? 8 : 16);
     gtk_label_set_text(GTK_LABEL(app->target), s.secure ? "" : s.target.c_str());
     gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(app->progress), CLAMP(s.hold_progress, 0.0, 1.0));
     gtk_widget_set_visible(app->progress, s.hold_progress > 0);
     const auto result = std::find_if(s.results.begin(), s.results.end(), [&](const auto& r) { return r.id == s.selected_result; });
-    const std::string text = s.secure ? "" : s.mailbox_image ? (s.message.empty() ? "图片将保存到 Mailbox" : s.message) : result == s.results.end() ? (s.phase == rimes::buffer::DerivedPhase::Failed ? "生成失败，可重试" : "等待结果…") : result->text;
+    const std::string text = s.secure ? "" : s.mailbox_image ? (s.message.empty() ? "图片将保存到 Mailbox" : s.message) : result == s.results.end() ? (s.phase == rimes::buffer::DerivedPhase::Failed ? "生成失败，可重试" : s.morse.shown ? rimes::morse::kEmptyText : "等待结果…") : result->text;
     gtk_label_set_text(GTK_LABEL(app->result_text), text.c_str());
     gtk_widget_set_tooltip_text(app->result_text, text.c_str());
     auto* old_chips = gtk_container_get_children(GTK_CONTAINER(app->result_chips));
@@ -303,6 +443,18 @@ void Refresh(App* app) {
     }
 }
 
+void Notice(App* app, const std::string& text) {
+    if (app->notice_id) g_source_remove(app->notice_id);
+    app->notice = text;
+    app->notice_id = g_timeout_add_seconds(6, [](gpointer data) -> gboolean {
+        auto* owner = static_cast<App*>(data);
+        owner->notice.clear(); owner->notice_id = 0;
+        Refresh(owner);
+        return G_SOURCE_REMOVE;
+    }, app);
+    Refresh(app);
+}
+
 void ApplySnapshotJson(App* app, const std::string& json) {
     rimes::buffer::Snapshot snapshot;
     if (rimes::buffer::ParseSnapshot(json, &snapshot)) {
@@ -313,6 +465,11 @@ void ApplySnapshotJson(App* app, const std::string& json) {
     try {
         const auto message = rimes::runtime::Json::parse(json);
         if (message.value("type", "") == "request_clipboard") Paste(app);
+        else if (message.value("type", "") == "error" && message.value("code", "") == "settings") Notice(app, message.at("message").get<std::string>());
+        else if (message.value("type", "") == "sound") {
+            if (!app->side_tone) app->side_tone = std::make_unique<SideTone>();
+            app->side_tone->Play(message.at("name").get<std::string>());
+        }
         else if (message.value("type", "") == "copy_result" && !app->pending_copy.empty() &&
                  message.value("id", "") == app->pending_copy && !app->snapshot.secure) {
             const auto text = message.at("text").get<std::string>();
@@ -584,7 +741,7 @@ void LoadCss(const std::string& theme, GdkScreen* screen) {
         "window.rimes-buffer { background: transparent; }"
         "#rimes-chrome { background: " + c("bufferBackground") + "; border-radius: 9px; }"
         "#rimes-toolbar { min-height: 30px; border-bottom: 1px solid " + c("bufferDivider") + "; }"
-        "#rimes-title, #rimes-status, #rimes-target { color: " + c("textSecondary") + "; font-size: 11px; }"
+        "#rimes-title, #rimes-status, #rimes-ai-label, #rimes-target { color: " + c("textSecondary") + "; font-size: 11px; }"
         "#rimes-rails { background: " + c("candidateBackground") + "; border: 0.5px solid " + c("borderStrong") + "; border-radius: 6px; }"
         "#rimes-chip { background: transparent; color: " + c("textPrimary") + "; border-bottom: 1px solid " + c("borderStrong") + "; font-size: 12px; padding: 0; }"
         "#rimes-result { background: transparent; color: " + c("textPrimary") + "; font-size: 12px; border-bottom: 1px solid " + c("borderStrong") + "; }"
@@ -596,7 +753,7 @@ void LoadCss(const std::string& theme, GdkScreen* screen) {
         "button.rimes-ai-option { font-size: 10px; font-weight: 400; }"
         "button.rimes-action:hover, button.rimes-selector:hover { background: " + c("surfaceTertiary") + "; }"
         "button.rimes-action .glyph { color: " + c("textSecondary") + "; }"
-        ".rimes-actions { background: linear-gradient(to right, transparent, " + c("candidateBackground") + " 18px); padding-left: 18px; }"
+        ".rimes-actions { background: linear-gradient(to right, alpha(" + c("candidateBackground") + ", 0), " + c("candidateBackground") + " 18px); padding-left: 18px; }"
         "#rimes-progress trough { min-height: 2px; background: transparent; }"
         "#rimes-progress progress { min-height: 2px; background: " + c("accentBlue") + "; }";
     GError* error = nullptr;
@@ -621,6 +778,22 @@ GtkWidget* Action(const std::string& icon, const std::string& label, std::functi
     return button;
 }
 
+// An open menu holds the keyboard, so the host loses the focus and gets it
+// back when the menu closes. Like a toolbar drag that is no change of field:
+// the capture stays. The end is told after the host had time to come back.
+void Popup(App* app, GtkWidget* menu, GtkWidget* anchor) {
+    SendCommand(app, R"({"v":1,"op":"drag_begin"})");
+    g_signal_connect(menu, "deactivate", G_CALLBACK(+[](GtkWidget*, gpointer data) {
+        g_timeout_add(300, [](gpointer owner) -> gboolean {
+            SendCommand(static_cast<App*>(owner), R"({"v":1,"op":"drag_end"})");
+            return G_SOURCE_REMOVE;
+        }, data);
+    }), app);
+    g_signal_connect(menu, "selection-done", G_CALLBACK(+[](GtkWidget* widget) { gtk_widget_destroy(widget); }), nullptr);
+    gtk_widget_show_all(menu);
+    gtk_menu_popup_at_widget(GTK_MENU(menu), anchor, GDK_GRAVITY_SOUTH_WEST, GDK_GRAVITY_NORTH_WEST, nullptr);
+}
+
 void PluginMenu(App* app, GtkWidget* anchor) {
     auto* menu = gtk_menu_new();
     auto add = [&](std::string id, const std::string& title) {
@@ -632,9 +805,7 @@ void PluginMenu(App* app, GtkWidget* anchor) {
     };
     add("", "Default");
     for (const auto& plugin : app->snapshot.plugins) add(plugin.id, plugin.name);
-    g_signal_connect(menu, "selection-done", G_CALLBACK(+[](GtkWidget* w) { gtk_widget_destroy(w); }), nullptr);
-    gtk_widget_show_all(menu);
-    gtk_menu_popup_at_widget(GTK_MENU(menu), anchor, GDK_GRAVITY_SOUTH_WEST, GDK_GRAVITY_NORTH_WEST, nullptr);
+    Popup(app, menu, anchor);
 }
 
 void PluginOptionMenu(App* app, const std::string& field) {
@@ -653,9 +824,7 @@ void PluginOptionMenu(App* app, const std::string& field) {
             +[](gpointer raw, GClosure*) { delete static_cast<std::function<void()>*>(raw); }, GConnectFlags(0));
         gtk_menu_shell_append(GTK_MENU_SHELL(menu), item);
     }
-    g_signal_connect(menu, "selection-done", G_CALLBACK(+[](GtkWidget* widget) { gtk_widget_destroy(widget); }), nullptr);
-    gtk_widget_show_all(menu);
-    gtk_menu_popup_at_widget(GTK_MENU(menu), app->plugin_options.at(field), GDK_GRAVITY_SOUTH_WEST, GDK_GRAVITY_NORTH_WEST, nullptr);
+    Popup(app, menu, app->plugin_options.at(field));
 }
 
 void FeatureMenu(App* app) {
@@ -683,15 +852,10 @@ void FeatureMenu(App* app) {
     }
     add(menu, "设置…", [app] {
         rimes::desktop::LauncherCall("Open", "settings", nullptr, [app](const auto& result) {
-            if (!result.value("ok", false)) {
-                gtk_label_set_text(GTK_LABEL(app->status), "无法打开设置，请从应用菜单重试");
-                gtk_widget_show(app->status);
-            }
+            if (!result.value("ok", false)) Notice(app, "无法打开设置，请从应用菜单重试");
         });
     });
-    g_signal_connect(menu, "selection-done", G_CALLBACK(+[](GtkWidget* widget) { gtk_widget_destroy(widget); }), nullptr);
-    gtk_widget_show_all(menu);
-    gtk_menu_popup_at_widget(GTK_MENU(menu), app->features, GDK_GRAVITY_SOUTH_WEST, GDK_GRAVITY_NORTH_WEST, nullptr);
+    Popup(app, menu, app->features);
 }
 
 void BuildUi(App* app) {
@@ -748,19 +912,26 @@ void BuildUi(App* app) {
     app->selector = Button("Default  ⌄", [app] { PluginMenu(app, app->selector); }, "rimes-selector");
     gtk_widget_set_can_focus(app->selector, FALSE);
     Add(tools, app->selector);
-    for (const auto& [field, width] : std::vector<std::pair<std::string, int>>{{"model", 132}, {"effort", 88}, {"skill", 118}}) {
-        auto* button = Button("", [app, field] { PluginOptionMenu(app, field); }, "rimes-selector");
+    for (const auto& [field, width, title] : kToolbarOptions) {
+        auto* button = Button("", [app, id = std::string(field)] { PluginOptionMenu(app, id); }, "rimes-selector");
         Class(button, "rimes-ai-option");
         gtk_widget_set_can_focus(button, FALSE); gtk_widget_set_size_request(button, width, rimes::native::controlSize);
-        const char* title = field == "model" ? "AI 模型" : field == "effort" ? "推理深度" : "AI 技能";
         gtk_widget_set_tooltip_text(button, title); atk_object_set_name(gtk_widget_get_accessible(button), title);
         app->plugin_options[field] = button; Add(tools, button);
     }
 
     app->status = Label("");
     gtk_widget_set_name(app->status, "rimes-status");
-    Add(tools, app->status);
-    Add(tools, Label(""), true);
+    gtk_label_set_ellipsize(GTK_LABEL(app->status), PANGO_ELLIPSIZE_END);
+    // It takes the room that is left, so no font makes the window wider.
+    gtk_label_set_max_width_chars(GTK_LABEL(app->status), 1);
+    gtk_label_set_xalign(GTK_LABEL(app->status), 0);
+    Add(tools, app->status, true);
+    app->status_space = Label("");
+    Add(tools, app->status_space, true);
+    app->ai_label = Label(rimes::branding::kAIGenerated);
+    gtk_widget_set_name(app->ai_label, "rimes-ai-label");
+    Add(tools, app->ai_label);
     app->edit = Action("arrow.uturn.backward", "返回编辑", [app] { SendCommand(app, R"({"v":1,"op":"return_to_edit"})"); });
     Add(tools, app->edit);
     app->auto_send = Button("N", [app] { SendCommand(app, R"({"v":1,"op":"cycle_auto_send"})"); }, "rimes-action");
@@ -810,6 +981,11 @@ void BuildUi(App* app) {
         return line;
     };
     auto* source = make_rail(&app->source_row, &app->source_actions);
+    app->morse_bar = gtk_drawing_area_new();
+    gtk_widget_set_size_request(app->morse_bar, 200, 22);
+    g_signal_connect(app->morse_bar, "draw", G_CALLBACK(DrawMorse), app);
+    atk_object_set_name(gtk_widget_get_accessible(app->morse_bar), "摩斯电码输入");
+    Add(source, app->morse_bar, true);
     app->placeholder = Label(rimes::buffer::kPlaceholder);
     gtk_widget_set_name(app->placeholder, "rimes-placeholder");
     Add(source, app->placeholder);
@@ -874,8 +1050,8 @@ int RenderFixtures(App* app, const std::filesystem::path& output) {
     s.blocks = {{"fixture-source", "同一窗口先展开为双轨", rimes::buffer::Origin::Rime, 0}};
     rimes::runtime::Json manifest = rimes::runtime::Json::array();
     for (const std::string theme : {"night", "day", "quiet", "rasta", "liquidGlass"}) {
-        for (const std::string state : {"standard", "dual", "protected", "running", "failed", "alternatives", "exchange", "return-to-edit", "restored", "hold", "automatic", "translation-delivery", "codex-image"}) {
-            s.theme = theme; s.mailbox_image = false; s.mailbox_thread.clear(); s.plugin_options.clear(); s.message.clear();
+        for (const std::string state : {"standard", "dual", "protected", "running", "failed", "alternatives", "exchange", "return-to-edit", "restored", "hold", "automatic", "translation-delivery", "codex-image", "ai-text", "ai-text-narrow", "stream-input", "reference", "morse", "morse-empty"}) {
+            s.theme = theme; s.mailbox_image = s.ai_text = false; s.width = kWindowWidth; s.mailbox_thread.clear(); s.plugin_options.clear(); s.message.clear();
             s.secure = state == "protected";
             s.active_plugin = state == "standard" || state == "restored" || state == "hold" || state == "automatic" ? "" : "fixture.transform";
             s.auto_send_seconds = state == "automatic" ? 1 : 0;
@@ -909,17 +1085,67 @@ int RenderFixtures(App* app, const std::filesystem::path& output) {
                                     {"effort", "推理深度", "medium", {{"medium", "medium"}}},
                                     {"skill", "Skill", "imagegen", {{"imagegen", "图片 · imagegen"}}}};
             }
+            if (state.rfind("ai-text", 0) == 0) {
+                s.active_plugin = "builtin.codex-cli"; s.plugins = {{"builtin.codex-cli", "ChatGPT"}};
+                s.ai_text = true; s.target = "文本编辑器";
+                s.plugin_options = {{"model", "模型", "gpt-6-sol", {{"gpt-6-sol", "GPT-6 Sol"}}},
+                                    {"effort", "推理深度", "medium", {{"medium", "medium"}}},
+                                    {"skill", "Skill", "", {{"", "不使用"}}}};
+                if (state == "ai-text-narrow") { s.message = "正在整理一段相当长的说明"; s.width = rimes::native::bufferMinimumWidth; }
+            }
+            if (state == "reference") {
+                s.active_plugin = "builtin.scholay"; s.plugins = {{"builtin.scholay", "Reference"}};
+                s.ai_text = true; s.live_expand = false;
+                s.plugin_options = {{"connector", "AI 连接器", "codex-cli", {{"codex-cli", "ChatGPT"}}},
+                                    {"citationStyle", "引用格式", "gbt7714", {{"gbt7714", "GB/T 7714"}}}};
+                s.results = {{"fixture-result", "睡眠不足会损害记忆巩固[1]。 参考文献：[1] Smith. Sleep and memory. 2022.", 0, true}};
+            }
+            const auto own = s.blocks;
+            s.morse = {}; app->morse_now = 0;
+            if (state.rfind("morse", 0) == 0) {
+                using rimes::morse::Symbol;
+                s.active_plugin = "builtin.morse"; s.plugins = {{"builtin.morse", "摩斯电码"}};
+                s.plugin_options = {{"timing", "速度", "standard", {{"standard", "标准"}}}};
+                s.blocks.clear(); s.results.clear(); s.result_blocks.clear(); s.selected_result.clear();
+                s.phase = rimes::buffer::DerivedPhase::Idle;
+                s.morse.shown = true; s.morse.dash_threshold = 0.2; app->morse_now = 103;
+                s.message = "短按空格为点，长按为划";
+                if (state == "morse") {
+                    s.morse.tape.marks = {{100.2, 100.3, Symbol::Dot}, {100.4, 100.75, Symbol::Dash}, {101.5, 101.85, Symbol::Dash},
+                                          {102.0, 102.1, Symbol::Dot}, {102.7, {}, {}}};
+                    s.morse.tape.letter_ticks = {101.2}; s.morse.tape.pending = {Symbol::Dash, Symbol::Dot};
+                    s.morse.tape.candidate = 'N'; s.morse.tape.pressed = true;
+                    s.message = "按住中";
+                    s.results = {{"morse-words", "HELLO A", 0, false}}; s.selected_result = "morse-words";
+                    s.result_blocks = {{"morse-1", "HELLO", rimes::buffer::Origin::Local, 0}, {"morse-2", " A", rimes::buffer::Origin::Local, 0}};
+                }
+                s.can_deliver = state == "morse"; s.can_generate = false;
+            }
+            if (state == "stream-input") {
+                s.active_plugin = "builtin.stream-input"; s.plugins = {{"builtin.stream-input", "意识流输入"}};
+                s.ai_text = true; s.message = "已选 1/2 · ↑↓ 切换";
+                s.blocks = {{"stream-line", "jintian tianqi henhao,women qu gongyuan", rimes::buffer::Origin::Local, 0}};
+                s.results = {{"stream-0", "今天天气很好，我们去公园。", 0, true}, {"stream-1", "今天天气很好，我们区公园。", 1, true}};
+                s.result_blocks = {{"stream-piece-1", "今天天气很好，", rimes::buffer::Origin::Local, 0}, {"stream-piece-2", "我们去公园。", rimes::buffer::Origin::Local, 0}};
+                s.selected_result = "stream-0";
+            }
             Refresh(app);
+            s.blocks = own;
+            if (gtk_widget_get_visible(app->ai_label) != s.ai_text) { g_printerr("AI label differs from the content\n"); return 1; }
             if (s.secure && (!gtk_widget_get_visible(app->window) || app->height != rimes::native::bufferDerivedHeight ||
                 std::strlen(gtk_label_get_text(GTK_LABEL(app->result_text))) || std::strlen(gtk_label_get_text(GTK_LABEL(app->target))))) {
                 g_printerr("Protected Buffer must retain geometry and scrub content\n"); return 1;
             }
-            auto* loop = g_main_loop_new(nullptr, FALSE);
-            g_timeout_add(80, +[](gpointer p) -> gboolean { g_main_loop_quit(static_cast<GMainLoop*>(p)); return G_SOURCE_REMOVE; }, loop);
-            g_main_loop_run(loop);
-            g_main_loop_unref(loop);
+            int width = 0, height = 0;
+            // A busy display takes longer to answer with the size.
+            for (int turn = 0; turn < 60 && (width != s.width || height != app->height); ++turn) {
+                auto* loop = g_main_loop_new(nullptr, FALSE);
+                g_timeout_add(80, +[](gpointer p) -> gboolean { g_main_loop_quit(static_cast<GMainLoop*>(p)); return G_SOURCE_REMOVE; }, loop);
+                g_main_loop_run(loop);
+                g_main_loop_unref(loop);
+                width = gtk_widget_get_allocated_width(app->root); height = gtk_widget_get_allocated_height(app->root);
+            }
             const auto filename = theme + "--" + state + ".png";
-            const int width = gtk_widget_get_allocated_width(app->root), height = gtk_widget_get_allocated_height(app->root);
             if (width != s.width || height != app->height ||
                 !rimes::desktop::Render(app->root, (output / filename).string())) {
                 g_printerr("Buffer render dimensions: %dx%d expected %dx%d\n", width, height, s.width, app->height);

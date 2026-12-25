@@ -22,7 +22,7 @@
 
 ## 持久化与并发
 
-`entries/<uuid>.md` 保持 `capsule`、`version: 1`、UUID、title、updated_at、summary、note/resource 分类及未知 front matter。读取无效单条记录时跳过且保留原文件。单条大小 1 MiB、正文 256 KiB；最多 20,000 条及 64 MiB 正文/摘要内存预算。首次空库只种入一次默认笔记；`content-seed-v1` 留存，删除默认条目后不会重建。
+`entries/<uuid>.md` 保持 `capsule`、`version: 1`、UUID、title、updated_at、summary、note/resource 分类及未知 front matter。读取无效单条记录时跳过且保留原文件。单条文件最大 8 MiB（`kMaxDocumentBytes`，与 macOS 相同）、正文 256 KiB；最多 20,000 条及 64 MiB 正文/摘要内存预算。首次空库只种入一次默认笔记；`content-seed-v1` 留存，删除默认条目后不会重建。
 
 所有编辑和删除都要求与现存 SHA-256 revision 一致。新条目使用新 UUID。写入由受限目录描述符、0600 文件、原子 rename 与 fsync 完成；目录为 0700。保存失败、修订冲突、停用或更新插件不会覆盖当前草稿。单条读取观察一次原子发布，不等待编辑器持有的写锁；列表读取及文件处理在工作线程执行。
 
@@ -34,4 +34,19 @@
 
 后台读取仅在当前加载身份仍有效时发布结果。停用模块清除其内存投影。UI 进程退出不影响普通输入；重连恢复当前状态并忽略历史复制事件。Fcitx 卸载先停止工作与回调，再解绑 dispatcher。
 
-模块用法见 [Capsule README](../../../platforms/linux/capsule/README.md)。跨设备同步不属于本规范。
+## 云端同步
+
+规则、文件格式和冲突处理由共享内核 [`Shared/CapsuleSync`](../../../Shared/CapsuleSync/README.md) 实现，与 macOS 的 `CapsuleCloudSync.swift` 一致，Mac 与 Linux 可以共用一个云端文件夹。默认关闭；没有选择文件夹时不启动任何进程，也不改动本机库。
+
+- 同步在单独的 `rimes-capsule-sync` 进程中进行，只有它打开云端文件夹。宿主插件启动并监看它，从不等待它；Capsule 窗口没有打开时也同步。网络盘或 FUSE 无响应时，打字、Capsule 与退出不受影响；30 秒没有进展即显示「云端文件夹没有响应，恢复后会自动继续」，此时仍可更换文件夹或停用。
+- 一次只跑一轮。启动后、本机或云端文件变化后、解锁后各跑一轮，此外每 60 秒一轮；远端修改在 FUSE 上不产生 inotify 事件，靠定时发现。
+- 锁屏、睡眠期间不开始新的一轮，进行中的一轮停在下一个文件步骤。
+- 选择保存在 `capsule-sync/config-v1.json`（与 `capsule/` 同级，目录 0700、文件 0600），每个云端库的同步状态在 `capsule-sync/<库 ID>/`。停用只删除这份选择，本机与云端内容都保留。选择文件损坏时停止同步并提示重新选择，不覆盖原文件。
+- 每轮先核对云端库标记 `.rimes-capsule-sync/library.json`。盘未挂载、挂载点为空时显示不可用，不删除也不新建内容；重新挂载后自动继续。
+- 不接受个人目录本身、本机库、XDG 桌面／文稿／下载目录（含本地化名称）、符号链接、不可写目录和非空的普通文件夹。Linux 无法判断一个文件夹是否由云盘程序管理，因此不逐次询问，在选择窗口中说明普通文件夹只会在本机多存一份。
+- 同步笔记（含富文本资产）、图片与文献。密码库、查看口令、主密钥、Skills 路径、项目、其他本机资源、剪贴板历史和捕获不进入云端文件夹。
+- 同步带来的变化刷新已打开的列表。正在编辑的草稿不被替换；用旧修订保存会提示「条目已被修改，草稿已保留；重新读取后再保存」。
+
+管理页标题栏与设置的 Capsule 页面都可以选择文件夹、查看状态、立即同步和停用。
+
+模块用法见 [Capsule README](../../../platforms/linux/capsule/README.md)。

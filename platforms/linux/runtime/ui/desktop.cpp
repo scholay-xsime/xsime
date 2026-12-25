@@ -39,7 +39,7 @@ void Theme(const std::string &name, GdkScreen *screen) {
       "button.compact-switch, button.compact-switch:hover, button.compact-switch:active, button.compact-switch:checked, button.compact-switch:disabled { background: transparent; border: 0; padding: 0; min-width: 0; min-height: 0; box-shadow: none; outline: 0; opacity: 1; }"
       "* { font-family: 'SF Pro Text', Inter, 'Noto Sans CJK SC', sans-serif; "
       "font-size: 11px; -gtk-icon-shadow: none; text-shadow: none; }"
-      "window, .settings { background: " +
+      "window, dialog, messagedialog, .settings { background: " +
       c("settingsBackground") + "; color: " + c("textPrimary") +
       "; }"
       ".settings viewport { background: transparent; } drawingarea { color: " +
@@ -47,6 +47,11 @@ void Theme(const std::string &name, GdkScreen *screen) {
       "; }"
       "label { color: " +
       c("textPrimary") +
+      "; }"
+      // Menus and the lists of choice boxes would keep the colour of the desktop
+      // theme under the words above.
+      "menu { background: " + c("settingsBackground") +
+      "; } menuitem:hover { background: " + c("surfaceTertiary") +
       "; }"
       "button { background-image: none; background-color: #626366; color: "
       "white; border: 0; border-radius: 5px; box-shadow: none; padding: 2px "
@@ -538,6 +543,10 @@ GtkWidget *Icon(const std::string &name, int size) {
           line(11, 7, 16, 7);
           line(11, 11, 16, 11);
           line(11, 15, 16, 15);
+        } else if (icon == "book.closed") {
+          line(20, 17, 20, 3); cairo_line_to(cr, 6, 3); cairo_curve_to(cr, 4.5, 3, 4, 4, 4, 5);
+          cairo_line_to(cr, 4, 19); cairo_curve_to(cr, 4, 20, 4.5, 21, 6, 21); cairo_line_to(cr, 20, 21);
+          line(20, 17, 6, 17); cairo_curve_to(cr, 4.5, 17, 4, 18, 4, 19);
         } else if (icon == "rimes.brand.scholay") {
           for (int i = 0; i < 12; ++i) {
             const auto a = i * M_PI / 6 - M_PI / 2, r = (i % 2 ? 6.1 : 11.3);

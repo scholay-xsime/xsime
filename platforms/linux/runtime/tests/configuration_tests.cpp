@@ -78,6 +78,22 @@ int main() {
       Check(store.Load() == original, "invalid gateway settings changed durable data");
     }
     Check(store.Load().at("inputOptions").empty(), "legacy scheme options migration");
+    // Preferences from before 词库学习: nothing is recorded or sent until asked for.
+    Check(!store.Load().at("plugins").contains("builtin.lexicon-review"), "learned words fixture");
+    auto learned = ConfigurationStore::NormalizePlugin("builtin.lexicon-review", Json::object());
+    Check(learned.at("recordsDaily") == false && learned.at("scoringEnabled") == false && learned.at("scoringConnector") == "codex-cli" &&
+          learned.at("scoringExcludesDigits") == true && learned.at("scoringExcludesLatin") == true && learned.at("scoringExcludesLong") == true,
+          "learned words are private at first");
+    auto recording = store.Load();
+    learned["recordsDaily"] = true;
+    recording["plugins"]["builtin.lexicon-review"] = learned;
+    store.Save(recording, recording.at("revision"));
+    Check(store.Load().at("plugins").at("builtin.lexicon-review").at("recordsDaily") == true, "daily record was not saved");
+    for (const auto& invalid : std::vector<Json>{Json{{"scoringConnector", "elsewhere"}}, Json{{"scoringBatchSize", 5000}}, Json{{"recordsDaily", "yes"}}}) {
+      auto candidate = store.Load();
+      candidate["plugins"]["builtin.lexicon-review"].update(invalid);
+      Reject([&] { store.Save(candidate, candidate.at("revision")); });
+    }
     auto habits = store.Load();
     habits["inputOptions"]["builtin:wubi86"] = {{"rimes_wubi_manual_commit", true}};
     habits["inputOptions"]["fixture:wubi86"] = {{"rimes_wubi_fifth_code", false}};
@@ -161,6 +177,27 @@ int main() {
           "builtin.apple-translation",
           {{"sourceLanguage", "en"}, {"targetLanguage", "en"}});
     });
+    {
+      ConfigurationStore own(root / "plug-in-settings");
+      auto next = own.Load();
+      next["plugins"]["builtin.scholay"] = {{"connector", "claude-code-cli"}, {"citationStyle", "ieee"}};
+      next["plugins"]["builtin.claude-code-cli"] = {{"model", "sonnet"}};
+      own.SavePluginSecret("builtin.scholay", "minicodAPIKey", "fixture-key");
+      own.Save(next, next.at("revision"));
+      const auto frozen = own.Freeze("builtin.scholay");
+      Check(frozen.connector == "claude-code-cli" && frozen.connector_plugin.at("model") == "sonnet" &&
+                frozen.connector_plugin.at("effort") == "medium" && frozen.plugin.at("citationStyle") == "ieee",
+            "connector settings not frozen with the plug-in");
+      Check(frozen.secrets.at("minicodAPIKey") == "fixture-key" && own.Load().dump().find("fixture-key") == std::string::npos,
+            "plug-in key missing or in the preferences");
+      Check(own.Freeze("builtin.polisher").connector == "codex-cli" && own.Freeze("builtin.polisher").secrets.empty(),
+            "another plug-in sees the key");
+      own.SavePluginSecret("builtin.scholay", "minicodAPIKey", "");
+      Check(own.Freeze("builtin.scholay").secrets.at("minicodAPIKey").empty(), "removed key is back");
+      Reject([&] { own.SavePluginSecret("builtin.scholay", "connector", "x"); });
+      Reject([&] { own.SavePluginSecret("builtin.scholay", "minicodAPIKey", "a\nb"); });
+      Reject([&] { ConfigurationStore::NormalizePlugin("builtin.scholay", {{"minicodAPIKey", "x"}}); });
+    }
     // An unsafe retired blob must not turn an already committed preferences
     // transaction into a claimed rollback, nor follow/delete the other link.
     const auto retired =

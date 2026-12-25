@@ -14,7 +14,7 @@ import org.scholay.rimes.core.ChordLayout;
 @android.annotation.SuppressLint("ViewConstructor") // Constructed in Java with a fixed, non-interactive preview model.
 final class SettingsKeyboardPreview extends View {
     private static final float WIDTH=393, CANDIDATES=32;
-    private static final String[] NINE_LABELS={"","","ABC","DEF","GHI","JKL","MNO","PQRS","TUV","WXYZ"};
+    private static final String[] NINE_LABELS={"","@#","ABC","DEF","GHI","JKL","MNO","PQRS","TUV","WXYZ"};
     private final String layout;
     private final KeyboardTheme theme;
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -23,17 +23,20 @@ final class SettingsKeyboardPreview extends View {
     private final java.util.List<ChordLayout.Key> chordKeys;
     private final RectF frame=new RectF();
     private final java.util.EnumMap<KeyboardIcon,Drawable> icons=new java.util.EnumMap<>(KeyboardIcon.class);
-    SettingsKeyboardPreview(Context context,String layout,KeyboardTheme theme) {
-        super(context); this.layout=layout; this.theme=theme;
+    private final org.scholay.rimes.core.CustomKeyboardLayout custom; private final org.scholay.rimes.core.ChordProfile chords;
+    SettingsKeyboardPreview(Context context,String layout,KeyboardTheme theme) { this(context,layout,theme,null); }
+    /** An own layout, in use when it is not null, stands in for the 26-key page. */
+    SettingsKeyboardPreview(Context context,String layout,KeyboardTheme theme,org.scholay.rimes.core.CustomKeyboardLayout custom) {
+        super(context); this.custom=custom; chords=new ChordProfileStore(context).profile(new KeyboardSettings(context).chordProfile()); this.layout=layout; this.theme=theme;
         split=layout.equals("splitOrthogonal"); chord=split || layout.equals("orthogonal");
-        keys=chord?java.util.Collections.emptyList():KeyboardLayout.keys(WIDTH-8,false,layout.equals("nineKey")?KeyboardLayout.Mode.NINE_KEY:KeyboardLayout.Mode.QWERTY);
-        chordKeys=chord?ChordLayout.keys(WIDTH-8,split):java.util.Collections.emptyList();
-        for(KeyboardIcon icon:new KeyboardIcon[]{KeyboardIcon.CHEVRON_RIGHT,KeyboardIcon.DELETE,KeyboardIcon.SHIFT,KeyboardIcon.SMILE}) icons.put(icon,icon.drawable(context));
+        keys=chord?java.util.Collections.emptyList():custom!=null?custom.keyboard(WIDTH-8,false):KeyboardLayout.keys(WIDTH-8,false,layout.equals("nineKey")?KeyboardLayout.Mode.NINE_KEY:KeyboardLayout.Mode.QWERTY);
+        chordKeys=chord?ChordLayout.keys(WIDTH-8,split,chords):java.util.Collections.emptyList();
+        for(KeyboardIcon icon:new KeyboardIcon[]{KeyboardIcon.CHEVRON_RIGHT,KeyboardIcon.DELETE,KeyboardIcon.SHIFT,KeyboardIcon.SMILE,KeyboardIcon.STACK_LAYERS}) icons.put(icon,icon.drawable(context));
         paint.setTypeface(Typeface.create("sans-serif",Typeface.NORMAL));
         setContentDescription(context.getString(R.string.app_name)+" "+layout+" · "+theme.title); setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
         setLayoutDirection(LAYOUT_DIRECTION_LTR);
     }
-    private float logicalHeight() { return CANDIDATES+(chord?ChordLayout.height(WIDTH,split):KeyboardLayout.height(false))+8; }
+    private float logicalHeight() { return CANDIDATES+(chord?ChordLayout.height(WIDTH,split,chords):custom!=null?custom.height(false):KeyboardLayout.height(false))+8; }
     @Override protected void onMeasure(int widthSpec,int heightSpec) {
         int width=MeasureSpec.getSize(widthSpec);
         setMeasuredDimension(width,resolveSize(Math.round(width*logicalHeight()/WIDTH),heightSpec));
@@ -61,7 +64,12 @@ final class SettingsKeyboardPreview extends View {
                 boolean functional=!nine && key.action!=KeyboardLayout.Action.TEXT && key.action!=KeyboardLayout.Action.SPACE;
                 cap(canvas,frame,key.action==KeyboardLayout.Action.RETURN?palette.accent:functional?palette.functional:palette.key);
                 int color=key.action==KeyboardLayout.Action.RETURN?palette.accentInk:palette.ink;
-                KeyboardIcon icon=key.action==KeyboardLayout.Action.DELETE?KeyboardIcon.DELETE:key.action==KeyboardLayout.Action.SHIFT?KeyboardIcon.SHIFT:key.action==KeyboardLayout.Action.EMOJI?KeyboardIcon.SMILE:null;
+                if(nine && key.action==KeyboardLayout.Action.PUNCTUATION) {
+                    float step=frame.height()/KeyboardLayout.VISIBLE_MARKS; paint.setColor(color); paint.setTextSize(16);
+                    for(int i=0;i<KeyboardLayout.VISIBLE_MARKS;i++) drawText(canvas,org.scholay.rimes.core.PunctuationLayout.NINE_MARKS.get(i),frame.centerX(),frame.top+step*(i+0.5f));
+                    continue;
+                }
+                KeyboardIcon icon=key.action==KeyboardLayout.Action.DELETE?KeyboardIcon.DELETE:key.action==KeyboardLayout.Action.SHIFT?KeyboardIcon.SHIFT:key.action==KeyboardLayout.Action.EMOJI?KeyboardIcon.SMILE:key.action==KeyboardLayout.Action.BUFFER?KeyboardIcon.STACK_LAYERS:null;
                 if(icon!=null) drawIcon(canvas,icon,frame.centerX(),frame.centerY(),18,color);
                 else {
                     String label=label(key,nine); paint.setTextSize(nine?14:16); paint.setColor(color);
@@ -83,9 +91,9 @@ final class SettingsKeyboardPreview extends View {
         boolean chinese=getResources().getConfiguration().getLocales().get(0).getLanguage().equals("zh");
         switch(key.action) {
             case TEXT: if(nine) return NINE_LABELS[Integer.parseInt(key.text)]; return key.text;
-            case NUMBERS:return "123";case SYMBOLS:return "#+=";case LANGUAGE:return "中/En";
+            case NUMBERS:return "123";case SYMBOLS:return nine?chinese?"符号":"#+=":"#+=";case LANGUAGE:return "中/En";
             case RETURN:return chinese?"换行":"return";case SPACE:return chinese?"空格":"space";
-            case PUNCTUATION:return "，。";case SEPARATOR:return "分词";case SPELLING:return "拼音";default:return "";
+            case RESET:return chinese?"重输":"clear";default:return "";
         }
     }
 }

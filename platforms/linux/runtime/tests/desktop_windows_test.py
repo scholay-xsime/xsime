@@ -43,7 +43,7 @@ def main():
     scale = int(os.environ.get("GDK_SCALE", "1"))
     with tempfile.TemporaryDirectory(prefix="xsime-window-desktop-") as directory:
         root = Path(directory)
-        env = dict(os.environ, RIMES_USER_DIR=str(root / "user"), GTK_IM_MODULE="simple", LANG="C.UTF-8", LC_ALL="C.UTF-8")
+        env = dict(os.environ, RIMES_USER_DIR=str(root / "user"), GTK_IM_MODULE="gtk-im-context-simple", LANG="C.UTF-8", LC_ALL="C.UTF-8")
         log = (root / "desktop.log").open("w+")
 
         def start(args):

@@ -46,7 +46,17 @@ Library::Snapshot Library::Load() {
         const auto id = text::ParseUuid(text::Utf8(path.stem()));
         if (!id) continue;
         LocalDocument document;
-        switch (ParseLocalDocument(files_.Read(path, kMaximumDocumentBytes, Place::Library), path, hooks_, &document)) {
+        std::string data;
+        try {
+            data = files_.Read(path, kMaximumDocumentBytes, Place::Library);
+        } catch (const Failure& failure) {
+            // Empty, too large, linked twice, no permission: it is there.
+            if (failure.code == Error::Conflict || files_.Inspect(path).kind == ItemKind::Missing)
+                throw Failure(Error::Conflict, name);
+            result.unreadable.insert(*id);
+            continue;
+        }
+        switch (ParseLocalDocument(std::move(data), path, hooks_, &document)) {
         case LocalStatus::Ok:
             has_default = has_default || document.title == kDefaultEntryTitle;
             result.documents[*id] = std::move(document);

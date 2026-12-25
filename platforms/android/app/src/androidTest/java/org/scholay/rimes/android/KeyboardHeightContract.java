@@ -90,6 +90,7 @@ final class KeyboardHeightContract {
         try {
             f.root.draw(new Canvas(bitmap));
             for(int i=0;i<f.keys.getChildCount();i++) {
+                if(!(f.keys.getChildAt(i) instanceof KeyButton)) continue; // The nine-key list of marks.
                 KeyButton key=(KeyButton)f.keys.getChildAt(i);
                 if(!key.getText().toString().equals("SPACE") && !key.getText().toString().equals("RETURN")) continue;
                 int x=f.region.getLeft()+f.keys.getLeft()+key.getLeft(),y=f.region.getTop()+f.keys.getTop()+key.getTop();

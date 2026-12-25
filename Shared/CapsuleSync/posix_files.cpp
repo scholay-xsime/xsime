@@ -63,6 +63,19 @@ int RenameNew(const fs::path& from, const fs::path& to) {
     if (errno != ENOENT) return errno;
     return rename(from.c_str(), to.c_str()) ? errno : 0;
 }
+// Another system's file name. It cannot be opened under the name given here,
+// and the engine leaves it alone.
+std::string Readable(const std::string& name) {
+    if (text::ValidUtf8(name)) return name;
+    std::string result;
+    for (std::size_t at = 0; at < name.size();) {
+        std::size_t length = 1;
+        while (length <= 4 && !text::ValidUtf8(std::string_view(name).substr(at, length))) ++length;
+        result += length <= 4 ? name.substr(at, length) : "\xEF\xBF\xBD";
+        at += length <= 4 ? length : 1;
+    }
+    return result;
+}
 class FileGuard : public Files::Guard {
 public:
     explicit FileGuard(int fd) : fd_(fd) {}
@@ -105,8 +118,7 @@ std::vector<std::string> PosixFiles::List(const fs::path& directory) {
         }
         const std::string name = entry->d_name;
         if (name == "." || name == "..") continue;
-        if (!text::ValidUtf8(name)) throw Failure(Error::UnsafeItem, directory.string());
-        names.push_back(name);
+        names.push_back(Readable(name));
     }
 }
 

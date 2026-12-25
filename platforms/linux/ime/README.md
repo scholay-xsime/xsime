@@ -18,8 +18,8 @@ uninstalls revoke running jobs and preserve user content. See the
 [plugin runtime guide](../runtime/README.md).
 `rimes-settings` adds a native settings entry for plugin/package management,
 private provider credentials, themes and live Buffer preferences. The settings
-surface is undergoing macOS pixel comparison; unported module pages are marked
-as pending. See [the visual acceptance contract](../../../docs/platforms/linux/visual-parity.md).
+surface is compared with macOS picture by picture.
+See [the visual acceptance contract](../../../docs/platforms/linux/visual-parity.md).
 The translation card also provides pinned offline Chinese/English resource
 installation, status, cancellation and repair; see the
 [resource instructions](../runtime/README.md#local-translation-resources).
@@ -73,8 +73,8 @@ statistics files, alongside user dictionaries and learning records.
   See [Capsule usage](../capsule/README.md).
 
 macOS-only behaviour that is **not** reproduced here: custom candidate chrome,
-Capsule iCloud, advanced capture editing and audio,
-Buffer stream/music plugins,
+iCloud as a Capsule folder (other cloud folders sync), advanced capture editing and audio,
+text recognition in screenshots, pictures as input for LaTeX and 润色,
 IMK `Delivery.insert`. See [`docs/platforms/linux/buffer-spec.md`](../../../docs/platforms/linux/buffer-spec.md) and
 [`docs/platforms/linux/capsule-spec.md`](../../../docs/platforms/linux/capsule-spec.md) for the explicit gap lists.
 Local Chinese/English translation, incremental units and OpenAI-compatible
@@ -85,12 +85,20 @@ tracked separately in the parity plan.
 
 The bundled typing-speed extension provides **打字测速 → 文章练习 / 成绩历史** and a **统计 → 跟打成绩** entry. Eight native Chinese/English articles use committed text for scoring; preedit, physical keys, correction, composition backspaces and accepted chord batches are handled separately. Practice stays separate from daily statistics. Aggregate scores in `stats/typing_tests.json` survive both deb and source removal. See [practice usage](../typing-practice/README.md) and [desktop acceptance](../../../docs/platforms/linux/acceptance.md#extensions).
 
+### Buffer plug-ins
+
+实时翻译, ChatGPT and 意识流输入 come with the package. AI API, Claude, 润色 (Polisher), LaTeX, 文献 (Reference) and 摩斯电码 are optional downloads in **设置 → 插件**; so is 电音演奏, which opens a window of its own. 实时翻译 (once its model is there), 摩斯电码 and 电音演奏 need no connection. See the [Buffer specification](../../../docs/platforms/linux/buffer-spec.md) and [电音演奏](../music/README.md).
+
+### Learned words
+
+The bundled lexicon-review extension provides **扩展 → 词库学习**: learned words by day, deletion with undo, import, export and optional scoring by an AI connector. The daily record and scoring are off until a person turns them on. See [learned words](../lexicon/README.md).
+
 
 ## Desktop launch and global shortcuts
 
 Use **XSIME Buffer**, **XSIME Capsule**, **XSIME Mailbox** or **XSIME Settings** from the application
 menu, even when another input method is selected. `rimes-launch buffer`,
-`rimes-launch capsule`, `rimes-launch mailbox` and `rimes-launch settings` provide the same entry points
+`rimes-launch capsule`, `rimes-launch mailbox`, `rimes-launch music` and `rimes-launch settings` provide the same entry points
 for system custom shortcuts. They start Fcitx5 if necessary; add XSIME to its
 input-method group first. A Buffer or Capsule launch selects XSIME for the focused
 input context, waits for activation and then captures it. Changing focus or
@@ -147,7 +155,11 @@ This lock does not coordinate stock fcitx5-rime, IBus, or external deploy tools.
 Stock `fcitx5-rime` can be installed alongside the deb and loads in the same
 Fcitx5 process. The deb ships its Rime, glog and gflags libraries under private
 SONAMEs (`librimes-*`), so neither engine shares the other's logging state; a
-shared glog aborts Fcitx5 with "You called InitGoogleLogging() twice!". A
+shared glog aborts Fcitx5 with "You called InitGoogleLogging() twice!". The
+stock add-on also exports its engine to the whole process, so `rimes.so` is only
+a loader: it opens `rimes-addon.so` at the start of Fcitx5 and settles every
+library name at once. Loaded after the stock engine, for instance into an Fcitx5
+that is already running, XSIME stays off until Fcitx5 is restarted. A
 source install links the distro's glog and still has that conflict: disable or
 remove `fcitx5-rime` there, or use the deb.
 
@@ -351,8 +363,7 @@ platforms/linux/ime/scripts/package-deb.sh /tmp/rimes-deb
 writes `fcitx5-rimes_<version>_<arch>.deb` and its `.sha256`: the Fcitx addon,
 Buffer/Capsule and control clients, settings/plugin/resource managers, Mailbox,
 gateway and native helpers, ordinary chord data, statistics/practice resources,
-pinned official plugins, private Rime/Lua and reviewed dictionaries. The deferred
-stream-input feature is not part of this Linux delivery.
+pinned official plugins, private Rime/Lua and reviewed dictionaries, and the drum kit of 电音演奏.
 The release package targets Ubuntu 24.04 / 26.04 amd64; install with `sudo apt install ./fcitx5-rimes_<version>_amd64.deb`. The package manager removes application files while user dictionaries remain in the user data directory.
 The package recommends `libgtk-layer-shell0`, `wl-clipboard` and the Inter/Noto
 fonts (including emoji). GStreamer base/good/PipeWire plugins and

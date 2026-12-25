@@ -23,14 +23,15 @@ enum class Error {
     Unavailable,       // the folder is not there now (not mounted, moved away)
     MediaUnavailable,  // handled inside a pass, counted as deferred
     UnsafeItem,        // link, special file, wrong checksum, unknown file
-    MalformedDocument, // a cloud document or tombstone cannot be read
+    MalformedDocument, // handled inside a pass, counted as damaged
     Conflict,          // a file changed during the pass; run again after 1 s
     FileOperation,
 };
 struct Failure : std::runtime_error {
     Error code;
+    std::string detail; // often the path
     // what() is a Chinese sentence for the person.
-    Failure(Error value, std::string_view detail);
+    Failure(Error value, std::string_view about);
 };
 
 enum class ItemKind { Missing, File, Directory, Link, Other };
@@ -54,8 +55,9 @@ public:
     // Describes the entry itself. Never follows a link; a Windows reparse
     // point other than a cloud program's placeholder is a Link.
     virtual Item Inspect(const fs::path& path) = 0;
-    // UTF-8 names. Leaves out items the system marks as hidden (desktop.ini);
-    // names starting with a dot may be included, the engine skips them.
+    // UTF-8 names; U+FFFD stands for what is not valid in one. Leaves out
+    // items the system marks as hidden (desktop.ini); names starting with a
+    // dot may be included, the engine skips them.
     virtual std::vector<std::string> List(const fs::path& directory) = 0;
     // The whole ordinary file, 1..maximum bytes. UnsafeItem for anything else,
     // for links, and for hard links unless place is Media. Conflict when the
@@ -104,9 +106,13 @@ struct Result {
     int uploaded = 0, downloaded = 0, deleted = 0;
     int conflicts = 0; // versions kept in the cloud folder's conflicts/, at least those of this pass
     int deferred = 0;  // waiting for a media file or a download
-    int skipped = 0;   // local entries that cannot be read as Capsule documents
+    int skipped = 0;   // local entries or media that cannot be read; left as they are
+    int damaged = 0;   // cloud files that cannot be read; left as they are
+    // A deletion on this device waits until every cloud entry can be read.
+    bool deletions_wait = false;
+    std::vector<std::string> skipped_files{}, damaged_files{}; // some names for the person
 };
-// "已同步", "已同步，保留 2 个冲突", …
+// "已同步", "已同步，保留 2 个冲突", … Names one file of each kind.
 std::string CompletionMessage(const Result& result);
 
 struct Options {
@@ -125,8 +131,9 @@ public:
     // library, or empty. Call it when the person chooses a folder.
     static std::string PrepareLibrary(const fs::path& cloud_root, Files& files, const Hooks& hooks = {},
                                       std::string_view preferred_id = {});
-    // One pass in both directions. A Failure leaves both sides usable; the
-    // next pass continues from there.
+    // One pass in both directions. Unavailable when the folder is not a
+    // library (any more): only PrepareLibrary makes one. A Failure leaves both
+    // sides usable; the next pass continues from there.
     Result Synchronize();
 
 private:

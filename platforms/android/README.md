@@ -15,15 +15,39 @@ Upgrade with the same package and signing identity, preserving application data.
 ## Main app settings
 
 Open **XSIME** from the launcher (**XSIME Dev** for a debug build), or the system input-method settings entry.
-The home follows the iOS grouped navigation: welcome, getting started, typing,
-and data/privacy. Try typing has its own page; trial text is never restored.
-Settings include the default Chinese scheme, standard and chord layouts, an
-actual geometry preview, 18 themes, all 427 built-in chord mappings, local
-translation direction, OpenAI-compatible provider configuration, the AI Mock switch, word learning and bundled licenses.
+Four pages sit at the bottom, as on the iPhone:
+
+- **首页 (Home)**: brand card, typing figures as a mosaic, getting started and
+  the practice page, whose text is never restored.
+- **插件 (Plug-ins)**: 缓冲区 (Buffer plug-ins, assistants, poem forms and word
+  cards) and 内置扩展 (official plug-ins, slide chords and chord maps). Mailbox
+  and Capsule get their segments when they do something on Android.
+- **设置 (Settings)**: default scheme, Rime scheme import with per-scheme
+  switches, typing habits, layouts and skins, AI services, data management.
+- **我的 (Me)**: updates, privacy and licenses. The place for the account.
+
 The keyboard and main app share validated preferences. Nine-key selects Pinyin;
 another Chinese scheme returns it to QWERTY. Selecting a regular scheme exits
-chord mode. Turning Mock off cancels existing AI work and revokes its output while
-preserving Buffer source; local translation remains available.
+chord mode. The demonstration AI (Mock) exists in debug builds only; a release
+without a configured AI service says so instead of answering.
+
+## Typing figures
+
+While ordinary Buffer is open, the keyboard measures characters, keystrokes and
+speed for the current session, never the text itself. Password and private fields
+and plug-ins are not counted. Nothing is stored until the person keeps a card:
+its five figures then appear on 首页, and the card can be saved or shared as a
+picture through the system share sheet.
+
+## Own layouts and chord maps
+
+**设置 → 键盘布局与换肤 → 自由排列与导入布局** starts from three templates, moves,
+adds and resizes keys, and imports layouts exported by the iPhone or taken from
+Hamster keyboard files. **插件 → 内置扩展 → 滑动并击与键位** holds own chord maps,
+which begin as a copy of the built-in map or as a file exported by the iPhone.
+Both formats are the iPhone's own: files work in either direction. An incomplete
+layout or map can be saved as a draft but not used. Choosing a standard layout
+leaves the own one at once; nothing is deleted.
 
 ## Input
 
@@ -41,6 +65,12 @@ preserving Buffer source; local translation remains available.
 - Space selects the first candidate on the current page. Without composition it
   inserts a space. Return during composition confirms the raw input code only;
   the same press never also sends Buffer. Delete edits composition first.
+- Hold Delete, slide left and release to clear the unfinished word, or, while the
+  Buffer is open, everything in it. Text already in the editor is not touched. The key shows 清空 while release would clear;
+  sliding back cancels. Leaving the key in any other direction stops deleting.
+- After a word is committed the candidate row can offer continuations (联想),
+  taken from the bundled dictionary and from what was chosen before. The switch
+  is under 输入习惯, the clearing under 数据管理. Private fields never learn.
 - Switching language/schema settles raw code into the current route. Buffer's
   existing blocks remain. Buffer cannot toggle during composition or queued work;
   turning it off never sends stored blocks.
@@ -87,7 +117,8 @@ independent of their hit areas. Nine-key Return spans two visible rows (98 / 69 
   row three. The footer has numbers, emoji, language, a wide Space, and Return.
   Return displays the real editor action, raw-code confirmation or Buffer insert.
 - **9-key Pinyin** uses the iOS telephone arrangement, `ABC` through `WXYZ`, a
-  double-height Return, separator, punctuation and spelling selection. Choosing
+  double-height Return, separator, punctuation and spelling selection. The nine middle keys are wider
+  than the side columns, as in the iPhone's redesign. Choosing
   this layout selects Pinyin. Natural-code, Wubi, English and protected fields
   use QWERTY; returning to Pinyin restores the chosen nine-key preference.
   `64426` offers `你好` through librime. “选拼音” opens a separate spelling row
@@ -116,7 +147,7 @@ independent of their hit areas. Nine-key Return spans two visible rows (98 / 69 
 - **18 palettes** mirror iOS: native, Rhino, hermit crab, kitten, puppy, piglet,
   dog, poodle, pig, rabbit, crab, penguin, fox, panda, turtle, octopus, frog and
   chick. Every palette has light/dark colors, functional caps and visible press
-  feedback. Palette names and colors are retained; controls use one pinned Lucide vector family. Tap the top-left pet to cycle through the 18 skins; hold it to open the pet chooser, then select Key layout & schema for input options. Animated pets are not included.
+  feedback. Palette names and colors are retained; controls use one pinned Lucide vector family. Tap the top-left pet to cycle through the 18 skins; hold it to open the pet chooser, then select Key layout & schema for input options. The animal skins move while the keyboard is open, with a coloured light while a plug-in works, finishes or fails; they stand still when the system animations are off. **宠物轮换** in the app chooses which of them take turns.
 - **Buffer's two rows** match the iOS source/output positions: ordinary Buffer
   has source above statistics; a selected plugin has output above source. Send
   stays at the upper right; settings, the optional Run button and plugin selector
@@ -133,7 +164,7 @@ independent of their hit areas. Nine-key Return spans two visible rows (98 / 69 
   Buffer. Long-press opens its settings; switching keeps source blocks intact.
   Translation defaults to the bundled local Chinese–English dictionary. Configure
   an OpenAI-compatible provider in the main app for real AI and optional contextual AI translation;
-  otherwise AI entries use a clearly labelled OpenAI-format local Mock. Translation runs automatically 400 ms after confirmed Buffer input; further edits cancel the older result. Other AI plugins use Run; Cancel stops work,
+  otherwise AI entries say that no AI service is configured. What an AI wrote carries the mark “AI 生成” at the end of the output line; the mark is not inserted with the text. Translation runs automatically 400 ms after confirmed Buffer input; further edits cancel the older result. Other AI plugins use Run; Cancel stops work,
   and Send/Return insert only a completed result. Private/password fields have no entries.
   Punctuation remains on the numeric/symbol page and nine-key punctuation control.
   Key labels size within fixed touch cells for system fonts.
@@ -144,8 +175,8 @@ shows both hand fragments and the combined preview. Holding or releasing only
 one hand sends nothing to the engine or host; the released hand remains frozen.
 The final finger lift resolves once into Natural Code input, then normal Rime
 candidate selection confirms Chinese through the direct or Buffer route. The
-nine built-in endpoint slide shortcuts also follow iOS. This is not an arbitrary
-custom gesture system.
+nine built-in endpoint slide shortcuts also follow iOS. With an own chord map the
+keys, endpoints and results come from that map.
 
 Chord Space is a single “空格” tap target for candidate selection or a space.
 iOS's divided Space with two glyphs supports left-half hold/drag for Buffer
@@ -194,7 +225,7 @@ without a URL retain their original CometAPI recipient and encrypted key.
 Changing to another host or port requires entering that provider's key.
 Ask, polish, poem and art send the current Buffer source only after explicit Run.
 When the user enables AI translation, confirmed input in the selected Translation plugin is sent automatically after the same debounce. Local dictionary lookup, ordinary non-plugin typing, password and private fields do not call the service. Ask, polish and poem
-produce real text; art still produces text prompts, not images. Online AI
+produce real text; art draws a small text picture on a fixed grid. Poem forms (free, first-letter and last-letter acrostics, characters per line, quatrain, regulated verse, couplet, modern) and word cards are chosen in the panel or in the app. Online AI
 translation translates sentences rather than performing dictionary lookup.
 
 The key is encrypted with AES-GCM using a non-exportable Android Keystore key.
@@ -202,7 +233,7 @@ Settings show only a blank masked input; blank on Save preserves the existing ke
 Remove key disables the online route. Configuration changes revoke in-flight and
 completed results. There are no embedded credentials, key/prompt/response logs,
 request history, automatic retries, or redirects. Network errors preserve source
-and do not fall back to mock replies. HTTP 401/403, 402, 429, redirects, server
+and never fall back to invented replies. HTTP 401/403, 402, 429, redirects, server
 errors, wrong content types, truncation and invalid UTF-8 fail closed.
 
 Requests have a 10-second connect timeout, 20-second read timeout and 60-second
@@ -211,8 +242,7 @@ limited to 2,048 tokens and 16,384 UTF-16 units; wire size is limited to 1 MiB.
 DeepSeek requests disable thinking. The JSON/SSE codec requires a successful
 `finish_reason` plus `[DONE]` and complete stream validation before Send is enabled.
 
-When online AI is off, the optional **Mock** remains an explicitly labelled local
-demo. Its fragmented UTF-8 SSE frames and 40 ms delays test the same streaming
+In debug builds an optional **Mock** is an explicitly labelled local demo. Its fragmented UTF-8 SSE frames and 40 ms delays test the same streaming
 interface; they are not real model inference or provider-performance evidence.
 
 Type source into the lower Buffer rail. Translation runs automatically after confirmed input; other AI plugins start with Run or a clean Return.
@@ -256,6 +286,9 @@ through the current route, preserves confirmed Buffer blocks, and switches the
 engine before subsequent keys. Private editors use the same variants and disable
 Buffer. Password/numeric input bypasses Chinese composition; passwords have no
 candidate UI. An OEM may independently substitute its own secure keyboard.
+
+Own layouts, chord maps, imported schemes and the kept card live in the app's
+private files as well and survive updates.
 
 System assets live in versioned `no_backup/rime-system/<manifest hash>` directories.
 User dictionaries live separately in `no_backup/rime-user`; upgrades do not replace

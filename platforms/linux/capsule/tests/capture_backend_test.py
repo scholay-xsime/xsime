@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import selectors
+import struct
 import subprocess
 import sys
 import tempfile
@@ -44,6 +45,9 @@ with tempfile.TemporaryDirectory(prefix='xsime-capture-e2e-') as raw:
     assert value['event'] == 'finished' and value['duration'] > 0, value
     assert recording.wait(timeout=5) == 0
     assert (root / 'record.webm').read_bytes().startswith(b'\x1aE\xdf\xa3')
+    # Known limit of Linux: a recording has a picture and no sound.
+    recorded = (root / 'record.webm').read_bytes()
+    assert b'V_VP8' in recorded and b'A_OPUS' not in recorded and b'A_VORBIS' not in recorded
     # Decode actual output, not merely its container signature.
     subprocess.run(['gst-launch-1.0', '-q', 'filesrc', f'location={root / "record.webm"}',
                     '!', 'matroskademux', '!', 'vp8dec', '!', 'fakesink'], check=True, timeout=15)
@@ -64,6 +68,20 @@ with tempfile.TemporaryDirectory(prefix='xsime-capture-e2e-') as raw:
     bus.flush_sync(None)
     assert event(recording)['event'] == 'cancelled'
     assert recording.wait(timeout=5) != 0 and not (root / 'locked.webm').exists()
+    # Ten minutes are the longest recording; its clock is moved, nobody waits.
+    if len(sys.argv) > 2:
+        clock = root / 'clock'; clock.write_bytes(struct.pack('q', 0))
+        os.environ.update(LD_PRELOAD=sys.argv[2], XSIME_CLOCK_PROGRAM=helper.name, XSIME_CLOCK_SHIFT=str(clock))
+        recording = start('video', 'limit.webm')
+        assert event(recording)['event'] == 'started'
+        with clock.open('r+b') as file: file.write(struct.pack('q', 590_000))
+        with selectors.DefaultSelector() as selector:
+            selector.register(recording.stdout, selectors.EVENT_READ)
+            assert not selector.select(1), 'the recording ended before its limit'
+        with clock.open('r+b') as file: file.write(struct.pack('q', 600_000))
+        value = event(recording)
+        assert value['event'] == 'finished' and recording.wait(timeout=5) == 0, value
+        for name in ('LD_PRELOAD', 'XSIME_CLOCK_PROGRAM', 'XSIME_CLOCK_SHIFT'): del os.environ[name]
     existing = root / 'existing.png' ; existing.write_bytes(b'untouched')
     denied = start('image', existing.name)
     assert denied.wait(timeout=5) != 0 and existing.read_bytes() == b'untouched'

@@ -295,8 +295,11 @@ bool BufferService::OnCommit(InputContext* ic, std::string_view text) {
     if (!model_.captures(TokenFor(ic))) {
         return false;
     }
-    model_.finish_direct_run();
-    model_.append(text, rimes::buffer::Origin::Rime);
+    if (Streaming()) StreamText(text);
+    else {
+        model_.finish_direct_run();
+        model_.append(text, rimes::buffer::Origin::Rime);
+    }
     model_.set_preedit({});
     raw_input_.clear();
     if (!model_.visible()) {
@@ -314,6 +317,7 @@ bool BufferService::HandleEarlyKey(KeyEvent& event, bool composing) {
     if (ic == nullptr) {
         return false;
     }
+    if (HandleMorseRelease(event)) return true;
     if (gesture_.pending() && !event.isRelease() && !IsReturnKey(event.rawKey()) && !IsReturnKey(event.key())) {
         gesture_.cancel(); CancelHoldTimer(); model_.set_hold_progress(0);
     }
@@ -351,6 +355,7 @@ bool BufferService::HandleEarlyKey(KeyEvent& event, bool composing) {
     if (!model_.captures(TokenFor(ic))) {
         return false;
     }
+    if (!event.isRelease() && !event.rawKey().isModifier()) shortcut_dip_.Typed();
 
     if (IsReturnKey(event.rawKey()) || IsReturnKey(event.key())) {
         const auto now = std::chrono::steady_clock::now();
@@ -381,7 +386,9 @@ bool BufferService::HandleEarlyKey(KeyEvent& event, bool composing) {
                     // Return requests generation only when there is no ready
                     // output to send. A missing target or a commit conflict is
                     // not permission to replace an existing result.
-                    if (!delivery_conflict_ && derived_.Phase() != rimes::buffer::DerivedPhase::Ready &&
+                    if (Streaming()) { StreamReturn(); Publish(); }
+                    else if (Keying()) Publish();
+                    else if (!delivery_conflict_ && derived_.Phase() != rimes::buffer::DerivedPhase::Ready &&
                         !(Translating() && translation_.Head())) Generate();
                 }
                 event.filterAndAccept(); return true;
@@ -395,6 +402,9 @@ bool BufferService::HandleEarlyKey(KeyEvent& event, bool composing) {
         event.filterAndAccept();
         return true;
     }
+
+    if (Streaming() && HandleStreamKey(event, composing)) return true;
+    if (Keying() && HandleMorseKey(event, composing)) return true;
 
     if ((IsBackspaceKey(event.rawKey()) || IsBackspaceKey(event.key())) &&
         !event.isRelease()) {
@@ -447,7 +457,8 @@ void BufferService::AfterRime(InputContext* ic, KeyEvent& event, bool rime_handl
         char printable = 0;
         if (IsPrintableAscii(event, &printable)) {
             const char text[] = {printable, '\0'};
-            model_.append_direct_fragment(text, TokenFor(ic));
+            if (Streaming()) StreamText(text);
+            else model_.append_direct_fragment(text, TokenFor(ic));
             event.filterAndAccept();
         }
     }
@@ -545,7 +556,7 @@ void BufferService::CancelDerived() {
     derived_request_.reset();
     derived_.Cancel();
     result_pending_.clear(); result_pending_id_.clear();
-    derived_logical_blocks_.clear(); derived_error_.clear();
+    derived_logical_blocks_.clear(); derived_whole_.clear(); derived_error_.clear();
 }
 
 void BufferService::SynchronizeDerived() {
@@ -574,7 +585,7 @@ void BufferService::SynchronizeDerived() {
 
 void BufferService::ConfigurePluginOptions(const rimes::runtime::Json& configuration) {
     plugin_options_.clear();
-    for (const auto* id : {"builtin.codex-cli", "builtin.claude-code-cli"}) {
+    for (const auto* id : {"builtin.codex-cli", "builtin.claude-code-cli", "builtin.polisher", "builtin.latex", "builtin.scholay", "builtin.morse"}) {
         const auto settings = rimes::runtime::ConfigurationStore::NormalizePlugin(id,
             configuration.at("plugins").value(id, rimes::runtime::Json::object()));
         for (const auto& field : rimes::runtime::PluginFields(id)) {
@@ -587,6 +598,8 @@ void BufferService::ConfigurePluginOptions(const rimes::runtime::Json& configura
 }
 
 bool BufferService::SelectPlugin(const std::string& id) {
+    // 电音演奏 has a window of its own and never becomes the Buffer's function.
+    if (const auto window = plugin_windows_.find(id); window != plugin_windows_.end()) return window->second();
     if (!plugins_ || (!id.empty() && !derived_adapters_.count(id)) || !plugins_->SelectBuffer(id)) return false;
     CancelDerived();
     gesture_.cancel(); CancelHoldTimer();
@@ -596,6 +609,7 @@ bool BufferService::SelectPlugin(const std::string& id) {
 
 bool BufferService::Generate() {
     if (Translating()) return TranslationTick(true);
+    if (Streaming() || Keying()) return false; // nothing to ask for
     SynchronizeDerived();
     if (!plugins_ || !freeze_ || !validate_) return false;
     const auto adapter = derived_adapters_.find(plugins_->SelectedBuffer());
@@ -616,7 +630,7 @@ bool BufferService::Generate() {
             Publish();
             return accepted;
         }
-        derived_error_.clear(); derived_logical_blocks_.clear();
+        derived_error_.clear(); derived_logical_blocks_.clear(); derived_whole_.clear();
         if (derived_cancel_) derived_cancel_->store(true);
         derived_request_ = request;
         derived_cancel_ = std::make_shared<std::atomic<bool>>(false);
@@ -624,7 +638,7 @@ bool BufferService::Generate() {
             if (!alive->load()) return;
             post([this, alive, request, update = std::move(update)] {
                 if (!alive->load()) return;
-                const auto& [alternative, text, finished, success, message, blocks] = update;
+                const auto& [alternative, text, finished, success, message, blocks, whole] = update;
                 SynchronizeDerived();
                 bool grant = false;
                 try { grant = validate_ && validate_(request.lease); } catch (const std::exception&) {}
@@ -633,6 +647,7 @@ bool BufferService::Generate() {
                     derived_error_ = message;
                 if (finished && success) derived_error_.clear();
                 const bool valid = text.empty() || derived_.Update(request, grant, alternative, text);
+                if (whole) derived_whole_.insert(alternative);
                 if (finished && success && !blocks.empty()) {
                     std::string joined;
                     for (const auto& block : blocks) joined += block;
@@ -676,6 +691,12 @@ void BufferService::OnActivate(InputContext* ic) {
         << " pending=" << pending_unfocus_token_;
     const bool same_ic = (!pending_unfocus_token_.empty() && pending_unfocus_token_ == token) ||
                          model_.captures(token);
+    if (shortcut_dip_.Take(token)) {
+        pending_unfocus_token_.clear();
+        CancelFocusGraceTimer();
+        ShowAndCapture(ic);
+        return;
+    }
     if (same_ic) {
         // Firefox/Chromium keep one IC per window. Keep capture only for an
         // explicit, still-active toolbar drag. Consume one WM activation;
@@ -723,6 +744,7 @@ void BufferService::OnDeactivate(InputContext* ic, bool switching_im) {
     FCITX_LOGC(rimes_buffer_log, Info)
         << "deactivate switch_im=" << switching_im << " capturing=" << model_.capture_enabled()
         << " drag=" << dragging_;
+    if (ic && !switching_im) shortcut_dip_.Blurred(TokenFor(ic));
     // Deactivation sends key events elsewhere, so the key-up still owed for a
     // consumed Return can never reach this IC. Retire that debt on every path,
     // or the guard would eat the next press as the old release.
@@ -759,14 +781,17 @@ void BufferService::OnDeactivate(InputContext* ic, bool switching_im) {
 }
 
 void BufferService::OnInputContextDestroyed(InputContext* ic) {
-    InvalidateMailboxFocus();
     if (ic == nullptr) {
+        InvalidateMailboxFocus();
         return;
     }
     const auto token = TokenFor(ic);
     FCITX_LOGC(rimes_buffer_log, Info) << "ic destroyed token=" << token;
     const bool ours = model_.captures(token) || pending_unfocus_token_ == token ||
                       target_token_ == token;
+    // Every message Mailbox draws has a context of its own. One that goes away
+    // without the focus must not end the transfer that made Mailbox draw again.
+    if (ours || ic->hasFocus()) InvalidateMailboxFocus();
     if (!ours) {
         return;
     }
@@ -847,6 +872,7 @@ void BufferService::Toggle(InputContext* ic) {
         return;
     }
     ShowAndCapture(ic);
+    shortcut_dip_.Opened(ic ? TokenFor(ic) : std::string());
 }
 
 void BufferService::ShowAndCapture(InputContext* ic) {
@@ -881,9 +907,11 @@ void BufferService::ShowAndCapture(InputContext* ic) {
 }
 
 void BufferService::CloseAndPause() {
+    shortcut_dip_.Typed();
     restore_after_session_ = false;
     ++focus_epoch_;
     CancelDerived();
+    ForgetStream();
     gesture_.cancel();
     CancelHoldTimer();
     CancelFocusGraceTimer();
@@ -912,7 +940,8 @@ void BufferService::StageOpenPreedit() {
 void BufferService::DropCaptureForSwitch(std::string_view reason) {
     ++focus_epoch_;
     CancelDerived();
-    StageOpenPreedit();
+    if (Streaming()) { ForgetStream(); raw_input_.clear(); model_.set_preedit({}); }
+    else StageOpenPreedit();
     gesture_.cancel();
     CancelHoldTimer();
     CancelFocusGraceTimer();
@@ -1002,7 +1031,9 @@ bool BufferService::Deliver(bool all) {
         if (!model_.captures(token) || LiveTarget() != ic) {
             break;
         }
-        ic->commitString(block.text);
+        // A refused block stays, and auto-send waits its whole time again.
+        try { ic->commitString(block.text); }
+        catch (const std::exception&) { auto_send_clock_.Reset(); break; }
         sent.push_back(block.id);
         if (!all) {
             break;
@@ -1027,6 +1058,8 @@ void BufferService::HandleCommand(const rimes::buffer::Command& command) {
         command.op != rimes::buffer::CommandOp::Query && command.op != rimes::buffer::CommandOp::Close) {
         Publish(); return;
     }
+    if (Streaming() && HandleStreamCommand(command)) return;
+    if (Keying() && HandleMorseCommand(command)) return;
     InputContext* ic = LiveTarget();
     if (ic == nullptr) {
         instance_->inputContextManager().foreachFocused([&](InputContext* focused) {
@@ -1362,11 +1395,13 @@ void BufferService::ReadClient(Client* client) {
 
 void BufferService::CloseClient(int fd) {
     bool clients_empty = false;
+    pid_t dropped = 0;
     {
         std::lock_guard<std::recursive_mutex> lock(clients_mu_);
         for (auto iterator = clients_.begin(); iterator != clients_.end(); ++iterator) {
             if (iterator->fd == fd) {
                 post_([this, life = alive_, fd, generation = iterator->generation] { if (life->load()) CancelMailboxPeer(fd, generation); });
+                dropped = rimes::buffer::PeerProcess(fd);
                 close(fd);
                 clients_.erase(iterator);
                 clients_empty = clients_.empty();
@@ -1375,7 +1410,7 @@ void BufferService::CloseClient(int fd) {
         }
     }
     if (clients_empty && !headless_) {
-        post_([this] { ScheduleUiRespawn(); });
+        post_([this, dropped] { ScheduleUiRespawn(dropped); });
     }
 }
 
@@ -1384,12 +1419,12 @@ bool BufferService::HasUiClients() {
     return !clients_.empty();
 }
 
-void BufferService::ScheduleUiRespawn() {
+void BufferService::ScheduleUiRespawn(pid_t dropped) {
     if (headless_ || !model_.visible()) {
         return;
     }
     CancelDerived();
-    dropped_ui_pid_ = ui_pid_;
+    dropped_ui_pid_ = dropped;
     ui_respawn_attempt_ = 0;
     ArmUiRespawnTimer(50000);
 }
@@ -1428,8 +1463,12 @@ void BufferService::WriteAll(const std::string& payload) {
         const auto written = send(iterator->fd, frame.data(), frame.size(), MSG_NOSIGNAL);
         if (written != static_cast<ssize_t>(frame.size())) {
             post_([this, life = alive_, peer = iterator->fd, generation = iterator->generation] { if (life->load()) CancelMailboxPeer(peer, generation); });
+            const auto dropped = rimes::buffer::PeerProcess(iterator->fd);
             close(iterator->fd);
             iterator = clients_.erase(iterator);
+            // The socket thread no longer sees this one end.
+            if (clients_.empty() && !headless_)
+                post_([this, life = alive_, dropped] { if (life->load()) ScheduleUiRespawn(dropped); });
             continue;
         }
         ++iterator;
@@ -1439,6 +1478,8 @@ void BufferService::WriteAll(const std::string& payload) {
 void BufferService::Publish() {
     SynchronizeMailbox();
     SynchronizeDerived();
+    SynchronizeStream();
+    SynchronizeMorse();
     SynchronizeAutoSend();
     if (model_.visible()) {
         EnsureUi();
@@ -1489,9 +1530,11 @@ void BufferService::Publish() {
             snapshot.selected_result = translation_result_id_;
         }
     }
+    if (Streaming()) ShowStream(snapshot);
+    if (Keying()) ShowMorse(snapshot);
     if (plugins_) for (const auto& state : plugins_->Entries()) {
         if (state.descriptor.kind == rimes::plugins::Kind::Buffer && state.installed && state.enabled &&
-            derived_adapters_.count(state.descriptor.id))
+            (derived_adapters_.count(state.descriptor.id) || plugin_windows_.count(state.descriptor.id)))
             snapshot.plugins.push_back({state.descriptor.id, state.descriptor.name});
     }
     if (plugin_options_.count(snapshot.active_plugin)) snapshot.plugin_options = plugin_options_.at(snapshot.active_plugin);
@@ -1506,6 +1549,14 @@ void BufferService::Publish() {
         snapshot.can_generate = !image.Running() && derived_.CanGenerate();
         snapshot.can_deliver = false; snapshot.results.clear(); snapshot.result_blocks.clear(); snapshot.selected_result.clear();
     }
+    // From the first thought on, like the Mac; a translation made on this
+    // computer and rules such as Morse are not an AI's words.
+    const bool written_by_ai = adapter != derived_adapters_.end() && adapter->second.capability == "ai.generate";
+    snapshot.ai_text = (written_by_ai && (!snapshot.results.empty() ||
+            (!snapshot.mailbox_image && snapshot.phase == rimes::buffer::DerivedPhase::Running && !snapshot.message.empty()))) ||
+        std::any_of(snapshot.blocks.begin(), snapshot.blocks.end(), [](const auto& block) {
+            return block.origin == rimes::buffer::Origin::Conversation;
+        });
     if (delivery_conflict_) snapshot.message = "上屏状态未确认，请返回编辑后继续";
     snapshot.ui_clients = UiClientCount();
     const auto json = rimes::buffer::EncodeSnapshot(snapshot);

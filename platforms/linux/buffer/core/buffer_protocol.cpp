@@ -41,6 +41,60 @@ std::string ReadText(const Json& value, const char* key, const std::string& fall
 }
 } // namespace
 
+rimes::morse::TapeSnapshot MorseBar::At(double now) const {
+    auto next = tape;
+    next.now = std::max(now, tape.now);
+    next.press_is_dash = next.pressed && !next.marks.empty() && next.now - next.marks.back().start >= dash_threshold;
+    next.last_rejected = next.now < rejected_until;
+    return next;
+}
+bool MorseBar::Moving(double now) const {
+    return shown && (tape.pressed || now < rejected_until || std::any_of(tape.marks.begin(), tape.marks.end(),
+        [&](const auto& mark) { return mark.end.value_or(now) > now - rimes::morse::kSweepPeriod; }));
+}
+namespace {
+Json WriteMorse(const MorseBar& bar) {
+    Json marks = Json::array();
+    for (const auto& mark : bar.tape.marks)
+        marks.push_back({mark.start, mark.end ? Json(*mark.end) : Json(), mark.symbol ? Json(*mark.symbol == rimes::morse::Symbol::Dash) : Json()});
+    std::string pending;
+    for (const auto symbol : bar.tape.pending) pending += symbol == rimes::morse::Symbol::Dash ? '-' : '.';
+    return {{"now", bar.tape.now}, {"marks", marks}, {"ticks", bar.tape.letter_ticks}, {"pending", pending},
+            {"letter", bar.tape.candidate ? std::string(1, bar.tape.candidate) : ""}, {"dead_end", bar.tape.dead_end},
+            {"pressed", bar.tape.pressed}, {"dash_threshold", bar.dash_threshold}, {"rejected_until", bar.rejected_until}};
+}
+MorseBar ReadMorse(const Json& value) {
+    const auto time = [](const Json& number) {
+        const auto seconds = number.get<double>();
+        if (!std::isfinite(seconds)) throw std::runtime_error("Invalid Morse time");
+        return seconds;
+    };
+    MorseBar bar;
+    bar.shown = true;
+    bar.tape.now = time(value.at("now"));
+    if (value.at("marks").size() > 512 || value.at("ticks").size() > 512) throw std::runtime_error("Too many Morse marks");
+    for (const auto& item : value.at("marks")) {
+        rimes::morse::Mark mark{time(item.at(0)), {}, {}};
+        if (!item.at(1).is_null()) mark.end = time(item.at(1));
+        if (!item.at(2).is_null()) mark.symbol = item.at(2).get<bool>() ? rimes::morse::Symbol::Dash : rimes::morse::Symbol::Dot;
+        bar.tape.marks.push_back(mark);
+    }
+    for (const auto& tick : value.at("ticks")) bar.tape.letter_ticks.push_back(time(tick));
+    const auto pending = ReadText(value, "pending"), letter = ReadText(value, "letter");
+    if (pending.size() > 64 || letter.size() > 1) throw std::runtime_error("Invalid Morse symbols");
+    for (const char symbol : pending) bar.tape.pending.push_back(symbol == '-' ? rimes::morse::Symbol::Dash : rimes::morse::Symbol::Dot);
+    bar.tape.candidate = letter.empty() ? 0 : letter[0];
+    bar.tape.dead_end = value.at("dead_end"); bar.tape.pressed = value.at("pressed");
+    bar.dash_threshold = time(value.at("dash_threshold")); bar.rejected_until = time(value.at("rejected_until"));
+    return bar;
+}
+}
+bool ToolbarOption(std::string_view id) {
+    for (const auto* known : {"model", "effort", "skill", "connector", "citationStyle", "timing"})
+        if (id == known) return true;
+    return false;
+}
+
 Snapshot MakeSnapshot(const BufferModel& model) {
     Snapshot snapshot;
     snapshot.generation = model.generation();
@@ -95,7 +149,7 @@ std::string EncodeSnapshot(const Snapshot& snapshot) {
         for (const auto& choice : option.choices) items.push_back({{"id", choice.id}, {"name", choice.name}});
         options.push_back({{"id", option.id}, {"title", option.title}, {"value", option.value}, {"choices", items}});
     }
-    return Json{{"v", 1}, {"type", "snapshot"}, {"generation", snapshot.generation}, {"mailbox_scope", snapshot.mailbox_scope},
+    Json result{{"v", 1}, {"type", "snapshot"}, {"generation", snapshot.generation}, {"mailbox_scope", snapshot.mailbox_scope},
         {"width", snapshot.width}, {"visible", snapshot.visible}, {"capturing", snapshot.capturing},
         {"enabled", snapshot.enabled}, {"secure", snapshot.secure}, {"password_field", snapshot.password_field},
         {"close_after_last", snapshot.close_after_last}, {"empty", snapshot.secure || snapshot.empty},
@@ -109,11 +163,14 @@ std::string EncodeSnapshot(const Snapshot& snapshot) {
         {"active_plugin", snapshot.active_plugin}, {"plugins", choices}, {"plugin_options", options}, {"live_expand", snapshot.live_expand},
         {"phase", PhaseName(snapshot.secure ? DerivedPhase::Protected : snapshot.phase)},
         {"message", snapshot.secure ? "" : snapshot.message},
+        {"ai_text", !snapshot.secure && snapshot.ai_text},
         {"mailbox_image", !snapshot.secure && snapshot.mailbox_image},
         {"mailbox_thread", snapshot.secure ? "" : snapshot.mailbox_thread},
         {"can_generate", !snapshot.secure && snapshot.can_generate},
         {"can_deliver", !snapshot.secure && snapshot.can_deliver},
-        {"selected_result", snapshot.secure ? "" : snapshot.selected_result}, {"results", results}, {"result_blocks", segments}}.dump();
+        {"selected_result", snapshot.secure ? "" : snapshot.selected_result}, {"results", results}, {"result_blocks", segments}};
+    if (!snapshot.secure && snapshot.morse.shown) result["morse"] = WriteMorse(snapshot.morse);
+    return result.dump();
 }
 
 bool ParseSnapshot(std::string_view text, Snapshot* output) {
@@ -172,7 +229,7 @@ bool ParseSnapshot(std::string_view text, Snapshot* output) {
             if (!options.is_array() || options.size() > 3) return false;
             for (const auto& item : options) {
                 PluginOption option{ReadText(item, "id"), ReadText(item, "title"), ReadText(item, "value"), {}};
-                if ((option.id != "model" && option.id != "effort" && option.id != "skill") || option.title.size() > 64 || option.value.size() > 256) return false;
+                if (!ToolbarOption(option.id) || option.title.size() > 64 || option.value.size() > 256) return false;
                 const auto& choices = item.at("choices");
                 if (!choices.is_array() || choices.empty() || choices.size() > 64) return false;
                 for (const auto& choice : choices) {
@@ -187,6 +244,7 @@ bool ParseSnapshot(std::string_view text, Snapshot* output) {
         s.phase = ReadPhase(ReadText(value, "phase", "idle"));
         s.message = ReadText(value, "message", "");
         if (s.message.size() > 512) return false;
+        s.ai_text = value.value("ai_text", false);
         s.mailbox_image = value.value("mailbox_image", false);
         s.mailbox_thread = ReadText(value, "mailbox_thread");
         if (s.mailbox_thread.size() > 64) throw std::runtime_error("Invalid Mailbox thread");
@@ -219,12 +277,14 @@ bool ParseSnapshot(std::string_view text, Snapshot* output) {
             }
             if (!parts.empty() && offset != selected->text.size()) return false;
         }
+        if (value.contains("morse")) s.morse = ReadMorse(value.at("morse"));
         if (s.secure) {
+            s.morse = {};
             s.target.clear(); s.caret = {}; s.can_deliver = false;
             s.blocks.clear(); s.results.clear(); s.preedit.clear(); s.staged_text.clear();
             s.result_blocks.clear();
             s.auto_send_progress.clear();
-            s.mailbox_image = false; s.mailbox_thread.clear(); s.selected_result.clear(); s.message.clear(); s.empty = true; s.can_generate = false; s.phase = DerivedPhase::Protected;
+            s.ai_text = s.mailbox_image = false; s.mailbox_thread.clear(); s.selected_result.clear(); s.message.clear(); s.empty = true; s.can_generate = false; s.phase = DerivedPhase::Protected;
         }
         *output = std::move(s);
         return true;
@@ -273,7 +333,7 @@ bool ParseCommand(std::string_view text, Command* command, std::string* error) {
         if (next.op == CommandOp::ConfigurePlugin) {
             next.plugin = ReadText(value, "plugin"); next.id = ReadText(value, "id"); next.text = ReadText(value, "value");
             if (next.plugin.empty() || next.plugin.size() > 128 || !value.contains("value") || next.text.size() > 256 ||
-                (next.id != "model" && next.id != "effort" && next.id != "skill")) throw std::runtime_error("Invalid plugin option");
+                !ToolbarOption(next.id)) throw std::runtime_error("Invalid plugin option");
         }
         if (next.op == CommandOp::ReceiveMailbox) {
             next.id = ReadText(value, "id"); next.thread = ReadText(value, "thread");

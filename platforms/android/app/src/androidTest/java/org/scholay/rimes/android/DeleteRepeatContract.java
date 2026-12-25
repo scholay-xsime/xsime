@@ -33,7 +33,12 @@ final class DeleteRepeatContract {
     private KeyButton delete;
     private final List<Long> deleteTimes=new ArrayList<>();
     private final List<Integer> deleteTargets=new ArrayList<>();
-    private int checks,deletes,target,letterClicks;
+    private int checks,deletes,target,letterClicks,clears;
+    private boolean clearable=true;
+    private final DeleteRepeatTouch.ClearGesture clearing=new DeleteRepeatTouch.ClearGesture() {
+        @Override public boolean available() { return clearable; }
+        @Override public void clear() { clears++; }
+    };
     private boolean enabled=true;
     private long down;
     private final Handler main=new Handler(Looper.getMainLooper());
@@ -80,6 +85,7 @@ final class DeleteRepeatContract {
         if(chordSurface!=null) { chordSurface.render(split,resolves,false,theme); delete=chordSurface.utilityButton(ChordLayout.Action.DELETE); return; }
         surface.render(mode,theme);
         for(int i=0;i<surface.getChildCount();i++) {
+            if(!(surface.getChildAt(i) instanceof KeyButton)) continue; // The nine-key list of marks.
             KeyButton button=(KeyButton)surface.getChildAt(i);
             if("Delete".contentEquals(button.getContentDescription())) delete=button;
         }
@@ -104,12 +110,58 @@ final class DeleteRepeatContract {
         MotionEvent event=MotionEvent.obtain(down,SystemClock.uptimeMillis(),action,x,y,0);
         try { root.dispatchTouchEvent(event); } finally { event.recycle(); }
     }
+    /** Moves or lifts at a distance in dp from the key's left edge; negative is outside. */
+    private void slide(int action,float leftDp,float downDp) {
+        View parent=chordSurface==null?surface:chordSurface; float density=activity.getResources().getDisplayMetrics().density;
+        onMain(() -> {
+            MotionEvent event=MotionEvent.obtain(down,SystemClock.uptimeMillis(),action,parent.getLeft()+delete.getLeft()+leftDp*density,
+                    parent.getTop()+delete.getTop()+delete.getHeight()/2f+downDp*density,0);
+            try { root.dispatchTouchEvent(event); } finally { event.recycle(); }
+        });
+        idle();
+    }
+    private void expectClears(int expected,int deleted,String label) {
+        assertStopped(deleted,label+": no further deletion"); onMain(() -> check(clears==expected,label));
+    }
+    /** Held delete, then left: clears on release only, and only after a real hold. */
+    private void runSlideToClear(String layout) {
+        int[] start={0}; onMain(() -> start[0]=clears); int cleared=start[0];
+        int before=count(); press(); awaitDeletes(before+1); slide(MotionEvent.ACTION_MOVE,-40,0); int held=count();
+        expectClears(cleared,held,layout+" sliding left stops deleting and waits");
+        slide(MotionEvent.ACTION_UP,-40,0); expectClears(++cleared,held,layout+" release clears once");
+
+        before=count(); press(); awaitDeletes(before+1); slide(MotionEvent.ACTION_MOVE,-40,0); held=count();
+        slide(MotionEvent.ACTION_MOVE,10,0); slide(MotionEvent.ACTION_UP,10,0);
+        expectClears(cleared,held,layout+" sliding back onto the key cancels");
+
+        before=count(); press(); awaitDeletes(before+1); slide(MotionEvent.ACTION_MOVE,-40,0); slide(MotionEvent.ACTION_MOVE,-8,0); held=count();
+        slide(MotionEvent.ACTION_UP,-8,0); expectClears(cleared,held,layout+" barely outside the key is not a clear");
+
+        before=count(); press(); slide(MotionEvent.ACTION_MOVE,-40,0); SystemClock.sleep(ViewConfiguration.getLongPressTimeout()+100);
+        slide(MotionEvent.ACTION_UP,-40,0); expectClears(cleared,before,layout+" a quick swipe without a hold does nothing");
+
+        before=count(); press(); awaitDeletes(before+1); slide(MotionEvent.ACTION_MOVE,10,-600); held=count();
+        slide(MotionEvent.ACTION_MOVE,-40,0); slide(MotionEvent.ACTION_UP,-40,0);
+        expectClears(cleared,held,layout+" leaving upwards keeps the old rule and cannot turn into a clear");
+
+        before=count(); press(); awaitDeletes(before+1); slide(MotionEvent.ACTION_MOVE,-40,0); held=count();
+        slide(MotionEvent.ACTION_CANCEL,-40,0); expectClears(cleared,held,layout+" a cancelled touch never clears");
+
+        onMain(() -> clearable=false); before=count(); press(); awaitDeletes(before+1); slide(MotionEvent.ACTION_MOVE,-40,0); held=count();
+        slide(MotionEvent.ACTION_UP,-40,0); expectClears(cleared,held,layout+" with nothing to clear the old rule holds"); onMain(() -> clearable=true);
+
+        before=count(); press(); awaitDeletes(before+1); slide(MotionEvent.ACTION_MOVE,-40,0); held=count();
+        onMain(() -> { root.cancelPendingInputEvents(); target++; }); slide(MotionEvent.ACTION_UP,-40,0);
+        expectClears(cleared,held,layout+" a retired target is never cleared");
+        press(); release(); int tapped=held+1; onMain(() -> check(deletes==tapped,layout+" the next tap deletes once"));
+    }
     private void release() { onMain(() -> emit(MotionEvent.ACTION_UP,false)); idle(); }
     private void pairDown(boolean deleteFirst) {
         SystemClock.sleep(2);
         onMain(() -> {
             KeyButton letter=null;
             for(int i=0;i<surface.getChildCount();i++) {
+                if(!(surface.getChildAt(i) instanceof KeyButton)) continue;
                 KeyButton candidate=(KeyButton)surface.getChildAt(i);
                 if("q".contentEquals(candidate.getContentDescription())) {letter=candidate;break;}
             }
@@ -250,6 +302,7 @@ final class DeleteRepeatContract {
                 @Override public boolean enabled(KeyboardLayout.Key key) { return key.action!=KeyboardLayout.Action.DELETE || enabled; }
                 @Override public boolean selected(KeyboardLayout.Key key) { return false; }
                 @Override public boolean canRepeatDelete() { return DeleteRepeatContract.this.canRepeatDelete(); }
+                @Override public DeleteRepeatTouch.ClearGesture clearGesture() { return clearing; }
                 @Override public void press(KeyboardLayout.Key key) {
                     if(key.action==KeyboardLayout.Action.DELETE) {
                         deletes++; deleteTimes.add(SystemClock.uptimeMillis()); deleteTargets.add(target);
@@ -290,6 +343,7 @@ final class DeleteRepeatContract {
         assertStopped(heldEnd,"held release stops timers without an extra deletion");
         runBackpressure("ordinary");
         runMultiPointer();
+        runSlideToClear("ordinary");
 
         before=count(); press();
         onMain(() -> { emit(MotionEvent.ACTION_MOVE,true); emit(MotionEvent.ACTION_MOVE,false); });
@@ -372,7 +426,7 @@ final class DeleteRepeatContract {
                 @Override public String description(ChordLayout.Action action) { return label(action); }
                 @Override public boolean canRepeatDelete() { return DeleteRepeatContract.this.canRepeatDelete(); }
             });
-            DeleteRepeatTouch repeat=new DeleteRepeatTouch(chordSurface.utilityButton(ChordLayout.Action.DELETE),chordSurface::canRepeatDelete);
+            DeleteRepeatTouch repeat=new DeleteRepeatTouch(chordSurface.utilityButton(ChordLayout.Action.DELETE),chordSurface::canRepeatDelete,clearing);
             chordSurface.setUtilityRetirementListener(repeat::cancel);
             float density=activity.getResources().getDisplayMetrics().density;
             root.addView(chordSurface,new LinearLayout.LayoutParams(Math.round(320*density),Math.round(70*density)));
@@ -389,6 +443,7 @@ final class DeleteRepeatContract {
         int[] beforeUp={0}; onMain(() -> {beforeUp[0]=deletes;emit(MotionEvent.ACTION_UP,false);}); idle();
         assertStopped(beforeUp[0],"chord held utility UP never adds a click");
         runBackpressure("chord");
+        runSlideToClear("chord");
 
         before=count(); press(); awaitDeletes(before+2);
         onMain(() -> {root.cancelPendingInputEvents();target++;}); int retired=count(); release();
@@ -410,7 +465,7 @@ final class DeleteRepeatContract {
         onMain(() -> chordSurface.setUtilityRetirementListener(null)); int replaced=count(); release();
         assertStopped(replaced,"removing a host utility attachment retires its timer");
         onMain(() -> {
-            DeleteRepeatTouch repeat=new DeleteRepeatTouch(chordSurface.utilityButton(ChordLayout.Action.DELETE),chordSurface::canRepeatDelete);
+            DeleteRepeatTouch repeat=new DeleteRepeatTouch(chordSurface.utilityButton(ChordLayout.Action.DELETE),chordSurface::canRepeatDelete,clearing);
             chordSurface.setUtilityRetirementListener(repeat::cancel);
         });
         before=count(); press(); awaitDeletes(before+2);

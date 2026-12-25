@@ -11,7 +11,7 @@ platforms/linux/ime/scripts/install.sh --prefix "$HOME/.local"
 
 Host Fcitx5 loads:
 
-- `$prefix/lib/<multiarch>/fcitx5/rimes.so`
+- `$prefix/lib/<multiarch>/fcitx5/rimes.so` (what Fcitx5 loads) and `rimes-addon.so` beside it
 - `$prefix/share/fcitx5/addon/rimes.conf`
 - `$prefix/share/fcitx5/inputmethod/rimes.conf`
 - `$prefix/share/rimes/data` (reviewed SharedSupport)
@@ -27,7 +27,7 @@ A sandboxed Fcitx5 cannot load a random host `.so`. Options:
 2. Copy the addon into the Flatpak data tree **only if** the runtime ABI
    matches (`~/.var/app/org.fcitx.Fcitx5/…`). This is unsupported and often
    fails across runtime upgrades.
-3. A future Flatpak extension of `org.fcitx.Fcitx5` could ship `rimes.so`
+3. A future Flatpak extension of `org.fcitx.Fcitx5` could ship both add-on files
    built against that runtime. That is not automated here.
 
 Do not put the addon `.so` inside the data-preview tarball.

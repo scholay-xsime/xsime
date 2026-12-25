@@ -14,9 +14,15 @@ public final class PunctuationLayout {
     /** Chinese input shows the marks it types. The half-width '.' stays for decimals. */
     private static final String[] CHINESE_NUMERIC={"1234567890","-/：；（）￥@“”","。，、？！."};
     private static final String[] CHINESE_SYMBOLS={"【】｛｝#%^*+=","_—\\｜～《》$&·","…‘’「」〈〉"};
-    /** Offered in the candidate row by the nine-key punctuation key. */
+    /** Full-width marks that settle the composition before they are typed. */
     public static final List<String> STRIP=Collections.unmodifiableList(
             Arrays.asList("，","。","？","！","、","：","；","…","“","”","（","）"));
+    /** The nine-key list left of the letters, as in the iPhone's NineKeyPunctuationList. */
+    public static final List<String> NINE_MARKS=Collections.unmodifiableList(
+            Arrays.asList("，","。","？","！","…","、","：","；","“","”","（","）","《","》","～","·"));
+    /** Opened in the candidate row by the nine-key 1 @# key. */
+    public static final List<String> NINE_SYMBOLS=Collections.unmodifiableList(
+            Arrays.asList("@","#",".","/","-","_",":","~","*","&","%","+","=","$"));
     private static final String SENTENCE_MARKS="，。？！、：；";
     private PunctuationLayout() {}
     public static String[] rows(boolean symbols,boolean chinese) {

@@ -84,6 +84,15 @@ public final class NineKeyPinyin {
         result.sort((a,b) -> a.length()==b.length()?a.compareTo(b):Integer.compare(b.length(),a.length()));
         return result;
     }
+    /** The same choices with the first candidate's own syllable in front. */
+    public List<String> choices(String raw,String firstCandidateReading) {
+        List<String> result=choices(raw);
+        if(firstCandidateReading!=null) {
+            String best=firstCandidateReading.trim().split("[ ']",2)[0];
+            if(result.remove(best)) result.add(0,best);
+        }
+        return result;
+    }
     public String select(String syllable,String raw) {
         int start=start(raw); if(start<0 || !syllables.contains(syllable)) return null;
         String digits=digits(syllable); if(!raw.substring(start).startsWith(digits)) return null;

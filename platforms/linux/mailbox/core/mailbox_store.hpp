@@ -14,6 +14,7 @@ struct Snapshot {
     std::string revision;
 };
 std::string Module(const Json& thread);
+bool WrittenByAI(const Json& thread, const Json& message); // an answer of a connector, not a note or outside message
 std::string Title(const Json& thread);
 std::string Preview(const Json& thread);
 std::string Status(const Json& thread);

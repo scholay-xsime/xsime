@@ -30,6 +30,10 @@
       "distribution": "download",
       "legacyID": "ai.polish"
     },
+    "linux": {
+      "distribution": "download",
+      "legacyID": "builtin.polisher"
+    },
     "macos": {
       "distribution": "download",
       "legacyID": "builtin.polisher"

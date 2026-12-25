@@ -55,8 +55,10 @@ std::string EncodeSnapshot(const Snapshot& value) {
         s.restore_id.clear();
         s.restore_revision.clear();
     }
-    if (s.password_field)
+    if (s.password_field) {
         s.clipboard_capture = false;
+        s.sync.reset();
+    }
     Json out{{"v",1},{"generation",s.generation},{"visible",s.visible},{"armed",s.armed},{"password_field",s.password_field},
         {"theme",s.theme},{"tab",s.tab},{"query",s.query},{"hint",s.hint},{"last_copied",s.last_copied},{"copy_seq",s.copy_seq},
         {"selected_id",s.selected_id},{"selected_title",s.selected_title},{"selected_preview",s.selected_preview},
@@ -94,6 +96,7 @@ std::string EncodeSnapshot(const Snapshot& value) {
              {"value", row.value},
              {"heading", i < s.detail_headings.size() ? s.detail_headings[i] : ""}});
     }
+    if (s.sync) out["sync"] = cloud::Encode(*s.sync);
     return out.dump();
 }
 bool DecodeSnapshot(std::string_view json, Snapshot* out) {
@@ -189,6 +192,7 @@ bool DecodeSnapshot(std::string_view json, Snapshot* out) {
              s.detail_revision.find_first_not_of("0123456789abcdef") != s.detail_revision.npos ||
              !LooksLikeUuid(s.selected_id)))
             return false;
+        if (data.contains("sync")) s.sync = cloud::DecodeStatus(data.at("sync"));
         if (!s.visible || (s.module != "temporary" && s.module != "resources" && s.module != "capture") || s.password_field) {
             s.restore_id.clear();
             s.restore_revision.clear();
@@ -214,6 +218,7 @@ bool DecodeSnapshot(std::string_view json, Snapshot* out) {
             s.detail_count = 0;
             s.detail_offset = 0;
             s.detail_selected = -1;
+            s.sync.reset();
         }
         *out = std::move(s); return true;
     } catch (const std::exception&) { return false; }
@@ -248,6 +253,9 @@ bool ParseCommand(std::string_view json, Command* out, std::string* error) {
             {"favorite", CommandOp::Favorite},
             {"remove", CommandOp::Remove},
             {"clear-history", CommandOp::ClearHistory},
+            {"sync-now", CommandOp::SyncNow},
+            {"sync-folder", CommandOp::SyncFolder},
+            {"sync-off", CommandOp::SyncOff},
             {"detail", CommandOp::Detail},
             {"detail-close", CommandOp::DetailClose},
             {"row-select", CommandOp::RowSelect},
@@ -272,6 +280,7 @@ bool ParseCommand(std::string_view json, Command* out, std::string* error) {
             return false;
         if (command.text.size() > 4096 || command.text.find('\0') != command.text.npos ||
             (!command.id.empty() && !LooksLikeUuid(command.id)) || command.index < -1 || command.index > kMaxDetailRows) return false;
+        if (command.op == CommandOp::SyncFolder && (command.text.empty() || command.text[0] != '/')) return false;
         if (command.op == CommandOp::Module && !ModuleFromRaw(command.text)) return false;
         *out = std::move(command); return true;
     } catch (const std::exception&) { if (error) *error = "Invalid Capsule command"; return false; }
