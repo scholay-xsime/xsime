@@ -11,6 +11,7 @@ on:
       - 'Shared/CandidateMatrix/**'
       - 'Shared/AppUpdate/**'
       - 'Shared/MailCore/**'
+      - 'Shared/CapsuleSync/**'
       - 'scripts/input-schemes/fetch_fixture.py'
       - 'OfficialPlugins'
       - 'plugins.lock.json'
