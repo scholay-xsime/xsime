@@ -123,11 +123,15 @@ private:
     void WriteState();
     // Cloud folder
     std::map<std::string, fs::path> Scan(const fs::path& directory, const char* extension, std::set<std::string>* pending);
+    // Empty when the file is there but cannot be read; it is then reported.
+    Text ReadListed(const fs::path& path, std::uint64_t maximum);
+    void Damaged(const fs::path& path);
     void LoadCloud();
     void Publish(const fs::path& path, const std::string& bytes, const Text& expected);
     void RemoveCloud(const fs::path& path, const std::string& expected);
     void Archive(const std::string& data, const std::string& id, const std::string& origin, const char* extension);
     std::string ArchiveName(const std::string& origin, const char* extension);
+    void Report(const std::string& detail);
     void RetainToolCopy(const fs::path& path, const std::string& id, const char* extension);
     int RetainedConflicts();
     void CreateTombstone(const std::string& id);
@@ -142,6 +146,7 @@ private:
     void RequireMedia(const Cloud& cloud);
     bool NeedsRestoration(const Local& local, const Cloud& cloud, const std::optional<Observation>& seen);
     // Documents
+    std::string ReadMedia(const fs::path& path, std::uint64_t maximum);
     std::string Payload(const Local& local);
     bool Equal(const Local& local, const Cloud& cloud, const std::optional<Observation>& seen);
     void Upload(const Local& local, const Cloud* cloud, const std::optional<Observation>& seen);
@@ -152,6 +157,7 @@ private:
     void Bury(const std::string& id, const Local* local, const Cloud* cloud, const EntryState* baseline,
               const std::optional<Observation>& seen);
     bool Defer(const std::string& id);
+    bool DeletionWaits();
     // Applies the cloud version unless its media is still on the way.
     bool Accept(const Cloud& cloud, const Local* local, const char* archive_origin, bool deletion);
 
@@ -166,14 +172,23 @@ private:
     std::map<std::string, Tombstone> tombstones_;
     std::map<std::string, std::optional<Observation>> seen_;
     std::set<std::string> pending_entries_, pending_tombstones_, deferred_;
+    std::set<std::string> held_;   // a file of theirs cannot be read: nothing is decided
+    bool listing_complete_ = true; // every cloud entry and tombstone was read
     Result result_;
 };
 
 std::optional<State> Pass::ReadState() {
     if (files_.Inspect(options_.state_file).kind == ItemKind::Missing) return {};
-    const auto value = Json::parse(files_.Read(options_.state_file, kMaximumStateBytes, Place::Library), nullptr, false);
     // The state is only a comparison cache. A damaged one leads to a careful
     // merge, never to deletions.
+    std::string data;
+    try {
+        data = files_.Read(options_.state_file, kMaximumStateBytes, Place::Library);
+    } catch (const Failure& failure) {
+        if (failure.code != Error::UnsafeItem) throw;
+        return {};
+    }
+    const auto value = Json::parse(data, nullptr, false);
     const auto device = UuidField(value, "deviceID"), library = UuidField(value, "libraryID"),
                local = UuidField(value, "localLibraryID");
     const auto* entries = Field(value, "entries");
@@ -229,9 +244,39 @@ void Pass::Archive(const std::string& data, const std::string& id, const std::st
     files_.Write(directory / ArchiveName(origin, extension), data, true);
 }
 void Pass::RetainToolCopy(const fs::path& path, const std::string& id, const char* extension) {
-    const auto data = files_.Read(path, kMaximumDocumentBytes, Place::Cloud);
-    Archive(data, id, "sync-tool", extension);
-    RemoveCloud(path, hooks_.sha256(data));
+    const auto data = ReadListed(path, kMaximumDocumentBytes);
+    if (!data) return;
+    Archive(*data, id, "sync-tool", extension);
+    RemoveCloud(path, hooks_.sha256(*data));
+}
+
+void Pass::Report(const std::string& detail) {
+    const auto path = text::Path(detail).lexically_normal();
+    const auto below = [&](const fs::path& root) {
+        const auto rest = path.lexically_relative(root);
+        return rest.empty() || *rest.begin() == ".." ? std::string() : text::Utf8(rest);
+    };
+    const auto local = below(library_.Root()), cloud = below(layout_.root);
+    // A file elsewhere is media the person keeps on this device.
+    const bool here = !local.empty() || (cloud.empty() && path.is_absolute());
+    ++(here ? result_.skipped : result_.damaged);
+    auto& names = here ? result_.skipped_files : result_.damaged_files;
+    if (names.size() < 20)
+        names.push_back(!local.empty() ? local : !cloud.empty() ? cloud : text::Utf8(path.filename()));
+}
+void Pass::Damaged(const fs::path& path) {
+    listing_complete_ = false;
+    Report(text::Utf8(path));
+}
+Text Pass::ReadListed(const fs::path& path, std::uint64_t maximum) {
+    try {
+        return files_.Read(path, maximum, Place::Cloud);
+    } catch (const Failure& failure) {
+        if (failure.code == Error::Conflict || failure.code == Error::Unavailable) throw; // later
+        if (files_.Inspect(path).kind == ItemKind::Missing) throw Failure(Error::Conflict, text::Utf8(path.filename()));
+        Damaged(path);
+        return {};
+    }
 }
 
 std::map<std::string, fs::path> Pass::Scan(const fs::path& directory, const char* extension,
@@ -246,16 +291,16 @@ std::map<std::string, fs::path> Pass::Scan(const fs::path& directory, const char
         const auto path = directory / text::Path(name);
         const auto what = ClassifyCloudName(name, extension);
         switch (what.kind) {
-        case CloudName::Kind::Unknown:
-            throw Failure(text::Extension(path) == "md" && std::string_view(extension) == "md" ? Error::MalformedDocument
-                                                                                              : Error::UnsafeItem,
-                          text::Utf8(path));
+        case CloudName::Kind::Unknown: Damaged(path); break;
         case CloudName::Kind::Arriving: pending->insert(what.id); break;
         case CloudName::Kind::ToolCopy:
             if (!files_.IsPlaceholder(path)) RetainToolCopy(path, what.id, extension);
             break;
         case CloudName::Kind::Record:
-            if (!records.emplace(what.id, path).second) throw Failure(Error::MalformedDocument, text::Utf8(path));
+            if (!records.emplace(what.id, path).second) { // the same ID in other letters
+                held_.insert(what.id);
+                Damaged(path);
+            }
             break;
         }
     }
@@ -270,13 +315,27 @@ std::map<std::string, fs::path> Pass::Scan(const fs::path& directory, const char
 }
 
 void Pass::LoadCloud() {
-    for (const auto& [id, path] : Scan(layout_.entries, "md", &pending_entries_))
-        cloud_[id] = ParseCloudDocument(files_.Read(path, kMaximumDocumentBytes, Place::Cloud), path, hooks_);
+    for (const auto& [id, path] : Scan(layout_.entries, "md", &pending_entries_)) {
+        auto data = ReadListed(path, kMaximumDocumentBytes);
+        if (!data) { held_.insert(id); continue; }
+        try {
+            cloud_[id] = ParseCloudDocument(std::move(*data), path, hooks_);
+        } catch (const Failure&) {
+            held_.insert(id);
+            Damaged(path);
+        }
+    }
     for (const auto& [id, path] : Scan(layout_.tombstones, "json", &pending_tombstones_)) {
-        const auto value = Json::parse(files_.Read(path, kMaximumMarkerBytes, Place::Cloud), nullptr, false);
+        const auto data = ReadListed(path, kMaximumMarkerBytes);
+        if (!data) { held_.insert(id); continue; }
+        const auto value = Json::parse(*data, nullptr, false);
         const auto revision = StringField(value, "revision"), date = StringField(value, "deletedAt");
         if (!IsVersion(value, 1) || UuidField(value, "id") != Text(id) || !UuidField(value, "deviceID") || !revision ||
-            !date || !text::IsDate(*date)) throw Failure(Error::MalformedDocument, text::Utf8(path));
+            !date || !text::IsDate(*date)) {
+            held_.insert(id);
+            Damaged(path);
+            continue;
+        }
         tombstones_[id] = {*revision};
     }
 }
@@ -308,15 +367,19 @@ std::optional<Observation> Pass::Observe(const Local& local) {
     if (!IsMedia(local.type)) return {};
     const auto path = Source(local);
     Observation result{hooks_.sha256(text::Utf8(path)), {}};
-    const auto item = files_.Inspect(path);
-    if (item.kind != ItemKind::File || item.size == 0 || item.size > MaximumBytes(local.type)) return result;
-    auto fingerprint = item.fingerprint;
-    const auto project = files_.Inspect(ProjectBeside(path));
-    if (project.kind != ItemKind::Missing) {
-        if (project.kind != ItemKind::File || project.size == 0 || project.size > kMaximumAssetBytes) return result;
-        fingerprint += ":project:" + project.fingerprint;
-    } else if (ExpectsProject(local)) return result;
-    result.fingerprint = fingerprint;
+    try {
+        const auto item = files_.Inspect(path);
+        if (item.kind != ItemKind::File || item.size == 0 || item.size > MaximumBytes(local.type)) return result;
+        auto fingerprint = item.fingerprint;
+        const auto project = files_.Inspect(ProjectBeside(path));
+        if (project.kind != ItemKind::Missing) {
+            if (project.kind != ItemKind::File || project.size == 0 || project.size > kMaximumAssetBytes) return result;
+            fingerprint += ":project:" + project.fingerprint;
+        } else if (ExpectsProject(local)) return result;
+        result.fingerprint = fingerprint;
+    } catch (const Failure&) {
+        // A folder without permission: not available, like an unplugged disk.
+    }
     return result;
 }
 
@@ -339,16 +402,24 @@ std::string Pass::StoreAsset(const std::string& bytes, const std::string& extens
     return name;
 }
 
+std::string Pass::ReadMedia(const fs::path& path, std::uint64_t maximum) {
+    try {
+        return files_.Read(path, maximum, Place::Media);
+    } catch (const Failure& failure) {
+        if (failure.code != Error::FileOperation && failure.code != Error::UnsafeItem) throw;
+        throw Failure(Error::UnsafeItem, text::Utf8(path)); // concerns this entry only
+    }
+}
 std::string Pass::Payload(const Local& local) {
     std::string asset, project;
     if (IsMedia(local.type)) {
         const auto source = Source(local);
         const auto extension = text::Extension(text::Path(local.content));
-        asset = StoreAsset(files_.Read(source, MaximumBytes(local.type), Place::Media), extension, MaximumBytes(local.type));
+        asset = StoreAsset(ReadMedia(source, MaximumBytes(local.type)), extension, MaximumBytes(local.type));
         if (local.type == Type::Image) {
             const auto beside = ProjectBeside(source);
             if (files_.Inspect(beside).kind != ItemKind::Missing) {
-                const auto bytes = files_.Read(beside, kMaximumAssetBytes, Place::Media);
+                const auto bytes = ReadMedia(beside, kMaximumAssetBytes);
                 ValidateProject(bytes, text::Utf8(beside));
                 project = StoreAsset(bytes, "rimesproject", kMaximumAssetBytes);
             } else if (ExpectsProject(local)) throw Failure(Error::MediaUnavailable, "可编辑工程依赖缺失");
@@ -438,7 +509,7 @@ void Pass::RequireMedia(const Cloud& cloud) {
         throw Failure(Error::MediaUnavailable, cloud.project);
     const auto bytes = files_.Read(source, kMaximumAssetBytes, Place::Cloud);
     if (hooks_.sha256(bytes) != AssetHash(cloud.project)) throw Failure(Error::UnsafeItem, text::Utf8(source));
-    ValidateProject(bytes, cloud.project);
+    ValidateProject(bytes, text::Utf8(source));
     files_.Write(ProjectBeside(text::Path(path)), bytes, false);
 }
 void Pass::Download(const Cloud& cloud, const Local* local) {
@@ -485,6 +556,12 @@ bool Pass::Defer(const std::string& id) {
     ++result_.deferred;
     deferred_.insert(id);
     return false;
+}
+// Whether a new deletion has to wait. What is missing now may be one of the
+// files that could not be read.
+bool Pass::DeletionWaits() {
+    if (!listing_complete_) result_.deletions_wait = true;
+    return !listing_complete_;
 }
 bool Pass::Accept(const Cloud& cloud, const Local* local, const char* archive_origin, bool deletion) {
     try {
@@ -538,10 +615,14 @@ void Pass::Entry(const std::string& id) {
     const Cloud* cloud = cloud_found == cloud_.end() ? nullptr : &cloud_found->second;
     const auto seen = seen_[id];
 
+    if (held_.count(id)) return;
     if (pending_tombstones_.count(id)) { Defer(id); return; }
     // Tombstones are permanent. When the file is gone, a device that already
     // followed the deletion restores it before any stale copy spreads again.
-    if (!tombstones_.count(id) && baseline && baseline->tombstone) CreateTombstone(id);
+    if (!tombstones_.count(id) && baseline && baseline->tombstone) {
+        if (DeletionWaits()) return;
+        CreateTombstone(id);
+    }
     if (tombstones_.count(id)) { Bury(id, local, cloud, baseline, seen); return; }
     if (pending_entries_.count(id)) { Defer(id); return; }
     // The file is there, it just cannot be exchanged. That is no deletion.
@@ -551,6 +632,7 @@ void Pass::Entry(const std::string& id) {
     const bool cloud_changed = cloud && (!baseline || baseline->cloud != Text(cloud->revision));
     if (!local && !cloud) {
         if (!had_local && !(baseline && baseline->cloud)) return;
+        if (DeletionWaits()) return;
         CreateTombstone(id);
         EntryState entry;
         entry.tombstone = tombstones_[id].revision;
@@ -561,6 +643,7 @@ void Pass::Entry(const std::string& id) {
     if (!local) {
         if (!had_local) { Accept(*cloud, nullptr, nullptr, false); return; }
         if (cloud_changed) { Accept(*cloud, nullptr, nullptr, true); return; }
+        if (DeletionWaits()) return;
         CreateTombstone(id);
         RemoveCloud(layout_.entries / (id + ".md"), cloud->revision);
         cloud_.erase(id);
@@ -640,14 +723,17 @@ Result Pass::Run() {
     files_.EnsureDirectory(state_directory, Place::Library);
     const auto guard = files_.Lock(state_directory / ".lock"); // one pass at a time on this device
     RequireRoot(layout_, files_);
-    auto saved = ReadState();
     // An unmounted cloud drive leaves an empty folder. Filling it would hide
     // the notes under the mount and lose track of the real cloud versions.
-    if (saved && !saved->entries.empty() && files_.Inspect(layout_.marker).kind == ItemKind::Missing)
+    // A state file, damaged or not, says that this device has synced here.
+    if (files_.Inspect(options_.state_file).kind != ItemKind::Missing &&
+        files_.Inspect(layout_.marker).kind == ItemKind::Missing)
         throw Failure(Error::Unavailable, "文件夹里没有原来的同步内容，可能云盘还没有挂载或没有下载完");
     Engine::PrepareLibrary(layout_.root, files_, hooks_, options_.library_id);
+    auto saved = ReadState();
 
     local_ = library_.Load();
+    for (const auto& id : local_.unreadable) Report(text::Utf8(library_.Root() / "entries" / (id + ".md")));
     for (const auto& [id, document] : local_.documents) seen_[id] = Observe(document);
     if (saved) state_ = std::move(*saved);
     else state_.device_id = text::Lower(hooks_.new_uuid());
@@ -664,11 +750,22 @@ Result Pass::Run() {
     for (const auto& item : cloud_) ids.insert(item.first);
     for (const auto& item : tombstones_) ids.insert(item.first);
     for (const auto& item : state_.entries) ids.insert(item.first);
-    for (const auto& id : ids) Entry(id);
+    for (const auto& id : ids) {
+        const auto conflicts = result_.conflicts;
+        try {
+            Entry(id);
+        } catch (const Failure& failure) {
+            // A wrong checksum, media without permission: the others go on.
+            if (failure.code != Error::UnsafeItem && failure.code != Error::MalformedDocument) throw;
+            result_.conflicts = conflicts;
+            held_.insert(id);
+            Report(failure.detail);
+        }
+    }
 
     for (const auto& [id, document] : local_.documents) {
         const auto entry = state_.entries.find(id);
-        if (entry == state_.entries.end() || deferred_.count(id)) continue;
+        if (entry == state_.entries.end() || deferred_.count(id) || held_.count(id)) continue;
         const auto& seen = seen_[id];
         entry->second.asset_path = seen ? Text(seen->path_hash) : Text();
         if (!seen) entry->second.asset_fingerprint.reset();
@@ -681,12 +778,12 @@ Result Pass::Run() {
     }
     WriteState();
     result_.conflicts = std::max(result_.conflicts, RetainedConflicts());
-    result_.skipped = static_cast<int>(local_.unreadable.size());
     return result_;
 }
 } // namespace
 
-Failure::Failure(Error value, std::string_view detail) : std::runtime_error(Message(value, detail)), code(value) {}
+Failure::Failure(Error value, std::string_view about)
+    : std::runtime_error(Message(value, about)), code(value), detail(about) {}
 
 fs::path StatePath(const fs::path& directory, std::string_view library_id) {
     return directory / text::Path("state-" + text::Lower(std::string(library_id)) + ".json");
@@ -696,7 +793,14 @@ std::string CompletionMessage(const Result& result) {
     std::vector<std::string> details = {"已同步"};
     if (result.conflicts > 0) details.push_back("保留 " + std::to_string(result.conflicts) + " 个冲突");
     if (result.deferred > 0) details.push_back(std::to_string(result.deferred) + " 个媒体等待本机文件");
-    if (result.skipped > 0) details.push_back(std::to_string(result.skipped) + " 条格式待整理，未同步");
+    const auto named = [](std::string text, const std::vector<std::string>& files) {
+        return files.empty() ? text : text + "（" + files.front() + (files.size() > 1 ? " 等）" : "）");
+    };
+    if (result.skipped > 0)
+        details.push_back(named(std::to_string(result.skipped) + " 条格式待整理，未同步", result.skipped_files));
+    if (result.damaged > 0)
+        details.push_back(named("云端 " + std::to_string(result.damaged) + " 个文件无法读取", result.damaged_files));
+    if (result.deletions_wait) details.push_back("删除暂缓");
     return text::Join(details, "，");
 }
 

@@ -284,6 +284,17 @@ void Edit(const fs::path& path, const std::optional<std::string>& title, const s
     Put(path, text::Join(lines, "\n") + "\n---\n\n" + body.value_or(old));
 }
 
+// Where this library goes on past a bad file and the Mac's stopped the pass
+// when the fixtures were written. Files are checked in BadFiles().
+const std::map<std::string, std::vector<Json>> kGoesOn = {
+    {"entry is a link", {{1, 0, 0, 0, 0}, {0, 0, 0, 0, 0}, {0, 0, 0, 0, 0}}},
+    {"corrupt asset", {{1, 0, 0, 0, 0}, {0, 0, 0, 0, 0}, {0, 0, 0, 0, 0}, {0, 0, 0, 0, 0}}},
+    {"empty entry", {{1, 0, 0, 0, 0}, {0, 0, 0, 0, 0}, {0, 0, 0, 0, 0}}},
+    {"malformed entry", {{1, 0, 0, 0, 0}, {0, 0, 0, 0, 0}, {0, 0, 0, 0, 0}}},
+    {"unknown file", {{1, 0, 0, 0, 0}, {0, 1, 0, 0, 0}, {0, 0, 0, 0, 0}}},
+    {"malformed tombstone", {{1, 0, 0, 0, 0}, {0, 0, 0, 0, 0}, {0, 0, 0, 0, 0}}},
+    {"tombstone for another id", {{1, 0, 0, 0, 0}, {0, 1, 0, 0, 0}, {0, 0, 0, 0, 0}}},
+};
 void ReplayScenario(const Json& scenario, std::size_t index, const char* dump) {
     World world("scenario", scenario.at("devices").get<std::size_t>());
     std::size_t syncs = 0;
@@ -320,6 +331,10 @@ void ReplayScenario(const Json& scenario, std::size_t index, const char* dump) {
             const auto snapshot = world.Snapshot();
             if (dump) Put(fs::path(dump) / (std::to_string(index) + "-" + std::to_string(syncs) + ".txt"), snapshot);
             const auto label = scenario.at("name").get<std::string>() + " sync " + std::to_string(syncs++);
+            if (const auto ours = kGoesOn.find(scenario.at("name")); ours != kGoesOn.end()) {
+                Check(result == ours->second.at(syncs - 1), label + ": " + result.dump());
+                continue;
+            }
             Check(result == step.at("result"), label + ": " + result.dump() + ", Mac " + step.at("result").dump());
             const bool same = Json(text::Sha256(snapshot).substr(0, 16)) == step.at("snapshot");
             Check(same, label + ": files differ");
@@ -404,7 +419,8 @@ void Privacy() {
     fs::create_directories(world.root / "trap");
     fs::create_directories(world.Local(1) / "conflicts");
     fs::create_directory_symlink(world.root / "trap", world.Local(1) / "conflicts" / kPicture);
-    Check(Kind([&] { world.Sync(1); }) == "UnsafeItem" && Slurp(world.Entry(1, kPicture)) == loser,
+    const auto stuck = world.Sync(1);
+    Check(stuck.skipped == 1 && !stuck.downloaded && !stuck.conflicts && Slurp(world.Entry(1, kPicture)) == loser,
           "no overwrite when the loser cannot be kept");
     fs::remove(world.Local(1) / "conflicts" / kPicture);
     Check(world.Sync(1).downloaded == 1, "winner downloads");
@@ -474,7 +490,7 @@ void NeverADeletion() {
     Put(world.Entry(0, kNote), damaged);
     auto result = world.Sync(0);
     Check(result.skipped == 1 && !result.deleted && fs::exists(world.CloudEntry(kNote)), "a damaged note is not a deletion");
-    Check(CompletionMessage(result) == "已同步，1 条格式待整理，未同步", "and is mentioned");
+    Check(CompletionMessage(result) == "已同步，1 条格式待整理，未同步（entries/" + kNote + ".md）", "and is mentioned");
     Edit(world.Entry(1, kNote), std::nullopt, "第二版", false);
     world.Sync(1);
     world.Sync(0);
@@ -484,6 +500,127 @@ void NeverADeletion() {
     Check(Has(world.ConflictText(kNote), "修好了") && Has(Slurp(world.Entry(0, kNote)), "第二版"), "both kept");
     Put(world.Entry(0, kNote), Document(kNote, "resource", "标题", "/tmp"));
     Check(!world.Sync(0).deleted && fs::exists(world.CloudEntry(kNote)), "turned into a local kind: no deletion either");
+}
+
+// One bad file on either side never stops the others, and is never a deletion.
+void BadFiles() {
+    const auto third = std::string("0a005ce1-1111-4111-8111-111111111113");
+    const auto name = [](const std::string& id) { return "entries/" + id + ".md"; };
+    // Local entries.
+    for (const std::string kind : {"empty", "linked", "large", "link", "folder", "closed"}) {
+        if (kind == "closed" && geteuid() == 0) continue;
+        World world("bad-local-" + kind, 2);
+        for (const auto& id : {kNote, kOther}) Put(world.Entry(0, id), Document(id, "note", "标题", "第一版"));
+        world.Sync(0);
+        world.Sync(1);
+        const auto path = world.Entry(0, kNote);
+        if (kind == "linked") fs::create_hard_link(path, world.root / "second");
+        else if (kind == "closed") chmod(path.c_str(), 0000);
+        else {
+            fs::remove(path);
+            if (kind == "empty") Put(path, "");
+            else if (kind == "large") { Put(path, "x"); fs::resize_file(path, 8 * 1024 * 1024 + 1); }
+            else if (kind == "link") fs::create_symlink(world.root / "nowhere", path);
+            else fs::create_directory(path);
+        }
+        Put(world.Entry(0, third), Document(third, "note", "新的", "也要上传"));
+        fs::remove(world.Entry(0, kOther));
+        auto result = world.Sync(0);
+        Expect(result, 1, 0, 1, 0, 0, kind + " local entry: the others go on");
+        Check(result.skipped == 1 && result.skipped_files == std::vector<std::string>{name(kNote)} && !result.damaged, kind + ": named");
+        Check(fs::exists(world.CloudEntry(kNote)) && !fs::exists(world.Cloud("tombstones/" + kNote + ".json")), kind + ": no deletion");
+        world.Sync(1);
+        Check(fs::exists(world.Entry(1, kNote)), kind + ": nor on the other device");
+        Edit(world.Entry(1, kNote), std::nullopt, "第二版", false);
+        world.Sync(1);
+        result = world.Sync(0);
+        Check(result.skipped == 1 && !result.downloaded, kind + ": not overwritten");
+    }
+    // Cloud entries, tombstones and names nobody knows.
+    const std::map<std::string, std::string> bad = {
+        {"empty entry", name(kNote)}, {"broken entry", name(kNote)}, {"linked entry", name(kNote)}, {"entry link", name(kNote)},
+        {"closed entry", name(kNote)}, {"broken tombstone", "tombstones/" + kNote + ".json"}, {"unknown name", "entries/notes.md"},
+        {"unknown tombstone", "tombstones/x.txt"}, {"empty copy", "entries/" + kNote + " (conflicted copy).md"}};
+    for (const auto& [kind, file] : bad) {
+        if (kind == "closed entry" && geteuid() == 0) continue;
+        World world("bad-cloud", 2);
+        for (const auto& id : {kNote, kOther}) Put(world.Entry(0, id), Document(id, "note", "标题", "第一版"));
+        world.Sync(0);
+        world.Sync(1);
+        const auto good = Slurp(world.CloudEntry(kNote));
+        const auto path = world.Cloud(file);
+        if (kind == "linked entry") fs::create_hard_link(path, world.root / "second");
+        else if (kind == "closed entry") chmod(path.c_str(), 0000);
+        else if (kind == "entry link") { fs::remove(path); fs::create_symlink(world.root / "nowhere", path); }
+        else Put(path, kind.rfind("empty", 0) == 0 ? "" : "{}");
+        Put(world.Entry(0, third), Document(third, "note", "新的", "也要上传"));
+        fs::remove(world.Entry(0, kOther));
+        const bool held = file == name(kNote) || kind == "broken tombstone";
+        if (held) Edit(world.Entry(0, kNote), std::nullopt, "第二版", false);
+        for (int turn = 0; turn < 2; ++turn) {
+            const auto result = world.Sync(0);
+            Expect(result, turn ? 0 : 1, 0, 0, 0, 0, kind + ": the others go on");
+            Check(result.damaged == 1 && result.damaged_files == std::vector<std::string>{"v1/" + file} && result.deletions_wait &&
+                      CompletionMessage(result) == "已同步，云端 1 个文件无法读取（v1/" + file + "），删除暂缓", kind + ": " + CompletionMessage(result));
+        }
+        Check(fs::exists(world.CloudEntry(kOther)) && !fs::exists(world.Cloud("tombstones/" + kOther + ".json")), kind + ": the deletion waits");
+        Check(!fs::exists(world.Entry(0, kOther)), kind + ": and does not come back");
+        // The other device must not take the bad file for a deletion either.
+        const auto other = world.Sync(1);
+        Check(!other.deleted && other.downloaded == 1 && fs::exists(world.Entry(1, kNote)) && fs::exists(world.Entry(1, kOther)), kind + ": other device");
+        fs::remove(path);
+        fs::remove(world.root / "second");
+        if (file == name(kNote)) Put(world.CloudEntry(kNote), good);
+        Expect(world.Sync(0), held ? 1 : 0, 0, 1, 0, 0, kind + ": repaired");
+        Expect(world.Sync(1), 0, held ? 1 : 0, 1, 0, 0, kind + ": then the deletion spreads");
+    }
+    // An entry that is missing from an incomplete listing was not deleted; a
+    // deletion somebody already made is still followed.
+    {
+        World world("incomplete", 2);
+        for (const auto& id : {kNote, kOther}) Put(world.Entry(0, id), Document(id, "note", "标题", "正文"));
+        world.Sync(0);
+        world.Sync(1);
+        fs::remove(world.Entry(0, kOther));
+        world.Sync(0);
+        fs::rename(world.CloudEntry(kNote), world.Cloud("entries/renamed.md"));
+        fs::remove(world.Entry(1, kNote));
+        const auto result = world.Sync(1);
+        Expect(result, 0, 0, 1, 0, 0, "only the known deletion");
+        Check(result.deletions_wait && !fs::exists(world.Entry(1, kOther)) && !fs::exists(world.Cloud("tombstones/" + kNote + ".json")), "missing is not deleted");
+        fs::remove(world.Cloud("tombstones/" + kOther + ".json"));
+        world.Sync(1);
+        Check(!fs::exists(world.Cloud("tombstones/" + kOther + ".json")), "a lost tombstone waits as well");
+        fs::rename(world.Cloud("entries/renamed.md"), world.CloudEntry(kNote));
+        world.Sync(1);
+        Check(fs::exists(world.Cloud("tombstones/" + kOther + ".json")) && fs::exists(world.Cloud("tombstones/" + kNote + ".json")), "until the listing is complete");
+    }
+    // Media.
+    {
+        World world("bad-media", 2);
+        Put(world.root / "p/a.png", "picture");
+        Put(world.Entry(0, kPicture), Document(kPicture, "image", "图", (world.root / "p/a.png").string()));
+        Put(world.Entry(0, kNote), Document(kNote, "note", "标题", "正文"));
+        if (geteuid() != 0) {
+            chmod((world.root / "p").c_str(), 0000);
+            Expect(world.Sync(0), 1, 0, 0, 0, 1, "a folder without permission");
+            chmod((world.root / "p").c_str(), 0700);
+            chmod((world.root / "p/a.png").c_str(), 0000);
+            const auto closed = world.Sync(0);
+            Expect(closed, 0, 0, 0, 0, 0, "a picture without permission");
+            Check(closed.skipped == 1 && closed.skipped_files == std::vector<std::string>{"a.png"}, "is named");
+            chmod((world.root / "p/a.png").c_str(), 0600);
+        } else world.Sync(0);
+        world.Sync(0);
+        const auto asset = "assets/" + text::Sha256("picture") + ".png";
+        Check(fs::exists(world.Cloud(asset)), "uploaded once it can be read");
+        Put(world.Cloud(asset), "half");
+        const auto half = world.Sync(1);
+        Expect(half, 0, 1, 0, 0, 0, "a wrong checksum keeps back its own entry");
+        Check(half.damaged == 1 && half.damaged_files == std::vector<std::string>{"v1/" + asset} && !fs::exists(world.Entry(1, kPicture)), "and is named");
+        Put(world.Cloud(asset), "picture");
+        Expect(world.Sync(1), 0, 1, 0, 0, 0, "then it arrives");
+    }
 }
 
 void CloudPrograms() {
@@ -545,6 +682,16 @@ void CloudPrograms() {
     slow.waiting = "/v1/entries/";
     Expect(online.Sync(1), 0, 0, 0, 0, 1, "online-only entry");
     slow.waiting.clear();
+    // The program takes the file away again just now: wait, it is not damaged.
+    struct Away : PosixFiles {
+        std::string Read(const fs::path& path, std::uint64_t maximum, Place place) override {
+            if (Has(path.string(), "/v1/entries/")) throw Failure(Error::Unavailable, path.string());
+            return PosixFiles::Read(path, maximum, place);
+        }
+    } away;
+    online.files = &away;
+    Check(Kind([&] { online.Sync(1); }) == "Unavailable", "not downloaded yet");
+    online.files = &slow;
     Expect(online.Sync(1), 0, 1, 0, 0, 0, "then it arrives");
 }
 
@@ -561,6 +708,20 @@ void Mounts() {
     fs::remove(world.root / "cloud");
     fs::rename(world.root / "drive", world.root / "cloud");
     Expect(world.Sync(0), 1, 0, 0, 0, 0, "mounted again");
+    // A damaged record of the last pass does not open the empty folder either.
+    const auto state = Slurp(world.StateFile(0));
+    auto older = Json::parse(state);
+    older["version"] = 1;
+    fs::rename(world.root / "cloud", world.root / "drive");
+    fs::create_directory(world.root / "cloud");
+    for (const auto& damaged : {std::string("{"), std::string(), state.substr(0, state.size() / 2), older.dump()}) {
+        Put(world.StateFile(0), damaged);
+        Check(Kind([&] { world.Sync(0); }) == "Unavailable" && fs::is_empty(world.root / "cloud"), "damaged state, empty mount point");
+    }
+    fs::remove(world.root / "cloud");
+    fs::rename(world.root / "drive", world.root / "cloud");
+    Put(world.StateFile(0), "");
+    Expect(world.Sync(0), 0, 0, 0, 0, 0, "damaged state, mounted again");
     // Choosing an emptied folder again is how a person rebuilds it.
     fs::remove_all(world.root / "cloud");
     fs::create_directory(world.root / "cloud");
@@ -573,7 +734,7 @@ void Unsafe() {
     Put(world.Entry(0, kNote), Document(kNote, "note", "标题", "正文"));
     world.Sync(0);
     fs::create_hard_link(world.CloudEntry(kNote), world.root / "second");
-    Check(Kind([&] { world.Sync(1); }) == "UnsafeItem", "hard-linked entry");
+    Check(world.Sync(1).damaged == 1 && !fs::exists(world.Entry(1, kNote)), "hard-linked entry");
     fs::remove(world.root / "second");
     fs::rename(world.Cloud("assets"), world.root / "assets");
     fs::create_directory_symlink(world.root / "assets", world.Cloud("assets"));
@@ -729,6 +890,7 @@ void DeviceCases(const fs::path& fixtures) {
     Privacy();
     LinuxLibrary();
     NeverADeletion();
+    BadFiles();
     CloudPrograms();
     Mounts();
     Unsafe();

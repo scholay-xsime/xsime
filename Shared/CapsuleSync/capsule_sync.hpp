@@ -23,14 +23,15 @@ enum class Error {
     Unavailable,       // the folder is not there now (not mounted, moved away)
     MediaUnavailable,  // handled inside a pass, counted as deferred
     UnsafeItem,        // link, special file, wrong checksum, unknown file
-    MalformedDocument, // a cloud document or tombstone cannot be read
+    MalformedDocument, // handled inside a pass, counted as damaged
     Conflict,          // a file changed during the pass; run again after 1 s
     FileOperation,
 };
 struct Failure : std::runtime_error {
     Error code;
+    std::string detail; // often the path
     // what() is a Chinese sentence for the person.
-    Failure(Error value, std::string_view detail);
+    Failure(Error value, std::string_view about);
 };
 
 enum class ItemKind { Missing, File, Directory, Link, Other };
@@ -104,9 +105,13 @@ struct Result {
     int uploaded = 0, downloaded = 0, deleted = 0;
     int conflicts = 0; // versions kept in the cloud folder's conflicts/, at least those of this pass
     int deferred = 0;  // waiting for a media file or a download
-    int skipped = 0;   // local entries that cannot be read as Capsule documents
+    int skipped = 0;   // local entries or media that cannot be read; left as they are
+    int damaged = 0;   // cloud files that cannot be read; left as they are
+    // A deletion on this device waits until every cloud entry can be read.
+    bool deletions_wait = false;
+    std::vector<std::string> skipped_files{}, damaged_files{}; // some names for the person
 };
-// "已同步", "已同步，保留 2 个冲突", …
+// "已同步", "已同步，保留 2 个冲突", … Names one file of each kind.
 std::string CompletionMessage(const Result& result);
 
 struct Options {
