@@ -20,6 +20,7 @@
 enum {
     output_limit_bytes = 256 * 1024,
     poll_nanoseconds = 25 * 1000 * 1000,
+    group_attempts = 20,
 };
 
 static volatile sig_atomic_t forwarded_signal = 0;
@@ -214,6 +215,14 @@ static void child_main(
     // Accept the observed group, never an errno by itself.
     if (setpgid(0, 0) != 0) {
         const int group_error = errno;
+        // The kernel can also refuse this side while the other one is still
+        // moving the child into its new group. Look again for half a second.
+        for (int attempt = 0;
+             attempt < group_attempts && getpgid(0) != getpid();
+             ++attempt) {
+            pause_briefly();
+            (void)setpgid(0, 0);
+        }
         if (getpgid(0) != getpid()) {
             (void)dprintf(stderr_file,
                 "rimes-timeout: child setpgid (group not established): %s\n",
@@ -361,7 +370,14 @@ int main(int argc, char *argv[]) {
     // proving its own group, and the normal wait path still cleans descendants.
     if (setpgid(child, child) != 0) {
         const int group_error = errno;
-        const pid_t group = getpgid(child);
+        pid_t group = getpgid(child);
+        for (int attempt = 0;
+             attempt < group_attempts && group >= 0 && group != child;
+             ++attempt) {
+            pause_briefly();
+            (void)setpgid(child, child);
+            group = getpgid(child);
+        }
         const bool leader_exited = group < 0 && errno == ESRCH;
         if (group != child && !leader_exited) {
             errno = group_error;
