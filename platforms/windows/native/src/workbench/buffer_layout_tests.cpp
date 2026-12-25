@@ -210,12 +210,37 @@ int main() {
     auto layout=LayoutBuffer(state,width);
     Check(layout.show_live_metrics && layout.auto_send.left > width-140 &&
         layout.close_after.width()==26 && layout.close_after.right < layout.association.left, "Default metrics and compact controls align right");
+    for (const auto mode : {BufferMode::kInput, BufferMode::kGenerate, BufferMode::kTranslate}) {
+      auto labelled=BaseState(); labelled.mode=mode; labelled.ai_text=true;
+      labelled.show_ai_choices=mode==BufferMode::kGenerate; labelled.result_blocks={{L"结果",false}};
+      const auto shown=LayoutBuffer(labelled,width);
+      Check(shown.show_ai_label && BufferLayoutFullyContained(shown) && shown.ai_label.width() == 78,
+          "the AI label fits whole beside every toolbar, also in the narrowest window");
+      labelled.folded=true;
+      Check(!LayoutBuffer(labelled,width).show_ai_label, "a folded Buffer shows no text and no label");
+      labelled.folded=labelled.ai_text=false;
+      Check(!LayoutBuffer(labelled,width).show_ai_label, "text no AI wrote has no label");
+    }
     state.mode=BufferMode::kGenerate; state.show_ai_choices=true; state.busy=true;
     state.reasoning_summary=L"正在整理公开信息"; state.result_blocks={{L"第一块",true},{L"第二块",true}};
     layout=LayoutBuffer(state,width);
     Check(BufferLayoutFullyContained(layout) && layout.show_reasoning &&
         layout.ai_model.right < layout.ai_effort.left && layout.ai_effort.right < layout.association.left,
         "ChatGPT controls and public summary fit narrow and wide windows");
+    for (std::size_t count = 0; count <= 5; ++count) {
+      auto stream=BaseState(); stream.mode=BufferMode::kGenerate; stream.stream=true;
+      stream.show_ai_choices=stream.ai_text=true; stream.source_blocks.clear(); stream.result_blocks.clear();
+      for (std::size_t i = 0; i < count; ++i) stream.readings.push_back({std::to_wstring(i + 1), {{L"今天天气很好。",false}}, i == 0});
+      const auto shown=LayoutBuffer(stream,width);
+      Check(BufferLayoutFullyContained(shown) && shown.show_source && shown.show_result && !shown.show_edit && shown.show_live_metrics,
+          "stream input keeps pinyin, readings and key hint inside the window");
+      Check(shown.more_rails.size() + 1 == (std::max)(count, std::size_t{1}), "one line for each reading");
+      for (std::size_t i = 0; i < shown.more_rails.size(); ++i)
+        Check(shown.more_rails[i].top >= (i ? shown.more_rails[i-1] : shown.result_rail).bottom &&
+              std::abs(shown.more_rails[i].height() - shown.result_rail.height()) < .01f, "readings do not overlap");
+      stream.folded=true;
+      Check(LayoutBuffer(stream,width).height_dip == 35, "folding hides every reading");
+    }
   }
   ExpectContained(BaseState(), "default contained");
   if (g_failures) {

@@ -12,6 +12,7 @@
 #include "../workbench/local_translation.hpp"
 #include "../workbench/local_gateway.hpp"
 #include "../workbench/user_lexicon.hpp"
+#include "../workbench/lexicon_review.hpp"
 #include "autostart.hpp"
 #include "../schemes/scheme_library.hpp"
 #include "broker_connection.hpp"
@@ -231,6 +232,9 @@ int wmain(const int argc, wchar_t** argv) {
   runtime.user_data_directory = options.engine.user_data_dir;
   runtime.user_lexicon = std::make_shared<workbench::UserLexiconService>(
       engine, options.engine.user_data_dir / L".lexicon-transfer");
+  if (security.session_id() != 0 && !options.serve_once)
+    runtime.lexicon_review = std::make_shared<workbench::LexiconReview>(
+        runtime.user_lexicon, options.engine.user_data_dir / L"lexicon-review", workbench::ConnectLexicon(runtime));
   if (imported) runtime.SetImportedSchema(imported->schema, imported->package.id);
   workbench::UiCommands commands;
   runtime.restart_broker = [&options, &commands](std::string* failure) {

@@ -153,7 +153,9 @@ Json OfficialPluginStore::State(const std::string& id) {
   // new store starts ChatGPT uninstalled; explicit receipts always win above.
   const bool optional_codex = id == "builtin.codex-cli" && !legacy &&
       migration.value("defaultsVersion", 1) >= 2;
-  const bool available = !optional_codex && (legacy || entry.at("platforms").at("windows").at("distribution") == "bundled");
+  // Added after 1.2.2. People switch these on themselves, new or not.
+  const bool added = id == official::kClaude || id == official::kLexicon || official::Instrument(id) || official::ChoosesConnector(id);
+  const bool available = !added && !optional_codex && (legacy || entry.at("platforms").at("windows").at("distribution") == "bundled");
   return {{"grant", "bundled-" + entry.at("sha256").get<std::string>()}, {"installed", available},
           {"enabled", available}, {"bundled", true}, {"sha256", entry.at("sha256")}};
 }

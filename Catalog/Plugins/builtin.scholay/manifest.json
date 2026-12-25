@@ -30,6 +30,10 @@
     "macos": {
       "distribution": "download",
       "legacyID": "builtin.scholay"
+    },
+    "windows": {
+      "distribution": "bundled",
+      "legacyID": "builtin.scholay"
     }
   },
   "runtime": "host-interpreted",
@@ -37,5 +41,5 @@
   "sdkVersion": 1,
   "summaryEN": "Reference official plugin; user data remains owned by the RIMES host.",
   "summaryZH": "检索学术论文，把一个观点改写成带夹注的正文与对应参考文献。",
-  "version": "0.1.0"
+  "version": "0.2.0"
 }

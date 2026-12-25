@@ -25,7 +25,7 @@ public:
                           nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_HIDDEN, nullptr);
     if (handle_ == INVALID_HANDLE_VALUE)
       throw std::runtime_error(
-          "方案仍在使用或正在维护，请先退出 RIMES 后重试。");
+          "方案仍在使用或正在维护，请先退出输入法后重试。");
   }
   ~UsageLock() { CloseHandle(handle_); }
   UsageLock(const UsageLock &) = delete;

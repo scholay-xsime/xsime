@@ -29,6 +29,10 @@
     "macos": {
       "distribution": "bundled",
       "legacyID": "builtin.lexicon-review"
+    },
+    "windows": {
+      "distribution": "bundled",
+      "legacyID": "builtin.lexicon-review"
     }
   },
   "runtime": "host-interpreted",

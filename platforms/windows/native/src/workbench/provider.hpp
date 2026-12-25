@@ -38,6 +38,15 @@ struct Settings {
   std::string schema = "rime_ice", base_url, model, target_language = "English";
   std::string ai_connector = "openai-compatible", codex_path, codex_model;
   std::string chatgpt_model = "gpt-6-sol", chatgpt_effort = "medium";
+  // The connector's own program and model, then the Buffer plug-in's choices.
+  std::string claude_path, claude_cli_model;
+  std::string claude_model = "claude-opus-5-5", claude_effort = "medium";
+  // Which connector polishes and writes formulas; empty is the current one.
+  std::string polisher_connector, latex_connector, reference_connector;
+  std::string reference_style = "gbt7714", morse_speed = "standard";
+  // 意识流输入 asks often, so it keeps its own connector like on the Mac.
+  std::string stream_connector = "openai-compatible", stream_pace = "balanced";
+  unsigned stream_candidates = 5;
   std::string translation_provider = "local";
   std::string source_language = "Chinese";
   bool translation_speech = false;
@@ -57,6 +66,15 @@ struct Settings {
   unsigned capsule_modifiers = MOD_ALT | MOD_SHIFT, capsule_key = 'C';
   unsigned capture_modifiers = MOD_ALT | MOD_SHIFT, capture_key = '4';
 };
+inline constexpr const char* kCodexKind = "codex-cli";
+inline constexpr const char* kClaudeKind = "claude-code-cli";
+inline constexpr const char* kApiKind = "openai-compatible";
+inline bool ConnectorKind(const std::string& kind) {
+  return kind == kCodexKind || kind == kClaudeKind || kind == kApiKind;
+}
+inline bool ValidStreamChoices(unsigned candidates, const std::string& pace) {
+  return candidates >= 1 && candidates <= 5 && (pace == "fast" || pace == "balanced" || pace == "stable");
+}
 void MigrateConnections(Settings* settings);
 bool SelectConnection(Settings* settings, const std::string& id);
 bool ValidConnections(const Settings& settings);

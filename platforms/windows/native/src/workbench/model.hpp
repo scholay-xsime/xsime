@@ -20,13 +20,15 @@ struct Block {
   std::string text;
   std::string language;
   bool external = false;
+  bool by_ai = false;  // An AI wrote it: shown with the AI label.
 };
-enum class InputKind { kCommit, kDirect, kExternal };
+enum class InputKind { kCommit, kDirect, kExternal, kExternalAI };
 struct Delivery {
   std::uint64_t request = 0;
   Target target;
   Block block;
   bool result = false;
+  bool separate = false;  // Text the model does not hold itself.
 };
 struct Generation {
   std::uint64_t id = 0, revision = 0, settings_revision = 0;
@@ -41,6 +43,9 @@ struct Generation {
   // Per-request observers, guarded by Runtime identity and grant checks.
   std::function<bool(const std::string&)> snapshot;
   std::function<bool(bool, const std::string&)> progress;
+  bool by_ai = true;  // Only a local translator says it is not.
+  bool whole = false;  // One finished text, never split into pieces.
+  std::string request_body;  // A ready API request instead of the two texts.
 };
 // Pure state machine. Broker serializes calls. Nothing here persists source
 // text.
@@ -71,6 +76,7 @@ class Model {
   std::string SourceText() const;
   std::string ResultText() const;
   bool CompleteResult() const;
+  bool ShowsAIText() const;
   bool NeedsTranslation() const;
   // Language/owner changes retire only mutable output. Children whose source
   // has already been delivered remain immutable until sent or discarded.
@@ -97,6 +103,8 @@ class Model {
   Results ParkResults(); // caller has cancelled generation and excluded Pending()
   void RestoreResults(Results state);
   std::optional<Delivery> Send(bool all);
+  // Text kept elsewhere (意识流输入): the caller retires it after the answer.
+  std::optional<Delivery> SendText(Block block);
   // Shared monotonic wire sequence for explicit native peripheral delivery.
   std::uint64_t ReserveDeliveryRequest() { return next_request_++; }
   std::optional<Delivery> Acknowledge(std::uint64_t request, Target target,

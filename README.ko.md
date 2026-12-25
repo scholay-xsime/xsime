@@ -59,15 +59,15 @@
 | 플러그인 | ID | 버전 | 기본 설치 | 기본 상태 |
 |---|---|---:|---|---|
 | ChatGPT | `builtin.codex-cli` | 1.1 | XSIME에 포함 | 사용 |
-| Claude | `builtin.claude-code-cli` | 1.1 | XSIME에 포함 | 사용 |
+| Claude | `builtin.claude-code-cli` | 1.3.0 | XSIME에 포함 | 사용 |
 | AI API | `builtin.openai-compatible` | 1.0 | XSIME에 포함 | 사용 |
-| Reference | `builtin.scholay` | 0.1 | XSIME에 포함 | 사용 |
-| Polisher | `builtin.polisher` | 0.1 | XSIME에 포함 | 사용 |
-| LaTeX | `builtin.latex` | 0.1 | XSIME에 포함 | 사용 |
+| Reference | `builtin.scholay` | 0.2.0 | XSIME에 포함 | 사용 |
+| Polisher | `builtin.polisher` | 1.2.0 | XSIME에 포함 | 사용 |
+| LaTeX | `builtin.latex` | 1.2.0 | XSIME에 포함 | 사용 |
 | 실시간 번역 | `builtin.apple-translation` | 2.2 | XSIME에 포함 | 사용 |
-| 의식의 흐름 입력 | `builtin.stream-input` | 1.4 | XSIME에 포함 | 사용 |
-| 전자 음악 | `builtin.music` | 0.2.3 | XSIME에 포함 | 사용 |
-| 모스 부호 | `builtin.morse` | 0.1.0 | XSIME에 포함 | 사용 |
+| 의식의 흐름 입력 | `builtin.stream-input` | 1.5.0 | XSIME에 포함 | 사용 |
+| 전자 음악 | `builtin.music` | 0.3.0 | XSIME에 포함 | 사용 |
+| 모스 부호 | `builtin.morse` | 0.2.0 | XSIME에 포함 | 사용 |
 
 표의 플러그인은 모두 XSIME에 포함되며, 새로 설치하면 기본적으로 켜집니다.
 

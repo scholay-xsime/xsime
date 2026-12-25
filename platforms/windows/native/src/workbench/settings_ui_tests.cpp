@@ -2,6 +2,7 @@
 #include "buffer_hotkey.hpp"
 #include "window.hpp"
 #include "user_lexicon.hpp"
+#include "window_picture.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -900,7 +901,7 @@ void TestCodexConnectorSelector() {
   Click(window, Layout(window, draft).nav[3]);
   Check(!GetDlgItem(window, 6005) && IsVisibleWithinFixture(GetDlgItem(window, 6060), window) &&
       IsVisibleWithinFixture(GetDlgItem(window, 6062), window), "connector selection uses three cards");
-  Check(!IsWindowEnabled(GetDlgItem(window, 6061)), "unimplemented Claude connector stays disabled");
+  Check(IsWindowEnabled(GetDlgItem(window, 6061)), "Claude can be chosen");
   Check(IsVisibleWithinFixture(GetDlgItem(window,6040),window) &&
       !IsVisibleWithinFixture(GetDlgItem(window,6008),window) &&
       !IsVisibleWithinFixture(GetDlgItem(window,6006),window), "Codex detail prioritizes authorization and hides API secrets");
@@ -1381,9 +1382,9 @@ void TestConnectorInteractions() {
   const auto tick = [&] { SendMessageW(window,WM_TIMER,13,0); };
   Check(!IsWindowEnabled(h(6009)) && !IsWindowEnabled(h(6042)), "missing API config gates discovery and activation");
   const int initial = saves; press(6061);
-  Check(saves == initial, "disabled Claude cannot alter settings");
+  Check(current.ai_connector == workbench::kClaudeKind && saves == initial+1 && visible(6040) && !visible(6008), "Claude card activates immediately, without an API key field");
   press(6060);
-  Check(current.ai_connector == "codex-cli" && saves == initial+1, "ChatGPT card activates immediately");
+  Check(current.ai_connector == "codex-cli" && saves == initial+2, "ChatGPT card activates immediately");
   WaitUntil([&] { tick(); return IsWindowEnabled(h(6040)); }, "authorization status check completes");
   press(6040);
   WaitUntil([&] { tick(); return visible(6065); }, "login publishes copy link during waiting");
@@ -1392,7 +1393,7 @@ void TestConnectorInteractions() {
   WaitUntil([&] { tick(); return IsWindowEnabled(h(6040)) && !visible(6065); }, "cancel retires login and removes URL");
   allow_login = true; press(6040);
   WaitUntil([&] { tick(); return authorized && IsWindowEnabled(h(6040)); }, "login can succeed after cancellation");
-  Check(login_attempts == 2 && saves == initial+1, "authorization progress never rewrites settings");
+  Check(login_attempts == 2 && saves == initial+2, "authorization progress never rewrites settings");
   press(6062);
   Check(current.ai_connector == "openai-compatible", "API card reactivates saved provider immediately");
   press(6001);
@@ -1408,7 +1409,7 @@ void TestConnectorInteractions() {
   const int before_delete = saves; press(6003);
   Check(confirms == 1 && saves == before_delete && current.active_connection == created, "cancelled deletion preserves settings without saving");
   confirm = true; press(6003);
-  Check(confirms == 2 && current.active_connection != created && current.connections.size() == 2, "confirmed deletion removes only selected provider");
+  Check(confirms == 2 && current.active_connection != created && current.connections.size() == 3, "confirmed deletion removes only selected provider");
   host.OpenPage(nullptr,ui::SettingsPage::kApi,1,false);
   const bool was_enabled = current.gateway_enabled; press(6050);
   Check(current.gateway_enabled != was_enabled && !IsWindowEnabled(h(6056)), "gateway switch applies immediately and disables copy when off");
@@ -1704,6 +1705,16 @@ void TestCapsuleRecordingSettings() {
   callbacks.load = [] { return workbench::Settings{}; };
   callbacks.load_clipboard_recording = [&] { return enabled; };
   callbacks.save_clipboard_recording = [&](bool value, std::string*) { enabled = value; ++saves; return true; };
+  using Cloud = workbench::SettingsUiCallbacks;
+  Cloud::CloudFolder folder{false, L"未设置"};
+  std::vector<Cloud::CloudAction> cloud;
+  callbacks.cloud_folder = [&] { return folder; };
+  callbacks.cloud_action = [&](Cloud::CloudAction action, HWND owner) {
+    Check(IsWindow(owner), "the folder dialog belongs to the settings window");
+    cloud.push_back(action);
+    if (action != Cloud::CloudAction::kSync)
+      folder = action == Cloud::CloudAction::kChoose ? Cloud::CloudFolder{true, L"犀术 · 已同步"} : Cloud::CloudFolder{false, L"未设置"};
+  };
   workbench::SettingsUiHost host(callbacks);
   host.OpenPage(nullptr, ui::SettingsPage::kCapsule);
   const auto toggle = GetDlgItem(host.hwnd(), 424);
@@ -1711,12 +1722,42 @@ void TestCapsuleRecordingSettings() {
         "Capsule settings expose the default-on recording preference");
   SendMessageW(toggle, BM_CLICK, 0, 0);
   Check(!enabled && saves == 1 && host.IsOpen(), "recording changes apply immediately without closing settings");
+  const auto shown = [&](int id) { return IsVisibleWithinFixture(GetDlgItem(host.hwnd(), id), host.hwnd()); };
+  const auto label = [&](int id) { wchar_t text[200]{}; GetWindowTextW(GetDlgItem(host.hwnd(), id), text, 200); return std::wstring(text); };
+  Check(shown(459) && shown(456) && !shown(457) && !shown(458) && label(459).ends_with(L"未设置"), "cloud sync starts with choosing a folder");
+  SendMessageW(GetDlgItem(host.hwnd(), 456), BM_CLICK, 0, 0);
+  Check(shown(457) && shown(458) && label(456) == L"更换文件夹…" && label(459).ends_with(L"犀术 · 已同步"), "a chosen folder shows its state and actions");
+  wchar_t pictures[1024]{};
+  if (GetEnvironmentVariableW(L"XSIME_TEST_PICTURES", pictures, 1024)) {
+    const auto com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    workbench::SaveWindowPicture(host.hwnd(), std::filesystem::path(pictures) / L"settings-capsule-cloud.png");
+    if (SUCCEEDED(com)) CoUninitialize();
+  }
+  SendMessageW(GetDlgItem(host.hwnd(), 457), BM_CLICK, 0, 0);
+  folder.status = L"犀术 · 正在同步…";
+  SendMessageW(host.hwnd(), WM_TIMER, 11, 0);
+  Check(label(459).ends_with(L"正在同步…"), "the state follows the work without reopening the page");
+  const auto box = [&](int id) { RECT r{}; GetWindowRect(GetDlgItem(host.hwnd(), id), &r); return r; };
+  const auto usual = box(457).top;
+  folder.status = L"犀术 · 已同步，2 条格式待整理，未同步（3F2504E0-4F89-11D3-9A0C-0305E82C3301.md 等），"
+                  L"云端 1 个文件无法读取（7C9E6679-7425-40DE-944B-E07FC1F90AE7.md），删除暂缓";
+  SendMessageW(host.hwnd(), WM_TIMER, 11, 0);
+  Check(box(457).top > usual && box(459).bottom <= box(457).top && shown(457) && shown(458), "a long state pushes the buttons down");
+  if (pictures[0]) {
+    const auto com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    workbench::SaveWindowPicture(host.hwnd(), std::filesystem::path(pictures) / L"settings-capsule-cloud-files.png");
+    if (SUCCEEDED(com)) CoUninitialize();
+  }
+  SendMessageW(GetDlgItem(host.hwnd(), 458), BM_CLICK, 0, 0);
+  Check(cloud == std::vector{Cloud::CloudAction::kChoose, Cloud::CloudAction::kSync, Cloud::CloudAction::kStop} && !shown(457),
+        "each button does its own thing");
   host.Close(); host.OpenPage(nullptr, ui::SettingsPage::kCapsule);
   Check(!enabled && saves == 1, "reopening settings does not restore a default over the saved preference");
   SendMessageW(GetDlgItem(host.hwnd(), 424), BM_CLICK, 0, 0);
   Check(enabled && saves == 2, "recording can resume immediately");
   host.OpenPage(nullptr, ui::SettingsPage::kMailbox);
   Check(!IsVisibleWithinFixture(GetDlgItem(host.hwnd(), 424), host.hwnd()), "recording belongs only to Capsule settings");
+  Check(!shown(456) && !shown(459), "so does its cloud folder");
 }
 void TestGlobalShortcutsAndWindowPreferences() {
   workbench::Settings current; int saves = 0, moves = 0, restarts = 0, lexicons = 0;

@@ -17,8 +17,9 @@ MCP, hooks, rules, skills or projects. Login runs asynchronously, can be cancell
 and is checked using the official CLI. Text generation continues to use the
 existing restricted, ephemeral, tool-free process and validated JSONL output.
 The AI page has ChatGPT, Claude and AI Provider selection cards. Selecting a supported
-card immediately activates its connector. Claude and OpenRouter Native Decisions/Jev
-routes are explicitly disabled until implemented. The ChatGPT panel shows availability,
+card immediately activates its connector. Claude runs through the locally installed
+Claude Code CLI with tools disabled; its model and effort are kept apart from ChatGPT's.
+OpenRouter Native Decisions/Jev routes are disabled until implemented. The ChatGPT panel shows availability,
 authorization progress, cancellation and an explicit private login-link copy action;
 path/model overrides live under Advanced. The Provider panel has documentation, model
 discovery and route status, with unavailable actions disabled. Switching sidebar pages

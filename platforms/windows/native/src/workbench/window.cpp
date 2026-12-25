@@ -1,4 +1,6 @@
 ﻿#include "ai_choices.hpp"
+#include "claude_cli.hpp"
+#include "official_features.hpp"
 #include "../core/product_brand.hpp"
 #include "rimes_version.hpp"
 #include "window.hpp"
@@ -31,6 +33,8 @@
 #include "buffer_anchor.hpp"
 #include "settings_ui.hpp"
 #include "user_lexicon.hpp"
+#include "instruments.hpp"
+#include "lexicon_review.hpp"
 #include "translation_speech.hpp"
 #include "../peripherals/window.hpp"
 
@@ -201,6 +205,7 @@ struct Window {
   void Paste();
   void ApplyHit(ui::BufferHitKind hit);
   void PopupModeMenu();
+  bool OpenInstrument(const std::string& id, ui::ThemeId chosen);
   void PopupTranslationLanguage(bool source);
   std::uint64_t SpeechBlockAt(float x, float y);
   void PopupAIChoice(bool model);
@@ -230,10 +235,37 @@ ui::BufferPaintState Window::MakePaintState(const core::Json& state) const {
   paint.auto_send_seconds = state.value("auto_send_seconds", 0U);
   paint.close_after_send = state.value("close_after_send", false);
   paint.live_metrics = Wide(state.value("live_metrics", std::string()));
-  paint.show_ai_choices = state.value("plugin", "") == "builtin.codex-cli";
-  paint.ai_model = Wide(state.value("chatgpt_model", "gpt-6-sol"));
-  for (const auto& choice : kChatGPTModels) if (state.value("chatgpt_model", "") == choice.id) paint.ai_model = choice.title;
-  paint.ai_effort = Wide(state.value("chatgpt_effort", "medium"));
+  const auto plugin_id = state.value("plugin", ""), connector = state.value("connector", "");
+  const bool claude = connector == kClaudeKind, chatgpt = connector == kCodexKind;
+  paint.show_ai_choices = plugin_id == official::kCodex || plugin_id == official::kClaude || official::ChoosesConnector(plugin_id);
+  paint.show_ai_effort = claude || chatgpt;
+  if (official::ChoosesConnector(plugin_id)) {
+    // These plug-ins choose the connector; its model is set where it is used.
+    paint.ai_model = claude ? L"Claude" : chatgpt ? L"ChatGPT" : L"AI Provider";
+  } else {
+    paint.ai_model = Wide(state.value(claude ? "claude_model" : "chatgpt_model", ""));
+    for (const auto& choice : kChatGPTModels) if (chatgpt && state.value("chatgpt_model", "") == choice.id) paint.ai_model = choice.title;
+    for (const auto& choice : kClaudeModels) if (claude && state.value("claude_model", "") == choice.id) paint.ai_model = choice.title;
+  }
+  paint.ai_effort = Wide(state.value(claude ? "claude_effort" : "chatgpt_effort", "medium"));
+  if (plugin_id == official::kReference) {
+    paint.show_ai_effort = true;
+    paint.ai_effort = Wide(reference::StyleTitle(reference::ParseStyle(runtime.Configuration().reference_style)));
+  }
+  if (const auto stream = state.find("stream"); stream != state.end()) {
+    paint.stream = paint.show_ai_effort = true;
+    paint.ai_effort = Wide(stream->value("pace", std::string())) + L" · " + std::to_wstring(stream->value("candidates", 5U));
+    paint.live_metrics = Wide(stream->value("status", std::string()));
+    for (const auto& row : stream->at("rows")) {
+      ui::BufferReadingView reading;
+      for (const auto& chip : row) {
+        if (const auto number = chip.value("ordinal", 0ULL)) reading.number = std::to_wstring(number);
+        reading.selected = reading.selected || chip.value("selected", false);
+        reading.blocks.push_back({Wide(chip.value("text", std::string())), chip.value("old", false)});
+      }
+      if (!reading.blocks.empty()) paint.readings.push_back(std::move(reading));
+    }
+  }
   paint.translation_speech = state.value("translation_speech", false);
   paint.translation_controls_enabled = state.value("translation_controls_enabled", true);
   auto language_title = [](const std::string& value) {
@@ -290,6 +322,7 @@ ui::BufferPaintState Window::MakePaintState(const core::Json& state) const {
   paint.paste_enabled = status != "Sending...";
   paint.preedit = Wide(state.value("preedit", std::string()));
   paint.preview = Wide(state.value("preview", std::string()));
+  paint.ai_text = state.value("ai_text", false);
   paint.reasoning_summary = Wide(state.value("reasoning_summary", std::string()));
   if (paint.mode == ui::BufferMode::kTranslate && !has_result) {
     paint.result_hint = (status == "Buffer" || status == "Ready" || status == "Delivered")
@@ -319,6 +352,17 @@ ui::BufferPaintState Window::MakePaintState(const core::Json& state) const {
   else if (!paint.busy && paint.mode != ui::BufferMode::kInput && !has_result &&
            !state.value("generation_ready", true))
     paint.result_hint = Wide(state.value("generation_unavailable", std::string()));
+  if (paint.stream) {
+    paint.status = messages.contains(status) ? messages.at(status) : Wide(status);
+    paint.live_metrics = paint.status;
+    paint.empty_hint = paint.capturing ? L"连续输入全拼" : paint.empty_hint;
+    paint.result_hint = state.value("generation_ready", true) ? L"等待解码" : Wide(state.value("generation_unavailable", std::string()));
+    // Before a reading is complete the button asks once more.
+    const bool ready = state.value("complete_result", false);
+    paint.send_enabled = paint.capturing && paint.bound && has_source && (ready || !paint.busy) &&
+        !state.value("pending", false) && !state.value("uncertain", false);
+    paint.copy_enabled = ready && !state.value("pending", false);
+  }
   return paint;
 }
 
@@ -345,6 +389,21 @@ void Window::EnsureSettings() {
       peripherals->SetCollectClipboard(enabled);
       return true;
     } catch (const std::exception& failure) { if (error) *error = failure.what(); return false; }
+  };
+  cb.cloud_folder = [this] {
+    SettingsUiCallbacks::CloudFolder result;
+    if (!peripherals) { result.status = L"不可用"; return result; }
+    const auto state = peripherals->CloudState();
+    result.chosen = !state.folder.empty();
+    result.status = state.phase == peripherals::CloudSync::State::Phase::kOff ? L"未设置"
+        : Wide(state.folder.empty() ? state.message : state.folder + " · " + state.message);
+    return result;
+  };
+  cb.cloud_action = [this](SettingsUiCallbacks::CloudAction action, HWND owner) {
+    if (!peripherals) return;
+    if (action == SettingsUiCallbacks::CloudAction::kChoose) peripherals->ChooseCloudFolder(owner);
+    else if (action == SettingsUiCallbacks::CloudAction::kSync) peripherals->SyncCloudNow();
+    else peripherals->StopCloudSync(owner);
   };
   cb.save_connections = [this](Settings value, const std::map<std::string, std::wstring>& secrets, std::string* error) {
     if (!SaveWithGlobalHotkeys(value, [&] { return runtime.Configure(value, L"", false, error, secrets); }, error)) return false;
@@ -396,8 +455,17 @@ void Window::EnsureSettings() {
                   L"\n日志：" + runtime.log_directory.wstring() + L"\n设置与历史：%LOCALAPPDATA%\\RIMES";
   cb.move_buffer_to_screen = [this] { MoveBufferToCurrentScreen(); };
   cb.restart_broker = runtime.restart_broker;
-  if (runtime.user_lexicon) cb.open_lexicon = [service = runtime.user_lexicon](HWND owner, ui::ThemeId selected_theme) {
-    ShowUserLexicon(owner, service, selected_theme);
+  if (runtime.user_lexicon) cb.open_lexicon = [this](HWND owner, ui::ThemeId selected_theme) {
+    std::function<void(HWND, ui::ThemeId)> review;
+    if (runtime.lexicon_review && runtime.lexicon_review->Enabled())
+      review = [service = runtime.lexicon_review](HWND parent, ui::ThemeId chosen) { ShowLexiconReview(parent, service, chosen); };
+    ShowUserLexicon(owner, runtime.user_lexicon, selected_theme, std::move(review));
+  };
+  cb.open_plugin = [this](const std::string& id, HWND owner, ui::ThemeId selected_theme) {
+    if (official::Instrument(id)) return OpenInstrument(id, selected_theme);
+    if (id != official::kLexicon || !runtime.lexicon_review) return false;
+    ShowLexiconReview(GetAncestor(owner, GA_ROOT), runtime.lexicon_review, selected_theme);
+    return true;
   };
   cb.open_maintenance_location = [this](unsigned action) {
     auto path = action == 0 ? runtime.log_directory : action == 1 ? runtime.user_data_directory : std::filesystem::path{};
@@ -508,12 +576,28 @@ HMENU Window::BuildOwnerMenu(const std::vector<ui::OwnerMenuItem>& items) {
   return menu;
 }
 
+bool Window::OpenInstrument(const std::string& id, ui::ThemeId chosen) {
+  InstrumentCallbacks callbacks;
+  callbacks.enabled = [&service = runtime, id] { return service.PluginEnabled(id); };
+  if (!callbacks.enabled()) return false;
+  runtime.PauseCapture();
+  // No owner: neither covers the Buffer nor closes with the settings.
+  if (id == official::kMusic) { ShowMusic(nullptr, chosen, std::move(callbacks)); return true; }
+  callbacks.stage = [&service = runtime](const std::string& text) { return service.StageExternal(text); };
+  callbacks.load_speed = [&service = runtime] { return service.Configuration().morse_speed; };
+  callbacks.save_speed = [&service = runtime](const std::string& speed) { service.SetMorseSpeed(speed); };
+  ShowMorse(nullptr, chosen, std::move(callbacks));
+  return true;
+}
 void Window::PopupModeMenu() {
-  const auto plugins = runtime.BufferPlugins();
+  const auto plugins = runtime.BufferPlugins(), instruments = runtime.Instruments();
   const auto selected = runtime.Snapshot().value("plugin", "");
   std::vector<ui::OwnerMenuItem> items;
   for (std::size_t i = 0; i < plugins.size(); ++i)
     items.push_back({static_cast<UINT>(kModeInput + i), Wide(plugins[i].name), plugins[i].id == selected});
+  if (!instruments.empty()) items.push_back({0, L"", false, true});
+  for (std::size_t i = 0; i < instruments.size(); ++i)
+    items.push_back({static_cast<UINT>(kModeInput + plugins.size() + i), Wide(instruments[i].name)});
   auto menu = BuildOwnerMenu(items);
   POINT cursor{};
   GetCursorPos(&cursor);
@@ -523,6 +607,8 @@ void Window::PopupModeMenu() {
   DestroyMenu(menu);
   if (command >= kModeInput && static_cast<std::size_t>(command - kModeInput) < plugins.size())
     runtime.SelectBufferPlugin(plugins[command - kModeInput].id);
+  else if (command >= kModeInput && static_cast<std::size_t>(command - kModeInput) < plugins.size() + instruments.size())
+    OpenInstrument(instruments[command - kModeInput - plugins.size()].id, ActiveTheme());
   InvalidateRect(window, nullptr, FALSE);
 }
 
@@ -566,8 +652,55 @@ std::uint64_t Window::SpeechBlockAt(float x, float y) {
 
 void Window::PopupAIChoice(bool model) {
   const auto config = runtime.Configuration();
+  const auto snapshot = runtime.Snapshot();
+  const auto plugin = snapshot.value("plugin", "");
+  const auto connector = snapshot.value("connector", "");
+  const bool claude = connector == kClaudeKind;
+  constexpr const char* connectors[] = {kCodexKind, kClaudeKind, kApiKind};
   std::vector<ui::OwnerMenuItem> items;
-  if (model) {
+  std::size_t count = 0;
+  if (!model && plugin == official::kStream) {
+    constexpr const char* paces[] = {"fast", "balanced", "stable"};
+    constexpr const wchar_t* names[] = {L"灵敏", L"平衡", L"稳定"};
+    for (UINT i = 0; i < 3; ++i) items.push_back({3100 + i, names[i], config.stream_pace == paces[i]});
+    items.push_back({0, L"", false, true});
+    for (UINT i = 1; i <= 5; ++i)
+      items.push_back({3102 + i, L"最多 " + std::to_wstring(i) + L" 个候选", config.stream_candidates == i});
+    const auto choices = BuildOwnerMenu(items);
+    POINT at{}; GetCursorPos(&at);
+    const auto picked = TrackPopupMenu(choices, TPM_RETURNCMD | TPM_NONOTIFY, at.x, at.y, 0, window, nullptr);
+    DestroyMenu(choices);
+    if (picked < 3100 || picked > 3107) return;
+    const auto pace = picked < 3103 ? std::string(paces[picked - 3100]) : config.stream_pace;
+    if (!runtime.SetStreamChoices(picked < 3103 ? config.stream_candidates : static_cast<unsigned>(picked - 3102), pace)) MessageBeep(MB_OK);
+    return;
+  }
+  if (!model && plugin == official::kReference) {
+    const auto& styles = reference::Styles();
+    for (std::size_t i = 0; i < styles.size(); ++i)
+      items.push_back({static_cast<UINT>(3100 + i), Wide(reference::StyleTitle(styles[i])), config.reference_style == reference::StyleID(styles[i])});
+    items.push_back({0, L"", false, true});
+    items.push_back({3199, L"检索密钥…"});
+    const auto choices = BuildOwnerMenu(items);
+    POINT at{}; GetCursorPos(&at);
+    const auto picked = TrackPopupMenu(choices, TPM_RETURNCMD | TPM_NONOTIFY, at.x, at.y, 0, window, nullptr);
+    DestroyMenu(choices);
+    if (picked == 3199) { runtime.PauseCapture(); ShowReferenceKey(window, theme); return; }
+    if (picked < 3100 || static_cast<std::size_t>(picked - 3100) >= styles.size()) return;
+    if (!runtime.SetReferenceStyle(reference::StyleID(styles[picked - 3100]))) MessageBeep(MB_OK);
+    return;
+  }
+  if (model && official::ChoosesConnector(plugin)) {
+    constexpr const wchar_t* names[] = {L"ChatGPT", L"Claude", L"AI Provider"};
+    for (UINT i = 0; i < 3; ++i) items.push_back({3100 + i, names[i], connector == connectors[i]});
+    count = 3;
+  } else if (claude) {
+    count = model ? kClaudeModels.size() : kClaudeEfforts.size();
+    for (std::size_t i = 0; i < count; ++i)
+      items.push_back({static_cast<UINT>(3100 + i),
+          model ? std::wstring(kClaudeModels[i].title) : Wide(std::string(kClaudeEfforts[i])),
+          model ? config.claude_model == kClaudeModels[i].id : config.claude_effort == kClaudeEfforts[i]});
+  } else if (model) {
     for (std::size_t i = 0; i < kChatGPTModels.size(); ++i)
       items.push_back({static_cast<UINT>(3100 + i), kChatGPTModels[i].title, config.chatgpt_model == kChatGPTModels[i].id});
   } else {
@@ -579,7 +712,18 @@ void Window::PopupAIChoice(bool model) {
   POINT cursor{}; GetCursorPos(&cursor);
   const auto command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, cursor.x, cursor.y, 0, window, nullptr);
   DestroyMenu(menu);
-  if (command < 3100 || static_cast<std::size_t>(command - 3100) >= (model ? kChatGPTModels.size() : kChatGPTEfforts.size())) return;
+  if (!count) count = model ? kChatGPTModels.size() : kChatGPTEfforts.size();
+  if (command < 3100 || static_cast<std::size_t>(command - 3100) >= count) return;
+  const auto chosen = static_cast<std::size_t>(command - 3100);
+  if (model && official::ChoosesConnector(plugin)) {
+    if (!runtime.SetPluginConnector(plugin, connectors[chosen])) MessageBeep(MB_OK);
+    return;
+  }
+  if (claude) {
+    if (!runtime.SetClaudeInference(model ? kClaudeModels[chosen].id : config.claude_model,
+            model ? config.claude_effort : std::string(kClaudeEfforts[chosen]))) MessageBeep(MB_OK);
+    return;
+  }
   auto selected_model = model ? std::string(kChatGPTModels[command - 3100].id) : config.chatgpt_model;
   auto selected_effort = model ? config.chatgpt_effort : std::string(kChatGPTEfforts[command - 3100]);
   if (!ValidAIEffort(selected_model, selected_effort)) selected_effort = "max";
@@ -801,7 +945,7 @@ void Window::ApplyHit(ui::BufferHitKind hit) {
       Copy();
       break;
     case ui::BufferHitKind::kSend:
-      if (state.mode != ui::BufferMode::kInput && state.result_blocks.empty())
+      if (state.mode != ui::BufferMode::kInput && (state.result_blocks.empty() || (state.stream && !state.copy_enabled)))
         runtime.Generate(state.mode == ui::BufferMode::kTranslate);
       else runtime.Send(false);
       break;

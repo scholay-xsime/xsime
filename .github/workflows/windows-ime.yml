@@ -11,6 +11,7 @@ on:
       - 'Shared/CandidateMatrix/**'
       - 'Shared/AppUpdate/**'
       - 'Shared/MailCore/**'
+      - 'Shared/CapsuleSync/**'
       - 'scripts/input-schemes/fetch_fixture.py'
       - 'OfficialPlugins'
       - 'plugins.lock.json'
@@ -40,6 +41,11 @@ on:
         description: Package version matching native/VERSION, with optional -preview.N
         type: string
         default: ''
+      scope:
+        description: full = everything; host-keys = only typing into real windows, for a quick answer
+        type: choice
+        options: [full, host-keys]
+        default: full
 
 permissions:
   contents: read
@@ -49,8 +55,50 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  host-keys:
+    name: Real windows ${{ matrix.architecture }}
+    if: inputs.scope == 'host-keys'
+    runs-on: windows-2022
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        architecture: [x64, x86]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+      - name: Prepare pinned official plugin sources
+        run: python scripts/prepare-official-plugins.py
+      - name: Build only what the host test needs
+        shell: pwsh
+        working-directory: platforms/windows/native
+        run: |
+          cmake --preset windows-${{ matrix.architecture }}
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build --preset windows-${{ matrix.architecture }}-release --parallel --target RimesHostKeysTsf RimesHostKeysProbe RimesRecoveryRegistrar RimesE2EBroker
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Type into real windows
+        shell: powershell
+        run: |
+          ./platforms/windows/tests/Test-RimesHostKeys.ps1 -Architecture '${{ matrix.architecture }}' `
+            -ArtifactDirectory platforms/windows/native/out/build/windows-${{ matrix.architecture }}/Release `
+            -ReportDirectory "$env:RUNNER_TEMP/rimes-host-keys" `
+            -Java $(if ('${{ matrix.architecture }}' -eq 'x64') { "$env:JAVA_HOME_17_X64\bin\java.exe" } else { '' })
+      - name: Upload key reports
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: RIMES-Windows-host-keys-${{ matrix.architecture }}-${{ github.sha }}
+          path: ${{ runner.temp }}/rimes-host-keys
+          if-no-files-found: warn
+          retention-days: 14
+
   build-and-test:
     name: Release ${{ matrix.architecture }}
+    if: inputs.scope != 'host-keys'
     runs-on: windows-2022
     timeout-minutes: 30
     strategy:
@@ -143,6 +191,23 @@ jobs:
           $exe = Join-Path $env:GITHUB_WORKSPACE 'platforms/windows/native/out/build/windows-x64/Release/RimesVisualPreview.exe'
           $process = Start-Process -FilePath $exe -ArgumentList "--export=$output" -Wait -PassThru
           if ($process.ExitCode -ne 0) { throw 'Native visual fixture rendering failed.' }
+          $tests = Join-Path $env:GITHUB_WORKSPACE 'platforms/windows/native/out/build/windows-x64/Release/RimesPeripheralTests.exe'
+          foreach ($mode in '--capture-tools', '--recording') {
+            & $tests $mode $output
+            if ($LASTEXITCODE -ne 0) { throw "Rendering the capture windows failed: $mode" }
+          }
+          # Only the pictures of 意识流输入 are kept; the others repeat the fixtures above.
+          $surfaces = Join-Path $env:RUNNER_TEMP 'rimes-surfaces'
+          & (Join-Path $env:GITHUB_WORKSPACE 'platforms/windows/native/out/build/windows-x64/Release/RimesSurfaceTests.exe') $surfaces
+          if ($LASTEXITCODE -ne 0) { throw 'Rendering the Buffer surfaces failed.' }
+          Copy-Item (Join-Path $surfaces 'stream-*.png') $output
+          & (Join-Path $env:GITHUB_WORKSPACE 'platforms/windows/native/out/build/windows-x64/Release/RimesLexiconReviewTests.exe') $output
+          if ($LASTEXITCODE -ne 0) { throw 'Rendering the learned words failed.' }
+          & (Join-Path $env:GITHUB_WORKSPACE 'platforms/windows/native/out/build/windows-x64/Release/RimesInstrumentTests.exe') (Join-Path $env:GITHUB_WORKSPACE 'platforms/windows/music') $output
+          if ($LASTEXITCODE -ne 0) { throw 'Rendering the instruments failed.' }
+          $env:XSIME_TEST_PICTURES = $output
+          & (Join-Path $env:GITHUB_WORKSPACE 'platforms/windows/native/out/build/windows-x64/Release/RimesSettingsUiTests.exe')
+          if ($LASTEXITCODE -ne 0) { throw 'Rendering the settings failed.' }
 
       - name: Upload native visual fixtures
         if: matrix.architecture == 'x64'
@@ -174,6 +239,8 @@ jobs:
             platforms/windows/native/out/build/windows-${{ matrix.architecture }}/Release/RimesRecoveryTsf.dll
             platforms/windows/native/out/build/windows-${{ matrix.architecture }}/Release/RimesRecoveryCategoryFixture.exe
             platforms/windows/native/out/build/windows-${{ matrix.architecture }}/Release/RimesTsfE2E.exe
+            platforms/windows/native/out/build/windows-${{ matrix.architecture }}/Release/RimesHostKeysTsf.dll
+            platforms/windows/native/out/build/windows-${{ matrix.architecture }}/Release/RimesHostKeysProbe.exe
             platforms/windows/native/out/build/windows-${{ matrix.architecture }}/Release/RimesSandboxProbe.exe
             platforms/windows/native/out/build/windows-${{ matrix.architecture }}/Release/RimesAppContainerLauncher.exe
             platforms/windows/native/out/build/windows-${{ matrix.architecture }}/Release/RimesTsfTestHost.exe
@@ -279,6 +346,14 @@ jobs:
             -Configuration Release `
             -WorkDirectory "$env:RUNNER_TEMP/rimes-ime-e2e" `
             -ProbeDesktop -AppContainer
+
+      - name: Type into real windows
+        shell: powershell
+        run: |
+          ./platforms/windows/tests/Test-RimesHostKeys.ps1 -Architecture '${{ matrix.architecture }}' `
+            -ArtifactDirectory platforms/windows/native/out/build/windows-${{ matrix.architecture }}/Release `
+            -ReportDirectory "$env:RUNNER_TEMP/rimes-ime-e2e/real-windows" `
+            -Java $(if ('${{ matrix.architecture }}' -eq 'x64') { "$env:JAVA_HOME_17_X64\bin\java.exe" } else { '' })
 
       - name: Upload typing-test diagnostics
         if: always()

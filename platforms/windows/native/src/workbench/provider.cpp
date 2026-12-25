@@ -1,5 +1,7 @@
 ﻿#include "ai_choices.hpp"
 #include "provider.hpp"
+#include "../plugin_core/morse_core.hpp"
+#include "../plugin_core/reference_core.hpp"
 #include "translation_languages.hpp"
 #include "scheme_import.hpp"
 
@@ -13,6 +15,7 @@
 
 #include "../core/control.hpp"
 #include "buffer_hotkey_config.hpp"
+#include "claude_cli.hpp"
 #include "codex_cli.hpp"
 #include "local_translation.hpp"
 #include "sse.hpp"
@@ -97,6 +100,8 @@ bool SelectConnection(Settings* settings, const std::string& id) {
     settings->ai_connector = profile.kind;
     if (profile.kind == "codex-cli") {
       settings->codex_path = profile.executable; settings->codex_model = profile.model;
+    } else if (profile.kind == kClaudeKind) {
+      settings->claude_path = profile.executable; settings->claude_cli_model = profile.model;
     } else { settings->base_url = profile.base_url; settings->model = profile.model; }
     return true;
   }
@@ -111,7 +116,7 @@ bool ValidConnections(const Settings& settings) {
   for (const auto& p : settings.connections) {
     if (p.id.empty() || p.id.size() > 80 || p.id.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-") != std::string::npos ||
         std::find(ids.begin(), ids.end(), p.id) != ids.end() || p.name.empty() || p.name.size() > 160 ||
-        (p.kind != "codex-cli" && p.kind != "openai-compatible") || p.base_url.size() > 2048 ||
+        !ConnectorKind(p.kind) || p.base_url.size() > 2048 ||
         p.model.size() > 256 || p.executable.size() > 8192 || p.documentation_url.size() > 2048) return false;
     for (const auto* text : {&p.name, &p.base_url, &p.model, &p.executable, &p.documentation_url})
       if (text->find('\0') != std::string::npos || text->find('\n') != std::string::npos || text->find('\r') != std::string::npos) return false;
@@ -174,7 +179,14 @@ bool ValidSettings(const Settings& value) {
          !value.source_language.empty() && value.source_language.size() <= 128 &&
          !value.target_language.empty() && value.target_language.size() <= 128 &&
          TranslationLanguageID(value.source_language) != TranslationLanguageID(value.target_language) &&
-         (value.ai_connector == "codex-cli" || value.ai_connector == "openai-compatible") &&
+         ConnectorKind(value.ai_connector) &&
+         (value.polisher_connector.empty() || ConnectorKind(value.polisher_connector)) &&
+         (value.latex_connector.empty() || ConnectorKind(value.latex_connector)) &&
+         (value.reference_connector.empty() || ConnectorKind(value.reference_connector)) &&
+         reference::StyleID(reference::ParseStyle(value.reference_style)) == value.reference_style &&
+         morse::TimingFor(value.morse_speed).id == value.morse_speed &&
+         ConnectorKind(value.stream_connector) && ValidStreamChoices(value.stream_candidates, value.stream_pace) &&
+         ValidClaudeModel(value.claude_model) && ValidClaudeEffort(value.claude_effort) &&
          value.codex_path.size() <= 8192 && value.codex_path.find('\0') == std::string::npos &&
          ValidAIModel(value.chatgpt_model) && ValidAIEffort(value.chatgpt_model, value.chatgpt_effort) &&
          value.codex_model.size() <= 256 && value.codex_model.find('\0') == std::string::npos;
@@ -204,6 +216,23 @@ bool LoadSettings(Settings* value, std::string* error) {
     candidate.codex_model = j.value("codex_model", "");
     candidate.chatgpt_model = j.value("chatgpt_model", candidate.codex_model.empty() ? "gpt-6-sol" : candidate.codex_model);
     candidate.chatgpt_effort = j.value("chatgpt_effort", "medium");
+    // A model a later version offered is not worth refusing all settings.
+    candidate.claude_model = j.value("claude_model", candidate.claude_model);
+    candidate.claude_effort = j.value("claude_effort", candidate.claude_effort);
+    if (!ValidClaudeModel(candidate.claude_model)) candidate.claude_model = kClaudeModels.front().id;
+    if (!ValidClaudeEffort(candidate.claude_effort)) candidate.claude_effort = "medium";
+    candidate.polisher_connector = j.value("polisher_connector", "");
+    candidate.latex_connector = j.value("latex_connector", "");
+    candidate.reference_connector = j.value("reference_connector", "");
+    candidate.reference_style = reference::StyleID(reference::ParseStyle(j.value("reference_style", "")));
+    candidate.morse_speed = morse::TimingFor(j.value("morse_speed", "")).id;
+    for (auto* choice : {&candidate.polisher_connector, &candidate.latex_connector, &candidate.reference_connector})
+      if (!ConnectorKind(*choice)) choice->clear();
+    candidate.stream_connector = j.value("stream_connector", candidate.stream_connector);
+    if (!ConnectorKind(candidate.stream_connector)) candidate.stream_connector = kApiKind;
+    candidate.stream_candidates = j.value("stream_candidates", candidate.stream_candidates);
+    candidate.stream_pace = j.value("stream_pace", candidate.stream_pace);
+    if (!ValidStreamChoices(candidate.stream_candidates, candidate.stream_pace)) { candidate.stream_candidates = 5; candidate.stream_pace = "balanced"; }
     candidate.active_connection = j.value("active_connection", "");
     candidate.gateway_enabled = j.value("gateway_enabled", true);
     if (j.contains("connections")) for (const auto& p : j.at("connections")) {
@@ -360,6 +389,10 @@ bool SaveSettings(const Settings& value, std::string* error) {
               {"codex_path", value.codex_path},
               {"codex_model", value.codex_model},
               {"chatgpt_model", value.chatgpt_model}, {"chatgpt_effort", value.chatgpt_effort},
+              {"claude_model", value.claude_model}, {"claude_effort", value.claude_effort},
+              {"polisher_connector", value.polisher_connector}, {"latex_connector", value.latex_connector},
+              {"reference_connector", value.reference_connector}, {"reference_style", value.reference_style}, {"morse_speed", value.morse_speed},
+              {"stream_connector", value.stream_connector}, {"stream_candidates", value.stream_candidates}, {"stream_pace", value.stream_pace},
               {"target_language", value.target_language}};
     j["connections"] = Json::array();
     for (const auto& p : value.connections) j["connections"].push_back({{"id",p.id},{"name",p.name},{"kind",p.kind},{"base_url",p.base_url},{"model",p.model},{"executable",p.executable},{"documentation_url",p.documentation_url}});
@@ -451,6 +484,8 @@ bool GenerateText(const Settings& config, const Generation& job,
       return GenerateLocalTranslation(config, job, receive, cancelled, error);
     if (config.ai_connector == "codex-cli")
       return GenerateCodex(config, job, receive, cancelled, error);
+    if (config.ai_connector == kClaudeKind)
+      return GenerateClaude(config, job, receive, cancelled, error);
     if (config.ai_connector == "openai-compatible")
       return GenerateAPI(config, job, receive, cancelled, error);
     Fail(error, "Unknown AI connector. Source retained.");
@@ -525,7 +560,7 @@ bool GenerateWithKey(const Settings& config, const Generation& job,
                  {"messages",
                   Json::array({{{"role", "system"}, {"content", instruction}},
                                {{"role", "user"}, {"content", job.source}}})}};
-    auto data = body.dump();
+    auto data = job.request_body.empty() ? body.dump() : job.request_body;
     if (cancelled()) return false;
     if (!WinHttpSendRequest(request.get(), headers.c_str(),
                             static_cast<DWORD>(headers.size()), data.data(),

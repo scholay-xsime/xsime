@@ -50,10 +50,17 @@ class UserLexiconService {
   UserLexiconResult Import(UserLexiconKind, const std::filesystem::path&);
   UserLexiconResult Export(UserLexiconKind, const std::filesystem::path&);
   static UserLexiconContents Validate(UserLexiconKind, std::string);
+  // For 词库学习: librime's own export text, and rows whose count of -1 deletes.
+  std::string ExportText(UserLexiconKind);
+  void ImportText(UserLexiconKind, const std::string& text);
  private:
   std::mutex mutex_;
   UserLexiconBackend backend_;
   std::filesystem::path root_;
 };
-void ShowUserLexicon(HWND owner, std::shared_ptr<UserLexiconService>, ui::ThemeId theme);
+// Private files of this user, written in one step; no path may pass a link.
+std::string ReadPrivateFile(const std::filesystem::path& path);
+void WritePrivateFile(const std::filesystem::path& path, const std::string& text);
+void ShowUserLexicon(HWND owner, std::shared_ptr<UserLexiconService>, ui::ThemeId theme,
+                     std::function<void(HWND, ui::ThemeId)> review = {});
 }  // namespace rimes::windows::workbench

@@ -59,15 +59,15 @@ La tabla se genera desde [`Catalog/buffer-plugins.json`](Catalog/buffer-plugins.
 | Complemento | ID | Versión | Instalación predeterminada | Estado predeterminado |
 |---|---|---:|---|---|
 | ChatGPT | `builtin.codex-cli` | 1.1 | Incluido con XSIME | Activado |
-| Claude | `builtin.claude-code-cli` | 1.1 | Incluido con XSIME | Activado |
+| Claude | `builtin.claude-code-cli` | 1.3.0 | Incluido con XSIME | Activado |
 | AI API | `builtin.openai-compatible` | 1.0 | Incluido con XSIME | Activado |
-| Reference | `builtin.scholay` | 0.1 | Incluido con XSIME | Activado |
-| Polisher | `builtin.polisher` | 0.1 | Incluido con XSIME | Activado |
-| LaTeX | `builtin.latex` | 0.1 | Incluido con XSIME | Activado |
+| Reference | `builtin.scholay` | 0.2.0 | Incluido con XSIME | Activado |
+| Polisher | `builtin.polisher` | 1.2.0 | Incluido con XSIME | Activado |
+| LaTeX | `builtin.latex` | 1.2.0 | Incluido con XSIME | Activado |
 | Traducción en vivo | `builtin.apple-translation` | 2.2 | Incluido con XSIME | Activado |
-| Entrada en flujo | `builtin.stream-input` | 1.4 | Incluido con XSIME | Activado |
-| Música electrónica | `builtin.music` | 0.2.3 | Incluido con XSIME | Activado |
-| Código Morse | `builtin.morse` | 0.1.0 | Incluido con XSIME | Activado |
+| Entrada en flujo | `builtin.stream-input` | 1.5.0 | Incluido con XSIME | Activado |
+| Música electrónica | `builtin.music` | 0.3.0 | Incluido con XSIME | Activado |
+| Código Morse | `builtin.morse` | 0.2.0 | Incluido con XSIME | Activado |
 
 Todos los complementos de la tabla vienen con XSIME y quedan activados en una instalación nueva.
 

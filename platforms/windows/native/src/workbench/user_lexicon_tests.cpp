@@ -1,4 +1,5 @@
 #include "user_lexicon.hpp"
+#include "lexicon_review.hpp"
 #include <windows.h>
 #include <objbase.h>
 #include <cstdlib>
@@ -150,6 +151,20 @@ void LiveEngine(const fs::path& dll, const fs::path& root) {
   Require(composition_rejected, "active composition was not explicitly protected");
   Require(rime.ProcessKey(session, 0xffe1, 1 << 30, &state, &error) && state.composition == composition, "rejected transfer changed live composition");
   Require(rime.ProcessKey(session, ' ', 0, &state, &error) && !state.commit_text.empty(), "preserved session cannot commit: " + error);
+  {
+    // 词库学习 with librime itself: -1 hides a word, the old count restores it.
+    // The imported 8 and the word just committed with Space make 9.
+    Require(service.ExportText(Kind::Chinese).find("学习校验\ta\t9") != std::string::npos, "the commit was not learned");
+    wb::LexiconReview review(std::make_shared<wb::UserLexiconService>(rime, root / L"private"), root / L"review", {});
+    const auto capture = review.CaptureNow(Kind::Chinese);
+    Require(capture.baseline && capture.entries >= 1, "real capture");
+    const auto deleted = review.Delete(Kind::Chinese, {{"学习校验", "a"}});
+    Require(deleted.round.words.size() == 1 && deleted.not_deleted == 0, "librime did not delete the word");
+    Require(service.ExportText(Kind::Chinese).find("学习校验") == std::string::npos, "deleted word is still exported");
+    Require(review.Undo(Kind::Chinese, deleted.round.id) == 1 &&
+            service.ExportText(Kind::Chinese).find("学习校验\ta\t9") != std::string::npos, "undo did not restore the count");
+    Require(!rime.IsAsciiMode(session) && rime.IsAsciiMode(second), "review lost session modes");
+  }
   Reject([&] { service.Import(Kind::Wubi86, input); }, "real wrong-dictionary input accepted");
   Reject([&] { service.Export(Kind::English, root / L"missing.tsv"); }, "missing user dictionary exported");
   Require(rime.ProcessKey(session, 'a', 0, &state, &error) && state.composing, "failed transfer broke live session");

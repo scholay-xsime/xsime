@@ -59,15 +59,15 @@
 | プラグイン | ID | バージョン | 既定の導入 | 既定の状態 |
 |---|---|---:|---|---|
 | ChatGPT | `builtin.codex-cli` | 1.1 | XSIME に同梱 | 有効 |
-| Claude | `builtin.claude-code-cli` | 1.1 | XSIME に同梱 | 有効 |
+| Claude | `builtin.claude-code-cli` | 1.3.0 | XSIME に同梱 | 有効 |
 | AI API | `builtin.openai-compatible` | 1.0 | XSIME に同梱 | 有効 |
-| Reference | `builtin.scholay` | 0.1 | XSIME に同梱 | 有効 |
-| Polisher | `builtin.polisher` | 0.1 | XSIME に同梱 | 有効 |
-| LaTeX | `builtin.latex` | 0.1 | XSIME に同梱 | 有効 |
+| Reference | `builtin.scholay` | 0.2.0 | XSIME に同梱 | 有効 |
+| Polisher | `builtin.polisher` | 1.2.0 | XSIME に同梱 | 有効 |
+| LaTeX | `builtin.latex` | 1.2.0 | XSIME に同梱 | 有効 |
 | リアルタイム翻訳 | `builtin.apple-translation` | 2.2 | XSIME に同梱 | 有効 |
-| 意識の流れ入力 | `builtin.stream-input` | 1.4 | XSIME に同梱 | 有効 |
-| 電子音楽 | `builtin.music` | 0.2.3 | XSIME に同梱 | 有効 |
-| モールス符号 | `builtin.morse` | 0.1.0 | XSIME に同梱 | 有効 |
+| 意識の流れ入力 | `builtin.stream-input` | 1.5.0 | XSIME に同梱 | 有効 |
+| 電子音楽 | `builtin.music` | 0.3.0 | XSIME に同梱 | 有効 |
+| モールス符号 | `builtin.morse` | 0.2.0 | XSIME に同梱 | 有効 |
 
 表のプラグインはすべて XSIME に同梱され、新規インストール後は既定で有効です。
 

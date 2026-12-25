@@ -11,12 +11,16 @@
 #include <array>
 #include <fstream>
 #include <map>
+#include <mutex>
 
 namespace rimes::windows::peripherals {
 using workbench::Utf8;
 using workbench::Wide;
 namespace {
 constexpr std::size_t kTextLimit = 256 * 1024;
+// Windows and the cloud sync write from two threads of this process. A check
+// of the revision and the write that follows belong together.
+std::recursive_mutex& WriteLock() { static std::recursive_mutex lock; return lock; }
 void CheckPath(const std::filesystem::path& path) {
   for (auto p = path; !p.empty() && p != p.parent_path(); p = p.parent_path()) {
     const auto a = GetFileAttributesW(p.c_str());
@@ -239,6 +243,16 @@ Json Store::List(Module module, const std::string& search,
   });
   return result;
 }
+std::vector<Json> Store::Everything(std::set<std::string>* unreadable) const {
+  std::vector<Json> result;
+  for (const auto& file : std::filesystem::directory_iterator(root_ / L"records")) {
+    if (file.path().extension() != L".json") continue;
+    const auto id = Utf8(file.path().stem().wstring());
+    try { result.push_back(Get(id)); }
+    catch (const std::exception&) { if (unreadable) unreadable->insert(id); }
+  }
+  return result;
+}
 Json Store::PromoteTemporary(const Json& item) {
   auto value = Get(item.at("id"));
   if (value.at("module") != "temporary" || value.at("revision") != item.at("revision"))
@@ -399,6 +413,7 @@ std::vector<ClipboardFormat> Store::ClipboardFormats(const Json& value) const {
   return formats;
 }
 Json Store::Save(Json value, std::uint64_t expected) {
+  std::lock_guard writing(WriteLock());
   const auto module = value.at("module").get<std::string>();
   if (std::find(std::begin(kModuleIds), std::end(kModuleIds), module) ==
       std::end(kModuleIds))
@@ -451,11 +466,32 @@ Json Store::Save(Json value, std::uint64_t expected) {
   AtomicWrite(path, value.dump(2));
   return value;
 }
+std::filesystem::path DeletedMark(const std::filesystem::path& root, const std::string& id) {
+  return root / L"cloud-sync" / L"deleted" / Wide(id);
+}
 void Store::Erase(const std::string& id, std::uint64_t expected) {
-  if (Get(id).at("revision") != expected)
+  std::lock_guard writing(WriteLock());
+  const auto record = Get(id);
+  if (record.at("revision") != expected)
     throw std::runtime_error("内容已变化，请重新载入。");
-  if (!std::filesystem::remove(RecordPath(id)))
+  // Written first: the sync tells a deletion from a lost file by it. Needed
+  // for what the private copy holds, and for what a pass may be putting there.
+  const auto mark = DeletedMark(root_, id);
+  const auto sync = root_ / L"cloud-sync";
+  const auto module = record.value("module", "");
+  std::error_code ignored;
+  const bool synced = std::filesystem::exists(sync / L"library" / L"entries" / Wide(id + ".md"), ignored) ||
+      ((module == "notes" || module == "capture" || module == "resources") && !record.value("temporaryCapture", false) &&
+       std::filesystem::exists(sync / L"folder.json", ignored));
+  if (synced) {
+    std::filesystem::create_directories(mark.parent_path(), ignored);
+    std::ofstream(mark, std::ios::binary).put('\n');
+  }
+  std::error_code error;
+  if (!std::filesystem::remove(RecordPath(id), error)) {
+    if (synced) std::filesystem::remove(mark, ignored);
     throw std::runtime_error("删除失败。");
+  }
   // Assets may be referenced by another record; never delete a source file.
 }
 Json Store::Import(Module module, const std::filesystem::path& source,
@@ -546,6 +582,122 @@ Json Store::ImportData(Module module, const std::string& title,
   }
   return module == Module::Temporary ? PromoteTemporary(saved) : saved;
 }
+std::filesystem::path Store::Working(const std::string& extension) const {
+  const auto folder = root_ / L"working";
+  std::filesystem::create_directories(folder);
+  CheckPath(folder);
+  // A video without its end cannot be played: remove what a crash left behind.
+  // A whole one waits here for the next start.
+  for (const auto& entry : std::filesystem::directory_iterator(folder)) {
+    std::error_code error;
+    if (ValidId(Utf8(entry.path().stem().wstring())) && entry.is_regular_file(error) &&
+        std::filesystem::file_time_type::clock::now() - entry.last_write_time(error) > std::chrono::hours(48) && !error &&
+        !VideoSeconds(entry.path()))
+      std::filesystem::remove(entry.path(), error);
+  }
+  return folder / Wide(NewId() + extension);
+}
+Json Store::Adopt(Json record, const std::filesystem::path& file, const std::string& poster_png) {
+  CheckPath(file);
+  if (!std::filesystem::is_regular_file(file)) throw std::runtime_error("文件不可用。");
+  const auto asset = NewId() + Utf8(file.extension().wstring());
+  const auto target = root_ / L"assets" / Wide(asset);
+  std::error_code ignored;
+  std::filesystem::path poster;
+  record["asset"] = asset;
+  if (!poster_png.empty()) {
+    const auto name = NewId() + ".png";
+    poster = root_ / L"assets" / Wide(name);
+    AtomicWrite(poster, poster_png);
+    record["poster"] = name;
+  }
+  if (!MoveFileExW(file.c_str(), target.c_str(), MOVEFILE_WRITE_THROUGH)) {
+    if (!poster.empty()) std::filesystem::remove(poster, ignored);
+    throw std::runtime_error("保存失败，文件仍在原处。");
+  }
+  try {
+    return Save(std::move(record));
+  } catch (...) {
+    MoveFileExW(target.c_str(), file.c_str(), MOVEFILE_WRITE_THROUGH);
+    if (!poster.empty()) std::filesystem::remove(poster, ignored);
+    throw;
+  }
+}
+int Store::RecoverRecordings() {
+  const auto folder = root_ / L"working";
+  int found = 0;
+  std::error_code none;
+  std::vector<std::filesystem::path> files;
+  for (const auto& entry : std::filesystem::directory_iterator(folder, none))
+    if (entry.path().extension() == L".mp4" && ValidId(Utf8(entry.path().stem().wstring()))) files.push_back(entry.path());
+  for (const auto& file : files) {
+    try {
+      const auto seconds = VideoSeconds(file);
+      if (!seconds) continue;
+      WIN32_FILE_ATTRIBUTE_DATA data{};
+      SYSTEMTIME utc{}, time{};
+      if (!GetFileAttributesExW(file.c_str(), GetFileExInfoStandard, &data) || !FileTimeToSystemTime(&data.ftLastWriteTime, &utc) ||
+          !SystemTimeToTzSpecificLocalTime(nullptr, &utc, &time)) GetLocalTime(&time);
+      wchar_t title[64]{};
+      swprintf_s(title, L"录屏 %04u-%02u-%02u %02u-%02u-%02u", time.wYear, time.wMonth, time.wDay, time.wHour, time.wMinute, time.wSecond);
+      Adopt({{"module", "capture"}, {"kind", "video"}, {"title", Utf8(title)},
+          {"seconds", static_cast<int>(*seconds + 0.5)}, {"review", "pending"}}, file);
+      ++found;
+    } catch (const std::exception&) {}  // it stays where it is, for the next start
+  }
+  return found;
+}
+std::optional<double> VideoSeconds(const std::filesystem::path& path) {
+  std::ifstream in(path, std::ios::binary);
+  std::error_code error;
+  const auto size = std::filesystem::file_size(path, error);
+  if (!in || error) return {};
+  const auto number = [&](int bytes) {
+    std::uint64_t value = 0;
+    for (int i = 0; i < bytes; ++i) value = value << 8 | static_cast<unsigned char>(in.get());
+    return value;
+  };
+  struct Box { std::uint64_t content = 0, end = 0; std::string type; };
+  const auto next = [&](std::uint64_t at, std::uint64_t limit) {
+    Box box;
+    if (limit < 8 || at > limit - 8) return box;
+    in.clear();
+    in.seekg(static_cast<std::streamoff>(at));
+    auto length = number(4);
+    std::string type(4, '\0');
+    in.read(type.data(), 4);
+    std::uint64_t header = 8;
+    if (length == 1) { length = number(8); header = 16; }
+    // 0 means "to the end": the length nobody came to fill in.
+    if (!in || length < header || length > limit - at) return box;
+    box = {at + header, at + length, std::move(type)};
+    return box;
+  };
+  std::optional<double> seconds;
+  bool pictures = false;
+  std::uint64_t at = 0;
+  while (at < size) {
+    const auto box = next(at, size);
+    if (!box.end) return {};
+    if (!at && box.type != "ftyp") return {};
+    if (box.type == "mdat") pictures = true;
+    if (box.type == "moov") {
+      seconds = 0;
+      for (auto inner = next(box.content, box.end); inner.end; inner = next(inner.end, box.end)) {
+        if (inner.type != "mvhd") continue;
+        in.clear();
+        in.seekg(static_cast<std::streamoff>(inner.content));
+        const bool wide = number(1) == 1;
+        in.seekg(static_cast<std::streamoff>(inner.content + (wide ? 20 : 12)));
+        const auto scale = number(4), duration = number(wide ? 8 : 4);
+        if (in && scale) seconds = static_cast<double>(duration) / static_cast<double>(scale);
+        break;
+      }
+    }
+    at = box.end;
+  }
+  return pictures ? seconds : std::nullopt;
+}
 CleanupResult Store::Cleanup(const std::set<std::string>& protected_ids,
                              CleanupPolicy policy, std::uint64_t now) {
   if (!now) now = Now();
@@ -611,6 +763,23 @@ CleanupResult Store::Cleanup(const std::set<std::string>& protected_ids,
     for (const auto& name : record.assets) { ++references[name]; record.bytes += assets.at(name).bytes; }
     records.push_back(std::move(record));
   }
+  // A file whose record got lost still belongs to its synced document, which
+  // brings the record back. What someone deleted has a mark.
+  bool unsure = false;
+  try {
+    std::set<std::string> known;
+    for (const auto& record : records) known.insert(Lower(record.value.at("id").get<std::string>()));
+    std::error_code none;
+    for (const auto& file : std::filesystem::directory_iterator(root_ / L"cloud-sync" / L"library" / L"entries", none)) {
+      const auto id = Lower(Utf8(file.path().stem().wstring()));
+      if (file.path().extension() != L".md" || known.contains(id) || std::filesystem::exists(DeletedMark(root_, id))) continue;
+      auto text = ReadFile(file.path(), 8 * 1024 * 1024);
+      while (!text.empty() && (text.back() == '\n' || text.back() == '\r')) text.pop_back();
+      const auto path = Lower(text.substr(text.rfind('\n') + 1));
+      for (const auto& name : {path, path + ".rimesproject"})
+        if (const auto asset = asset_paths.find(name); asset != asset_paths.end()) ++references[asset->second];
+    }
+  } catch (const std::exception&) { unsure = true; }  // being written just now
   CleanupResult result;
   std::set<std::string> retired_assets;
   const auto remove = [&](Record& record) {
@@ -651,7 +820,7 @@ CleanupResult Store::Cleanup(const std::set<std::string>& protected_ids,
   for (const auto& [name, asset] : assets) {
     if (references[name] != 0) continue;
     if (!retired_assets.contains(name) &&
-        (now <= asset.modified || now - asset.modified < policy.orphan_grace)) continue;
+        (unsure || now <= asset.modified || now - asset.modified < policy.orphan_grace)) continue;
     // Validated private assets only; never a resource path or source file.
     CheckPath(asset.path);
     std::error_code error;
@@ -674,6 +843,35 @@ std::filesystem::path Store::Asset(const Json& value) const {
   auto path = root_ / L"assets" / Wide(name);
   CheckPath(path);
   return path;
+}
+std::filesystem::path Store::NamedAsset(const Json& value) const {
+  const auto path = Asset(value);
+  // Files of a clipboard group already have their own names.
+  if (value.at("asset").get<std::string>().find('/') != std::string::npos || !ValidId(value.value("id", ""))) return path;
+  auto name = Wide(value.value("title", ""));
+  for (auto& c : name) if (c < 32 || wcschr(L"\\/:*?\"<>|", c)) c = L'_';
+  if (name.size() > 100) name.resize(100);
+  while (!name.empty() && (name.back() == L' ' || name.back() == L'.')) name.pop_back();
+  if (name.empty()) return path;
+  const auto extension = path.extension().wstring();
+  if (_wcsicmp(std::filesystem::path(name).extension().c_str(), extension.c_str()) != 0) name += extension;
+  if (!FileName(Utf8(name))) return path;
+  const auto folder = root_ / L"assets" / Wide(value.at("id").get<std::string>());
+  const auto named = folder / name;
+  std::error_code error;
+  std::filesystem::create_directories(folder, error);
+  CheckPath(folder);
+  std::filesystem::remove(named, error);
+  // A second name for the same bytes; a copy where the drive has no links.
+  // Cleanup removes it again once it is an hour old.
+  std::filesystem::create_hard_link(path, named, error);
+  if (error) {
+    error.clear();
+    std::filesystem::copy_file(path, named, error);
+    if (error) return path;
+  }
+  std::filesystem::last_write_time(named, std::filesystem::file_time_type::clock::now(), error);
+  return named;
 }
 Json Store::Preferences() const {
   auto path = root_ / L"preferences.json";
@@ -809,11 +1007,13 @@ void RevealGate::Change(const std::vector<std::string>& first,
   Reset();
 }
 Json FreezeRoute(const workbench::Settings& s) {
+  const bool codex = s.ai_connector == workbench::kCodexKind,
+             claude = s.ai_connector == workbench::kClaudeKind;
   return {{"id", s.active_connection},
           {"kind", s.ai_connector},
-          {"url", s.ai_connector == "codex-cli" ? "" : s.base_url},
-          {"model", s.ai_connector == "codex-cli" ? s.codex_model : s.model},
-          {"executable", s.ai_connector == "codex-cli" ? s.codex_path : ""}};
+          {"url", codex || claude ? "" : s.base_url},
+          {"model", codex ? s.codex_model : claude ? s.claude_cli_model : s.model},
+          {"executable", codex ? s.codex_path : claude ? s.claude_path : ""}};
 }
 workbench::Settings ResolveRoute(const Json& route,
                                  const workbench::Settings& current) {

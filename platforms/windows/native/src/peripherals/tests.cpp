@@ -6,20 +6,30 @@
 
 #include <windows.h>
 #include <windowsx.h>
+#include <mfapi.h>
+#include <mfidl.h>
+#include <mfreadwrite.h>
 #include <commctrl.h>
 #include <richedit.h>
 #include <wincodec.h>
 #include <wrl/client.h>
 
+#include <atomic>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <map>
+#include <thread>
 #include <tuple>
 
 #include "capture.hpp"
 #include "messages.hpp"
+#include "recorder.hpp"
+#include "reference_window.hpp"
 #include "store.hpp"
 #include "terminal.hpp"
+#include "text_recognition.hpp"
+#include "totp.hpp"
 #include "window.hpp"
 #include "interaction.hpp"
 #include "mail_view.hpp"
@@ -319,9 +329,9 @@ void ClipboardArchives(const std::filesystem::path& root) {
         ClipboardRequiresNativePaste(classification({"HTML Format"})) &&
         ClipboardRequiresNativePaste(classification({"PNG"})) &&
         ClipboardRequiresNativePaste(classification({"CF_UNICODETEXT", "Rich Text Format"})) &&
-        !ClipboardRequiresNativePaste(classification({}, true)) &&
+        ClipboardRequiresNativePaste(classification({}, true)) &&
         !ClipboardRequiresNativePaste(Json{{"body", "Legacy text"}}),
-        "plain text retains direct insertion while rich/image formats use native paste and files stay copy-only");
+        "plain text retains direct insertion while rich text, pictures and files are pasted");
   const auto original = item;
   unsigned publications = 0;
   DWORD clipboard_sequence = 123;
@@ -701,6 +711,22 @@ void MailWorkspace(const std::filesystem::path& root) {
           "an offline unopened body stays unread and undownloaded");
     view.ShowSetup();
     Check(view.Inspect().at("page") == "setup", "account setup page");
+    {
+      rimes::mail::MailStore failing(mail_root);
+      failing.Load();
+      failing.RecordError("ACCOUNT-1", "登录失败");
+    }
+    view.Reload();
+    view.ShowSetup();
+    SendMessageW(view.Handle(), WM_COMMAND, MAKEWPARAM(1057, BN_CLICKED), 0);
+    state = view.Inspect();
+    Check(state.at("page") == "setup" && state.at("setupAddress") == "reader@example.com" &&
+              state.at("setupImap") == "imap.example.com" &&
+              state.at("setupFeedback").get<std::string>().find("重新生成授权码") !=
+                  std::string::npos &&
+              state.at("status").get<std::string>().find("登录失败") != std::string::npos &&
+              state.at("accounts") == 1 && state.at("rows").size() == 2,
+          "重新授权 refills the failed account and keeps its cached mail");
     view.Back();
     view.Select("ACCOUNT-1/11");
     view.Protect();
@@ -2400,8 +2426,8 @@ void CaptureFeatures(const std::filesystem::path& root,
       first_bounds.bottom - first_bounds.top == MulDiv(148, dpi, 96),
       "stack uses macOS 208 x 148 point thumbnail dimensions");
   Check(!IsWindowVisible(GetDlgItem(first_card, 200)) &&
-      !GetDlgItem(first_card, 220) && !IsWindowEnabled(GetDlgItem(first_card, 204)),
-      "resting thumbnail has no permanent button row or pagination; pin stays disabled");
+      !GetDlgItem(first_card, 220) && IsWindowEnabled(GetDlgItem(first_card, 204)),
+      "resting thumbnail has no permanent button row or pagination; it can be pinned");
   const auto prior_focus = GetForegroundWindow();
   SendMessageW(first_card, WM_MOUSEMOVE, 0, MAKELPARAM(40, 40));
   Check(IsWindowVisible(GetDlgItem(first_card, 200)) &&
@@ -2507,6 +2533,422 @@ void CaptureFeatures(const std::filesystem::path& root,
   Reject([&] { ui.Start(); }, "disabled capture cannot be triggered");
 }
 
+void Codes() {
+  // RFC 6238, appendix B; the same vectors as on the Mac.
+  const std::string seed = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+  auto eight = totp::Parse("", "otpauth://totp/Test:me?secret=" + seed + "&digits=8&issuer=Test");
+  Check(eight.has_value(), "an address is read");
+  const std::pair<std::int64_t, const char*> vectors[] = {{59, "94287082"}, {1111111109, "07081804"},
+      {1111111111, "14050471"}, {1234567890, "89005924"}, {2000000000, "69279037"}, {20000000000, "65353130"}};
+  for (const auto& [seconds, code] : vectors) Check(totp::At(*eight, seconds).value == code, "published test codes");
+  auto line = totp::ParseLine("动态码：" + seed);
+  Check(line && totp::At(line->parameters, 59).value == "287082" && totp::At(line->parameters, 59).remaining == 1,
+      "a labelled seed gives six digits and the time left");
+  Check(totp::Display(*line, 60) == "动态码：359 152  · 30s", "the row is easy to read");
+  Check(totp::ParseLine("2FA: gezd gnbv gy3t qojq") && totp::ParseLine("otpauth://totp/x?secret=" + seed), "usual ways to write a seed");
+  for (const auto* text : {"密码：GEZDGNBVGY3TQOJQ", "动态码：", "动态码：不是密钥", "2FA: AAAA", "网址：https://example.com/totp",
+           "otpauth://hotp/x?secret=GEZDGNBVGY3TQOJQ", "otpauth://totp/x?secret=GEZDGNBVGY3TQOJQ&algorithm=SHA256",
+           "otpauth://totp/x?secret=GEZDGNBVGY3TQOJQ&digits=9"})
+    Check(!totp::ParseLine(text), "ordinary lines and unsupported codes stay as they are");
+}
+void References(const std::filesystem::path& root, const std::filesystem::path& output) {
+  Store store(root);
+  auto item = store.Save({{"module", "resources"}, {"title", "输入法的历史"}, {"body", "C:\\book.pdf"}});
+  std::string copied;
+  Json saved;
+  ReferenceWindow window(store, [&](const Json& value) { saved = value; },
+      [&](HWND, const std::string& text) { copied = text; return ClipboardWriteResult{true, 1}; }, [] { return ui::ThemeId::kNight; });
+  window.Open(item);
+  const auto hwnd = window.Handle();
+  Check(IsWindowVisible(hwnd) && !IsWindowEnabled(GetDlgItem(hwnd, 200)) && window.Preview().find(L"作者") != std::wstring::npos &&
+      !Citation(store, item), "missing data is named instead of guessed");
+  SetWindowTextW(GetDlgItem(hwnd, 110), L"王明; Li Hua");
+  SetWindowTextW(GetDlgItem(hwnd, 111), L"2024");
+  SetWindowTextW(GetDlgItem(hwnd, 113), L"示例出版社");
+  Check(window.Preview() == L"王明, Li Hua. 输入法的历史[M]. 示例出版社, 2024." && IsWindowEnabled(GetDlgItem(hwnd, 200)),
+      "GB/T 7714 appears while typing");
+  SendMessageW(GetDlgItem(hwnd, 130), CB_SETCURSEL, 1, 0);
+  SendMessageW(hwnd, WM_COMMAND, MAKEWPARAM(130, CBN_SELCHANGE), reinterpret_cast<LPARAM>(GetDlgItem(hwnd, 130)));
+  SendMessageW(hwnd, WM_COMMAND, 200, 0);
+  Check(copied == "王明, Li Hua. (2024). 输入法的历史. 示例出版社.", "the chosen style is copied");
+  SendMessageW(hwnd, WM_COMMAND, 201, 0);
+  const auto stored = store.Get(item.at("id"));
+  Check(saved == stored && stored.at("reference").at("year") == "2024" && stored.at("body") == "C:\\book.pdf" &&
+      Citation(store, stored) == copied, "data and style are kept with the resource");
+  if (!output.empty()) {
+    std::filesystem::create_directories(output);
+    Microsoft::WRL::ComPtr<IWICImagingFactory> imaging;
+    Check(SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&imaging))), "imaging");
+    CaptureUI(hwnd, output / L"reference.png", imaging.Get());
+  }
+  window.Protect();
+  Check(!IsWindowVisible(hwnd), "locking hides it");
+}
+void FileNames(const std::filesystem::path& root) {
+  Store store(root);
+  const auto item = store.ImportData(Module::Resources, "年度 报告: 2026?.pdf", ".pdf", "%PDF-fixture");
+  const auto named = store.NamedAsset(item);
+  Check(named.filename() == L"年度 报告_ 2026_.pdf" && ReadFile(named, 100) == "%PDF-fixture", "a pasted file has a readable name");
+  Check(store.NamedAsset(item) == named, "pasting twice works");
+  store.Cleanup();
+  Check(std::filesystem::exists(named), "a file just copied is still there to paste");
+  store.Cleanup({}, {}, 0xffffffffffffULL * 100000);
+  Check(!std::filesystem::exists(named) && ReadFile(store.Asset(item), 100) == "%PDF-fixture", "the second name goes, the file stays");
+  const auto working = store.Working(".mp4");
+  AtomicWrite(working, std::string(4096, 'v'));
+  const auto video = store.Adopt({{"module", "capture"}, {"kind", "video"}, {"title", "录屏"}}, working, "poster");
+  Check(!std::filesystem::exists(working) && std::filesystem::file_size(store.Asset(video)) == 4096 &&
+      ReadFile(store.Asset({{"asset", video.at("poster")}}), 100) == "poster" &&
+      !video.value("temporaryCapture", false), "a recording is moved in and never cleaned up by itself");
+}
+// Recordings that were still running when the program ended.
+void LeftRecordings(const std::filesystem::path& root) {
+  Store store(root);
+  const auto number = [](std::uint32_t value) {
+    std::string bytes;
+    for (int shift = 24; shift >= 0; shift -= 8) bytes += static_cast<char>(value >> shift & 255);
+    return bytes;
+  };
+  const auto box = [&](const char* type, const std::string& content) {
+    return number(static_cast<std::uint32_t>(content.size() + 8)) + type + content;
+  };
+  const auto begin = box("ftyp", "mp42") + box("mdat", std::string(300, 'v'));
+  const auto whole = begin + box("moov", box("mvhd", std::string(12, '\0') + number(1000) + number(12600) + std::string(80, '\0')));
+  const auto finished = store.Working(".mp4");
+  AtomicWrite(finished, whole);
+  const auto broken = store.Working(".mp4"), open = store.Working(".mp4"), cut = store.Working(".mp4");
+  AtomicWrite(broken, begin);
+  AtomicWrite(open, box("ftyp", "mp42") + number(0) + "mdat" + std::string(300, 'v'));
+  AtomicWrite(cut, whole.substr(0, whole.size() - 20));
+  Check(VideoSeconds(finished) == 12.6 && !VideoSeconds(broken) && !VideoSeconds(open) && !VideoSeconds(cut) &&
+      !VideoSeconds(root / L"none.mp4"), "only a video with its end counts");
+  for (const auto& file : {finished, broken})
+    std::filesystem::last_write_time(file, std::filesystem::file_time_type::clock::now() - std::chrono::hours(72));
+  (void)store.Working(".mp4");
+  Check(std::filesystem::exists(finished) && !std::filesystem::exists(broken), "an old whole recording is not thrown away");
+  Check(store.RecoverRecordings() == 1 && store.RecoverRecordings() == 0, "it is taken over once");
+  const auto items = store.List(Module::Capture);
+  Check(items.size() == 1 && items[0].at("kind") == "video" && items[0].at("seconds") == 13 &&
+      ReadFile(store.Asset(items[0]), 4096) == whole && !std::filesystem::exists(finished) && std::filesystem::exists(open),
+      "and is a video in the Capsule");
+  Check(RecordingEnd("磁盘空间不足", true) == "磁盘空间不足，已保存前面录下的内容。" &&
+      RecordingEnd("磁盘空间不足", false) == "磁盘空间不足，这段录屏没有保存。", "only what was saved is called saved");
+}
+CaptureImage TextImage(const wchar_t* text, int width, int height, int size) {
+  CaptureImage image{width, height, std::vector<std::uint32_t>(static_cast<std::size_t>(width) * height, 0xffffffffU)};
+  const auto shapes = ui::AcquireSmoothShapes();
+  Gdiplus::Bitmap bitmap(width, height, width * 4, PixelFormat32bppARGB, reinterpret_cast<BYTE*>(image.pixels.data()));
+  Gdiplus::Graphics g(&bitmap);
+  g.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAlias);
+  Gdiplus::Font font(L"Segoe UI", static_cast<float>(size), Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
+  Gdiplus::SolidBrush ink(Gdiplus::Color(255, 20, 20, 20));
+  g.DrawString(text, -1, &font, Gdiplus::PointF(20, 20), &ink);
+  return image;
+}
+void CaptureTools(const std::filesystem::path& root, const std::filesystem::path& output) {
+  Store store(root);
+  const auto page = TextImage(L"HELLO WINDOWS 2026\nThe quick brown fox", 900, 360, 48);
+  Microsoft::WRL::ComPtr<IWICImagingFactory> imaging;
+  Check(SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&imaging))), "imaging");
+  if (!output.empty()) std::filesystem::create_directories(output);
+  const auto picture = [&](HWND hwnd, const wchar_t* name) { if (!output.empty()) CaptureUI(hwnd, output / name, imaging.Get()); };
+
+  const auto mark = [](const char* tool, int x1, int y1, int x2, int y2) {
+    return Json{{"tool", tool}, {"color", 0xff2787ffU}, {"width", 4}, {"points", {{x1, y1}, {x2, y2}}}};
+  };
+  const auto differs = [&](const CaptureImage& image, int x, int y) {
+    return image.pixels[static_cast<std::size_t>(y) * image.width + x] != page.pixels[static_cast<std::size_t>(y) * page.width + x];
+  };
+  for (const auto* tool : {"line", "ellipse", "filled", "arrow", "rectangle"}) {
+    const auto drawn = RenderCapture(page, Json::array({mark(tool, 700, 200, 800, 300)}));
+    Check(drawn.pixels != page.pixels && !differs(drawn, 600, 100), "each shape draws in its own area");
+  }
+  for (const auto* tool : {"blur", "pixelate", "redact"}) {
+    const auto drawn = RenderCapture(page, Json::array({mark(tool, 0, 0, 900, 90)}));
+    unsigned dark = 0;
+    for (int x = 0; x < 900 * 90; ++x) dark += (drawn.pixels[static_cast<std::size_t>(x)] & 255U) < 100;
+    Check(std::string(tool) == "redact" ? dark == 900 * 90 : dark == 0, "covered text leaves no readable strokes");
+    Check(std::equal(drawn.pixels.begin() + 900 * 91, drawn.pixels.end(), page.pixels.begin() + 900 * 91), "the rest is untouched");
+  }
+  auto spot = RenderCapture(page, Json::array({mark("spotlight", 300, 100, 600, 300)}));
+  Check(!differs(spot, 450, 250) && differs(spot, 5, 5), "the spotlight darkens everything else");
+  auto number = mark("counter", 700, 250, 700, 250);
+  number["number"] = 12;
+  auto words = mark("text", 600, 200, 600, 200);
+  words["text"] = "标注文字";
+  Check(differs(RenderCapture(page, Json::array({number})), 690, 250) &&
+      RenderCapture(page, Json::array({words})).pixels != page.pixels, "numbers and words are drawn");
+  const auto turned = RenderCapture(page, Json::array({{{"tool", "rotate"}}}));
+  Check(turned.width == 360 && turned.height == 900 && RenderCapture(page, Json::array({{{"tool", "mirror"}}, {{"tool", "mirror"}}})).pixels == page.pixels,
+      "turning and mirroring");
+  Reject([&] { RenderCapture(page, Json::array({mark("future-tool", 1, 1, 2, 2)})); }, "marks of a newer version are not dropped silently");
+  Reject([&] { RenderCapture(page, Json::array({{{"tool", "append"}, {"asset", "x.png"}}})); }, "a joined picture that is missing is an error");
+
+  std::string copied, read_text = "你好 Windows";
+  std::vector<std::wstring> notices;
+  int notifications = 0;
+  CaptureWindows ui(store, [&] { ++notifications; }, [] { return "night"; },
+      [&] { return std::make_pair(page, RECT{40, 40, 940, 400}); },
+      [](HWND, Store&, const Json&) { return ClipboardWriteResult{true, 1}; },
+      {[&](HWND, const std::string& text) { copied = text; return ClipboardWriteResult{true, 1}; },
+       [&](const std::wstring& text, HWND) { notices.push_back(text); },
+       [&](const CaptureImage&) { return read_text; }, {}});
+  const auto item = store.ImportData(Module::Capture, "工具测试", ".png", EncodeCapture(page));
+  ui.Edit(item);
+  const auto editor = ui.EditorWindow();
+  RECT client{};
+  GetClientRect(editor, &client);
+  const auto drag = [&](int tool, int x1, int y1, int x2, int y2) {
+    SendMessageW(editor, WM_COMMAND, tool, 0);
+    const auto at = [&](int x, int y) { return MAKELPARAM(client.right * x / 100, client.bottom * y / 100); };
+    SendMessageW(editor, WM_LBUTTONDOWN, MK_LBUTTON, at(x1, y1));
+    SendMessageW(editor, WM_MOUSEMOVE, MK_LBUTTON, at(x2, y2));
+    SendMessageW(editor, WM_LBUTTONUP, 0, at(x2, y2));
+  };
+  drag(119, 20, 40, 40, 48);
+  drag(112, 50, 60, 70, 60);
+  drag(117, 60, 70, 60, 70);
+  drag(117, 66, 70, 66, 70);
+  drag(118, 30, 70, 30, 70);
+  const auto box = GetDlgItem(editor, 130);
+  Check(box != nullptr, "the text tool opens a field in the picture");
+  SetWindowTextW(box, L"这里要改");
+  SendMessageW(editor, WM_COMMAND, MAKEWPARAM(130, EN_KILLFOCUS), reinterpret_cast<LPARAM>(box));
+  const auto extra = root / L"extra.png";
+  const auto below = TextImage(L"SECOND PICTURE", 700, 200, 48);
+  AtomicWrite(extra, EncodeCapture(below));
+  ui.Join({extra, extra});
+  picture(editor, L"capture-editor-tools.png");
+  SendMessageW(editor, WM_COMMAND, 108, 0);
+  auto saved = store.Get(item.at("id"));
+  const auto& marks = saved.at("captureDocument").at("operations");
+  Check(marks.size() == 7 && marks[2].at("number") == 1 && marks[3].at("number") == 2 && marks[4].at("text") == "这里要改" &&
+      marks[5].at("tool") == "append", "every mark is kept and can be edited again");
+  const auto joined = LoadCapture(store.Asset(saved));
+  Check(joined.width == 900 && joined.height == 760, "pictures are joined below one another");
+  store.Cleanup({}, {}, 0xffffffffffffULL * 100000);
+  Check(std::filesystem::exists(store.Asset({{"asset", marks[5].at("asset")}})), "joined pictures belong to the record");
+  SendMessageW(editor, WM_CLOSE, 0, 0);
+  ui.Edit(saved);
+  SendMessageW(editor, WM_COMMAND, 106, 0);
+  SendMessageW(editor, WM_COMMAND, 106, 0);
+  SendMessageW(editor, WM_COMMAND, 108, 0);
+  saved = store.Get(item.at("id"));
+  Check(LoadCapture(store.Asset(saved)).height == 360, "a joined picture can be taken away later");
+
+  // Text recognition: result kept with the record, found by search, copied.
+  SendMessageW(editor, WM_COMMAND, 125, 0);
+  Check(ui.Recognizing(), "recognition runs beside the window");
+  PumpCaptureUntil(ui, [&] { return !ui.Recognizing(); });
+  Check(copied == read_text && store.Get(item.at("id")).at("body") == read_text &&
+      store.List(Module::Capture, "你好").size() == 1, "recognised text is copied, kept and searchable");
+  drag(113, 40, 40, 60, 60);
+  SendMessageW(editor, WM_COMMAND, 108, 0);
+  Check(store.Get(item.at("id")).at("body") == read_text, "editing goes on after recognition");
+
+  // Pinned picture.
+  SendMessageW(editor, WM_COMMAND, 126, 0);
+  const auto pin = ui.PinWindow(item.at("id"));
+  RECT size{};
+  GetWindowRect(pin, &size);
+  Check(pin && IsWindowVisible(pin) && (GetWindowLongPtrW(pin, GWL_EXSTYLE) & WS_EX_TOPMOST) && ui.ActiveRecords().contains(item.at("id")),
+      "a pinned picture stays on top and its record is protected");
+  picture(pin, L"capture-pin.png");
+  SendMessageW(pin, WM_MOUSEWHEEL, MAKEWPARAM(0, WHEEL_DELTA), MAKELPARAM(size.left, size.top));
+  RECT larger{};
+  GetWindowRect(pin, &larger);
+  Check(larger.right - larger.left > size.right - size.left && larger.left == size.left, "the wheel zooms around the pointer");
+  SendMessageW(pin, WM_MOUSEWHEEL, MAKEWPARAM(MK_CONTROL, static_cast<WORD>(-WHEEL_DELTA * 5)), MAKELPARAM(size.left, size.top));
+  BYTE alpha = 0;
+  GetLayeredWindowAttributes(pin, nullptr, &alpha, nullptr);
+  Check(alpha == 155, "with Ctrl it becomes transparent");
+  SendMessageW(editor, WM_CLOSE, 0, 0);
+  ui.Protect();
+  Check(!IsWindowVisible(pin), "locking hides pinned pictures");
+  ui.Resume();
+  Check(IsWindowVisible(pin), "and they come back");
+  SendMessageW(pin, WM_CLOSE, 0, 0);
+  Check(!IsWindow(pin) && ui.ActiveRecords().empty(), "closing lets go of the record");
+}
+void RealRecognition() {
+  const auto image = TextImage(L"HELLO WINDOWS 2026", 900, 140, 56);
+  std::string text;
+  if (!TextRecognitionAvailable()) {
+    try { text = RecognizeText(image); } catch (const std::exception& e) { text = e.what(); }
+    Check(text.find("光学字符识别") != std::string::npos, "without a recogniser the message says what to install");
+    std::cout << "NOTE: this Windows has no text recogniser; only its message was checked" << std::endl;
+    return;
+  }
+  std::thread([&] { text = RecognizeText(image); }).join();
+  std::cout << "recognised: " << text << std::endl;
+  Check(text.find("HELLO") != std::string::npos && text.find("2026") != std::string::npos, "the recogniser of Windows reads the picture");
+}
+struct DecodedVideo {
+  unsigned frames = 0;
+  std::uint32_t first = 0, last = 0;
+  LONGLONG end = 0;
+  static bool Near(std::uint32_t pixel, std::uint32_t wanted) {
+    for (const int shift : {0, 8, 16})
+      if (std::abs(static_cast<int>(pixel >> shift & 255) - static_cast<int>(wanted >> shift & 255)) >= 12) return false;
+    return true;
+  }
+  bool Starts(std::uint32_t color) const { return Near(first, color); }
+  bool Ends(std::uint32_t color) const { return Near(last, color); }
+};
+DecodedVideo DecodeVideo(const std::filesystem::path& file, int width, int height) {
+  DecodedVideo result;
+  Microsoft::WRL::ComPtr<IMFAttributes> attributes;
+  Microsoft::WRL::ComPtr<IMFSourceReader> reader;
+  Microsoft::WRL::ComPtr<IMFMediaType> type, native;
+  constexpr auto stream = static_cast<DWORD>(MF_SOURCE_READER_FIRST_VIDEO_STREAM);
+  Check(SUCCEEDED(MFCreateAttributes(&attributes, 1)) && SUCCEEDED(attributes->SetUINT32(MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, TRUE)) &&
+      SUCCEEDED(MFCreateSourceReaderFromURL(file.c_str(), attributes.Get(), &reader)) && SUCCEEDED(MFCreateMediaType(&type)), "the video opens");
+  UINT32 matrix = 0;
+  if (SUCCEEDED(reader->GetNativeMediaType(stream, 0, &native))) native->GetUINT32(MF_MT_YUV_MATRIX, &matrix);
+  type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
+  type->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_RGB32);
+  Check(SUCCEEDED(reader->SetCurrentMediaType(stream, nullptr, type.Get())), "it can be decoded");
+  for (;;) {
+    DWORD flags = 0;
+    LONGLONG time = 0;
+    Microsoft::WRL::ComPtr<IMFSample> sample;
+    Check(SUCCEEDED(reader->ReadSample(stream, 0, nullptr, &flags, &time, &sample)), "frames");
+    if (sample) {
+      Microsoft::WRL::ComPtr<IMFMediaBuffer> buffer;
+      BYTE* data = nullptr;
+      DWORD length = 0;
+      Check(SUCCEEDED(sample->ConvertToContiguousBuffer(&buffer)) && SUCCEEDED(buffer->Lock(&data, nullptr, &length)) &&
+          length >= static_cast<DWORD>(width * height * 4), "pixels");
+      memcpy(&result.last, data + (height / 2 * width + width / 2) * 4, 4);
+      if (!result.frames++) result.first = result.last;
+      buffer->Unlock();
+      result.end = time;
+    }
+    if (flags & MF_SOURCE_READERF_ENDOFSTREAM) break;
+  }
+  std::cout << "video " << width << "x" << height << ": " << result.frames << " frames, " << result.end / 10000 << " ms, matrix " << matrix
+            << ", " << std::hex << result.first << " to " << result.last << std::dec << std::endl;
+  return result;
+}
+void ScreenRecording(const std::filesystem::path& root, const std::filesystem::path& output) {
+  Check(RecordingSize(1921, 1081, 1080).cy == 1080 && RecordingSize(1920, 1080, 1080).cx == 1920 &&
+      RecordingSize(3840, 2160, 1080).cx == 1920 && RecordingSize(101, 77, 1080).cx == 100 && RecordingSize(20, 20, 1080).cx == 48,
+      "sizes the encoder accepts");
+  Store store(root);
+  CaptureImage desktop{640, 400, std::vector<std::uint32_t>(640 * 400, 0xff305070U)};
+  std::atomic<int> frames = 0;
+  int notifications = 0;
+  CaptureWindows ui(store, [&] { ++notifications; }, [] { return "night"; },
+      [&] { return std::make_pair(desktop, RECT{100, 100, 740, 500}); },
+      [](HWND, Store&, const Json&) { return ClipboardWriteResult{true, 1}; },
+      {{}, {}, {}, [&](std::vector<std::uint32_t>& pixels) {
+        // Red first, then green: the middle of the file shows which came when.
+        pixels.assign(400 * 300, ++frames < 20 ? 0xffe02020U : 0xff20c040U);
+        return true;
+      }});
+  ui.Record();
+  const auto select = ui.SelectionWindow();
+  SendMessageW(select, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(20, 20));
+  SendMessageW(select, WM_LBUTTONUP, 0, MAKELPARAM(420, 320));
+  const auto bar = ui.RecordingWindow();
+  Check(bar && IsWindowVisible(bar) && !IsWindowVisible(select) && !ui.Recording(), "nothing is recorded before the start button");
+  Microsoft::WRL::ComPtr<IWICImagingFactory> imaging;
+  Check(SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&imaging))), "imaging");
+  if (!output.empty()) std::filesystem::create_directories(output);
+  if (!output.empty()) CaptureUI(bar, output / L"recording-ready.png", imaging.Get());
+  SendMessageW(bar, WM_COMMAND, 1, 0);
+  const auto wait = [&](DWORD milliseconds) {
+    const auto until = GetTickCount64() + milliseconds;
+    PumpCaptureUntil(ui, [&] { return GetTickCount64() >= until; });
+  };
+  // A slow computer starts its encoder late, so pictures count, not time.
+  PumpCaptureUntil(ui, [&] { return frames > 0; });
+  auto from = GetTickCount64();
+  PumpCaptureUntil(ui, [&] { return frames >= 30; });
+  SendMessageW(bar, WM_COMMAND, 5, 0);
+  auto recorded = GetTickCount64() - from;
+  wait(100);
+  const int paused = frames;
+  if (!output.empty()) CaptureUI(bar, output / L"recording-paused.png", imaging.Get());
+  wait(700);
+  Check(frames == paused, "nothing is recorded during a pause");
+  SendMessageW(bar, WM_COMMAND, 5, 0);
+  from = GetTickCount64();
+  wait(500);
+  SendMessageW(bar, WM_COMMAND, 6, 0);
+  recorded += GetTickCount64() - from;
+  PumpCaptureUntil(ui, [&] { return !ui.Recording(); });
+  Check(notifications == 1 && !IsWindowVisible(bar), "the video appears by itself after stopping");
+  const auto item = store.List(Module::Capture).at(0);
+  const auto file = store.Asset(item);
+  const auto head = [&] { std::ifstream in(file, std::ios::binary); std::string bytes(12, '\0'); in.read(bytes.data(), 12); return bytes; }();
+  Check(item.at("kind") == "video" && head.substr(4, 4) == "ftyp" && std::filesystem::file_size(file) > 2000, "it is an MP4 file");
+  const auto poster = LoadCapture(store.Asset({{"asset", item.at("poster")}}));
+  Check(poster.width == 400 && poster.height == 300 && (poster.pixels[1000] >> 16 & 255) > 200, "its first picture stands for it");
+
+  // Read it back with the decoder of Windows.
+  Check(SUCCEEDED(MFStartup(MF_VERSION)), "media platform");
+  const auto little = DecodeVideo(file, 400, 300);
+  Check(little.frames >= 10 && little.Starts(0xe02020U) && little.Ends(0x20c040U), "colours and order are right");
+  Check(little.end > 9000000 && little.end < static_cast<LONGLONG>(recorded + 300) * 10000, "the pause is not part of the video");
+  {
+    // Large pictures are written, and read, with the other colour matrix.
+    const auto large = root / L"large.mp4";
+    Recorder recorder;
+    std::atomic<int> count = 0;
+    recorder.Start({0, 0, 1280, 720}, large, {}, [&](std::vector<std::uint32_t>& pixels) {
+      pixels.assign(1280 * 720, ++count < 8 ? 0xffe02020U : 0xff20c040U);
+      return true;
+    });
+    const auto limit = GetTickCount64() + 20000;
+    while (count < 20 && !recorder.Finished() && GetTickCount64() < limit) Sleep(5);
+    recorder.Stop();
+    while (!recorder.Finished() && GetTickCount64() < limit) Sleep(5);
+    Check(recorder.Finished() && recorder.Error().empty(), "a large recording ends");
+    const auto video = DecodeVideo(large, 1280, 720);
+    Check(video.frames >= 10 && video.Starts(0xe02020U) && video.Ends(0x20c040U), "large pictures keep their colours");
+  }
+  MFShutdown();
+  if (!output.empty()) {
+    SendMessageW(ui.StackWindow(), WM_MOUSEMOVE, 0, MAKELPARAM(40, 40));
+    CaptureUI(ui.StackWindow(), output / L"recording-card.png", imaging.Get());
+  }
+  SendMessageW(ui.StackWindow(), WM_COMMAND, 203, 0);
+
+  // The real screen, and locking while recording: what was recorded is kept.
+  CaptureWindows real(store, [&] { ++notifications; }, [] { return "day"; },
+      [&] { return std::make_pair(desktop, RECT{100, 100, 740, 500}); },
+      [](HWND, Store&, const Json&) { return ClipboardWriteResult{true, 1}; });
+  real.Record();
+  SendMessageW(real.SelectionWindow(), WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(20, 20));
+  SendMessageW(real.SelectionWindow(), WM_LBUTTONUP, 0, MAKELPARAM(341, 221));
+  SendMessageW(real.RecordingWindow(), WM_COMMAND, 1, 0);
+  const auto until = GetTickCount64() + 2500;
+  PumpCaptureUntil(real, [&] { return GetTickCount64() >= until; });
+  real.Protect();
+  PumpCaptureUntil(real, [&] { return !real.Recording(); });
+  Check(notifications == 2 && store.List(Module::Capture).size() == 2 && !real.StackWindow(), "locking keeps the video and shows nothing");
+
+  // The program ends in the middle of a recording; the next start finds it.
+  {
+    CaptureWindows leaving(store, [&] { ++notifications; }, [] { return "day"; },
+        [&] { return std::make_pair(desktop, RECT{100, 100, 740, 500}); },
+        [](HWND, Store&, const Json&) { return ClipboardWriteResult{true, 1}; });
+    leaving.Record();
+    SendMessageW(leaving.SelectionWindow(), WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(20, 20));
+    SendMessageW(leaving.SelectionWindow(), WM_LBUTTONUP, 0, MAKELPARAM(341, 221));
+    SendMessageW(leaving.RecordingWindow(), WM_COMMAND, 1, 0);
+    const auto enough = GetTickCount64() + 2500;
+    PumpCaptureUntil(leaving, [&] { return GetTickCount64() >= enough; });
+  }
+  Check(store.List(Module::Capture).size() == 2 && store.RecoverRecordings() == 1 && store.List(Module::Capture).size() == 3,
+      "a recording cut short by leaving is kept");
+  for (const auto& video : store.List(Module::Capture)) {
+    const auto seconds = VideoSeconds(store.Asset(video));
+    Check(seconds && *seconds > 0.2 && *seconds < 10, "every recording has its length");
+  }
+}
+
 int wmain(int argc, wchar_t** argv) {
   try {
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
@@ -2529,6 +2971,26 @@ int wmain(int argc, wchar_t** argv) {
       std::cout << "PASS: capture stack parity, hover, editing, overflow, copy and protection" << std::endl;
       std::filesystem::remove_all(root);
       CoUninitialize(); return 0;
+    }
+    if (argc >= 2 && std::wstring(argv[1]) == L"--capture-tools") {
+      const auto output = argc == 3 ? std::filesystem::path(argv[2]) : std::filesystem::path{};
+      Codes();
+      References(root / L"references", output);
+      FileNames(root / L"file-names");
+      LeftRecordings(root / L"left-recordings");
+      CaptureTools(root / L"capture-tools", output);
+      std::cout << "PASS: codes, citations, file names, capture tools, joining, recognised text and pins" << std::endl;
+      std::filesystem::remove_all(root);
+      CoUninitialize();
+      return 0;
+    }
+    if (argc >= 2 && std::wstring(argv[1]) == L"--recording") {
+      RealRecognition();
+      ScreenRecording(root / L"recording", argc == 3 ? std::filesystem::path(argv[2]) : std::filesystem::path{});
+      std::cout << "PASS: text recognition and screen recording with the parts of Windows" << std::endl;
+      std::filesystem::remove_all(root);
+      CoUninitialize();
+      return 0;
     }
     if (argc == 2 && (std::wstring(argv[1]) == L"--capsule-navigation" ||
                       std::wstring(argv[1]) == L"--capsule-navigation-native")) {

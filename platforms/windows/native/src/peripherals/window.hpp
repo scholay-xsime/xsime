@@ -6,6 +6,7 @@
 #include "store.hpp"
 #include "media.hpp"
 #include "clipboard_actions.hpp"
+#include "cloud_sync.hpp"
 
 namespace rimes::windows::peripherals {
 class MailView;
@@ -28,6 +29,11 @@ class Windows {
   bool CollectClipboard() const;
   void SetCollectClipboard(bool);
   void CaptureArea();
+  CloudSync::State CloudState() const;
+  // Both ask first where something is to be decided.
+  void ChooseCloudFolder(HWND owner);
+  void StopCloudSync(HWND owner);
+  void SyncCloudNow();
   bool HandleMessage(MSG*);
   HWND Handle(bool mailbox) const;
   // The Mailbox 「邮箱」 workspace, once the Mailbox window exists.

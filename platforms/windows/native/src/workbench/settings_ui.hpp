@@ -32,12 +32,17 @@ struct SettingsUiCallbacks {
   std::function<std::string()> plugin_status;
   std::function<bool()> open_schemes;
   std::function<void(HWND, ui::ThemeId)> open_lexicon;
+  std::function<bool(const std::string&, HWND, ui::ThemeId)> open_plugin;
   std::function<void()> open_capsule, open_mailbox;
   std::function<void()> move_buffer_to_screen;
   std::function<bool(std::string*)> restart_broker;
   std::function<bool(unsigned)> open_maintenance_location;
   std::function<bool()> load_clipboard_recording;
   std::function<bool(bool, std::string*)> save_clipboard_recording;
+  struct CloudFolder { bool chosen = false; std::wstring status; };
+  enum class CloudAction { kChoose, kSync, kStop };
+  std::function<CloudFolder()> cloud_folder;
+  std::function<void(CloudAction, HWND)> cloud_action;
   std::shared_ptr<metrics::Service> metrics;
   // Optional fixture override; production opens these fixed destinations with the OS.
   std::function<bool(const std::wstring&)> open_brand_link;
@@ -68,6 +73,7 @@ class SettingsUiHost {
   void ApplyControlTheme();
   void ThemeEdits();
   void UpdatePlugins();
+  void UpdateCloud();
   bool CommitSave();
   void QueueSave(bool immediate);
   void SaveError(const std::wstring& message);
@@ -127,6 +133,8 @@ class SettingsUiHost {
   std::size_t plugin_offset_ = 0;
   HWND peripheral_open_ = nullptr;
   HWND clipboard_recording_ = nullptr;
+  HWND cloud_status_ = nullptr;
+  std::array<HWND, 3> cloud_actions_{};
   bool clipboard_recording_enabled_ = true;
   HWND home_action_ = nullptr, home_document_ = nullptr;
   std::array<HWND, 5> home_links_{};

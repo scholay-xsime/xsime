@@ -37,6 +37,10 @@
     "macos": {
       "distribution": "download",
       "legacyID": "builtin.polisher"
+    },
+    "windows": {
+      "distribution": "bundled",
+      "legacyID": "builtin.polisher"
     }
   },
   "runtime": "host-interpreted",
@@ -44,5 +48,5 @@
   "sdkVersion": 1,
   "summaryEN": "Polish or rewrite input in clear academic language while preserving its meaning.",
   "summaryZH": "将输入文字润色或改写为清晰、严谨的学术语言，保留原意。",
-  "version": "1.1.0"
+  "version": "1.2.0"
 }

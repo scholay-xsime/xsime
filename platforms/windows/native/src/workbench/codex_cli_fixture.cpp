@@ -3,7 +3,53 @@
 #include <iostream>
 #include <iterator>
 #include <string>
+namespace {
+// A stand-in for Claude Code. The prompt names the scenario, the program's own
+// name the state of its login.
+int Claude(int argc, wchar_t** argv) {
+  using J = rimes::windows::core::Json;
+  std::wstring program(MAX_PATH, 0), all;
+  program.resize(GetModuleFileNameW(nullptr, program.data(), MAX_PATH));
+  for (int i = 1; i < argc; ++i) all += std::wstring(argv[i]) + L"|";
+  const bool old = program.find(L"claude-old") != std::wstring::npos;
+  if (all == L"--help|") {
+    std::cout << "Usage: claude [options]\n  -p, --print  Print\n  --verbose  More\n"
+        "  --output-format <format>  Format\n  --include-partial-messages  Parts\n  --tools <tools...>  Tools\n"
+        "  --disable-slash-commands  None\n";
+    std::cout << (old ? "  Prose that mentions --safe-mode\n" : "  --safe-mode  Safe\n");
+    std::cout << "  --strict-mcp-config  Strict\n  --no-session-persistence  None\n"
+        "  --permission-mode <mode>  Mode\n  --no-chrome  None\n";
+    return 0;
+  }
+  if (all == L"auth|status|--json|") {
+    const bool in = program.find(L"claude-out") == std::wstring::npos;
+    std::cout << J{{"loggedIn", in}, {"email", "private@example.invalid"}}.dump() << "\n";
+    return in ? 0 : 1;
+  }
+  if (all != L"--print|--verbose|--output-format|stream-json|--include-partial-messages|--tools||--disable-slash-commands|"
+             L"--safe-mode|--strict-mcp-config|--no-session-persistence|--permission-mode|dontAsk|--no-chrome|"
+             L"--model|claude-opus-5-5|--effort|high|") return 8;
+  const std::string input((std::istreambuf_iterator<char>(std::cin)), {});
+  const auto is = [&](const char* name) { return input.find(std::string("scenario:") + name) != std::string::npos; };
+  const auto emit = [](J value) { value["session_id"] = "fixture"; std::cout << value.dump() << "\n" << std::flush; };
+  const auto event = [&](J value) { emit({{"type", "stream_event"}, {"event", std::move(value)}}); };
+  emit({{"type", "system"}, {"subtype", "init"}, {"tools", is("tools") ? J::array({"Bash"}) : J::array()},
+        {"mcp_servers", J::array()}, {"model", is("model") ? "other" : "claude-opus-5-5"}, {"permissionMode", "dontAsk"}});
+  event({{"type", "content_block_start"}, {"content_block", {{"type", "thinking"}}}});
+  event({{"type", "content_block_delta"}, {"delta", {{"type", "thinking_delta"}, {"thinking", "private reasoning"}}}});
+  event({{"type", "content_block_start"}, {"content_block", {{"type", is("block") ? "tool_use" : "text"}}}});
+  event({{"type", "content_block_delta"}, {"delta", {{"type", "text_delta"}, {"text", "你好。"}}}});
+  Sleep(is("delay") ? 30000 : 60);
+  event({{"type", "content_block_delta"}, {"delta", {{"type", "text_delta"}, {"text", "第二句💡。"}}}});
+  if (is("unfinished")) return 0;
+  emit({{"type", "result"}, {"subtype", is("failed") ? "error_during_execution" : "success"}, {"is_error", is("failed")},
+        {"result", "你好。第二句💡。"}});
+  return is("exit") ? 4 : 0;
+}
+}
 int wmain(int argc, wchar_t** argv) {
+  if (argc > 1 && (std::wstring(argv[1]) == L"--help" || std::wstring(argv[1]) == L"auth" || std::wstring(argv[1]) == L"--print"))
+    return Claude(argc, argv);
   const std::wstring mode = argc > 1 ? argv[1] : L"success";
   if (mode == L"login-output" || mode == L"login-cancel") {
     std::cerr << "https://auth.openai.com/oauth/authorize?state=" << std::flush;

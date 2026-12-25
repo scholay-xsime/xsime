@@ -63,7 +63,7 @@ int main() {
   const auto location = root / L"fresh" / L"plugins";
   {
     workbench::OfficialPluginStore store(location);
-    Check(store.Entries().size() == 6, "exact Windows catalog");
+    Check(store.Entries().size() == 14, "exact Windows catalog");
     Check(!store.Grant("builtin.statistics").empty() && !store.Grant("builtin.typing-speed").empty(), "native metric extensions available offline");
     Check(store.Enable("builtin.statistics", false, &error) && store.Grant("builtin.statistics").empty(), "statistics lifecycle revokes collection grant");
     Check(store.Enable("builtin.statistics", true, &error), "statistics can resume");

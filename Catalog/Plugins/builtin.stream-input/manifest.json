@@ -29,6 +29,10 @@
     "macos": {
       "distribution": "bundled",
       "legacyID": "builtin.stream-input"
+    },
+    "windows": {
+      "distribution": "bundled",
+      "legacyID": "builtin.stream-input"
     }
   },
   "runtime": "host-interpreted",
@@ -36,5 +40,5 @@
   "sdkVersion": 1,
   "summaryEN": "Stream of Consciousness Input official plugin; user data remains owned by the RIMES host.",
   "summaryZH": "连续输入全拼，由本地 Rime + Octagram 模块低延迟解码，复杂输入再回退到独立 AI 渠道，并给出 1–5 个完整候选。",
-  "version": "1.4.0"
+  "version": "1.5.0"
 }
