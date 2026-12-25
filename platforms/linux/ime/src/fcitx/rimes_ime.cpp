@@ -2,6 +2,7 @@
 #include "chord/chord_service.hpp"
 #include "statistics/metrics_service.hpp"
 #include "typing-practice/practice_service.hpp"
+#include "lexicon/lexicon_service.hpp"
 #include "capsule_text.hpp"
 #include "rimes_ime.hpp"
 #include <glib.h>
@@ -93,6 +94,11 @@ RimesIme::RimesIme(Instance* instance)
     }
     gateway_ = std::make_unique<rimes::mailbox::GatewayServer>();
     practice_ = std::make_unique<PracticeService>(*this);
+    try {
+        lexicon_ = std::make_unique<LexiconService>(*this, options);
+    } catch (const std::exception&) {
+        FCITX_LOGC(rimes_log, Error) << "Learned words unavailable; ordinary input remains enabled";
+    }
     buffer_ = std::make_unique<BufferService>(instance_, post);
     capsule_ = std::make_unique<CapsuleService>(instance_, post);
     launcher_ = std::make_unique<WorkspaceLauncher>(*instance_, *buffer_, *capsule_, [] {
@@ -103,7 +109,7 @@ RimesIme::RimesIme(Instance* instance)
         g_clear_error(&error); return launched;
     }, [this] {
         bool enabled = false;
-        for (const auto* module : {"terminal", "chat", "inbox"}) {
+        for (const auto* module : {"terminal", "chat", "inbox", "mail"}) {
             const auto lease = plugins_.Authorize(std::string("builtin.mailbox.") + module, "mailbox.navigate");
             if (lease && acceptsPluginResult(*lease)) enabled = true;
         }
@@ -113,11 +119,23 @@ RimesIme::RimesIme(Instance* instance)
         GError* error = nullptr;
         const bool launched = g_spawn_async(nullptr, arguments, nullptr, G_SPAWN_DEFAULT, nullptr, nullptr, nullptr, &error);
         g_clear_error(&error); return launched;
+    }, [this] {
+        // Not Authorize: that asks for the plug-in selected in the Buffer, and this one has its own window.
+        const auto* music = plugins_.Find("builtin.music");
+        if (!music || !music->enabled) return false;
+        const char* program = access(RIMES_INSTALLED_MUSIC_APP, X_OK) == 0 ? RIMES_INSTALLED_MUSIC_APP : RIMES_BUILD_MUSIC_APP;
+        gchar* arguments[] = {const_cast<gchar*>(program), nullptr};
+        GError* error = nullptr;
+        const bool launched = g_spawn_async(nullptr, arguments, nullptr, G_SPAWN_DEFAULT, nullptr, nullptr, nullptr, &error);
+        g_clear_error(&error); return launched;
     });
+    // The launcher refuses a protected session and a switched-off plug-in.
+    buffer_->BindPluginWindow("builtin.music", [this] { return launcher_->Open("music").value("ok", false); });
     buffer_->SetManagedHotkey(); capsule_->SetManagedHotkey();
     desktop_shortcuts_ = std::make_unique<DesktopShortcuts>(instance_->eventLoop(),
         [this](const std::string& action) { return launcher_->Open(action); },
         [this] { return launcher_->LastResult(); });
+    desktop_shortcuts_->SetCapsuleSync([this](const std::string& request) { return capsule_->CloudSync(request); });
     launcher_->SetDesktopStatus([this] { return desktop_shortcuts_ ? desktop_shortcuts_->Status() : rimes::runtime::Json::object(); });
     // Register only adapters which exist in this host. Catalog entries for
     // future Linux ports never become executable just by being downloaded.
@@ -136,13 +154,18 @@ RimesIme::RimesIme(Instance* instance)
         {[] {}, [this] { claude_worker_.CancelAll(); }});
     plugins_.Register(rimes::plugins::CompiledAdapters().at("builtin.codex-cli"),
         {[] {}, [this] { codex_worker_.CancelAll(); codex_images_.Cancel(); }});
-    for (const auto* module : {"terminal", "chat", "inbox"}) {
+    for (const auto* id : {"builtin.polisher", "builtin.latex", "builtin.scholay", "builtin.stream-input"})
+        plugins_.Register(rimes::plugins::CompiledAdapters().at(id), {[] {}, [this] { plugin_worker_.CancelAll(); }});
+    plugins_.Register(rimes::plugins::CompiledAdapters().at("builtin.morse"), {[] {}, [] {}});
+    for (const auto* module : {"terminal", "chat", "inbox", "mail"}) {
         const auto id = std::string("builtin.mailbox.") + module;
         if (std::string(module) == "inbox")
             plugins_.Register(rimes::plugins::CompiledAdapters().at(id),
                 {[this] { gateway_->SetModuleEnabled(true); }, [this] { gateway_->SetModuleEnabled(false); codex_images_.Cancel(); }});
         else plugins_.Register(rimes::plugins::CompiledAdapters().at(id), {[] {}, [] {}});
     }
+    // Its own window reads the same state and closes when the plug-in is switched off.
+    plugins_.Register(rimes::plugins::CompiledAdapters().at("builtin.music"), {[] {}, [] {}});
     plugins_.Register(rimes::plugins::CompiledAdapters().at("builtin.fly-chord-learning"),
         {[this] { if (chord_) chord_->Enable(true); },
          [this] { if (chord_) chord_->Enable(false); }});
@@ -152,6 +175,12 @@ RimesIme::RimesIme(Instance* instance)
     plugins_.Register(rimes::plugins::CompiledAdapters().at("builtin.typing-speed"),
         {[this] { if (practice_) practice_->Enable(true); },
          [this] { if (practice_) practice_->Enable(false); }});
+    plugins_.Register(rimes::plugins::CompiledAdapters().at("builtin.lexicon-review"),
+        {[this] { if (lexicon_) lexicon_->Enable(true); },
+         [this] { if (lexicon_) lexicon_->Enable(false); }});
+    // An adapter that is offered but not registered is refused without a word.
+    for (const auto& adapter : rimes::plugins::CompiledAdapters())
+        if (!plugins_.Find(adapter.first)) FCITX_LOGC(rimes_log, Error) << "Plugin adapter not registered: " << adapter.first;
     WatchPluginPackages();
     // Package activation order is alphabetical, not the user's initial page.
     // Match macOS's Notes default once, after all enabled modules are known.
@@ -182,7 +211,7 @@ RimesIme::RimesIme(Instance* instance)
     });
     buffer_->BindPluginOptions([this](const auto& plugin, const auto& field, const auto& value) {
         if (!configuration_) return;
-        const auto lease = plugins_.Authorize(plugin, "ai.generate");
+        const auto lease = plugins_.Authorize(plugin, plugin == "builtin.morse" ? "buffer.write" : "ai.generate");
         if (!lease || !acceptsPluginResult(*lease)) return;
         auto config = configuration_->Load();
         auto fields = rimes::runtime::ConfigurationStore::NormalizePlugin(plugin,
@@ -241,6 +270,40 @@ RimesIme::RimesIme(Instance* instance)
                         std::move(event.blocks)});
                 });
         }, false);
+    // One text comes back as one block: a formula or a citation is not cut at its commas.
+    const auto whole = [this](rimes::runtime::PluginWorker::Work work, auto cancelled, BufferService::ResultFn receive) {
+        plugin_worker_.Run(std::move(work), std::move(cancelled), [receive = std::move(receive)](rimes::runtime::PluginAnswer answer) {
+            BufferService::ResultUpdate update{0, std::move(answer.text), answer.finished, answer.success, std::move(answer.message), {}};
+            update.whole = true;
+            receive(std::move(update));
+        });
+    };
+    for (const auto kind : {rimes::latex::Kind::Polisher, rimes::latex::Kind::Latex})
+        buffer_->RegisterDerivedAdapter(rimes::latex::PluginID(kind), "ai.generate",
+            [whole, kind](auto request, auto configuration, auto cancelled, auto receive) {
+                whole([kind, text = std::move(request.text), configuration](auto& stop, const auto& answer) {
+                    rimes::runtime::RunWriter(kind, text, configuration, stop, answer);
+                }, std::move(cancelled), std::move(receive));
+            }, false);
+    buffer_->RegisterDerivedAdapter("builtin.scholay", "ai.generate",
+        [whole](auto request, auto configuration, auto cancelled, auto receive) {
+            whole([text = std::move(request.text), configuration](auto& stop, const auto& answer) {
+                rimes::runtime::RunReference(text, configuration, stop, answer);
+            }, std::move(cancelled), std::move(receive));
+        }, false);
+    buffer_->BindMorse();
+    buffer_->BindStream([this](auto prompt, auto maximum, auto configuration, auto cancelled, auto receive) {
+        // The worker's own end covers a refused or a broken job; ours carries the readings.
+        const auto ended = std::make_shared<std::atomic<bool>>(false);
+        plugin_worker_.Run([prompt = std::move(prompt), maximum, configuration = std::move(configuration), receive, ended](auto& stop, const auto&) {
+            rimes::runtime::RunStreamInput(prompt, maximum, configuration, stop, [&](rimes::runtime::StreamAnswer answer) {
+                if (answer.finished) ended->store(true);
+                receive(std::move(answer));
+            });
+        }, std::move(cancelled), [receive, ended](rimes::runtime::PluginAnswer answer) {
+            if (answer.finished && !ended->exchange(true)) receive({{}, true, false, std::move(answer.message)});
+        });
+    });
     buffer_->BindImages([this, post](auto request, auto configuration) {
         const auto inbox = plugins_.Authorize("builtin.mailbox.inbox", "mailbox.navigate");
         if (!inbox || !acceptsPluginResult(*inbox) || !plugin_store_) return false;
@@ -318,6 +381,7 @@ RimesIme::RimesIme(Instance* instance)
     session_monitor_ = std::make_unique<SessionMonitor>(instance_->eventLoop(), [this](bool protected_session) {
         if (protected_session && metrics_) metrics_->EndSession();
         if (protected_session && practice_) practice_->Boundary();
+        if (protected_session && lexicon_) lexicon_->SessionProtected();
         if (protected_session && launcher_) launcher_->Revoke();
         gateway_->SetSessionProtected(protected_session);
         buffer_->OnSessionProtection(protected_session);
@@ -364,6 +428,7 @@ RimesIme::~RimesIme() {
     plugins_.Shutdown();
     metrics_.reset();
     practice_.reset();
+    lexicon_.reset();
     gateway_.reset();
     if (alive_) {
         alive_->store(false);
@@ -479,6 +544,7 @@ void RimesIme::ApplyConfiguration() {
         for (const auto& state : plugins_.Entries()) plugins_.Invalidate(state.descriptor.id);
         if (chord_) chord_->Configure(config);
         if (metrics_) metrics_->Configure(config);
+        if (lexicon_) lexicon_->Configure(config);
         buffer_->ConfigurePluginOptions(config);
         buffer_->ConfigureImageSkill(rimes::runtime::ConfigurationStore::NormalizePlugin("builtin.codex-cli",
             config.at("plugins").value("builtin.codex-cli", rimes::runtime::Json::object())).at("skill") == "imagegen");
@@ -579,8 +645,12 @@ void RimesIme::keyEvent(const InputMethodEntry& entry, KeyEvent& keyEvent) {
     if (state == nullptr) {
         return;
     }
+    if (lexicon_ && !keyEvent.isRelease()) lexicon_->KeyPressed();
     if (practice_) practice_->Key(keyEvent, state->composing());
-    if (state->prepareChord(keyEvent)) return;
+    // Space is the Morse key and the pause of 意识流输入: 并击 must not take it as part of a chord.
+    const bool buffer_first = buffer_ && (buffer_->MorseTakesKeys(keyEvent.inputContext(), state->composing()) ||
+        buffer_->StreamTakesSpace(keyEvent.inputContext(), keyEvent, state->composing()));
+    if (!buffer_first && state->prepareChord(keyEvent)) return;
     if (buffer_ && buffer_->HandleEarlyKey(keyEvent, state->composing())) {
         return;
     }

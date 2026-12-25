@@ -124,11 +124,18 @@ CapsuleService::CapsuleService(Instance* instance, PostFn post)
       headless_(EnvFlag("RIMES_CAPSULE_HEADLESS")) {
     ReloadNotes();
     StartSocket();
+    if (instance_)
+        sync_ = std::make_unique<CapsuleSyncService>(instance_->eventLoop(), store_.root(), [this](bool changed) {
+            // The inotify watch usually reports downloads first; this also
+            // covers a library folder that cannot be watched.
+            if (changed) StorageChanged();
+            Publish();
+        });
     Publish();
 }
 
 CapsuleService::~CapsuleService() {
-    alive_->store(false); storage_jobs_.Shutdown();
+    alive_->store(false); sync_.reset(); storage_jobs_.Shutdown();
     CancelFocusGraceTimer();
     ui_respawn_timer_.reset();
     storage_timer_.reset();
@@ -263,6 +270,7 @@ void CapsuleService::Manage() {
     model_.set_managing(true); model_.Disarm("manage");
     pending_unfocus_token_.clear(); CancelFocusGraceTimer();
     ReloadNotes(); model_.set_visible(true); EnsureUi(); Publish();
+    if (sync_) sync_->SyncNow();
 }
 void CapsuleService::ReturnToRail() {
     model_.set_managing(false); model_.Disarm("rail");
@@ -311,6 +319,7 @@ void CapsuleService::OnPasswordField(InputContext* ic, bool password) {
 void CapsuleService::OnSessionProtection(bool protected_session) {
     if (session_protected_ == protected_session) return;
     session_protected_ = protected_session;
+    if (sync_) sync_->SetPaused(protected_session);
     pending_unfocus_token_.clear(); CancelFocusGraceTimer();
     if (protected_session) model_.Hide();
     model_.set_password_field(session_protected_ || field_protected_);
@@ -349,10 +358,12 @@ void CapsuleService::Show(InputContext* ic) {
     CancelFocusGraceTimer();
     EnsureUi();
     Publish();
+    shortcut_dip_.Opened(TokenFor(ic));
 }
 
 void CapsuleService::Close() {
     model_.Hide();
+    shortcut_dip_.Typed();
     pending_unfocus_token_.clear();
     CancelFocusGraceTimer();
     Publish();
@@ -362,6 +373,7 @@ void CapsuleService::ShowDetached() {
     model_.set_managing(false);
     if (!Enabled() || model_.password_field()) return;
     model_.Disarm("detached-open");
+    shortcut_dip_.Opened({});
     pending_unfocus_token_.clear(); CancelFocusGraceTimer();
     ReloadNotes(); model_.set_visible(true); EnsureUi(); Publish();
 }
@@ -530,6 +542,7 @@ bool CapsuleService::HandleEarlyKey(KeyEvent& event) {
         return false;
     }
     const auto& key = event.rawKey();
+    if (!key.isModifier()) shortcut_dip_.Typed();
     if (detail_) {
         bool handled = true;
         if (key.check(FcitxKey_Escape))
@@ -571,7 +584,9 @@ bool CapsuleService::HandleEarlyKey(KeyEvent& event) {
         event.filterAndAccept();
         return true;
     }
-    if (key.check(FcitxKey_Tab)) {
+    // With Shift, X11 and Wayland send another name for the same key.
+    if (key.check(FcitxKey_Tab) || (key.states() == KeyState::Shift &&
+                                    (key.sym() == FcitxKey_ISO_Left_Tab || key.sym() == FcitxKey_Tab))) {
         const int offset = key.states().test(KeyState::Shift) ? -1 : 1;
         model_.CycleModule(offset);
         ReloadNotes();
@@ -671,6 +686,11 @@ void CapsuleService::OnActivate(InputContext* ic) {
     if (!model_.visible()) {
         return;
     }
+    if (!model_.managing() && shortcut_dip_.Take(token)) {
+        Show(ic);
+        shortcut_dip_.Typed(); // Only once.
+        return;
+    }
     if (!pending_unfocus_token_.empty() && pending_unfocus_token_ == token) {
         pending_unfocus_token_.clear();
         CancelFocusGraceTimer();
@@ -698,6 +718,7 @@ void CapsuleService::OnDeactivate(InputContext* ic, bool switching_im) {
         Close();
         return;
     }
+    if (ic != nullptr) shortcut_dip_.Blurred(TokenFor(ic));
     if (ic == nullptr || !model_.visible()) {
         return;
     }
@@ -797,6 +818,15 @@ void CapsuleService::HandleCommand(const rimes::capsule::Command& command) {
             model_.set_filter(command.text);
             if (model_.module() == rimes::capsule::Module::Temporary)
                 ReloadHistory(0);
+            break;
+        case rimes::capsule::CommandOp::SyncNow:
+            if (sync_) sync_->SyncNow();
+            break;
+        case rimes::capsule::CommandOp::SyncFolder:
+            if (sync_) sync_->Choose(command.text);
+            break;
+        case rimes::capsule::CommandOp::SyncOff:
+            if (sync_) sync_->TurnOff();
             break;
         case rimes::capsule::CommandOp::Manage:
             Manage();
@@ -1134,10 +1164,12 @@ void CapsuleService::ReadClient(Client* client) {
 
 void CapsuleService::CloseClient(int fd) {
     bool clients_empty = false;
+    pid_t dropped = 0;
     {
         std::lock_guard<std::recursive_mutex> lock(clients_mu_);
         for (auto iterator = clients_.begin(); iterator != clients_.end(); ++iterator) {
             if (iterator->fd == fd) {
+                dropped = rimes::buffer::PeerProcess(fd);
                 close(fd);
                 clients_.erase(iterator);
                 clients_empty = clients_.empty();
@@ -1146,7 +1178,7 @@ void CapsuleService::CloseClient(int fd) {
         }
     }
     if (clients_empty && !headless_) {
-        post_([this, alive = alive_] { if (alive->load()) ScheduleUiRespawn(); });
+        post_([this, alive = alive_, dropped] { if (alive->load()) ScheduleUiRespawn(dropped); });
     }
 }
 
@@ -1155,11 +1187,11 @@ bool CapsuleService::HasUiClients() {
     return !clients_.empty();
 }
 
-void CapsuleService::ScheduleUiRespawn() {
+void CapsuleService::ScheduleUiRespawn(pid_t dropped) {
     if (headless_ || !WantsUi()) {
         return;
     }
-    dropped_ui_pid_ = ui_pid_;
+    dropped_ui_pid_ = dropped;
     ui_respawn_attempt_ = 0;
     ArmUiRespawnTimer(50000);
 }
@@ -1195,8 +1227,12 @@ void CapsuleService::WriteAll(const std::string& payload, bool revoke) {
     std::lock_guard<std::recursive_mutex> lock(clients_mu_);
     for (auto iterator = clients_.begin(); iterator != clients_.end();) {
         if (!iterator->outgoing.Queue(shared, revoke)) {
+            const auto dropped = rimes::buffer::PeerProcess(iterator->fd);
             close(iterator->fd);
             iterator = clients_.erase(iterator);
+            // The socket thread no longer sees this one end.
+            if (clients_.empty() && !headless_)
+                post_([this, alive = alive_, dropped] { if (alive->load()) ScheduleUiRespawn(dropped); });
             continue;
         }
         ++iterator;
@@ -1205,6 +1241,19 @@ void CapsuleService::WriteAll(const std::string& payload, bool revoke) {
         const std::uint64_t wake = 1;
         while (write(wake_fd_, &wake, sizeof(wake)) < 0 && errno == EINTR) {}
     }
+}
+
+rimes::capsule::cloud::Json CapsuleService::CloudSync(const std::string& request) {
+    using rimes::capsule::cloud::Json;
+    const auto value = Json::parse(request.substr(0, 8192), nullptr, false);
+    const auto op = value.is_object() && value.contains("op") && value["op"].is_string() ? value["op"].get<std::string>() : "";
+    if (!sync_ || session_protected_) return {{"ok", false}, {"message", "会话受保护，请解锁后重试。"}};
+    if (op == "now") sync_->SyncNow();
+    else if (op == "off") sync_->TurnOff();
+    else if (op == "folder" && value.contains("path") && value["path"].is_string() &&
+             value["path"].get<std::string>().rfind('/', 0) == 0) sync_->Choose(value["path"]);
+    else if (op != "status") return {{"ok", false}, {"message", "无法识别的同步操作。"}};
+    return {{"ok", true}, {"sync", rimes::capsule::cloud::Encode(sync_->status())}};
 }
 
 void CapsuleService::Publish() {
@@ -1237,6 +1286,7 @@ void CapsuleService::Publish() {
     snapshot.restore_revision = restore_revision_;
     snapshot.restore_seq = restore_seq_;
     snapshot.restore_close = restore_close_;
+    if (sync_) snapshot.sync = sync_->status();
     if (model_.module() == rimes::capsule::Module::Temporary) {
         snapshot.offset += history_offset_;
         snapshot.count = history_count_;

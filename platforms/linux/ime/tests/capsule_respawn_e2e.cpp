@@ -169,12 +169,13 @@ int CountUiProcesses(const std::string& stub_path) {
     return count;
 }
 
-void KillUiProcesses(const std::string& stub_path) {
+pid_t KillUiProcesses(const std::string& stub_path, int signal = SIGKILL) {
+    pid_t last = 0;
     std::error_code canon_error;
     const auto wanted = std::filesystem::weakly_canonical(stub_path, canon_error);
     DIR* proc = opendir("/proc");
     if (proc == nullptr) {
-        return;
+        return last;
     }
     while (dirent* entry = readdir(proc)) {
         if (entry->d_name[0] < '0' || entry->d_name[0] > '9') {
@@ -188,10 +189,26 @@ void KillUiProcesses(const std::string& stub_path) {
         }
         const pid_t pid = static_cast<pid_t>(std::atoi(entry->d_name));
         if (pid > 0) {
-            kill(pid, SIGKILL);
+            kill(pid, signal);
+            last = pid;
         }
     }
     closedir(proc);
+    return last;
+}
+
+// A key starts the new window before Fcitx5 has dealt with the lost connection.
+pid_t KillAndPress(const std::string& stub_path, fcitx::AddonInstance* frontend, const fcitx::ICUUID& uuid) {
+    const pid_t killed = KillUiProcesses(stub_path);
+    usleep(50000);
+    SendKey(frontend, uuid, "Down");
+    pid_t next = 0;
+    for (int attempt = 0; attempt < 100 && (next == 0 || next == killed); ++attempt) {
+        usleep(5000);
+        next = KillUiProcesses(stub_path, 0);
+    }
+    if (next == 0 || next == killed) Die("the key did not start a new window");
+    return next;
 }
 
 }  // namespace
@@ -337,11 +354,12 @@ int main(int argc, char** argv) {
                                     if (WlCopyCount() != 1) {
                                         Die("stub must spawn wl-copy once for the first Ctrl+C");
                                     }
-                                    KillUiProcesses(stub_path);
+                                    const pid_t restarted = KillAndPress(stub_path, frontend, uuid);
                                     after_kill_timer = instance.eventLoop().addTimeEvent(
                                 CLOCK_MONOTONIC, fcitx::now(CLOCK_MONOTONIC) + 2000000, 0,
-                                [&, stub_path](fcitx::EventSourceTime*, uint64_t) {
+                                [&, stub_path, restarted](fcitx::EventSourceTime*, uint64_t) {
                                     try {
+                                        if (KillUiProcesses(stub_path, 0) != restarted) Die("the new window was closed again");
                                         const int processes = CountUiProcesses(stub_path);
                                         const int clients = UiClientCount(dump_path);
                                         if (processes != 1) {

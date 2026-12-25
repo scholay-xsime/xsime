@@ -1,0 +1,27 @@
+# Capsule cloud-folder sync. RimesCapsuleCloud is what the addon and the
+# windows need: words, status and the saved choice. Only rimes-capsule-sync
+# opens the cloud folder.
+include(GNUInstallDirs)
+add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../../../Shared/CapsuleSync" "engine")
+add_library(RimesCapsuleCloud STATIC cloud_status.cpp)
+target_compile_features(RimesCapsuleCloud PUBLIC cxx_std_17)
+target_include_directories(RimesCapsuleCloud PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_include_directories(RimesCapsuleCloud SYSTEM PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/../../../windows/native/third_party")
+target_link_libraries(RimesCapsuleCloud PUBLIC RimesRuntimeStorage)
+set_target_properties(RimesCapsuleCloud PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_compile_options(RimesCapsuleCloud PRIVATE -Wall -Wextra -Wpedantic -Werror)
+
+pkg_check_modules(CapsuleSyncGlib REQUIRED IMPORTED_TARGET glib-2.0)
+add_library(RimesCapsuleSyncServer STATIC sync_server.cpp)
+target_link_libraries(RimesCapsuleSyncServer PUBLIC RimesCapsuleCloud RimesCapsuleSync Threads::Threads)
+target_compile_options(RimesCapsuleSyncServer PRIVATE -Wall -Wextra -Wpedantic -Werror)
+add_executable(rimes-capsule-sync sync_main.cpp)
+target_link_libraries(rimes-capsule-sync PRIVATE RimesCapsuleSyncServer PkgConfig::CapsuleSyncGlib)
+target_compile_options(rimes-capsule-sync PRIVATE -Wall -Wextra -Wpedantic -Werror)
+install(TARGETS rimes-capsule-sync DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}/rimes")
+if(BUILD_TESTING)
+    add_executable(rimes-capsule-cloud-status-tests ../tests/capsule_cloud_status_tests.cpp)
+    target_link_libraries(rimes-capsule-cloud-status-tests PRIVATE RimesCapsuleCloud)
+    target_compile_options(rimes-capsule-cloud-status-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    add_test(NAME capsule-cloud-status COMMAND rimes-capsule-cloud-status-tests)
+endif()

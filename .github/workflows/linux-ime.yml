@@ -80,8 +80,8 @@ jobs:
             fcitx5-frontend-gtk3 fcitx5-frontend-qt5 \
             librime-dev librime-plugin-lua librime-bin \
             libopencc-dev libopencc-data libyaml-cpp-dev libleveldb-dev libmarisa-dev libgoogle-glog-dev libboost-regex-dev \
-            xvfb xdotool x11-utils dbus-x11 xfwm4 xterm gdb \
-            python3-gi gir1.2-gtk-3.0 libgtk-3-dev libvte-2.91-dev libicu-dev libsqlite3-dev libpoppler-glib-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libportal-dev \
+            xvfb xdotool x11-utils imagemagick dbus-x11 xfwm4 xterm gdb \
+            python3-gi python3-xlib gir1.2-gtk-3.0 libgtk-3-dev libvte-2.91-dev libicu-dev libsqlite3-dev libpoppler-glib-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libportal-dev \
             gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-pipewire pipewire wireplumber xdg-desktop-portal \
             libgtk-layer-shell-dev libxcb1-dev libxcb-xfixes0-dev libwayland-dev libssl-dev libsecret-1-dev libcurl4-openssl-dev \
             qtbase5-dev fonts-inter fonts-noto-cjk fonts-noto-color-emoji weston wtype sway wl-clipboard xdg-desktop-portal-wlr xdg-desktop-portal-gtk grim slurp patchelf dpkg-dev
@@ -152,6 +152,15 @@ jobs:
             "$RUNNER_TEMP/settings-render/typing-practice"
           dbus-run-session --config-file=platforms/linux/ime/tests/portal_fixture_bus.conf -- xvfb-run -a python3 platforms/linux/typing-practice/tests/practice_desktop_test.py \
             platforms/linux/ime/build "$RUNNER_TEMP/translation-shared"
+
+      - name: Learned words through the real engine and Fcitx
+        run: |
+          platforms/linux/ime/build/rimes-lexicon-engine-smoke "$RUNNER_TEMP/translation-shared" "$RUNNER_TEMP/lexicon-user"
+          RIMES_SHARED_DIR="$RUNNER_TEMP/translation-shared" dbus-run-session -- \
+            platforms/linux/ime/build/rimes-lexicon-fcitx-e2e "$PWD/platforms/linux/ime/build" . test-data
+          NO_AT_BRIDGE=1 G_DEBUG=fatal-warnings dbus-run-session -- \
+            xvfb-run -a -s "-screen 0 2560x2400x24" platforms/linux/ime/build/runtime/lexicon/rimes-lexicon-ui-tests \
+            "$RUNNER_TEMP/settings-render/lexicon"
 
       - name: Codex CLI text and persistent Mailbox images through real Fcitx
         run: |
@@ -230,10 +239,16 @@ jobs:
           platforms/linux/ime/build/rimes-schemes --import "$RUNNER_TEMP/wanxiang-t9-import" "$RUNNER_TEMP/wanxiang-original.zip" wanxiang_t9
           platforms/linux/ime/build/rimes-schemes --verify "$RUNNER_TEMP/wanxiang-t9-import" 64426 你好
 
-      - name: Actual GTK, Qt and XIM terminal hosts
+      - name: Actual GTK, Qt, Firefox and XIM terminal hosts
         run: |
           dbus-run-session --config-file=platforms/linux/ime/tests/portal_fixture_bus.conf -- xvfb-run -a python3 platforms/linux/ime/tests/e2e/desktop_hosts.py \
-            platforms/linux/ime/build "$RUNNER_TEMP/translation-shared" "$RUNNER_TEMP/desktop-hosts"
+            platforms/linux/ime/build "$RUNNER_TEMP/translation-shared" "$RUNNER_TEMP/desktop-hosts" --firefox "$(command -v firefox)"
+
+      - name: The same hosts in Wayland windows
+        run: |
+          bash scripts/ci/install-ubuntu-packages.sh sway wtype foot grim qtwayland5
+          dbus-run-session --config-file=platforms/linux/ime/tests/portal_fixture_bus.conf -- python3 platforms/linux/ime/tests/e2e/desktop_hosts.py --wayland \
+            platforms/linux/ime/build "$RUNNER_TEMP/translation-shared" "$RUNNER_TEMP/desktop-hosts/wayland" --firefox "$(command -v firefox)"
 
       - name: Upload desktop host observations
         if: always()
@@ -244,6 +259,13 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+      # Installed late so that these desktop services cannot influence the steps above.
+      - name: Typing and locking beside the real Cinnamon screen saver
+        run: |
+          bash scripts/ci/install-ubuntu-packages.sh cinnamon-screensaver cinnamon-settings-daemon cinnamon-common
+          dbus-run-session -- xvfb-run -a python3 platforms/linux/ime/tests/e2e/cinnamon_session.py \
+            platforms/linux/ime/build "$RUNNER_TEMP/translation-shared"
+
       - name: Existing Linux data-package smoke still passes
         run: platforms/linux/tests/smoke.sh
 
@@ -253,6 +275,7 @@ jobs:
           name: RIMES-Linux-IME-UNSIGNED-${{ github.sha }}
           path: |
             platforms/linux/ime/build/rimes.so
+            platforms/linux/ime/build/rimes-addon.so
             platforms/linux/ime/build/rimes.conf
             platforms/linux/ime/build/rimes-addon.conf
             platforms/linux/ime/build/rimes-buffer

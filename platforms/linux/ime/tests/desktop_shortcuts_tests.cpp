@@ -99,6 +99,8 @@ int PortalTest(const char* launcher) {
     DesktopShortcuts host(loop, [&](const std::string& action) {
         opened.push_back(action); return Json{{"ok", true}, {"status", "opened"}};
     }, [] { return Json{{"ok", true}, {"status", "opened"}}; });
+    std::string syncRequest, syncReply;
+    host.SetCapsuleSync([&](const std::string& request) { syncRequest = request; return Json{{"ok", true}, {"sync", 7}}; });
     auto config = rimes::runtime::DefaultShortcuts(); host.Configure(config, true);
     int step = 0, result = 1; pid_t child = -1;
     std::unique_ptr<dbus::Bus> recorder;
@@ -110,6 +112,12 @@ int PortalTest(const char* launcher) {
             Check(!reply.isError(), "recording method failed"); return true;
         }));
     };
+    dbus::Bus settings(dbus::BusType::Session); settings.attachEventLoop(&loop);
+    auto syncCall = settings.createMethodCall(kLauncherName, kLauncherPath, kLauncherInterface, "CapsuleSync");
+    syncCall << std::string(R"({"op":"status"})");
+    std::unique_ptr<dbus::Slot> syncSlot = syncCall.callAsync(1000000, [&](dbus::Message& reply) {
+        Check(!reply.isError() && reply.signature() == "s", "Capsule sync method failed"); reply >> syncReply; return true;
+    });
     const auto output = "/tmp/xsime-launcher-" + std::to_string(getpid()) + ".json";
     std::string oldSession;
     const auto started = now(CLOCK_MONOTONIC); uint64_t checkpoint = started;
@@ -131,6 +139,7 @@ int PortalTest(const char* launcher) {
                         fixture.Activate("buffer", "", true); fixture.Activate("buffer"); ++step;
                     } else if (step == 2) {
                         Check(opened.size() == 2, "release failed to rearm");
+                        Check(syncRequest == R"({"op":"status"})" && Json::parse(syncReply).at("sync") == 7, "Capsule sync answer");
                         auto changed = fixture.bus.createSignal(portalPath, shortcutsInterface, "ShortcutsChanged");
                         changed << dbus::ObjectPath(fixture.session) << Bindings{{"capsule", Properties{}}}; changed.send(); fixture.bus.flush(); ++step;
                     } else if (step == 3) {

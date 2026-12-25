@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=XSIME Electronic Music
+Name[zh_CN]=XSIME 电音演奏
+Comment=Play bass, drums and loops on the keyboard
+Comment[zh_CN]=用键盘演奏贝斯、架子鼓和 Loop
+Exec=rimes-music
+Icon=rimes
+Terminal=false
+Categories=AudioVideo;Audio;
+StartupNotify=true
+StartupWMClass=rimes-music
+# Opened from the Buffer's plug-in list; this entry gives the window its icon.
+NoDisplay=true

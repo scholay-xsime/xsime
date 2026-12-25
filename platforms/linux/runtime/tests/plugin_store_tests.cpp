@@ -1,4 +1,5 @@
 #include "plugin_store.hpp"
+#include "official_catalog.hpp"
 #include "package_binding.hpp"
 #include "http_download.hpp"
 #include <atomic>
@@ -60,7 +61,36 @@ void CheckConcurrentSnapshots(const std::filesystem::path& root) {
     Check(files.Read("snapshot", a.size()) == a, "final snapshot was not published");
 }
 
-int main() {
+// Every compiled adapter with the package it is offered from. An adapter that the
+// store refuses could be listed but never installed.
+void CheckOfficialPackages(const std::filesystem::path& root, const std::filesystem::path& plugins) {
+    std::map<std::string, Json> manifests;
+    for (const auto& entry : std::filesystem::directory_iterator(plugins)) {
+        std::ifstream file(entry.path() / "plugin.json");
+        if (!file) continue;
+        auto manifest = Json::parse(file);
+        manifests[manifest.at("id")] = manifest;
+    }
+    int number = 0;
+    for (const auto& [id, adapter] : CompiledAdapters()) {
+        Check(manifests.count(id) && manifests[id].at("platforms").contains("linux"), ("no Linux package for " + id).c_str());
+        const auto& manifest = manifests[id];
+        const bool bundled = manifest.at("platforms").at("linux").at("distribution") == "bundled";
+        std::map<std::string, std::string> shipped;
+        if (bundled) shipped[id] = manifest.dump();
+        PackageStore store(root / std::to_string(++number), Catalog(manifest), shipped,
+                           CompiledAdapters(), RIMES_PRODUCT_VERSION);
+        if (!bundled) store.Install(id, manifest.dump(), store.Inspect(id).grant);
+        const auto view = store.Inspect(id);
+        Check(view.installed && view.error.empty(), ("cannot be installed: " + id).c_str());
+        if (!view.enabled) store.Enable(id, true, view.grant);
+        Check(store.Package(id).at("version") == adapter.version, ("adapter and package differ: " + id).c_str());
+    }
+    Check(number > 10, "adapters missing");
+}
+
+int main(int argc, char** argv) {
+    Check(argc == 2, "need the plugins folder");
     char name[] = "/tmp/xsime-plugin-store-XXXXXX";
     const char* created = mkdtemp(name);
     Check(created, "cannot create fixture");
@@ -68,6 +98,7 @@ int main() {
     const std::string id = "builtin.openai-compatible";
     const std::map<std::string, Descriptor> adapters{{id, {id, "AI API", "1.0.0", Kind::Buffer, {"buffer.read", "ai.generate"}}}};
     try {
+        CheckOfficialPackages(root / "official", argv[1]);
         auto manifest = Manifest();
         auto catalog = Catalog(manifest);
         PackageStore store(root / "plugins", catalog, {}, adapters, "1.1.5");

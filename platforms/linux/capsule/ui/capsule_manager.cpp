@@ -8,6 +8,7 @@
 #include "capsule_note_editor.hpp"
 #include "capsule_resource_editor.hpp"
 #include "capsule_text.hpp"
+#include "cloud_dialogs.hpp"
 #include "desktop.hpp"
 #include "official_catalog.hpp"
 #include "private_files.hpp"
@@ -63,6 +64,8 @@ struct ManagerWindow::Impl {
     Snapshot state;
     Record draft;
     bool dirty = false, updating = false, preview = false, writing = false;
+    std::optional<Json> next_step;
+    std::string shown_modules;
     int layout_width = 0, layout_height = 0;
     std::string detail_key, theme;
     std::shared_ptr<GdkPixbuf> clipboard_picture;
@@ -78,6 +81,45 @@ struct ManagerWindow::Impl {
     std::optional<Record> suspended_draft;
     std::string suspended_key;
     GtkWidget* confirmation = nullptr;
+    GtkWidget *sync_status = nullptr, *sync_now = nullptr, *sync_manage = nullptr;
+    std::unique_ptr<cloud::Dialogs> sync_dialogs;
+    std::optional<std::uint64_t> sync_waiting; // the last answer before our folder
+    void Sync(const std::string& op, const std::string& text = {}) {
+        send(Json{{"v", 1}, {"op", op}, {"text", text}}.dump(-1, ' ', false, Json::error_handler_t::replace));
+    }
+    void ManageSync() {
+        if (!state.sync) return;
+        const auto life = alive;
+        auto answer = cloud::Dialogs::Manage::Change;
+        if (state.sync->configured) answer = sync_dialogs->AskManage();
+        if (!life->load() || !state.sync || answer == cloud::Dialogs::Manage::Cancel) return;
+        if (answer == cloud::Dialogs::Manage::Off) { Sync("sync-off"); return; }
+        const auto folder = sync_dialogs->ChooseFolder();
+        if (!life->load() || !folder || !state.sync) return;
+        sync_waiting = state.sync->request;
+        Sync("sync-folder", *folder);
+    }
+    void ShowSync() {
+        const bool shown = state.visible && state.managing && !state.password_field;
+        if (!shown || !state.sync) {
+            sync_waiting.reset();
+            sync_dialogs->Close();
+        }
+        for (auto* widget : {sync_status, sync_now, sync_manage}) gtk_widget_set_visible(widget, state.sync.has_value());
+        if (!state.sync) return;
+        const auto& sync = *state.sync;
+        // The Mac drops the words, never the two buttons, in a narrow window.
+        gtk_widget_set_visible(sync_status, layout_width >= 760);
+        gtk_label_set_text(GTK_LABEL(sync_status), cloud::ToolbarText(sync).c_str());
+        const auto tip = cloud::ToolbarTip(sync);
+        for (auto* widget : {sync_status, sync_now, sync_manage}) gtk_widget_set_tooltip_text(widget, tip.c_str());
+        gtk_widget_set_sensitive(sync_now, sync.CanSync());
+        gtk_widget_set_sensitive(sync_manage, !sync.Busy());
+        if (sync_waiting && sync.request > *sync_waiting) {
+            sync_waiting.reset();
+            if (shown && !sync.error.empty()) sync_dialogs->ShowError("无法启用云端同步", sync.error);
+        }
+    }
     GtkWidget *note_form = nullptr, *note_actions = nullptr, *clipboard_form = nullptr,
               *clipboard_title = nullptr, *clipboard_source = nullptr, *clipboard_text = nullptr,
               *clipboard_image = nullptr, *clipboard_status = nullptr, *clipboard_copy = nullptr;
@@ -152,6 +194,17 @@ struct ManagerWindow::Impl {
         auto* plugins_button=Button("Capsule 插件…",[this] { g_spawn_command_line_async("rimes-settings",nullptr); },"capsule-link");
         auto* rail_button=Class(IconButton("gearshape","返回 Capsule 底栏",[this] { Navigate({{"v",1},{"op","rail"}}); }),"capsule-gear");
         auto* close_button=Class(IconButton("xmark","关闭 Capsule",[this] { Navigate({{"v",1},{"op","close"}}); }),"capsule-close");
+        sync_status=Label("","capsule-hint"); gtk_label_set_ellipsize(GTK_LABEL(sync_status),PANGO_ELLIPSIZE_END);
+        sync_now=Button("立即同步",[this] { Sync("sync-now"); },"capsule-link");
+        sync_manage=Button("云端同步…",[this] { ManageSync(); },"capsule-link");
+        sync_dialogs=std::make_unique<cloud::Dialogs>(GTK_WINDOW(window));
+        for(auto* item:{sync_status,sync_now,sync_manage}) {
+            gtk_widget_set_valign(item,GTK_ALIGN_CENTER); Add(header,item);
+            gtk_widget_show_all(item); gtk_widget_set_no_show_all(item,TRUE); gtk_widget_hide(item);
+        }
+        gtk_widget_set_name(sync_status,"capsule-sync-status"); gtk_widget_set_name(sync_now,"capsule-sync-now");
+        gtk_widget_set_name(sync_manage,"capsule-sync-manage");
+        for(auto* button:{sync_now,sync_manage}) gtk_widget_set_size_request(button,-1,18);
         gtk_widget_set_size_request(plugins_button,-1,18);
         for(auto* action:{plugins_button,rail_button,close_button}) {
             gtk_widget_set_valign(action,GTK_ALIGN_CENTER); Add(header,action);
@@ -455,6 +508,7 @@ struct ManagerWindow::Impl {
     ~Impl() {
         alive->store(false); jobs.Shutdown();
         g_signal_handlers_disconnect_by_data(window,this);
+        sync_dialogs.reset();
         password_view.reset();
         resource_editor.reset();
         note_editor.reset();
@@ -462,6 +516,7 @@ struct ManagerWindow::Impl {
     }
     void Layout(int width,int height) {
         gtk_layout_set_size(GTK_LAYOUT(root),width,height);
+        if (state.sync) gtk_widget_set_visible(sync_status, width >= 760);
         const auto& metrics=ModuleContract().at("metrics");
         const int inset=metrics.at("headerInset"); const int module_width=metrics.at("moduleWidth");
         const int list_width=std::clamp(static_cast<int>(width*metrics.at("listFraction").get<double>()),170,286);
@@ -598,7 +653,12 @@ struct ManagerWindow::Impl {
         if (dirty && !ConfirmCurrent("放弃未保存的修改？","当前编辑尚未保存。")) return false;
         dirty=false; return true;
     }
-    void Navigate(Json command) { if (command.at("op")=="search" || Discard()) send(command.dump()); }
+    // What is pressed during a save is done once the save has succeeded.
+    void Navigate(Json command) {
+        if (command.at("op") == "search") send(command.dump());
+        else if (writing) next_step = std::move(command);
+        else if (Discard()) send(command.dump());
+    }
     void Changed() { if (!updating) { dirty=true; gtk_label_set_text(GTK_LABEL(status),"未保存的修改"); Controls(); } }
     void ClearDraft() {
         if (read_cancel) read_cancel->store(true);
@@ -911,11 +971,15 @@ struct ManagerWindow::Impl {
             Post([this,life,result,saved=std::move(saved),removing,module,error=std::move(error)] {
                 if (!life->load()) return;
                 writing=false;
+                const auto next = std::exchange(next_step, std::nullopt);
                 if (result==StoreStatus::Ok) {
                     dirty=false; if (module == Module::Notes) suspended_draft.reset(); else suspended_resource.reset();
                     suspended_rich.reset();
                     ClearDraft();
-                    if (state.visible && state.managing && !state.password_field) SendCommand("refresh",removing?"":saved.id);
+                    if (state.visible && state.managing && !state.password_field) {
+                        SendCommand("refresh",removing?"":saved.id);
+                        if (next) Navigate(*next);
+                    }
                 } else {
                     if (suspended_draft && state.visible && state.managing && !state.password_field && state.module=="notes") {
                         draft=*suspended_draft; detail_key=suspended_key; FillDraft();
@@ -954,6 +1018,21 @@ struct ManagerWindow::Impl {
         if(!jobs.Run(cancelled,std::move(work),[complete]{complete(StoreStatus::Invalid,{});})) complete(StoreStatus::Invalid,{});
     }
 
+    void ShowModules() {
+        Clear(modules);
+        for (auto module : state.modules) {
+            const auto& definition=ModuleDefinition(module); const bool selected=state.module==ModuleRaw(module);
+            auto* button=Button(definition.at("title"),[this,module] { Navigate({{"v",1},{"op","module"},{"text",ModuleRaw(module)}}); },"capsule-module");
+            gtk_button_set_image(GTK_BUTTON(button),Icon(definition.at("icon"),11)); gtk_button_set_always_show_image(GTK_BUTTON(button),TRUE);
+            if(selected) Class(button,"selected");
+            gtk_widget_set_halign(button,GTK_ALIGN_START); Add(modules,button);
+            if(selected) for(const auto& filter:definition.at("filters")) {
+                auto* choice=Button(filter.at("title"),[this,id=filter.at("id").get<std::string>()] { Navigate({{"v",1},{"op","filter"},{"text",id}}); },"capsule-filter");
+                if(state.filter==filter.at("id").get<std::string>()) Class(choice,"selected");
+                gtk_widget_set_halign(choice,GTK_ALIGN_START); Add(modules,choice);
+            }
+        }
+    }
     void Apply(const Snapshot& snapshot) {
         if(password_view)password_view->Apply(snapshot);
         const bool notes_enabled=std::find(snapshot.modules.begin(),snapshot.modules.end(),Module::Notes)!=snapshot.modules.end();
@@ -975,6 +1054,7 @@ struct ManagerWindow::Impl {
         if (changed_module)
             ClearDraft();
         if (theme!=state.theme) SetTheme(state.theme);
+        ShowSync();
         if (!state.visible || !state.managing || state.password_field) {
             // Ordinary close/navigation has already asked about drafts. A
             // protection/revocation transition must conceal immediately.
@@ -1005,19 +1085,10 @@ struct ManagerWindow::Impl {
         if (state.query!=gtk_entry_get_text(GTK_ENTRY(search))) gtk_entry_set_text(GTK_ENTRY(search),state.query.c_str());
         updating=false;
         gtk_label_set_text(GTK_LABEL(count),CountText(state.count).c_str()); gtk_label_set_text(GTK_LABEL(hint),state.hint.c_str());
-        Clear(modules);
-        for (auto module : state.modules) {
-            const auto& definition=ModuleDefinition(module); const bool selected=state.module==ModuleRaw(module);
-            auto* button=Button(definition.at("title"),[this,module] { Navigate({{"v",1},{"op","module"},{"text",ModuleRaw(module)}}); },"capsule-module");
-            gtk_button_set_image(GTK_BUTTON(button),Icon(definition.at("icon"),11)); gtk_button_set_always_show_image(GTK_BUTTON(button),TRUE);
-            if(selected) Class(button,"selected");
-            gtk_widget_set_halign(button,GTK_ALIGN_START); Add(modules,button);
-            if(selected) for(const auto& filter:definition.at("filters")) {
-                auto* choice=Button(filter.at("title"),[this,id=filter.at("id").get<std::string>()] { Navigate({{"v",1},{"op","filter"},{"text",id}}); },"capsule-filter");
-                if(state.filter==filter.at("id").get<std::string>()) Class(choice,"selected");
-                gtk_widget_set_halign(choice,GTK_ALIGN_START); Add(modules,choice);
-            }
-        }
+        // A new button under a pressed mouse would lose the click.
+        auto shown=state.theme+'\n'+state.module+'\n'+state.filter;
+        for (auto module : state.modules) shown+=std::string("\n")+ModuleRaw(module);
+        if (std::exchange(shown_modules,shown)!=shown) ShowModules();
         auto* focused=gtk_window_get_focus(GTK_WINDOW(window));
         const bool list_focused=focused && gtk_widget_is_ancestor(focused,list);
         Clear(list);

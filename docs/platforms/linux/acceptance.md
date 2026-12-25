@@ -39,6 +39,7 @@
 5. 在 GTK、Qt、浏览器密码框中记录输入法是否启用及实际保护行为；不能仅凭某一 toolkit 的标志推断所有密码框安全。
 6. 使用新的隔离用户目录模拟首次部署，部署中立即输入和切换其他输入法。Fcitx 与远程控制保持响应；部署完成后无需重启即可输入中文。再检查部署中退出、下次启动恢复和用户目录锁。
 7. 保存方案偏好后验证只影响目标方案，在空组字边界生效；恢复继承不删除用户自有设置，导入或卸载方案不损坏学习记录。
+8. 同时安装 stock `fcitx5-rime` 和 Fcitx5 自带拼音，首次部署期间就加载它们，再来回切换并各打几个字；Fcitx5 不得退出，各自的候选、设置和词库互不影响。关闭 XSIME 后其余输入法照常工作。
 
 GNOME/KDE 的 GTK、Qt、Wayland、XWayland 路径分别记录。需要 `GTK_IM_MODULE=fcitx` 的宿主应在实际桌面会话中配置并复测；Shell 环境中的成功不能代表桌面启动成功。
 
@@ -107,6 +108,7 @@ GNOME/KDE 的 GTK、Qt、Wayland、XWayland 路径分别记录。需要 `GTK_IM_
 - 并击检查单键、同时按键、跨批配对、释放、取消、焦点切换、方案/键位修改及学习进度；不能由顺序按键探针代替物理并击。
 - 统计检查启停、保护字段排除、聚合口径、导出/清理、损坏文件只读和重启保留；不得保存输入正文。
 - 打字练习检查预编辑不评分、首次成文计时、回退/纠错、并击、粘贴/中断、同篇重练、成绩历史及日常统计隔离；移除素材不删除已有成绩。
+- 词库学习检查记录和评分默认关闭、打字中途开始记录/删除/撤销时组字与方案不丢、导入导出、锁屏、重启后仍可撤销，以及评分确认中的接收方与实际一致。
 
 <a id="visual"></a>
 
@@ -118,10 +120,18 @@ GNOME/KDE 的 GTK、Qt、Wayland、XWayland 路径分别记录。需要 `GTK_IM_
 dbus-run-session --config-file=platforms/linux/ime/tests/portal_fixture_bus.conf -- \
   xvfb-run -a python3 platforms/linux/ime/tests/e2e/desktop_hosts.py \
   platforms/linux/ime/build /path/to/staged-data /tmp/xsime-desktop-results \
-  --firefox /path/to/firefox
+  --firefox /path/to/firefox --electron /path/to/electron
 ```
 
-需要 `xdotool`、`xfwm4`、GTK/Qt Fcitx IM module 和 `xterm`；未提供 Firefox 时记为 `not_run`。该测试会话不自动启动 portal；真正的剪贴板和捕获 portal 测试另行执行。任何 `not_run`、warning 或降级都要单列，Xvfb/headless 成功不能替代实际桌面验收。
+需要 `xdotool`、`xfwm4`、GTK/Qt Fcitx IM module 和 `xterm`；未提供 Firefox 或 Electron 时记为 `not_run`。加 `--wayland`（不再经 `xvfb-run`）时，测试自行启动无显示器的 sway，另需 `sway`、`wtype`、`foot`、`grim` 和 Qt Wayland 平台插件，并额外检查不经输入法模块、由合成器传递文字的路径。该测试会话不自动启动 portal；真正的剪贴板和捕获 portal 测试另行执行。任何 `not_run`、warning 或降级都要单列，Xvfb/headless 成功不能替代实际桌面验收。
+
+Buffer 窗口由另一个脚本用真实鼠标和按键走完整流程（上屏、插件生成与复制、窗口进程被结束、自动上屏、意识流输入、切换输入法、全局快捷键、窗口位置），插件回答来自本机测试服务；末尾写部分名称则只跑那几部分：
+
+```sh
+dbus-run-session --config-file=platforms/linux/ime/tests/portal_fixture_bus.conf -- \
+  xvfb-run -a -s '-screen 0 1280x900x24' python3 platforms/linux/ime/tests/e2e/buffer_windows.py \
+  platforms/linux/ime/build /path/to/staged-data --pictures /tmp/xsime-buffer-windows
+```
 
 按 [视觉合同](visual-parity.md) 使用同一主题、样例、尺寸、缩放和状态对照两端。截图与日志保存在本地，清单中的历史状态不代表当前构建或当前附件已经验证。
 

@@ -19,7 +19,7 @@ struct Transfer {
     openai::Decoder decoder;
     AIError error = AIError::None;
     std::string content_type, previous;
-    bool conversation = false;
+    bool conversation = false, raw = false;
     std::size_t wire = 0;
     std::chrono::steady_clock::time_point last;
     Transfer(CURL* handle, std::atomic<bool>& stop, AIReceive callback) : curl(handle), cancelled(stop), receive(std::move(callback)) {}
@@ -58,7 +58,7 @@ size_t Write(char* bytes, size_t size, size_t count, void* opaque) noexcept {
         if (state.decoder.Done()) return 0;
         const auto now = std::chrono::steady_clock::now();
         if (now - state.last >= std::chrono::milliseconds(33)) {
-            auto preview = state.decoder.Preview(state.conversation ? "\n\n" : "");
+            auto preview = state.raw ? state.decoder.Text() : state.decoder.Preview(state.conversation ? "\n\n" : "");
             if (!preview.empty() && preview != state.previous) {
                 state.previous = preview; state.last = now;
                 state.receive({std::move(preview), false, AIError::None, {}});
@@ -96,12 +96,14 @@ const char* AIErrorMessage(AIError code) {
 }
 void RunAIRequest(std::string text, RequestConfiguration configuration,
                   std::atomic<bool>& cancelled, AIReceive receive,
-                  std::chrono::milliseconds timeout, std::string prepared_prompt) {
+                  std::chrono::milliseconds timeout, std::string prepared_prompt, std::string prepared_body) {
     AIError error = AIError::None;
+    const bool raw = !prepared_body.empty();
     std::string endpoint, body;
     try {
         endpoint = Endpoint(configuration.provider.at("baseURL"));
-        body = openai::RequestBody(
+        if (prepared_body.size() > openai::kWireLimit) throw std::runtime_error("Request too large");
+        body = !prepared_body.empty() ? std::move(prepared_body) : openai::RequestBody(
             configuration.provider.at("model").get<std::string>(),
             prepared_prompt.empty() ? text : prepared_prompt, rimes::native::aiSystemPrompt,
             prepared_prompt.empty() ? openai::kTextLimit : openai::kWireLimit);
@@ -125,6 +127,7 @@ void RunAIRequest(std::string text, RequestConfiguration configuration,
     std::unique_ptr<curl_slist, HeaderClose> owned_headers(headers);
     Transfer state{curl.get(), cancelled, receive};
     state.conversation = !prepared_prompt.empty();
+    state.raw = raw;
     curl_easy_setopt(curl.get(), CURLOPT_URL, endpoint.c_str());
     curl_easy_setopt(curl.get(), CURLOPT_HTTPHEADER, headers);
     curl_easy_setopt(curl.get(), CURLOPT_POSTFIELDS, body.data());
@@ -155,7 +158,7 @@ void RunAIRequest(std::string text, RequestConfiguration configuration,
     else {
         try {
             state.decoder.Finish(); auto blocks = state.decoder.Blocks();
-            receive({openai::Joined(blocks), true, AIError::None, std::move(blocks)}); return;
+            receive({raw ? state.decoder.Text() : openai::Joined(blocks), true, AIError::None, std::move(blocks)}); return;
         } catch (const openai::Failure& failure) { error = DecodeError(failure.code); }
     }
     receive({"", true, error, {}});

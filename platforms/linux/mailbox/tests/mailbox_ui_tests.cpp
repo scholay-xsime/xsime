@@ -190,12 +190,14 @@ int main(int argc, char** argv) {
             stage = "real X11 copy";
             Wait([&] { return action("copy") && gtk_widget_is_sensitive(action("copy")); });
             Click(action("copy"));
-            Wait([&] { return gtk_widget_is_sensitive(action("copy")); });
-            auto* copied = gtk_clipboard_wait_for_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD));
-            Check(copied &&
-                      copied == store.Get(inbox).at("messages")[0].at("body").get<std::string>(),
-                  "copy differs from original receipt");
-            g_free(copied);
+            // The clipboard may change hands a moment after the button is ready again.
+            const std::string received = store.Get(inbox).at("messages")[0].at("body");
+            Wait([&] {
+                auto* copied = gtk_clipboard_wait_for_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD));
+                const bool same = copied && copied == received;
+                g_free(copied);
+                return same;
+            });
             stage = "save receipt to Capsule";
             Click(action("capsule"));
             rimes::capsule::ContentStore library(root / "capsule");
@@ -300,9 +302,21 @@ int main(int argc, char** argv) {
             Check(!dialog(), "cancel left image chooser open");
             Click(image_action("save"));
             Wait([&] { return dialog() && GTK_IS_FILE_CHOOSER(dialog()); });
+            // Reading or renaming the row while the dialog is open keeps the answer.
+            Stable([&] {
+                return store.Rename(image_thread,
+                                    rimes::mailbox::Revision(store.Get(image_thread)), "另起的名字");
+            });
+            Wait([&] { return host.Inspect().at("revision") == store.Read().revision; });
             gtk_file_chooser_set_current_folder(GTK_FILE_CHOOSER(dialog()), root.c_str());
             gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(dialog()), "exported.png");
-            Pump(150);
+            // The chooser reads its folder in the background and has no file name before.
+            Wait([&] {
+                auto* name = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dialog()));
+                const bool ready = name && root / "exported.png" == name;
+                g_free(name);
+                return ready;
+            });
             gtk_dialog_response(GTK_DIALOG(dialog()), GTK_RESPONSE_ACCEPT);
             Wait([&] { return std::filesystem::exists(root / "exported.png"); });
             Check(rimes::runtime::PrivateDirectory(root).Read("exported.png", 1048576) == png,
@@ -388,6 +402,26 @@ int main(int argc, char** argv) {
             gtk_window_get_size(GTK_WINDOW(restored.Window()), &width, &height);
             Check(width == 680 && height == 500, "restart lost window dimensions");
             Check(!store.Get(inbox).at("messages").empty(), "restart lost messages");
+            gtk_window_resize(GTK_WINDOW(restored.Window()), 1000, 700);
+            Wait([&] { return restored.Inspect().at("narrow") == false; });
+            Pump(500);
+            restored.Hide();
+        }
+        {
+            stage = "list after a start on 终端";
+            Workspace host;
+            host.Protect(false);
+            Wait([&] { return host.Inspect().at("ready") == true; });
+            Check(host.Open("terminal"), "could not open 终端");
+            Wait([&] { return gtk_widget_get_mapped(host.Terminal().Widget()); });
+            Pump(150);
+            Check(host.Open("inbox"), "could not change to 收件");
+            Check(host.Inspect().at("sidebarVisible") == true,
+                  "the list was hidden because its space was not measured yet");
+            auto* index = Find(host.Content(), "mailbox-index");
+            Wait([&] {
+                return gtk_widget_get_mapped(index) && gtk_widget_get_allocated_width(index) > 100;
+            });
         }
         std::filesystem::remove_all(root);
         std::cout << "Mailbox GTK: startup shield, read marker, modules/drafts, responsive drawer, "

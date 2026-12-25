@@ -61,8 +61,13 @@ RIMES_SHARED_DIR="$STAGE" dbus-run-session -- \
     "$BUILD_DIR/rimes-metrics-fcitx-e2e" "$BUILD_DIR" . test-data
 RIMES_SHARED_DIR="$STAGE" dbus-run-session -- \
     "$BUILD_DIR/practice-probe/rimes-settings" "$BUILD_DIR" . test-data
+"$BUILD_DIR/rimes-lexicon-engine-smoke" "$STAGE" "$WORKDIR/lexicon-user"
+RIMES_SHARED_DIR="$STAGE" dbus-run-session -- \
+    "$BUILD_DIR/rimes-lexicon-fcitx-e2e" "$(realpath "$BUILD_DIR")" . test-data
 dbus-run-session --config-file="$IME_ROOT/tests/portal_fixture_bus.conf" -- xvfb-run -a python3 \
     "$REPO_ROOT/platforms/linux/typing-practice/tests/practice_desktop_test.py" "$BUILD_DIR" "$STAGE"
+dbus-run-session --config-file="$IME_ROOT/tests/portal_fixture_bus.conf" -- xvfb-run -a python3 \
+    "$REPO_ROOT/platforms/linux/music/tests/music_desktop_test.py" "$BUILD_DIR" "$STAGE"
 
 ROOT="$WORKDIR/root"
 RIMES_IME_STAGE_DIR="$STAGE" DESTDIR="$ROOT" \

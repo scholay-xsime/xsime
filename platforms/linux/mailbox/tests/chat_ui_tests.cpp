@@ -93,6 +93,7 @@ int main(int argc, char** argv) {
                   "admitted draft or model picker retained");
             Check(!gtk_widget_is_sensitive(Find(host.Content(), "mailbox-send")),
                   "concurrent turn allowed");
+            Check(Find(host.Content(), "mailbox-ai-label"), "no AI label while the answer is written");
             Check(store.Get(id).at("messages").size() == 1, "UI stream persisted early");
             Write(input, "下一条独立草稿");
             stage = "navigate and hide during streaming";
@@ -106,6 +107,7 @@ int main(int argc, char** argv) {
             });
             Check(host.Open("chat", id), "completed conversation did not reopen");
             Check(Text(input) == "下一条独立草稿", "navigation lost next-message draft");
+            Check(Find(host.Content(), "mailbox-ai-label"), "no AI label beside the answer");
             Check(store.Get(id).at("messages").back().at("body") == "公开🙂。\n\n第二句。",
                   "final reply changed");
             Wait([&] {

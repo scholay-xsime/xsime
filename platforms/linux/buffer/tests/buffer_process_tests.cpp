@@ -2,6 +2,7 @@
 #include <csignal>
 #include <cstdlib>
 #include <iostream>
+#include <sys/socket.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -66,6 +67,13 @@ int main() {
     }
     rimes::buffer::DiscardUiProcess(lingering);
     Expect(rimes::buffer::UiProcessGone(lingering), "DiscardUiProcess kills and reaps");
+
+    int pair[2] = {-1, -1};
+    Expect(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0, "socketpair");
+    Expect(rimes::buffer::PeerProcess(pair[0]) == getpid(), "the program at the other end");
+    Expect(rimes::buffer::PeerProcess(-1) == 0, "no connection, no program");
+    close(pair[0]);
+    close(pair[1]);
 
     Expect(!rimes::buffer::ShouldForceUiRespawn(0, 1234), "no current pid does not force");
     Expect(!rimes::buffer::ShouldForceUiRespawn(5678, 1234),

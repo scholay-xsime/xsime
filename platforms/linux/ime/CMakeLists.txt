@@ -59,6 +59,8 @@ function(rimes_harden target)
     endif()
 endfunction()
 
+add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../audio" "audio")
+
 add_library(RimesBufferCore STATIC
     "${RIMES_BUFFER_ROOT}/core/buffer_ids.cpp"
     "${RIMES_BUFFER_ROOT}/core/buffer_model.cpp"
@@ -72,7 +74,7 @@ target_include_directories(RimesBufferCore PUBLIC
     "${RIMES_BUFFER_ROOT}/core"
 )
 set_target_properties(RimesBufferCore PROPERTIES POSITION_INDEPENDENT_CODE ON)
-target_link_libraries(RimesBufferCore PUBLIC RimesPluginCore RimesTranslationUnits)
+target_link_libraries(RimesBufferCore PUBLIC RimesPluginCore RimesSharedPlugins RimesTranslationUnits)
 rimes_harden(RimesBufferCore)
 
 pkg_check_modules(CapsuleICU REQUIRED IMPORTED_TARGET icu-i18n icu-uc)
@@ -101,7 +103,7 @@ target_include_directories(RimesCapsuleCore PUBLIC
     "${RIMES_CAPSULE_ROOT}/core"
     "${RIMES_BUFFER_ROOT}/core"
 )
-target_link_libraries(RimesCapsuleCore PUBLIC RimesBufferCore RimesProcess PkgConfig::CapsuleICU SQLite::SQLite3)
+target_link_libraries(RimesCapsuleCore PUBLIC RimesBufferCore RimesProcess RimesCapsuleCloud PkgConfig::CapsuleICU SQLite::SQLite3)
 target_compile_definitions(RimesCapsuleCore PRIVATE RIMES_CAPSULE_PREVIEW_PATH="${CMAKE_INSTALL_FULL_LIBEXECDIR}/rimes/rimes-capsule-preview")
 target_compile_definitions(RimesCapsuleCore PRIVATE RIMES_CAPSULE_CAPTURE_PATH="${CMAKE_INSTALL_FULL_LIBEXECDIR}/rimes/rimes-capsule-capture")
 set_target_properties(RimesCapsuleCore PROPERTIES POSITION_INDEPENDENT_CODE ON)
@@ -250,6 +252,8 @@ if(RIMES_BUILD_FCITX5)
     find_package(Fcitx5Module REQUIRED COMPONENTS TestFrontend)
     include("${FCITX_INSTALL_CMAKECONFIG_DIR}/Fcitx5Utils/Fcitx5CompilerSettings.cmake")
 
+    set(RIMES_BUFFER_HOST src/buffer/buffer_service.cpp src/buffer/buffer_mailbox.cpp
+        src/buffer/buffer_translation.cpp src/buffer/buffer_delivery.cpp src/buffer/buffer_stream.cpp src/buffer/buffer_morse.cpp)
     add_library(rimes MODULE
         src/fcitx/candidate_matrix_window.cpp
         src/fcitx/rimes_candidate.cpp
@@ -262,14 +266,13 @@ if(RIMES_BUILD_FCITX5)
         src/session/session_monitor.cpp
         src/desktop/workspace_launcher.cpp
         src/desktop/desktop_shortcuts.cpp
-        src/buffer/buffer_service.cpp src/buffer/buffer_mailbox.cpp
-        src/buffer/buffer_translation.cpp
-        src/buffer/buffer_delivery.cpp
+        ${RIMES_BUFFER_HOST}
         src/capsule/capsule_service.cpp
+        src/capsule/capsule_sync_service.cpp
         src/capsule/capsule_history_service.cpp
         src/capsule/capsule_capture_service.cpp
     )
-    target_link_libraries(rimes PRIVATE RimesPracticeCore RimesStatisticsCore RimesChordEngine yaml-cpp::yaml-cpp Fcitx5::Core RimesEngine RimesBufferCore RimesMailboxCore RimesCapsuleCore RimesPluginCore RimesLocalTranslation RimesAI RimesClaude)
+    target_link_libraries(rimes PRIVATE RimesPracticeCore RimesStatisticsCore RimesChordEngine yaml-cpp::yaml-cpp Fcitx5::Core RimesEngine RimesBufferCore RimesMailboxCore RimesCapsuleCore RimesPluginCore RimesLocalTranslation RimesAI RimesClaude RimesAIPlugins)
     pkg_check_modules(GTK3 REQUIRED IMPORTED_TARGET gtk+-3.0)
     pkg_check_modules(RimesXCB REQUIRED IMPORTED_TARGET xcb)
     pkg_check_modules(GTK_LAYER_SHELL IMPORTED_TARGET gtk-layer-shell-0)
@@ -284,15 +287,30 @@ if(RIMES_BUILD_FCITX5)
         RIMES_PRODUCT_VERSION="${RIMES_PRODUCT_VERSION}"
         RIMES_INSTALLED_SETTINGS="${CMAKE_INSTALL_FULL_BINDIR}/rimes-settings"
         RIMES_BUILD_SETTINGS="${CMAKE_BINARY_DIR}/runtime/rimes-settings"
+        RIMES_INSTALLED_CAPSULE_SYNC="${CMAKE_INSTALL_FULL_LIBEXECDIR}/rimes/rimes-capsule-sync"
+        RIMES_BUILD_CAPSULE_SYNC="$<TARGET_FILE:rimes-capsule-sync>"
         RIMES_INSTALLED_MAILBOX="${CMAKE_INSTALL_FULL_BINDIR}/rimes-mailbox"
         RIMES_BUILD_MAILBOX="${CMAKE_BINARY_DIR}/rimes-mailbox"
+        RIMES_INSTALLED_MUSIC_APP="${CMAKE_INSTALL_FULL_BINDIR}/rimes-music"
+        RIMES_BUILD_MUSIC_APP="${CMAKE_BINARY_DIR}/rimes-music"
     )
     set_target_properties(rimes PROPERTIES
+        PREFIX ""
+        OUTPUT_NAME "rimes-addon"
+        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
+    )
+    rimes_harden(rimes)
+    # Fcitx5 loads this one, and it loads the input method beside it.
+    add_library(rimes-loader MODULE src/fcitx/addon_loader.cpp)
+    target_link_libraries(rimes-loader PRIVATE Fcitx5::Core ${CMAKE_DL_LIBS})
+    target_compile_definitions(rimes-loader PRIVATE RIMES_ADDON_FILE="$<TARGET_FILE_NAME:rimes>")
+    set_target_properties(rimes-loader PROPERTIES
         PREFIX ""
         OUTPUT_NAME "rimes"
         LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
     )
-    rimes_harden(rimes)
+    rimes_harden(rimes-loader)
+    add_dependencies(rimes rimes-loader)
 
     configure_file(
         data/rimes-addon.conf.in
@@ -310,7 +328,7 @@ if(RIMES_BUILD_FCITX5)
         @ONLY
     )
 
-    install(TARGETS rimes DESTINATION "${FCITX_INSTALL_ADDONDIR}")
+    install(TARGETS rimes rimes-loader DESTINATION "${FCITX_INSTALL_ADDONDIR}")
     install(FILES "${CMAKE_BINARY_DIR}/rimes-addon.conf"
             RENAME rimes.conf
             DESTINATION "${FCITX_INSTALL_PKGDATADIR}/addon")
@@ -353,6 +371,9 @@ if(RIMES_BUILD_FCITX5)
         add_dependencies(rimes rimes-mailbox)
         install(TARGETS rimes-mailbox DESTINATION "${CMAKE_INSTALL_BINDIR}")
         install(FILES "${RIMES_MAILBOX_ROOT}/ui/org.scholay.rimes.mailbox.desktop" DESTINATION "${CMAKE_INSTALL_DATADIR}/applications")
+        set(RIMES_IME_ROOT "${CMAKE_CURRENT_SOURCE_DIR}")
+        add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../music" "music")
+        add_dependencies(rimes rimes-music)
         add_executable(rimes-schemes src/schemes/scheme_manager.cpp)
         target_include_directories(rimes-schemes PRIVATE ${GTK3_INCLUDE_DIRS})
         target_link_libraries(rimes-schemes PRIVATE RimesEngine RimesSchemeImport ${GTK3_LIBRARIES})
@@ -365,7 +386,7 @@ if(RIMES_BUILD_FCITX5)
             "${RIMES_BUFFER_ROOT}/ui/rimes_buffer_app.cpp"
         )
         target_include_directories(rimes-buffer PRIVATE ${GTK3_INCLUDE_DIRS})
-        target_link_libraries(rimes-buffer PRIVATE RimesBufferCore RimesDesktopUI ${GTK3_LIBRARIES})
+        target_link_libraries(rimes-buffer PRIVATE RimesBufferCore RimesAudio RimesDesktopUI ${GTK3_LIBRARIES})
         target_compile_options(rimes-buffer PRIVATE ${GTK3_CFLAGS_OTHER})
         if(GTK_LAYER_SHELL_FOUND)
             target_include_directories(rimes-buffer PRIVATE ${GTK_LAYER_SHELL_INCLUDE_DIRS})
@@ -475,6 +496,8 @@ if(RIMES_BUILD_FCITX5)
     install(TARGETS rimes-capsule-ctl DESTINATION "${CMAKE_INSTALL_BINDIR}")
 endif()
 
+include("${CMAKE_CURRENT_SOURCE_DIR}/../lexicon/engine.cmake")
+
 if(RIMES_BUILD_TESTS)
     if(TARGET PkgConfig::GTK3)
         add_executable(rimes-gtk-window-retirement-tests tests/gtk_window_retirement_tests.cpp)
@@ -501,6 +524,11 @@ if(RIMES_BUILD_TESTS)
     add_executable(rimes-paths-tests tests/rime_paths_tests.cpp)
     target_link_libraries(rimes-paths-tests PRIVATE RimesEngine)
     rimes_harden(rimes-paths-tests)
+
+    add_executable(rimes-shortcut-dip-tests tests/shortcut_dip_tests.cpp)
+    target_include_directories(rimes-shortcut-dip-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    rimes_harden(rimes-shortcut-dip-tests)
+    add_test(NAME shortcut-dip COMMAND rimes-shortcut-dip-tests)
 
     add_executable(rimes-user-lock-tests tests/rime_user_lock_tests.cpp)
     target_link_libraries(rimes-user-lock-tests PRIVATE RimesEngine)
@@ -689,7 +717,11 @@ if(RIMES_BUILD_TESTS)
         rimes_harden(rimes-capsule-capture-tests)
         add_dependencies(rimes-capsule-capture-tests rimes-capsule-preview rimes-capsule-capture)
         add_test(NAME RimesCapsuleCapture COMMAND rimes-capsule-capture-tests)
-        add_test(NAME capsule-capture-x11 COMMAND dbus-run-session -- xvfb-run -a -s "-screen 0 800x600x24" "${RIMES_DESKTOP_TEST_PYTHON}" "${RIMES_CAPSULE_ROOT}/tests/capture_backend_test.py" "$<TARGET_FILE:rimes-capsule-capture>")
+        add_library(rimes-clock-shift MODULE tests/e2e/live/clock_shift.c)
+        target_link_libraries(rimes-clock-shift PRIVATE ${CMAKE_DL_LIBS})
+        set_target_properties(rimes-clock-shift PROPERTIES C_VISIBILITY_PRESET default)
+        add_test(NAME capsule-capture-x11 COMMAND dbus-run-session -- xvfb-run -a -s "-screen 0 800x600x24" "${RIMES_DESKTOP_TEST_PYTHON}" "${RIMES_CAPSULE_ROOT}/tests/capture_backend_test.py" "$<TARGET_FILE:rimes-capsule-capture>"
+            "$<TARGET_FILE:rimes-clock-shift>")
         add_test(NAME capsule-capture-portal COMMAND dbus-run-session -- "${RIMES_DESKTOP_TEST_PYTHON}" "${RIMES_CAPSULE_ROOT}/tests/capture_portal_test.py" "$<TARGET_FILE:rimes-capsule-capture>")
         add_test(NAME capsule-capture-pipewire COMMAND dbus-run-session -- "${RIMES_DESKTOP_TEST_PYTHON}" "${RIMES_CAPSULE_ROOT}/tests/capture_pipewire_test.py" "$<TARGET_FILE:rimes-capsule-capture>")
         add_executable(rimes-capsule-resources-tests "${RIMES_CAPSULE_ROOT}/tests/capsule_resources_tests.cpp")
@@ -751,9 +783,18 @@ if(RIMES_BUILD_TESTS)
         target_link_libraries(rimes-capsule-manager-tests PRIVATE RimesCapsuleCore RimesDesktopUI RimesClipboardDesktop)
         target_compile_definitions(rimes-capsule-manager-tests PRIVATE RIMES_PRODUCT_VERSION="${RIMES_PRODUCT_VERSION}" NATIVE_NOTES_FIXTURES="${RIMES_CAPSULE_ROOT}/tests/fixtures/native-notes.json")
         rimes_harden(rimes-capsule-manager-tests)
+        add_executable(rimes-capsule-sync-ui-tests "${RIMES_CAPSULE_ROOT}/tests/capsule_sync_ui_tests.cpp"
+            "${RIMES_CAPSULE_ROOT}/ui/capsule_manager.cpp" "${RIMES_CAPSULE_ROOT}/ui/capsule_password_view.cpp"
+            "${RIMES_CAPSULE_ROOT}/ui/capsule_note_editor.cpp" "${RIMES_CAPSULE_ROOT}/ui/capsule_resource_editor.cpp")
+        target_include_directories(rimes-capsule-sync-ui-tests PRIVATE "${RIMES_CAPSULE_ROOT}/ui")
+        target_link_libraries(rimes-capsule-sync-ui-tests PRIVATE RimesCapsuleCore RimesDesktopUI RimesClipboardDesktop)
+        target_compile_definitions(rimes-capsule-sync-ui-tests PRIVATE RIMES_PRODUCT_VERSION="${RIMES_PRODUCT_VERSION}")
+        rimes_harden(rimes-capsule-sync-ui-tests)
         if(RIMES_XVFB_RUN)
             add_test(NAME capsule-note-editor-ui COMMAND ${RIMES_XVFB_RUN} -a $<TARGET_FILE:rimes-capsule-note-editor-tests>)
             set_tests_properties(capsule-note-editor-ui PROPERTIES ENVIRONMENT "G_DEBUG=fatal-criticals")
+            add_test(NAME capsule-sync-ui COMMAND ${RIMES_XVFB_RUN} -a $<TARGET_FILE:rimes-capsule-sync-ui-tests>)
+            set_tests_properties(capsule-sync-ui PROPERTIES ENVIRONMENT "G_DEBUG=fatal-criticals")
             add_test(NAME capsule-manager-ui COMMAND ${RIMES_XVFB_RUN} -a $<TARGET_FILE:rimes-capsule-manager-tests>)
             set_tests_properties(capsule-manager-ui PROPERTIES ENVIRONMENT "G_DEBUG=fatal-criticals")
         endif()
@@ -765,6 +806,12 @@ if(RIMES_BUILD_TESTS)
         target_include_directories(rimes-gtk-host PRIVATE ${GTK3_INCLUDE_DIRS})
         target_link_libraries(rimes-gtk-host PRIVATE ${GTK3_LIBRARIES})
         target_compile_options(rimes-gtk-host PRIVATE ${GTK3_CFLAGS_OTHER})
+        # What the tests of the real windows load into the unchanged programs.
+        add_library(rimes-window-probe MODULE tests/e2e/live/window_probe.cpp)
+        target_include_directories(rimes-window-probe PRIVATE ${GTK3_INCLUDE_DIRS} $<TARGET_PROPERTY:RimesPluginCore,INTERFACE_INCLUDE_DIRECTORIES>)
+        target_link_libraries(rimes-window-probe PRIVATE ${GTK3_LIBRARIES} -Wl,-z,nodelete)
+        add_executable(rimes-mail-fixture tests/e2e/live/mail_fixture.cpp)
+        target_link_libraries(rimes-mail-fixture PRIVATE RimesMailPlatform)
     endif()
 
     if(RIMES_BUILD_QT_HOST)
@@ -779,6 +826,8 @@ if(RIMES_BUILD_TESTS)
     endif()
 
     if(RIMES_BUILD_FCITX5)
+        add_library(rimes-foreign-engine MODULE tests/foreign_engine.cpp)
+        set_target_properties(rimes-foreign-engine PROPERTIES PREFIX "")
         add_executable(rimes-fcitx-e2e tests/fcitx_e2e.cpp)
         target_link_libraries(rimes-fcitx-e2e PRIVATE
             Fcitx5::Core
@@ -787,29 +836,56 @@ if(RIMES_BUILD_TESTS)
         )
         rimes_harden(rimes-fcitx-e2e)
 
-        add_executable(rimes-buffer-derived-host-tests tests/buffer_derived_host_tests.cpp src/buffer/buffer_service.cpp src/buffer/buffer_mailbox.cpp src/buffer/buffer_translation.cpp src/buffer/buffer_delivery.cpp)
-        target_include_directories(rimes-buffer-derived-host-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-        target_link_libraries(rimes-buffer-derived-host-tests PRIVATE Fcitx5::Core RimesMailboxCore RimesBufferCore Threads::Threads)
+        # The Buffer service once for all of its host tests.
+        add_library(RimesBufferHost STATIC ${RIMES_BUFFER_HOST})
+        target_include_directories(RimesBufferHost PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+        target_link_libraries(RimesBufferHost PUBLIC Fcitx5::Core RimesMailboxCore RimesBufferCore RimesAIPlugins Threads::Threads)
+        rimes_harden(RimesBufferHost)
+        add_executable(rimes-buffer-derived-host-tests tests/buffer_derived_host_tests.cpp)
+        target_link_libraries(rimes-buffer-derived-host-tests PRIVATE RimesBufferHost)
         rimes_harden(rimes-buffer-derived-host-tests)
         add_test(NAME buffer-derived-host COMMAND rimes-buffer-derived-host-tests)
 
-        add_executable(rimes-buffer-translation-host-tests tests/buffer_translation_host_tests.cpp src/buffer/buffer_service.cpp src/buffer/buffer_mailbox.cpp src/buffer/buffer_translation.cpp src/buffer/buffer_delivery.cpp)
-        target_include_directories(rimes-buffer-translation-host-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-        target_link_libraries(rimes-buffer-translation-host-tests PRIVATE Fcitx5::Core RimesMailboxCore RimesBufferCore Threads::Threads)
+        add_executable(rimes-buffer-translation-host-tests tests/buffer_translation_host_tests.cpp)
+        target_link_libraries(rimes-buffer-translation-host-tests PRIVATE RimesBufferHost)
         rimes_harden(rimes-buffer-translation-host-tests)
         add_test(NAME buffer-translation-host COMMAND rimes-buffer-translation-host-tests)
 
-        add_executable(rimes-mailbox-buffer-host-tests tests/mailbox_buffer_host_tests.cpp src/buffer/buffer_service.cpp src/buffer/buffer_mailbox.cpp src/buffer/buffer_translation.cpp src/buffer/buffer_delivery.cpp)
-        target_include_directories(rimes-mailbox-buffer-host-tests PRIVATE src)
-        target_link_libraries(rimes-mailbox-buffer-host-tests PRIVATE Fcitx5::Core RimesMailboxCore Threads::Threads)
+        add_executable(rimes-mailbox-buffer-host-tests tests/mailbox_buffer_host_tests.cpp)
+        target_link_libraries(rimes-mailbox-buffer-host-tests PRIVATE RimesBufferHost)
         rimes_harden(rimes-mailbox-buffer-host-tests)
         add_test(NAME mailbox-buffer-host COMMAND rimes-mailbox-buffer-host-tests)
         set_tests_properties(mailbox-buffer-host PROPERTIES TIMEOUT 60)
-        add_executable(rimes-buffer-delivery-host-tests tests/buffer_delivery_host_tests.cpp src/buffer/buffer_service.cpp src/buffer/buffer_mailbox.cpp src/buffer/buffer_translation.cpp src/buffer/buffer_delivery.cpp)
-        target_include_directories(rimes-buffer-delivery-host-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-        target_link_libraries(rimes-buffer-delivery-host-tests PRIVATE Fcitx5::Core RimesMailboxCore RimesBufferCore Threads::Threads)
+        add_executable(rimes-buffer-delivery-host-tests tests/buffer_delivery_host_tests.cpp)
+        target_link_libraries(rimes-buffer-delivery-host-tests PRIVATE RimesBufferHost)
         rimes_harden(rimes-buffer-delivery-host-tests)
         add_test(NAME buffer-delivery-host COMMAND rimes-buffer-delivery-host-tests)
+
+        add_executable(rimes-buffer-stream-host-tests tests/buffer_stream_host_tests.cpp)
+        target_link_libraries(rimes-buffer-stream-host-tests PRIVATE RimesBufferHost)
+        rimes_harden(rimes-buffer-stream-host-tests)
+        add_test(NAME buffer-stream-host COMMAND rimes-buffer-stream-host-tests)
+        set_tests_properties(buffer-stream-host PROPERTIES TIMEOUT 60)
+
+        add_executable(rimes-buffer-morse-host-tests tests/buffer_morse_host_tests.cpp)
+        target_link_libraries(rimes-buffer-morse-host-tests PRIVATE RimesBufferHost)
+        rimes_harden(rimes-buffer-morse-host-tests)
+        add_test(NAME buffer-morse-host COMMAND rimes-buffer-morse-host-tests)
+        set_tests_properties(buffer-morse-host PROPERTIES TIMEOUT 60)
+
+        # Capsule cloud-folder sync: two computers, one folder.
+        add_executable(rimes-capsule-sync-device tests/capsule_sync_device.cpp src/capsule/capsule_service.cpp
+            src/capsule/capsule_sync_service.cpp src/capsule/capsule_history_service.cpp src/capsule/capsule_capture_service.cpp)
+        target_include_directories(rimes-capsule-sync-device PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+        target_compile_definitions(rimes-capsule-sync-device PRIVATE RIMES_PRODUCT_VERSION="${RIMES_PRODUCT_VERSION}" RIMES_INSTALLED_CAPSULE_SYNC="" RIMES_BUILD_CAPSULE_SYNC="")
+        target_link_libraries(rimes-capsule-sync-device PRIVATE Fcitx5::Core RimesCapsuleCore)
+        rimes_harden(rimes-capsule-sync-device)
+        add_executable(rimes-capsule-sync-hanging "${RIMES_CAPSULE_ROOT}/sync/sync_main.cpp" "${RIMES_CAPSULE_ROOT}/tests/capsule_sync_hanging_files.cpp")
+        target_link_libraries(rimes-capsule-sync-hanging PRIVATE RimesCapsuleSyncServer PkgConfig::GTK3)
+        rimes_harden(rimes-capsule-sync-hanging)
+        add_test(NAME capsule-sync-devices COMMAND "${Python3_EXECUTABLE}" "${RIMES_CAPSULE_ROOT}/tests/capsule_sync_e2e.py"
+            $<TARGET_FILE:rimes-capsule-sync-device> $<TARGET_FILE:rimes-capsule-sync> $<TARGET_FILE:rimes-capsule-sync-hanging>)
+        set_tests_properties(capsule-sync-devices PROPERTIES TIMEOUT 300)
 
         add_executable(rimes-session-monitor-tests tests/session_monitor_tests.cpp src/session/session_monitor.cpp)
         target_include_directories(rimes-session-monitor-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
@@ -817,7 +893,16 @@ if(RIMES_BUILD_TESTS)
         rimes_harden(rimes-session-monitor-tests)
         find_program(DBUS_RUN_SESSION dbus-run-session REQUIRED)
         add_test(NAME session-protection-dbus COMMAND ${DBUS_RUN_SESSION} -- $<TARGET_FILE:rimes-session-monitor-tests>)
-        set_tests_properties(session-protection-dbus PROPERTIES ENVIRONMENT "RIMES_PRIVATE_SESSION_TEST=1")
+        set(RIMES_SESSION_TESTS session-protection-dbus)
+        foreach(error NotSupported UnknownMethod UnknownInterface)
+            add_test(NAME session-protection-cinnamon-${error} COMMAND ${DBUS_RUN_SESSION} -- $<TARGET_FILE:rimes-session-monitor-tests> cinnamon org.freedesktop.DBus.Error.${error})
+            list(APPEND RIMES_SESSION_TESTS session-protection-cinnamon-${error})
+        endforeach()
+        foreach(error NoReply AccessDenied)
+            add_test(NAME session-protection-unanswered-${error} COMMAND ${DBUS_RUN_SESSION} -- $<TARGET_FILE:rimes-session-monitor-tests> unanswered org.freedesktop.DBus.Error.${error})
+            list(APPEND RIMES_SESSION_TESTS session-protection-unanswered-${error})
+        endforeach()
+        set_tests_properties(${RIMES_SESSION_TESTS} PROPERTIES ENVIRONMENT "RIMES_PRIVATE_SESSION_TEST=1" TIMEOUT 60)
 
         add_executable(rimes-desktop-shortcuts-tests tests/desktop_shortcuts_tests.cpp src/desktop/desktop_shortcuts.cpp)
         target_include_directories(rimes-desktop-shortcuts-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
@@ -826,12 +911,14 @@ if(RIMES_BUILD_TESTS)
         add_dependencies(rimes-desktop-shortcuts-tests rimes-launch)
         add_test(NAME desktop-shortcuts-portal COMMAND ${DBUS_RUN_SESSION} --config-file=${CMAKE_CURRENT_SOURCE_DIR}/tests/portal_fixture_bus.conf -- $<TARGET_FILE:rimes-desktop-shortcuts-tests> --portal $<TARGET_FILE:rimes-launch>)
         set_tests_properties(desktop-shortcuts-portal PROPERTIES ENVIRONMENT "RIMES_PRIVATE_SESSION_TEST=1")
+        add_test(NAME desktop-entries COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/desktop_entries_test.py" "${CMAKE_BINARY_DIR}")
         find_program(RIMES_XDOTOOL xdotool)
         if(RIMES_BUFFER_XVFB_RUN AND RIMES_XDOTOOL)
             add_test(NAME desktop-shortcuts-x11 COMMAND ${RIMES_BUFFER_XVFB_RUN} -a ${DBUS_RUN_SESSION} -- $<TARGET_FILE:rimes-desktop-shortcuts-tests> --x11)
         endif()
 
         add_executable(rimes-buffer-fcitx-e2e tests/buffer_fcitx_e2e.cpp)
+        target_compile_definitions(rimes-buffer-fcitx-e2e PRIVATE RIMES_PRODUCT_VERSION="${RIMES_PRODUCT_VERSION}")
         target_link_libraries(rimes-buffer-fcitx-e2e PRIVATE
             RimesPluginCore
             Fcitx5::Core
@@ -929,5 +1016,24 @@ if(RIMES_BUILD_TESTS)
                 "${CMAKE_BINARY_DIR}/rimes.conf"
                 "${CMAKE_BINARY_DIR}/test-data/inputmethod/rimes.conf"
         )
+
+        # A person's whole way through the real programs: live Fcitx5, real
+        # windows and mouse presses, invented data. See tests/e2e/live.
+        function(rimes_live_test name)
+            add_test(NAME ${name} COMMAND ${DBUS_RUN_SESSION} --config-file=${CMAKE_CURRENT_SOURCE_DIR}/tests/portal_fixture_bus.conf
+                -- xvfb-run -a -s "-screen 0 1280x900x24" "${RIMES_DESKTOP_TEST_PYTHON}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/e2e/live/${name}.py" "${CMAKE_BINARY_DIR}")
+            set_tests_properties(${name} PROPERTIES TIMEOUT 90 LABELS live)
+        endfunction()
+        if(TARGET rimes-window-probe AND TARGET rimes-capsule AND TARGET rimes-mailbox)
+            if(TARGET rimes-qt-host)
+                rimes_live_test(capsule_clipboard)
+            endif()
+            rimes_live_test(capsule_manager)
+            rimes_live_test(capsule_passwords)
+            rimes_live_test(capsule_rail)
+            rimes_live_test(mailbox_terminal)
+            rimes_live_test(mailbox_to_buffer)
+            rimes_live_test(mailbox_window)
+        endif()
     endif()
 endif()

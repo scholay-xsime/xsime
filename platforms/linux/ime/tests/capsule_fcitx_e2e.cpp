@@ -784,6 +784,9 @@ void RunCapsuleSuite(fcitx::Instance& instance, fcitx::AddonInstance* frontend,
     SendKey(frontend, uuid, "Alt+Shift+C");
     ic->focusOut();
     ic->focusIn();
+    ExpectContains(ReadDump(dump_path), "\"armed\":true", "the focus dip of the shortcut disarmed the rail");
+    ic->focusOut();
+    ic->focusIn();
     snapshot = ReadDump(dump_path);
     ExpectContains(snapshot, "\"armed\":false", "same-IC reactivate must disarm");
     ExpectContains(snapshot, "\"visible\":true", "field switch keeps the rail");

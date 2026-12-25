@@ -130,6 +130,12 @@ def extract():
             "sources": {name: hashlib.sha256((ROOT / name).read_bytes()).hexdigest() for name in SOURCES + [CATALOG]}}
 
 
+def write(path, text):
+    # An unchanged header keeps its time, so a new configure does not rebuild its users.
+    if not path.exists() or path.read_text() != text:
+        path.write_text(text)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
@@ -137,10 +143,11 @@ if __name__ == "__main__":
     imported = extract()
     value = json.dumps(imported, ensure_ascii=False, sort_keys=True)
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text('// Generated from native macOS sources; do not edit.\n#pragma once\n'
+    write(args.output, '// Generated from native macOS sources; do not edit.\n#pragma once\n'
                            'namespace rimes::desktop { inline constexpr char kNativeVisuals[] = R"xsime(' + value + ')xsime"; }\n')
 
     # Core geometry constraints use the same generated constants as the renderer.
-    args.output.with_name("native_buffer_metrics.hpp").write_text(
+    write(
+        args.output.with_name("native_buffer_metrics.hpp"),
         "// Generated from macOS native metrics.\n#pragma once\nnamespace rimes::native {\n" +
         "\n".join(f"inline constexpr int {key} = {value};" for key, value in imported["metrics"].items()) + "\n}\n")

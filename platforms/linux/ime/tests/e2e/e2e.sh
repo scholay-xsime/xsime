@@ -91,6 +91,8 @@ echo "==> live librime smoke (nihao / number / paging / Escape)"
 
 echo "==> in-process Fcitx5 testfrontend"
 "$BUILD_DIR/rimes-fcitx-e2e" "$BUILD_DIR" "." "test-data"
+echo "==> the same while another input method exports its own librime"
+RIMES_TEST_FOREIGN_ENGINE="$(realpath "$BUILD_DIR")/rimes-foreign-engine.so" "$BUILD_DIR/rimes-fcitx-e2e" "$BUILD_DIR" "." "test-data"
 
 if [[ ! -x "$BUILD_DIR/rimes-buffer-fcitx-e2e" ]]; then
     echo "error: missing $BUILD_DIR/rimes-buffer-fcitx-e2e" >&2
@@ -134,6 +136,14 @@ fi
 if ! command -v Xvfb >/dev/null || ! command -v dbus-launch >/dev/null; then
     echo "skip: Xvfb/dbus-launch not installed; display clients were not run"
     exit 0
+fi
+
+if command -v xvfb-run >/dev/null && command -v xfwm4 >/dev/null && command -v xdotool >/dev/null; then
+    echo "==> the real Buffer window, pressed by mouse and keys"
+    dbus-run-session --config-file="$IME_ROOT/tests/portal_fixture_bus.conf" -- \
+        xvfb-run -a -s "-screen 0 1280x900x24" /usr/bin/python3 "$SCRIPT_DIR/buffer_windows.py" "$BUILD_DIR" "$STAGE_DIR/shared"
+else
+    echo "skip: xvfb-run, xfwm4 or xdotool not installed; the Buffer window was not pressed"
 fi
 
 export XDG_RUNTIME_DIR="$STAGE_DIR/runtime"
@@ -271,6 +281,10 @@ while time.monotonic() < deadline:
         time.sleep(0.25)
 raise SystemExit("fcitx5 DBus did not become ready")
 PY
+if grep "Plugin adapter not registered" "$STAGE_DIR/fcitx5.log" >&2; then
+    echo "error: a plug-in that is offered would be refused" >&2
+    exit 1
+fi
 
 echo "==> DBus virtual input context"
 DBUS_IME_OK=0
