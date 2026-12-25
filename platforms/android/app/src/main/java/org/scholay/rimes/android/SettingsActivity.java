@@ -116,9 +116,14 @@ abstract class SettingsActivity extends Activity {
     @SuppressWarnings("NewApi") void onBack(Runnable action) {
         if(Build.VERSION.SDK_INT>=33) getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,action::run);
     }
-    void chooseDocument(int request) { startActivityForResult(new android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(android.content.Intent.CATEGORY_OPENABLE),request); }
+    /** Some devices come without a file picker. */
+    private void openDocument(android.content.Intent intent,int request) {
+        try { startActivityForResult(intent,request); }
+        catch(android.content.ActivityNotFoundException missing) { message(t("这台设备没有可以选择文件的应用","This device has no app for choosing files")); }
+    }
+    void chooseDocument(int request) { openDocument(new android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(android.content.Intent.CATEGORY_OPENABLE),request); }
     void createDocument(int request,String name) {
-        startActivityForResult(new android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT).setType("application/json").addCategory(android.content.Intent.CATEGORY_OPENABLE).putExtra(android.content.Intent.EXTRA_TITLE,name.replaceAll("[\\\\/:*?\"<>|]","-")+".json"),request);
+        openDocument(new android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT).setType("application/json").addCategory(android.content.Intent.CATEGORY_OPENABLE).putExtra(android.content.Intent.EXTRA_TITLE,name.replaceAll("[\\\\/:*?\"<>|]","-")+".json"),request);
     }
     String documentName(android.net.Uri uri) {
         try(android.database.Cursor cursor=getContentResolver().query(uri,new String[]{android.provider.OpenableColumns.DISPLAY_NAME},null,null,null)) { String name=cursor!=null && cursor.moveToFirst()?cursor.getString(0):null; return name==null?"":name; }

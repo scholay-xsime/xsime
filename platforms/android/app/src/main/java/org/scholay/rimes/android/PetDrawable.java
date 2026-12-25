@@ -23,6 +23,8 @@ final class PetDrawable extends Drawable {
     private String theme=""; private Map<String,PetClip> clips; private State state=State.IDLE; private int step,round,picture; private boolean scheduled;
     PetDrawable(Context context) { this.context=context; }
     boolean ready() { return clips!=null; }
+    boolean shows(String id) { return theme.equals(id); }
+    State state() { return state; }
     /** Reports whether the moving pet can be shown; the caller keeps the still picture otherwise. */
     boolean show(String next,State state,Runnable loaded) {
         boolean changed=!theme.equals(next) || this.state!=state; if(!theme.equals(next)) { theme=next; clips=null; }

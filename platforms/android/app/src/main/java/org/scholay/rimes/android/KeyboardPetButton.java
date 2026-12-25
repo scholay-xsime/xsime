@@ -19,7 +19,8 @@ final class KeyboardPetButton {
         });
     }
     static void act(KeyButton button,KeyboardTheme theme,PetDrawable pet,PetDrawable.State state) {
-        button.picture(pet.show(theme.id,state,() -> act(button,theme,pet,state))?pet:null);
+        // Pictures that arrive late belong to the pet they were read for, in what it does by then.
+        button.picture(pet.show(theme.id,state,() -> { if(pet.shows(theme.id)) act(button,theme,pet,pet.state()); })?pet:null);
     }
     static void render(KeyButton button,KeyboardTheme theme,boolean choosing) {
         if(!android.text.TextUtils.equals(button.getText(),theme.glyph)) button.setText(theme.glyph);
