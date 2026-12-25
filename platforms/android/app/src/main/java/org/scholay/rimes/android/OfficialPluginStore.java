@@ -66,9 +66,22 @@ final class OfficialPluginStore {
         if(raw==null) { boolean available=entry.bundled || preferences.getBoolean("legacy",false); return new State("bundled-"+entry.hash,available,available,true); }
         try {
             JSONObject value=new JSONObject(raw);
-            if(!entry.hash.equals(value.getString("sha256"))) throw new IOException("Changed package");
-            return new State(value.getString("grant"),value.getBoolean("installed"),value.getBoolean("enabled"),value.getBoolean("bundled"));
+            String grant=value.getString("grant"),hash=value.getString("sha256");
+            boolean installed=value.getBoolean("installed"),enabled=value.getBoolean("enabled");
+            if(entry.hash.equals(hash)) return new State(grant,installed,enabled,value.getBoolean("bundled"));
+            // Written before an update of the app brought another package. What the user chose
+            // stays; the content is the package in the app, never the older one. A package that
+            // wants more than before has to be enabled again.
+            if(grant.isEmpty() || (enabled && !installed) || !hash.matches("[0-9a-f]{64}")) throw new IOException("Invalid state");
+            return new State(grant,installed,enabled && !wantsMore(entry,value.optJSONArray("capabilities")),true);
         } catch(Exception error) { return new State("invalid",false,false,false); }
+    }
+    private static boolean wantsMore(Entry entry,JSONArray before) throws Exception {
+        if(before==null) return false;
+        Set<String> had=new HashSet<>();for(int i=0;i<before.length();i++) had.add(before.getString(i));
+        JSONArray wanted=entry.catalog.getJSONArray("capabilities");
+        for(int i=0;i<wanted.length();i++) if(!had.contains(wanted.getString(i))) return true;
+        return false;
     }
     boolean enabled(String legacy) {
         Entry entry=entry(legacy); State state=state(entry);
@@ -120,7 +133,8 @@ final class OfficialPluginStore {
     }
     private void write(Entry e,boolean installed,boolean enabled,boolean bundled) throws Exception {
         JSONObject state=new JSONObject().put("grant",UUID.randomUUID().toString()).put("installed",installed)
-                .put("enabled",enabled).put("bundled",bundled).put("sha256",e.hash);
+                .put("enabled",enabled).put("bundled",bundled).put("sha256",e.hash)
+                .put("capabilities",e.catalog.getJSONArray("capabilities"));
         if(!preferences.edit().putString("state."+e.id,state.toString()).commit()) throw new IOException("无法保存插件状态");
     }
     private File file(Entry entry) throws IOException {

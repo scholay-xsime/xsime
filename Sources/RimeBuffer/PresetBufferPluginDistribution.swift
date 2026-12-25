@@ -251,7 +251,38 @@ final class PresetBufferPluginInstallationStore {
         defaults.set(grandfathered.sorted(), forKey: DefaultsKey.grandfathered)
         defaults.set(enabledGrandfathered.sorted(),
                      forKey: DefaultsKey.enabledOptional)
+        adoptBundledPackagesLocked()
+    }
 
+    /// An update of the app can bring another package for a plugin the user
+    /// installed. The app has every official package, so that one takes the
+    /// older one's place, and the user's choice stays. A package that wants
+    /// more than before has to be enabled again.
+    private func adoptBundledPackagesLocked() {
+        for entry in catalogEntries where !entry.defaultInstalled {
+            guard let receipt = installedReceipt(for: entry),
+                  receipt.sha256 != entry.sha256?.lowercased(),
+                  let old = installedManifestData(for: entry),
+                  Self.digest(old) == receipt.sha256,
+                  let data = bundledPackageDataProvider(entry.id),
+                  (try? validateDownloadedPackage(data, for: entry)) != nil else { continue }
+            let wantsMore = !Self.capabilities(data).isSubset(of: Self.capabilities(old))
+            do {
+                try installAtomically(data, for: entry, enabled: receipt.enabled && !wantsMore)
+                mutationGeneration &+= 1
+            } catch {
+                IMELog.write("plugin \(entry.id) was not updated: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    private static func capabilities(_ package: Data) -> Set<String> {
+        struct Declared: Decodable { let capabilities: [String]? }
+        return Set((try? JSONDecoder().decode(Declared.self, from: package))?.capabilities ?? [])
+    }
+
+    private static func digest(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
     func catalogEntry(id: String) -> PresetBufferPluginCatalogEntry? {
@@ -545,10 +576,7 @@ final class PresetBufferPluginInstallationStore {
         guard data.count <= ActionPluginHTTPSManifestDownloader.maximumManifestBytes else {
             throw PresetBufferPluginInstallationError.invalidManifest
         }
-        let digest = SHA256.hash(data: data)
-            .map { String(format: "%02x", $0) }
-            .joined()
-        guard digest == entry.sha256?.lowercased() else {
+        guard Self.digest(data) == entry.sha256?.lowercased() else {
             throw PresetBufferPluginInstallationError.invalidDigest
         }
         guard let manifest = try? JSONDecoder().decode(
@@ -573,7 +601,8 @@ final class PresetBufferPluginInstallationStore {
 
     private func installAtomically(
         _ data: Data,
-        for entry: PresetBufferPluginCatalogEntry
+        for entry: PresetBufferPluginCatalogEntry,
+        enabled: Bool = false
     ) throws {
         guard Self.pathHasNoUntrustedSymlink(rootURL) else {
             throw PresetBufferPluginInstallationError.unsafeInstallPath(rootURL.path)
@@ -616,7 +645,7 @@ final class PresetBufferPluginInstallationStore {
                     schemaVersion: 1,
                     sha256: digest,
                     installationID: UUID().uuidString.lowercased(),
-                    enabled: false
+                    enabled: enabled
                 )
                 let encoder = JSONEncoder()
                 encoder.outputFormatting = [.sortedKeys]
@@ -664,7 +693,14 @@ final class PresetBufferPluginInstallationStore {
     }
 
     private func readValidatedPackageData(for entry: PresetBufferPluginCatalogEntry) -> Data? {
-        guard validatedInstalledReceipt(for: entry) != nil else { return nil }
+        guard validatedInstalledReceipt(for: entry) != nil,
+              let data = installedManifestData(for: entry),
+              (try? validateDownloadedPackage(data, for: entry)) != nil else { return nil }
+        return data
+    }
+
+    /// What lies in the plugin's folder, unverified.
+    private func installedManifestData(for entry: PresetBufferPluginCatalogEntry) -> Data? {
         let directory = rootURL.appendingPathComponent(entry.id, isDirectory: true)
         let manifestURL = directory.appendingPathComponent("manifest.json")
         guard Self.pathHasNoUntrustedSymlink(rootURL),
@@ -678,14 +714,20 @@ final class PresetBufferPluginInstallationStore {
               values.isRegularFile == true,
               values.isSymbolicLink != true,
               (values.fileSize ?? 0) <= ActionPluginHTTPSManifestDownloader.maximumManifestBytes,
-              let data = try? Data(contentsOf: manifestURL, options: [.mappedIfSafe, .uncached]),
-              (try? validateDownloadedPackage(data, for: entry)) != nil else {
+              let data = try? Data(contentsOf: manifestURL, options: [.mappedIfSafe, .uncached]) else {
             return nil
         }
         return data
     }
 
     private func validatedInstalledReceipt(
+        for entry: PresetBufferPluginCatalogEntry
+    ) -> PresetBufferPluginInstalledReceipt? {
+        installedReceipt(for: entry).flatMap { $0.sha256 == entry.sha256?.lowercased() ? $0 : nil }
+    }
+
+    /// The receipt, whichever package it was written for.
+    private func installedReceipt(
         for entry: PresetBufferPluginCatalogEntry
     ) -> PresetBufferPluginInstalledReceipt? {
         let directory = rootURL.appendingPathComponent(entry.id, isDirectory: true)
@@ -709,7 +751,6 @@ final class PresetBufferPluginInstallationStore {
                 from: data
               ),
               receipt.schemaVersion == 1,
-              receipt.sha256 == entry.sha256?.lowercased(),
               let parsedID = UUID(uuidString: receipt.installationID),
               parsedID.uuidString.lowercased() == receipt.installationID else {
             return nil

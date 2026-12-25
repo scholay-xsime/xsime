@@ -673,6 +673,68 @@ func runPluginDistributionSmokeTest() -> Bool {
     }
 
     do {
+        // The app brings a newer package for a plugin the user installed. The
+        // user's choice stays, without a download, unless it wants more.
+        let sandbox = fileManager.temporaryDirectory.appendingPathComponent(
+            "rimebuffer-plugin-distribution-update-\(UUID().uuidString)", isDirectory: true
+        )
+        let suiteName = "RimeBuffer.PluginDistributionUpdate.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suiteName) else { return fail("update defaults suite") }
+        defaults.removePersistentDomain(forName: suiteName)
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? fileManager.removeItem(at: sandbox)
+        }
+        let id = "builtin.update-smoke"
+        func package(_ version: String, _ capabilities: [String]) throws -> Data {
+            var value = try JSONSerialization.jsonObject(with: encodedManifest(id: id, version: version)) as! [String: Any]
+            value["capabilities"] = capabilities
+            return try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])
+        }
+        let old = try package("1.0", ["buffer.read"]), new = try package("1.1", ["buffer.read"])
+        let wider = try package("1.1", ["buffer.read", "ai.generate"])
+        func open(_ name: String, _ data: Data, _ version: String, brings: Bool = true)
+            -> (store: PresetBufferPluginInstallationStore, downloader: PluginDistributionSmokeDownloader) {
+            let downloader = PluginDistributionSmokeDownloader(result: .success(data))
+            let store = PresetBufferPluginInstallationStore(
+                defaults: defaults, rootURL: sandbox.appendingPathComponent(name, isDirectory: true),
+                downloader: downloader, completionQueue: DispatchQueue(label: "plugin-distribution-smoke.update"),
+                hostVersion: "0.4.2", bundledPackageDataProvider: { _ in brings ? data : nil },
+                catalogEntries: [catalogEntry(id: id, version: version, sha256: digest(data))]
+            )
+            store.bootstrap(hadLegacyEnablement: false, legacyDisabledIDs: [])
+            return (store, downloader)
+        }
+        func content(_ name: String) -> Data? {
+            try? Data(contentsOf: sandbox.appendingPathComponent("\(name)/\(id)/manifest.json"))
+        }
+        _ = open("first", old, "1.0") // the first start only migrates
+        for (name, enabled, next, expected) in [("on", true, new, true), ("off", false, new, false), ("wider", true, wider, false)] {
+            let before = open(name, old, "1.0").store
+            _ = try installSynchronously(id, using: before).get()
+            if enabled { before.setOptionalEnabled(true, id: id) }
+            guard before.isOptionalEnabled(id: id) == enabled else { return fail("update fixture \(name)") }
+            let after = open(name, next, "1.1")
+            guard after.store.isInstalled(id: id), after.store.isOptionalEnabled(id: id) == expected,
+                  content(name) == next, after.downloader.requestedURLs.isEmpty else {
+                return fail("an update did not keep the choice: \(name)")
+            }
+            guard after.store.isOptionalEnabled(id: id) || after.store.setOptionalEnabled(true, id: id) else {
+                return fail("an updated plugin could not be turned on: \(name)")
+            }
+            try after.store.uninstall(id: id)
+            guard !open(name, old, "1.0").store.isInstalled(id: id) else { return fail("an update brought back a removed plugin") }
+        }
+
+        // An older package that was changed by hand is not taken over.
+        _ = try installSynchronously(id, using: open("changed", old, "1.0").store).get()
+        try new.write(to: sandbox.appendingPathComponent("changed/\(id)/manifest.json"))
+        guard !open("changed", new, "1.1").store.isInstalled(id: id) else { return fail("a changed package was taken over") }
+    } catch {
+        return fail("update scenario: \(error)")
+    }
+
+    do {
         // Invalidation before the final transaction rejects the download and
         // leaves no receipt behind.
         let sandbox = fileManager.temporaryDirectory.appendingPathComponent(
