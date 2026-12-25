@@ -9,10 +9,19 @@ import java.util.function.BooleanSupplier;
 /** Native short click and long-press recognition, with cancellable held backspace repeats. */
 final class DeleteRepeatTouch {
     static final long REPEAT_MILLIS=75;
+    /** How far left of the key a held finger must be before releasing it clears everything. */
+    static final int CLEAR_DISTANCE_DP=24;
+    /** Held delete, then a slide to the left: nothing happens until release, and sliding back cancels. */
+    interface ClearGesture {
+        /** Whether there is unsent text to clear right now. */
+        boolean available();
+        void clear();
+    }
     private final KeyButton button;
     private final BooleanSupplier canRepeat;
     private final Handler main=new Handler(Looper.getMainLooper());
-    private boolean active,repeating;
+    private final ClearGesture clearing;
+    private boolean active,repeating,sliding,armed;
     private int pointer=-1;
     private long downTime=-1,excludedDownTime=-1,generation;
     private Runnable pending;
@@ -21,6 +30,10 @@ final class DeleteRepeatTouch {
         this(button,() -> true);
     }
     DeleteRepeatTouch(KeyButton button,BooleanSupplier canRepeat) {
+        this(button,canRepeat,null);
+    }
+    DeleteRepeatTouch(KeyButton button,BooleanSupplier canRepeat,ClearGesture clearing) {
+        this.clearing=clearing;
         this.button=Objects.requireNonNull(button);
         this.canRepeat=Objects.requireNonNull(canRepeat);
         button.setOnTouchListener((view,event) -> observe(event));
@@ -40,7 +53,7 @@ final class DeleteRepeatTouch {
         return consumed;
     }
     private void stop() {
-        generation++; active=false; repeating=false; pointer=-1; downTime=-1;
+        generation++; active=false; repeating=false; sliding=false; pointer=-1; downTime=-1; arm(false);
         if(pending!=null) { main.removeCallbacks(pending); pending=null; }
     }
     private boolean observe(MotionEvent event) {
@@ -56,17 +69,37 @@ final class DeleteRepeatTouch {
         } else if(active && downTime==event.getDownTime()) {
             if(action==MotionEvent.ACTION_MOVE) {
                 int index=event.findPointerIndex(pointer);
-                if(index<0 || !inside(event.getX(index),event.getY(index))) cancel();
+                if(index<0 || !slide(event.getX(index),event.getY(index))
+                        && !inside(event.getX(index),event.getY(index))) cancel();
             } else if(action==MotionEvent.ACTION_POINTER_DOWN || action==MotionEvent.ACTION_CANCEL
                     || action==MotionEvent.ACTION_POINTER_UP && event.getPointerId(event.getActionIndex())==pointer) {
                 cancel();
             } else if(action==MotionEvent.ACTION_UP) {
                 // Keep native Button's long-click flag intact: it suppresses the release click.
-                stop();
+                boolean clear=armed; stop();
+                if(clear && clearing.available()) clearing.clear();
             }
         }
         // Button still owns press feedback, tap clicks, accessibility and its long-press delay.
         return false;
+    }
+    /** True while this touch belongs to the clear gesture; deleting has stopped for good by then. */
+    private boolean slide(float x,float y) {
+        if(clearing==null || !repeating) return false;
+        if(!sliding) {
+            // Leaving to any other side keeps the old rule: deleting stops and nothing else happens.
+            if(x>=0 || y<-button.getHeight() || y>=2*button.getHeight() || !clearing.available()) return false;
+            sliding=true; generation++;
+            if(pending!=null) { main.removeCallbacks(pending); pending=null; }
+        }
+        arm(x<=-CLEAR_DISTANCE_DP*button.getResources().getDisplayMetrics().density && clearing.available());
+        return true;
+    }
+    boolean armed() { return armed; }
+    private void arm(boolean value) {
+        if(armed==value) return;
+        armed=value; button.notice(value?"清空":null);
+        if(value) button.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
     }
     private boolean inside(float x,float y) {
         return x>=0 && y>=0 && x<button.getWidth() && y<button.getHeight();

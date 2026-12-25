@@ -23,6 +23,14 @@ public final class KeyboardSettings {
     public static final String KEY_WIDE_SPACE="wide_space";
     public static final String KEY_PORTRAIT_HEIGHT="portrait_height";
     public static final String KEY_LANDSCAPE_HEIGHT="landscape_height";
+    /** Revision of the own layout in use; absent while a standard layout is chosen. */
+    public static final String KEY_CUSTOM_LAYOUT="custom_layout_v1";
+    /** Pets that take turns when the pet is tapped, separated by spaces; absent means all. */
+    public static final String KEY_PET_ROTATION="pet_rotation_v1";
+    /** Id of the own chord map in use, a space and its revision; absent for the built-in map. */
+    public static final String KEY_CHORD_PROFILE="chord_profile_v1";
+    public static final String KEY_ASSOCIATIONS="associations";
+    public static final String KEY_ASSOCIATION_RESET="association_reset";
     public static final String KEY_INPUT_HABITS="input_habits_v1";
     public static final String KEY_AI_MOCK_ENABLED="ai_mock_enabled";
     public static final String DEFAULT_SCHEMA="rimes_pinyin";
@@ -91,7 +99,7 @@ public final class KeyboardSettings {
         if("nineKey".equals(layout) && !DEFAULT_SCHEMA.equals(schema)) layout=DEFAULT_LAYOUT;
         return new Snapshot(schema,layout,text(stored,KEY_THEME,THEME_VALUES,DEFAULT_THEME),
                 text(stored,KEY_TRANSLATION_DIRECTION,DIRECTION_VALUES,DEFAULT_TRANSLATION_DIRECTION),
-                flag(stored,KEY_LEARNING,DEFAULT_LEARNING),flag(stored,KEY_AI_MOCK_ENABLED,DEFAULT_AI_MOCK_ENABLED));
+                flag(stored,KEY_LEARNING,DEFAULT_LEARNING),BuildConfig.DEBUG && flag(stored,KEY_AI_MOCK_ENABLED,DEFAULT_AI_MOCK_ENABLED));
     }
     public String getSchema() { return snapshot().schema; }
     public String getLayout() { return snapshot().layout; }
@@ -114,7 +122,8 @@ public final class KeyboardSettings {
             String layout=snapshot().layout;
             if("isaac2026".equals(schema)) layout="orthogonal";
             else if("nineKey".equals(layout) && !DEFAULT_SCHEMA.equals(schema)) layout=DEFAULT_LAYOUT;
-            preferences.edit().putString(KEY_SCHEMA,schema).putString(KEY_LAYOUT,layout).apply();
+            SharedPreferences.Editor edit=preferences.edit().putString(KEY_SCHEMA,schema).putString(KEY_LAYOUT,layout);
+            if(!DEFAULT_LAYOUT.equals(layout)) edit.remove(KEY_CUSTOM_LAYOUT); edit.apply();
         }
     }
     /** Nine-key selects Pinyin. Chord layout retains the ordinary schema for later restoration. */
@@ -122,9 +131,27 @@ public final class KeyboardSettings {
         String layout=normalized(value,LAYOUT_VALUES,DEFAULT_LAYOUT);
         synchronized(preferences) {
             String schema="nineKey".equals(layout)?DEFAULT_SCHEMA:snapshot().schema;
-            preferences.edit().putString(KEY_SCHEMA,schema).putString(KEY_LAYOUT,layout).apply();
+            preferences.edit().putString(KEY_SCHEMA,schema).putString(KEY_LAYOUT,layout).remove(KEY_CUSTOM_LAYOUT).apply();
         }
     }
+    /** An own layout replaces the letter page of the 26-key keyboard and nothing else. */
+    void useCustomLayout(String revision) { preferences.edit().putString(KEY_LAYOUT,"qwerty").putString(KEY_CUSTOM_LAYOUT,revision).apply(); }
+    String customLayoutRevision() { Object value=preferences.getAll().get(KEY_CUSTOM_LAYOUT); return value instanceof String && "qwerty".equals(getLayout())?(String)value:null; }
+    java.util.Set<String> petRotation() {
+        Object value=preferences.getAll().get(KEY_PET_ROTATION); java.util.LinkedHashSet<String> chosen=new java.util.LinkedHashSet<>();
+        for(KeyboardTheme theme:KeyboardTheme.ALL) if(!(value instanceof String) || java.util.Arrays.asList(((String)value).split(" ")).contains(theme.id)) chosen.add(theme.id);
+        if(chosen.isEmpty()) for(KeyboardTheme theme:KeyboardTheme.ALL) chosen.add(theme.id); return chosen;
+    }
+    /** At least one pet stays in the rotation; returns whether the change was kept. */
+    boolean rotatePet(String id,boolean on) {
+        java.util.Set<String> chosen=petRotation(); if(on) chosen.add(id); else chosen.remove(id); if(chosen.isEmpty()) return false;
+        preferences.edit().putString(KEY_PET_ROTATION,String.join(" ",chosen)).apply(); return true;
+    }
+    void useChordProfile(String id) {
+        SharedPreferences.Editor edit=preferences.edit(); if(id==null) edit.remove(KEY_CHORD_PROFILE); else edit.putString(KEY_CHORD_PROFILE,id+" "+java.util.UUID.randomUUID()); edit.apply();
+    }
+    String chordRevision() { Object value=preferences.getAll().get(KEY_CHORD_PROFILE); return value instanceof String?(String)value:null; }
+    String chordProfile() { String value=chordRevision(); return value==null?null:value.split(" ")[0]; }
     public void setTheme(String value) {
         preferences.edit().putString(KEY_THEME,normalized(value,THEME_VALUES,DEFAULT_THEME)).apply();
     }
@@ -139,6 +166,11 @@ public final class KeyboardSettings {
     public void setSymbolGesture(String mode) { preferences.edit().putString(KEY_SYMBOL_GESTURE,normalized(mode,values("off","hold","swipe"),"hold")).apply(); }
     public boolean numericGrid() { return flag(preferences.getAll(),KEY_NUMERIC_GRID,false); }
     public boolean wideSpace() { return flag(preferences.getAll(),KEY_WIDE_SPACE,true); }
+    /** Words offered after a committed word. */
+    public boolean associations() { return flag(preferences.getAll(),KEY_ASSOCIATIONS,true); }
+    public void setAssociations(boolean value) { preferences.edit().putBoolean(KEY_ASSOCIATIONS,value).apply(); }
+    String associationRevision() { Object value=preferences.getAll().get(KEY_ASSOCIATION_RESET); return value instanceof String?(String)value:""; }
+    void resetAssociations() { preferences.edit().putString(KEY_ASSOCIATION_RESET,java.util.UUID.randomUUID().toString()).apply(); }
     public void setNumericGrid(boolean value) { preferences.edit().putBoolean(KEY_NUMERIC_GRID,value).apply(); }
     public void setWideSpace(boolean value) { preferences.edit().putBoolean(KEY_WIDE_SPACE,value).apply(); }
     public int heightPercent(boolean landscape) {

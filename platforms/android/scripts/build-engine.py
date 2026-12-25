@@ -9,6 +9,7 @@ LOCK = json.loads((ROOT / 'platforms/ios/dependencies.lock.json').read_text())
 spec = importlib.util.spec_from_file_location('rimes_pinned_download', ROOT/'platforms/ios/scripts/pinned_download.py')
 PINNED = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(PINNED)
+ASSOCIATIONS = ROOT/'platforms/ios/scripts/build-associations.py'
 NDK = '29.0.14206865'
 CMAKE = '3.22.1'
 SCHEMAS = ('rimes_pinyin', 'rimes_pinyin9', 'rimes_ziranma', 'rimes_wubi', 'lingxi_wubi')
@@ -134,6 +135,8 @@ def prepare_data():
     if 'sort: by_weight\n' not in pinned or 'import_tables:' in pinned:
         raise RuntimeError('Review the pinned Pinyin header before importing Android additions')
     pinyin.write_text(pinned.replace('sort: by_weight\n','sort: by_weight\nimport_tables:\n  - rimes_android_supplement\n',1))
+    # The same word continuations as on the iPhone, derived from the pinned dictionary.
+    run(sys.executable,ASSOCIATIONS,stage)
     deployer = WORK/'host/rime/bin/rime_deployer'
     run(deployer,'--build',stage,stage,stage/'build')
     for schema in SCHEMAS:
@@ -146,6 +149,7 @@ def prepare_data():
     shutil.copy2(stage/'default.yaml',dest/'default.yaml')
     shutil.copytree(stage/'lua',dest/'lua')
     shutil.copy2(ANDROID/'resources/nine-key-syllables.json',dest/'nine-key-syllables.json')
+    shutil.copy2(stage/'associations.tsv',dest/'associations.tsv')
     shutil.copy2(ANDROID/'resources/chord-profile.json',dest/'chord-profile.json')
     # Runtime only needs compiled data. Source dictionaries remain pinned build inputs.
     licenses = ANDROID/'app/build/generated/rime/assets/licenses'
@@ -180,7 +184,7 @@ if __name__ == '__main__':
                ANDROID/'core/src/main/java/org/scholay/rimes/core/ChordData.java']
     inputs += [ROOT/'platforms/ios/Resources/EngineData/default.yaml']
     inputs += list((ROOT/'platforms/ios/Licenses').glob('*'))
-    inputs += [ROOT/'platforms/ios/scripts/prepare-lua.py', ROOT/'scripts/input-schemes/repair-rime-table.py']
+    inputs += [ROOT/'platforms/ios/scripts/prepare-lua.py', ASSOCIATIONS, ROOT/'scripts/input-schemes/repair-rime-table.py']
     inputs += list((ROOT/'platforms/ios/scripts/lua-sandbox').glob('*'))
     receipt = {'inputs':{str(p.relative_to(ROOT)):sha(p) for p in sorted(inputs) if p.is_file()},
                'libraries':{abi:sha(ANDROID/'app/build/generated/rime/jniLibs'/abi/'librimes_jni.so') for abi in args.abis},

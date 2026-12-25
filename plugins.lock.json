@@ -7,13 +7,13 @@
     "THIRD_PARTY_NOTICES.md": "0c0366f3790ff932345169605a2e0405810316eec86ccccdc3be78ecb928cc58",
     "VERSION": "2f66e2158a2645e2455e374272c8deb113173dca586f9159f813519a50436c32",
     "native/android-core/ChordData.java": "af151f0d00e62e61ee8ea45fc994d4ad40a3bc29ddd33631ad6e3d3dea1cdd1c",
-    "native/android-core/ChordGesture.java": "05b3c674a96feb58859c00b396593928d46267d873bbae2ab14669ef0d9dd875",
-    "native/android-core/ChordLayout.java": "b919fcba68087a3dff166865e60abb2ee680d1ea4f53dbbe3c4e7ec8897c3372",
-    "native/android-core/ChordProfile.java": "3581a331c87877a6d120d9653074733d0179e5c4da2d3cbbfab6e71a4833d4e0",
+    "native/android-core/ChordGesture.java": "45e854d05d9e275e621241e95f6d3ce14f38a535f4bbdda6ee8e5b11fe85e2e3",
+    "native/android-core/ChordLayout.java": "b1f8b9bb173bf00a151717330f14cddb1bf02f5de90a98414a5da0f8ba93c3a8",
+    "native/android-core/ChordProfile.java": "8de5138981010c44b9dab69aa34fc22880b823d16e68b639229aff03709fffea",
     "native/android/BufferPluginExecutor.java": "4a04a8eeb52e96d4959eb429e890ad37c7cc86c1673fd751f05c9908a9df8b2f",
-    "native/android/BufferPluginPanel.java": "74ebdefee4d4824ccd780fac079289acdae8c6b60613431482216264d13604cf",
+    "native/android/BufferPluginPanel.java": "f3b1251c75a8065f87d7f3b0a2f60a312a0872d468f5778019aa8dad73465e33",
     "native/android/ChordPreview.java": "5fb23faae5a7e67ed736f5671fcf35ed6b06666c884147d313970c57e7032ff9",
-    "native/android/ChordSurface.java": "ff2a460cd844c54167c0b80163a168c77f4083a6da73916077c5494e21bb23cc",
+    "native/android/ChordSurface.java": "6be1ec6ed9de60a339f829eac2c627ea803f1d8d7b1f7a331458585d31cc12e3",
     "native/android/OfflineDictionary.java": "f1f5fd399243f22bd78fef82e023161bb3f97484521c4dbbba38914d664a8d87",
     "native/android/OpenAiChatCodec.java": "0ea916e2b42477130c57d246e2fd1c7811a331cf791e97655088a479aba08bae",
     "native/ios/Support/BufferPlugins.swift": "9ca4b4f88614bb704845853642c9ddd39e6e92b310314ec867a381a95e1ab067",
@@ -130,6 +130,6 @@
     "source-map.json": "6dcf116604f17b3aa689f23a05ea504f8df09b435a7775ed0a2671d97bd7b2dc"
   },
   "repository": "https://github.com/scholay-xsime/xsime-plugins",
-  "revision": "18d7f7c5ef1fd7128f9bfb9cc60f8a1725860451",
+  "revision": "4611cadae1564b0b1ca5a13f2660465929695374",
   "schemaVersion": 1
 }

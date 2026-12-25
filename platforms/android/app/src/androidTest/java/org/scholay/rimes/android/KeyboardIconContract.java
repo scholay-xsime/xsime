@@ -54,7 +54,7 @@ final class KeyboardIconContract {
         Fixture iconOnly=new Fixture(context,68,30,true);
         try {
             shortcut.key.fontStyle(false,13,true);
-            shortcut.key.setText("翻译"); shortcut.key.setContentDescription("翻译 Buffer");
+            shortcut.key.setText("翻译"); shortcut.key.setContentDescription("翻译缓冲区");
             shortcut.key.icon(KeyboardIcon.TRANSLATE,12,true);
             iconOnly.key.icon(KeyboardIcon.TRANSLATE,12,false);
             for(State state:State.values()) {
@@ -69,7 +69,7 @@ final class KeyboardIconContract {
                         label+" content fits chip");
                 check(combined.tintMatches>Math.max(1,Math.round(density*density)),label+" current state tint");
                 check("翻译".contentEquals(shortcut.key.getText())
-                        && "翻译 Buffer".contentEquals(shortcut.key.getContentDescription()),label+" native labels preserved");
+                        && "翻译缓冲区".contentEquals(shortcut.key.getContentDescription()),label+" native labels preserved");
             }
         } finally { shortcut.close(); shortcutBaseline.close(); iconOnly.close(); }
     }

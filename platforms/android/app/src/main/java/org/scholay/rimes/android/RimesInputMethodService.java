@@ -60,7 +60,8 @@ public final class RimesInputMethodService extends InputMethodService {
     private KeyboardSettings.Snapshot deferredSettingsPair;
     private final SharedPreferences.OnSharedPreferenceChangeListener preferenceListener=this::preferenceChanged;
     private KeyboardRoot keyboard;
-    private LinearLayout bufferRow, candidateRow, spellingRow, chordFooter;
+    private LinearLayout bufferRow, candidateRow, spellingStrip, chordFooter;
+    private HorizontalScrollView spellingRow;
     private BufferRail bufferRail,pluginOutput;
     private BufferSendTouch bufferSendTouch;
     private final PluginSession pluginSession=new PluginSession();
@@ -88,6 +89,17 @@ public final class RimesInputMethodService extends InputMethodService {
     private TextClipboardStore clipboardStore;
     private final TextClipboardHistory clipboardHistory=new TextClipboardHistory();
     private boolean clipboardOpen;
+    /** What usually follows the last committed word; shown only while nothing is being composed. */
+    private List<String> associations=java.util.Collections.emptyList();
+    private List<String> renderedAssociations; private String lastCommitted;
+    private org.scholay.rimes.core.Associations.Index associationIndex=org.scholay.rimes.core.Associations.Index.EMPTY;
+    private org.scholay.rimes.core.Associations.History associationHistory;
+    private String associationRevision=""; private boolean associationsEnabled=true; private int associationChanges;
+    private KeyButton dismissAssociations;
+    /** Figures of this keyboard session; numbers only, gone when the keyboard closes. */
+    private final org.scholay.rimes.core.TypingStats typing=new org.scholay.rimes.core.TypingStats();
+    private TypingStatsPanel statsPanel; private boolean statsOpen;
+    private final Runnable statsTick=this::refreshStats;
     private InputEpoch.Ticket clipboardTicket;
     private InputConnection clipboardTarget;
     private PluginShortcutBar pluginShortcuts;
@@ -111,13 +123,12 @@ public final class RimesInputMethodService extends InputMethodService {
     private final List<KeyButton> chromeButtons=new ArrayList<>();
     private KeyboardTheme theme=KeyboardTheme.ALL[0];
     private String layout="qwerty";
-    private boolean symbols,emoji,appearanceOpen,spellingOpen,punctuationOpen;
+    private boolean symbols,emoji,appearanceOpen,punctuationOpen;
     /** No key has been typed since the number page opened from letters. */
     private boolean numberPageFresh;
-    private int spellingPage;
     private NineKeyPinyin spellings=new NineKeyPinyin(java.util.Collections.emptyList());
     private List<String> spellingChoices=java.util.Collections.emptyList();
-    private static final int CANDIDATE_SLOTS=Math.max(9,PunctuationLayout.STRIP.size());
+    private static final int CANDIDATE_SLOTS=Math.max(9,PunctuationLayout.NINE_SYMBOLS.size());
     private TextView preedit;
     private HorizontalScrollView candidateScroll;
     private CandidateMatrixView candidateMatrix;
@@ -130,6 +141,8 @@ public final class RimesInputMethodService extends InputMethodService {
     private ChordGesture.Preview heldPreview;
     private String renderedRaw="";
     private int renderedPage=-1;
+    private String customLayoutRevision;
+    private KeyboardLayoutStore layoutStore;
     private Button bufferButton, retryButton, previous, next, insertNext;
     private final List<Button> candidates=new ArrayList<>();
     private boolean uppercase, numeric, directOnly, privateField, english, ready, failed, destroyed;
@@ -185,6 +198,7 @@ public final class RimesInputMethodService extends InputMethodService {
                 if(engine==null) engine=new NativeRimeEngine();
                 builtinResources=resources;builtinUser=EngineResources.userDirectory(getApplicationContext());
                 engine.initialize(resources.getAbsolutePath(),builtinUser.getAbsolutePath());
+                loadAssociations(resources);
                 main.post(() -> { if(!destroyed) { spellings=spelling; ready=true; resetEngine(); render(); } });
             } catch(Exception | LinkageError error) {
                 android.util.Log.e("RIMES","Engine initialization failed",error);
@@ -208,14 +222,14 @@ public final class RimesInputMethodService extends InputMethodService {
         // but keeps the private, off-learning resources below.
         directOnly=numeric || isPassword(info);
         privateField=!allowsBuffer(info);
-        resetShift(); symbols=false; emoji=false; appearanceOpen=false; spellingOpen=false; punctuationOpen=false; numberPageFresh=false;
+        resetShift(); symbols=false; emoji=false; appearanceOpen=false; punctuationOpen=false; numberPageFresh=false;
         selection=info.initialSelEnd; selectionStart=info.initialSelStart;
         buffer.beginTarget(target!=null && allowsBuffer(info));
         resetEngine(); rebuildKeys(); render();
     }
     @Override public void onStartInputView(EditorInfo info,boolean restarting) {
         super.onStartInputView(info,restarting);
-        if(keys!=null) keys.applyPreferences(settings);
+        if(keys!=null) { keys.applyPreferences(settings); loadCustomLayout(); }
         if(target==null) { target=getCurrentInputConnection(); configure(info); }
         if(ready && target!=null && !privateField) {
             final InputEpoch.Ticket ticket=epoch.issue();
@@ -232,7 +246,7 @@ public final class RimesInputMethodService extends InputMethodService {
     }
     private String effectiveSchema() {
         if(importedScheme!=null) return importedScheme.layouts==null?importedScheme.schemaID:importedScheme.layouts.schema(layout);
-        return ("isaac2026".equals(schema)?"rimes_ziranma":nineKeyEngine()?"rimes_pinyin9":schema)+(privateField || !learningEnabled ? "_private" : "");
+        return ("isaac2026".equals(schema)?chordProfile.fullPinyin && chordsResolve()?"rimes_pinyin":"rimes_ziranma":nineKeyEngine()?"rimes_pinyin9":schema)+(privateField || !learningEnabled ? "_private" : "");
     }
     // Called on the serial engine worker. Publish the loaded layout before queued keys run.
     private void selectRuntimeSchema(RimeSchemeStore.Selection imported,String selected,InputEpoch.Ticket ticket) {
@@ -306,12 +320,15 @@ public final class RimesInputMethodService extends InputMethodService {
         KeyboardSettings.Snapshot saved=settings.snapshot();
         cometProfile=cometSettings.snapshot();
         schema=saved.schema; layout=saved.layout; theme=KeyboardTheme.named(saved.theme);
-        translationDirection=saved.translationDirection; aiMockEnabled=saved.aiMockEnabled; learningEnabled=saved.learning;
+        translationDirection=saved.translationDirection; aiMockEnabled=saved.aiMockEnabled; learningEnabled=saved.learning; associationsEnabled=settings.associations();
+        String chords=settings.chordRevision(); if(!java.util.Objects.equals(chords,chordRevision)) { chordRevision=chords; chordProfile=new ChordProfileStore(this).profile(settings.chordProfile()); attachChordProfile(); }
     }
     private void changeSettingsPair(Runnable write) {
         changingSettingsPair=true;
         try { write.run(); KeyboardSettings.Snapshot saved=settings.snapshot(); schema=saved.schema; layout=saved.layout; }
         finally { changingSettingsPair=false; }
+        // The listener was silent, so an own layout that this choice left is dropped here.
+        loadCustomLayout();
     }
     private void applySettingsPair(KeyboardSettings.Snapshot saved) {
         if(saved.schema.equals(schema) && saved.layout.equals(layout)) { deferredSettingsPair=null; return; }
@@ -320,7 +337,7 @@ public final class RimesInputMethodService extends InputMethodService {
         deferredSettingsPair=null;
         boolean layoutChanged=!layout.equals(saved.layout);
         Runnable change=() -> {
-            schema=saved.schema; layout=saved.layout; spellingOpen=false;
+            schema=saved.schema; layout=saved.layout;
             if(layoutChanged) { numeric=false; symbols=false; emoji=false; resetShift(); if(chordLayout() || layout.equals("nineKey")) english=false; }
         };
         if(ownsTarget()) settleAndSwitch(change); else { cancelChord(); change.run(); render(); }
@@ -328,6 +345,19 @@ public final class RimesInputMethodService extends InputMethodService {
     private boolean chordLayout() { return layout.equals("orthogonal") || layout.equals("splitOrthogonal"); }
     private boolean chordsResolve() { return importedScheme==null && "isaac2026".equals(schema) && officialPlugins!=null && officialPlugins.enabled("chord"); }
     private boolean chordVisible() { return ready && chordLayout() && !directOnly && !numeric && !emoji; }
+    private org.scholay.rimes.core.ChordProfile chordProfile=org.scholay.rimes.core.ChordProfile.builtIn();
+    private String chordRevision;
+    private void loadChordProfile() {
+        String revision=settings.chordRevision(); if(java.util.Objects.equals(revision,chordRevision)) return;
+        Runnable change=() -> { chordRevision=revision; chordProfile=new ChordProfileStore(this).profile(settings.chordProfile()); attachChordProfile(); };
+        // The encoding may change the engine scheme, so unfinished code settles first.
+        if(ownsTarget() && ready) settleAndSwitch(change); else { change.run(); render(); }
+    }
+    private void attachChordProfile() {
+        if(chords==null) return; chords.profile(chordProfile);
+        DeleteRepeatTouch chordDelete=new DeleteRepeatTouch(chords.utilityButton(ChordLayout.Action.DELETE),chords::canRepeatDelete,heldClear);
+        chords.setUtilityRetirementListener(chordDelete::cancel);
+    }
     private void cancelChord() {
         deferredSpaceIndex=-1; deferredSpaceTicket=null; deferredSpaceTarget=null;
         if(footerSpaceTouch!=null) footerSpaceTouch.cancel();
@@ -341,7 +371,7 @@ public final class RimesInputMethodService extends InputMethodService {
             dispatch(() -> literal(""));importedScheme=null;
             changeSettingsPair(() -> settings.setSchema(selected));resetEngine();rebuildKeys();render();return;
         }
-        settleAndSwitch(() -> { changeSettingsPair(() -> settings.setSchema(selected)); spellingOpen=false; });
+        settleAndSwitch(() -> { changeSettingsPair(() -> settings.setSchema(selected)); });
     }
     private boolean nineKeyEngine() {
         if(importedScheme==null) return layout.equals("nineKey") && schema.equals("rimes_pinyin");
@@ -360,7 +390,13 @@ public final class RimesInputMethodService extends InputMethodService {
         if(OpenAiSettings.KEY.equals(key)) {
             cometProfile=cometSettings.snapshot(); invalidatePlugin(); render(); return;
         }
+        if(KeyboardSettings.KEY_ASSOCIATIONS.equals(key)) { associationsEnabled=settings.associations(); breakAssociations(); render(); return; }
+        if(KeyboardSettings.KEY_ASSOCIATION_RESET.equals(key)) {
+            associationHistory=new org.scholay.rimes.core.Associations.History(); associationRevision=settings.associationRevision(); associationChanges=0; breakAssociations(); render(); return;
+        }
         if(KeyboardSettings.KEY_KEY_STYLE.equals(key)) { if(keys!=null) keys.applyPreferences(settings); render(); return; }
+        if(KeyboardSettings.KEY_CHORD_PROFILE.equals(key)) { loadChordProfile(); return; }
+        if(KeyboardSettings.KEY_CUSTOM_LAYOUT.equals(key)) { loadCustomLayout(); render(); return; }
         if(KeyboardSettings.KEY_THEME.equals(key)) { theme=KeyboardTheme.named(saved.theme); render(); return; }
         if(KeyboardSettings.KEY_SCHEMA.equals(key) || KeyboardSettings.KEY_LAYOUT.equals(key)) {
             // Both per-key notifications see the same atomic pair. Settle the old code only once.
@@ -398,12 +434,12 @@ public final class RimesInputMethodService extends InputMethodService {
         },true);
     }
     private void endTarget() {
-        closeClipboard();
+        closeClipboard(); closeStats(); typing.reset(); breakAssociations(); saveAssociations();
         deferredSettingsPair=null;
         cancelPlugin(); pluginSession.clear();
         // Clear the old composition before revoking its connection, never through the new target.
         if(target!=null && target==getCurrentInputConnection() && hostComposing) { target.setComposingText("",1); target.finishComposingText(); }
-        cancelChord(); appearanceOpen=false; pluginSettingsOpen=false; activePlugin=null; spellingOpen=false; punctuationOpen=false;
+        cancelChord(); appearanceOpen=false; pluginSettingsOpen=false; activePlugin=null; punctuationOpen=false;
         hostPreedit=""; target=null; hostComposing=false; composingStart=-1; selection=-1; selectionStart=-1;
         epoch.revoke(); pending=0; expectedSelections.clear(); snapshot=RimeEngine.Snapshot.EMPTY; retained=""; retainedResults.clear();
         buffer.finishTarget(); if(metrics!=null) { metrics.setText(""); metrics.setContentDescription(null); } if(bufferRail!=null) bufferRail.clearProjection(); if(pluginOutput!=null) pluginOutput.clearProjection(); resetEngine(); render();
@@ -462,9 +498,40 @@ public final class RimesInputMethodService extends InputMethodService {
         if(buffer.isEnabled() && (!result.text.isEmpty() || result.state.composing() && !snapshot.composing())) invalidatePlugin();
         if(!result.text.isEmpty() && !deliver(result.text,result.block)) return false;
         snapshot=result.state;
+        if(!result.text.isEmpty()) committed(result.block?result.text:"",result.state.composing());
+        else if(result.state.composing()) associations=java.util.Collections.emptyList();
+        else if(result.action!=0) breakAssociations();
         if(result.action==1) deleteHostOrBuffer();
         if(result.action==2) returnHostOrBuffer();
         updateComposition(); return true;
+    }
+    // MARK: 联想, words that usually come next
+    private boolean associates() { return associationsEnabled && !privateField && !directOnly && !english; }
+    private void committed(String text,boolean composing) {
+        if(!associates() || !org.scholay.rimes.core.Associations.chinese(text)) { breakAssociations(); return; }
+        if(lastCommitted!=null && learningEnabled && associationHistory!=null && associationHistory.record(lastCommitted,text) && ++associationChanges>=10) saveAssociations();
+        lastCommitted=text;
+        associations=composing?java.util.Collections.emptyList():org.scholay.rimes.core.Associations.suggestions(text,associationIndex,learningEnabled?associationHistory:null);
+    }
+    /** Edits that do not continue the sentence (delete, return, another field) end the learning chain. */
+    private void breakAssociations() { lastCommitted=null; associations=java.util.Collections.emptyList(); }
+    private boolean associationsShown() { return !associations.isEmpty() && !snapshot.composing() && snapshot.candidates.isEmpty() && !punctuationOpen; }
+    private void chooseAssociation(int index) {
+        if(index>=associations.size() || !ownsTarget() || pending!=0 || !retained.isEmpty() || snapshot.composing()) return;
+        String word=associations.get(index);
+        Result result=new Result(RimeEngine.Snapshot.EMPTY,word,true,0);
+        if(!applyResult(result)) { retainedResults.add(result); retained="pending"; notice(buffer.isEnabled()?R.string.buffer_limit:R.string.delivery_pending); }
+        render();
+    }
+    private void loadAssociations(java.io.File resources) { // EngineWorker only
+        final String revision=settings.associationRevision(); final org.scholay.rimes.core.Associations.Index index=resources==null?null:AssociationStore.index(resources);
+        final org.scholay.rimes.core.Associations.History history=AssociationStore.load(this);
+        main.post(() -> { if(destroyed || !revision.equals(settings.associationRevision())) return; if(index!=null) associationIndex=index; associationHistory=history; associationRevision=revision; associationChanges=0; });
+    }
+    private void saveAssociations() {
+        if(associationChanges==0 || associationHistory==null) return;
+        associationChanges=0; final String value=associationHistory.save(),revision=associationRevision;
+        EngineWorker.QUEUE.execute(() -> { if(revision.equals(settings.associationRevision())) AssociationStore.save(this,value); });
     }
     private RimeEngine.Snapshot state() { return session==0 ? RimeEngine.Snapshot.EMPTY : engine.snapshot(session); }
     private Result literal(String text) {
@@ -512,7 +579,11 @@ public final class RimesInputMethodService extends InputMethodService {
     }
     private boolean deliver(String text,boolean block) {
         if(!ownsTarget()) return false;
-        if(buffer.isEnabled()) return block ? buffer.appendCommittedBlock(text) : buffer.appendLiteral(text);
+        if(buffer.isEnabled()) {
+            boolean accepted=block ? buffer.appendCommittedBlock(text) : buffer.appendLiteral(text);
+            if(accepted && countsTyping()) typing.commit(text,seconds());
+            return accepted;
+        }
         int start=hostComposing ? composingStart : Math.min(selectionStart,selection);
         expect(start<0 ? -1 : start+text.length());
         boolean accepted=target.commitText(text,1);
@@ -547,6 +618,8 @@ public final class RimesInputMethodService extends InputMethodService {
         }
         if(newStart==oldStart && newEnd==oldEnd) return;
         if(hostComposing && newStart==newEnd && newEnd==candidatesEnd) return;
+        // Another place in the text continues another sentence. An unknown caret has not moved.
+        if(selection>=0 && (newStart!=selectionStart || newEnd!=selection)) breakAssociations();
         // A host/user selection change revokes pending work, including keys still in the worker queue.
         cancelPlugin(); pluginSession.clear();
         cancelChord(); epoch.revoke(); pending=0; expectedSelections.clear(); snapshot=RimeEngine.Snapshot.EMPTY; retained=""; retainedResults.clear();
@@ -559,6 +632,34 @@ public final class RimesInputMethodService extends InputMethodService {
         if(pending!=0 || snapshot.composing()) return;
         insertNow(all);
         retryRetained(); render();
+    }
+    // Typing is counted where the figures are shown: in the default Buffer, never in private fields.
+    private boolean countsTyping() { return buffer.isEnabled() && activePlugin==null && !privateField && !directOnly; }
+    private static double seconds() { return android.os.SystemClock.uptimeMillis()/1000d; }
+    private void countKey() { associations=java.util.Collections.emptyList(); if(countsTyping()) typing.key(seconds()); }
+    private void refreshStats() {
+        main.removeCallbacks(statsTick);
+        if(metrics==null || !countsTyping()) return;
+        double now=seconds(); String line=typing.line(now,true); setText(metrics,line);
+        metrics.setContentDescription(line+"，点按查看打字统计");
+        if(typing.moving(now) && isInputViewShown()) main.postDelayed(statsTick,500);
+    }
+    private void openStats() {
+        if(!ownsTarget() || !countsTyping() || pending!=0 || snapshot.composing()) return;
+        org.scholay.rimes.core.TypingStats.Figures figures=typing.figures();
+        if(figures==null) { notice(R.string.typing_stats_empty); return; }
+        try { cancelChord(); statsPanel.open(figures); statsOpen=true; appearanceOpen=false; pluginSettingsOpen=false; closeClipboard(); render(); }
+        catch(java.io.IOException | RuntimeException error) { notice(R.string.typing_stats_failed); }
+    }
+    private void closeStats() { statsOpen=false; if(statsPanel!=null) statsPanel.clear(); }
+    /** The chosen text goes to the text field itself, once, and the next statistics start from zero. */
+    private void insertStats(String value) {
+        InputConnection connection=target;
+        if(!statsOpen || !ownsTarget() || privateField || pending!=0) return;
+        CharSequence before=connection.getTextBeforeCursor(2,0); String text=(before==null || before.length()==0?"":before.toString().endsWith("\n")?"\n":"\n\n")+value;
+        int end=selection<0?-1:Math.min(selection,selectionStart<0?selection:selectionStart)+text.length();
+        if(connection.commitText(text,1) && connection==target && ownsTarget()) { expect(end); typing.reset(); }
+        closeStats(); render();
     }
     private void insertNow(boolean all) {
         // Plugin output is one complete block, tied to the exact captured source and target.
@@ -582,7 +683,7 @@ public final class RimesInputMethodService extends InputMethodService {
     }
     private boolean canRepeatDelete() { return ownsTarget() && pending==0 && retained.isEmpty(); }
     private void delete() {
-        invalidatePlugin();
+        invalidatePlugin(); breakAssociations();
         if(!retained.isEmpty()) { if(buffer.isEnabled()) { buffer.deleteLastBlock(); retryRetained(); } return; }
         // The idle snapshot is authoritative only after all preceding engine operations finish.
         // Plain deletion needs no engine round-trip or transiently disabled plugin shortcuts.
@@ -591,14 +692,38 @@ public final class RimesInputMethodService extends InputMethodService {
         dispatch(() -> state().composing() ? (nine?replaceNineKey(NineKeyPinyin.backspace(state().raw)):Result.state(engine.processKey(session,0xff08)))
                 : new Result(RimeEngine.Snapshot.EMPTY,"",false,1));
     }
+    /** Nine-key 1: while composing it separates syllables, otherwise its symbols open in the candidate row. */
+    private void nineKeyOne(boolean wasOpen) {
+        if(!ownsTarget()) return;
+        if(pending!=0 || snapshot.composing()) {
+            dispatch(() -> { RimeEngine.Snapshot now=state();
+                return Result.state(now.composing() && !now.raw.endsWith("'")?engine.processKey(session,'\''):now); });
+            return;
+        }
+        punctuationOpen=!wasOpen; candidateScroll.scrollTo(0,0); render();
+    }
+    /** Drops the unfinished word only; confirmed text stays where it is. */
+    private void clearComposition() {
+        if(!ownsTarget() || !ready || pending==0 && !snapshot.composing()) return;
+        invalidatePlugin();
+        dispatch(() -> { engine.clearComposition(session); return Result.state(RimeEngine.Snapshot.EMPTY); });
+    }
+    /** Held delete, slid left and released: the whole Buffer when it is on, otherwise the unfinished word. */
+    private final DeleteRepeatTouch.ClearGesture heldClear=new DeleteRepeatTouch.ClearGesture() {
+        private boolean draft() { return buffer.isEnabled() && buffer.isPermitted() && !privateField; }
+        @Override public boolean available() {
+            return ownsTarget() && (snapshot.composing() || draft() && (buffer.blockCount()>0 || !retained.isEmpty()));
+        }
+        @Override public void clear() { if(draft()) clearBuffer(); else clearComposition(); }
+    };
     private void clearBuffer() {
         if(!ownsTarget() || !buffer.isEnabled() || !buffer.isPermitted() || privateField) return;
-        cancelChord(); invalidatePlugin(); pluginResultAuthorization=null;
+        cancelChord(); invalidatePlugin(); breakAssociations(); pluginResultAuthorization=null;
         // Clear is an explicit discard, never a delivery retry after freeing capacity.
         // Retire work already queued or posted before resetting the worker's session.
         epoch.revoke(); pending=0; snapshot=RimeEngine.Snapshot.EMPTY;
         retained=""; retainedResults.clear(); buffer.clear();
-        spellingOpen=false; spellingPage=0; punctuationOpen=false;
+        punctuationOpen=false;
         spellingChoices=java.util.Collections.emptyList();
         if(bufferRail!=null) bufferRail.clearProjection();
         if(pluginOutput!=null) pluginOutput.clearProjection();
@@ -750,14 +875,13 @@ public final class RimesInputMethodService extends InputMethodService {
         if(pending!=0 || index>=spellingChoices.size()) return;
         String raw=spellings.select(spellingChoices.get(index),snapshot.raw);
         if(raw==null) return;
-        spellingOpen=false;
         dispatch(() -> replaceNineKey(raw));
     }
     private void chooseLayout(String selected) {
-        if(selected.equals(layout) && (!selected.equals("nineKey") || schema.equals("rimes_pinyin"))
+        if(settings.customLayoutRevision()==null && selected.equals(layout) && (!selected.equals("nineKey") || schema.equals("rimes_pinyin"))
                 && (importedScheme==null || selected.equals(nineKeyEngine()?"nineKey":"qwerty"))) return;
         settleAndSwitch(() -> {
-            changeSettingsPair(() -> settings.setLayout(selected)); numeric=false; symbols=false; emoji=false; resetShift(); spellingOpen=false;
+            changeSettingsPair(() -> settings.setLayout(selected)); numeric=false; symbols=false; emoji=false; resetShift();
             if(selected.equals("nineKey")) english=false;
             if(chordLayout()) english=false;
         });
@@ -779,7 +903,7 @@ public final class RimesInputMethodService extends InputMethodService {
         });
     }
     private void toggleLanguage() {
-        settleAndSwitch(() -> { english=!english; resetShift(); spellingOpen=false; punctuationOpen=false; });
+        settleAndSwitch(() -> { english=!english; resetShift(); punctuationOpen=false; });
     }
     private void resetShift() { uppercase=false; ordinaryShift.reset(); }
     private void toggleOrdinaryShift(boolean hold) {
@@ -788,16 +912,36 @@ public final class RimesInputMethodService extends InputMethodService {
             uppercase=ordinaryShift.uppercase();
         });
     }
+    private void toggleBuffer() {
+        if(pending!=0 || snapshot.composing() || !retained.isEmpty()) return;
+        cancelChord(); buffer.setEnabled(!buffer.isEnabled());
+        if(!buffer.isEnabled()) { cancelPlugin(); pluginSession.clear(); activePlugin=null; pluginSettingsOpen=false; }
+        render();
+    }
+    /** The layout in use is a checked copy of its own; editing a draft never changes the keyboard. */
+    private void loadCustomLayout() {
+        String revision=settings.customLayoutRevision();
+        if(java.util.Objects.equals(revision,customLayoutRevision) || keys==null) return;
+        customLayoutRevision=revision; if(layoutStore==null) layoutStore=new KeyboardLayoutStore(this);
+        keys.custom(revision==null?null:layoutStore.load().active);
+    }
     private void toggleNumbers() {
-        settleAndSwitch(() -> { numeric=!numeric; numberPageFresh=numeric; symbols=false; emoji=false; spellingOpen=false; punctuationOpen=false; });
+        settleAndSwitch(() -> { numeric=!numeric; numberPageFresh=numeric; symbols=false; emoji=false; punctuationOpen=false; });
     }
     private KeyboardLayout.Mode visibleMode() {
         return emoji?KeyboardLayout.Mode.EMOJI:numeric?(symbols?KeyboardLayout.Mode.SYMBOLS:KeyboardLayout.Mode.NUMERIC)
                 :nineKeyVisible()?KeyboardLayout.Mode.NINE_KEY:KeyboardLayout.Mode.QWERTY;
     }
+    private PetDrawable bufferPet,candidatePet;
+    private PetDrawable.State petState() {
+        if(activePlugin==null || !buffer.isEnabled()) return PetDrawable.State.IDLE; PluginSession.Snapshot state=pluginSession.snapshot(buffer);
+        switch(state.status) { case RUNNING:return state.output.isEmpty()?PetDrawable.State.WAITING:PetDrawable.State.STREAMING; case READY:return PetDrawable.State.READY; case ERROR:return PetDrawable.State.FAILED; default:return PetDrawable.State.IDLE; }
+    }
+    /** An AI wrote what stands in the output line; the bundled dictionary did not. */
+    private boolean aiWrote(PluginSession.Snapshot state) { return !state.output.isEmpty() && (!"translate".equals(activePlugin) || cometProfile.remote(activePlugin)); }
     private void cycleTheme() {
         cancelChord();
-        settings.setTheme(KeyboardTheme.next(settings.getTheme()).id);
+        settings.setTheme(KeyboardTheme.next(settings.getTheme(),settings.petRotation()).id);
     }
     private void toggleAppearance() {
         closeClipboard();
@@ -881,25 +1025,25 @@ public final class RimesInputMethodService extends InputMethodService {
         @Override public String label(KeyboardLayout.Key key) {
             switch(key.action) {
                 case TEXT:
-                    if(nineKeyVisible()) return new String[]{"ABC","DEF","GHI","JKL","MNO","PQRS","TUV","WXYZ"}[Integer.parseInt(key.text)-2];
+                    if(nineKeyVisible()) return new String[]{"@#","ABC","DEF","GHI","JKL","MNO","PQRS","TUV","WXYZ"}[Integer.parseInt(key.text)-1];
                     return uppercase && !numeric && !emoji?key.text.toUpperCase(Locale.ROOT):key.text;
                 case SHIFT: return ordinaryShift.locked()?"⇪":"⇧";
                 case DELETE: return "⌫";
                 case RETURN: return returnLabel();
                 case NUMBERS: return numeric || emoji?(nineKeyEngine() && !english && !directOnly?"拼音":"ABC"):"123";
-                case SYMBOLS: return numeric && symbols?"123":"#+=";
+                case SYMBOLS: return numeric && symbols?"123":nineKeyVisible()?"符号":"#+=";
                 case LANGUAGE: return english || directOnly?"英":"中";
                 case EMOJI: return emoji?"ABC":"☺";
+                case BUFFER: return "缓冲区";
                 case SPACE: return english || directOnly?"space":"空格";
-                case SPELLING: return "选拼音";
-                case SEPARATOR: return "分隔";
-                case PUNCTUATION: return key.text.isEmpty()?"，。":chinesePages()?(key.text.equals(",")?"，":"。"):key.text;
+                case RESET: return "重输";
+                case PUNCTUATION: return key.text.isEmpty()?"":chinesePages()?(key.text.equals(",")?"，":"。"):key.text;
                 default: throw new IllegalStateException();
             }
         }
         @Override public String description(KeyboardLayout.Key key) {
             switch(key.action) {
-                case TEXT: return nineKeyVisible()?"九键 "+key.text+" "+label(key):!uppercase && !numeric && !emoji?key.text:label(key);
+                case TEXT: return nineKeyVisible()?key.text.equals("1")?snapshot.composing()?"九键 1 分隔音节":"九键 1 符号":"九键 "+key.text+" "+label(key):!uppercase && !numeric && !emoji?key.text:label(key);
                 case SHIFT: return "Shift";
                 case DELETE: return getString(R.string.backspace);
                 case RETURN: return getString(R.string.enter);
@@ -907,38 +1051,42 @@ public final class RimesInputMethodService extends InputMethodService {
                 case SYMBOLS: return "符号页";
                 case LANGUAGE: return "中英切换";
                 case EMOJI: return "表情";
+                case BUFFER: return getString(buffer.isEnabled()?R.string.buffer_on:R.string.buffer_off);
                 case SPACE: return getString(R.string.space);
-                case SPELLING: return "选拼音";
-                case SEPARATOR: return "分隔音节";
+                case RESET: return "重输，清除未完成的拼音";
                 case PUNCTUATION: return key.text.isEmpty()?"中文标点":label(key);
                 default: throw new IllegalStateException();
             }
         }
         @Override public boolean enabled(KeyboardLayout.Key key) {
             if(key.action==KeyboardLayout.Action.LANGUAGE) return !directOnly;
-            if(key.action==KeyboardLayout.Action.SPELLING) return pending==0 && !spellingChoices.isEmpty();
-            if(key.action==KeyboardLayout.Action.SEPARATOR) return pending==0 && snapshot.composing() && !snapshot.raw.endsWith("'");
+            if(key.action==KeyboardLayout.Action.BUFFER) return bufferButton.isEnabled();
             return true;
         }
         @Override public boolean selected(KeyboardLayout.Key key) {
-            return key.action==KeyboardLayout.Action.SHIFT && uppercase || key.action==KeyboardLayout.Action.SPELLING && spellingOpen
-                    || key.action==KeyboardLayout.Action.PUNCTUATION && key.text.isEmpty() && punctuationOpen
+            return key.action==KeyboardLayout.Action.SHIFT && uppercase || key.action==KeyboardLayout.Action.BUFFER && buffer.isEnabled()
                     || key.action==KeyboardLayout.Action.RETURN && returnSelected();
         }
-        @Override public void onAlternate(String text) { punctuate(text); }
+        @Override public void onAlternate(String text) { countKey(); punctuate(text); }
+        @Override public void onMark(String mark) { countKey(); punctuationOpen=false; punctuate(mark); }
+        @Override public DeleteRepeatTouch.ClearGesture clearGesture() { return heldClear; }
         @Override public SpaceKeyTouch.Listener spaceGestures() { return spaceListener; }
         @Override public boolean shiftLocked() { return ordinaryShift.locked(); }
         @Override public void holdShift() { toggleOrdinaryShift(true); }
         @Override public boolean canRepeatDelete() { return RimesInputMethodService.this.canRepeatDelete(); }
         @Override public void press(KeyboardLayout.Key key) {
-            if(punctuationOpen && key.action!=KeyboardLayout.Action.PUNCTUATION) { punctuationOpen=false; render(); }
+            boolean opened=punctuationOpen;
+            switch(key.action) { case TEXT: case SPACE: case DELETE: case RETURN: case PUNCTUATION: countKey(); break; default: break; }
+            if(punctuationOpen) { punctuationOpen=false; render(); }
             switch(key.action) {
                 case TEXT:
+                    if(nineKeyVisible() && key.text.equals("1")) { nineKeyOne(opened); break; }
                     String text=uppercase && !numeric && !emoji?key.text.toUpperCase(Locale.ROOT):key.text;
                     // A sentence mark typed first is a one-shot number-page visit.
                     boolean oneShot=numeric && numberPageFresh && chinesePages() && retained.isEmpty() && PunctuationLayout.returnsToLetters(text);
                     numberPageFresh=false;
-                    if(chinesePages() && PunctuationLayout.STRIP.contains(text)) punctuate(text); else type(text);
+                    // Own layouts carry marks of every kind; no full-width one is pinyin.
+                    if(chinesePages() && text.codePointAt(0)>127) punctuate(text); else type(text);
                     if(!numeric && !emoji && ordinaryShift.consumeLetter(key.text)) { uppercase=false; render(); }
                     if(oneShot) { numeric=false; symbols=false; render(); }
                     break;
@@ -951,12 +1099,9 @@ public final class RimesInputMethodService extends InputMethodService {
                 case LANGUAGE: toggleLanguage(); break;
                 case EMOJI: settleAndSwitch(() -> { emoji=!emoji; numeric=false; }); break;
                 case SPACE: type(" "); break;
-                case SPELLING: spellingOpen=!spellingOpen; punctuationOpen=false; spellingPage=0; render(); break;
-                case SEPARATOR: type("'"); break;
-                case PUNCTUATION:
-                    if(!key.text.isEmpty()) punctuate(label(key));
-                    else { punctuationOpen=!punctuationOpen; spellingOpen=false; if(punctuationOpen) candidateScroll.scrollTo(0,0); render(); }
-                    break;
+                case RESET: clearComposition(); break;
+                case BUFFER: toggleBuffer(); break;
+                case PUNCTUATION: punctuate(label(key)); break;
                 default: throw new IllegalStateException();
             }
         }
@@ -1009,6 +1154,7 @@ public final class RimesInputMethodService extends InputMethodService {
         LinearLayout.LayoutParams bufferParams=new LinearLayout.LayoutParams(-1,dp(landscape()?60:76)); bufferParams.bottomMargin=dp(4); keyboard.addView(bufferRow,bufferParams);
         int railHeight=landscape()?28:36;
         LinearLayout input=row(bufferRow,railHeight); bufferTop=input;
+        bufferPet=new PetDrawable(this); candidatePet=new PetDrawable(this);
         themeButton=button(input,theme.glyph,this::cycleTheme,0); fixedWidth(themeButton,32); gapRight(themeButton,4);
         themeButton.setTag("keyboard.pet.buffer"); KeyboardPetButton.configure(themeButton,this::cycleTheme,this::toggleAppearance);
         bufferRail=new BufferRail(this); input.addView(bufferRail,new LinearLayout.LayoutParams(0,-1,1));
@@ -1019,11 +1165,11 @@ public final class RimesInputMethodService extends InputMethodService {
             return () -> { if(connection==target && epoch.current(ticket) && ownsTarget() && buffer.isCurrent(captured) && pending==0 && !snapshot.composing()) insert(true); };
         });
         LinearLayout details=new LinearLayout(this); bufferBottom=details; bufferRow.addView(details,new LinearLayout.LayoutParams(-1,dp(railHeight)));
-        bufferSettings=button(details,"设置",() -> openPluginSettings(activePlugin),0); fixedWidth(bufferSettings,32); gapRight(bufferSettings,4); bufferSettings.icon(KeyboardIcon.SLIDERS); bufferSettings.setContentDescription("Buffer 设置");
-        metrics=new TextView(this); metrics.setGravity(Gravity.CENTER); metrics.setTextSize(landscape()?14:16);
+        bufferSettings=button(details,"设置",() -> openPluginSettings(activePlugin),0); fixedWidth(bufferSettings,32); gapRight(bufferSettings,4); bufferSettings.icon(KeyboardIcon.SLIDERS); bufferSettings.setContentDescription("缓冲区设置");
+        metrics=new TextView(this); metrics.setGravity(Gravity.CENTER); metrics.setSingleLine(true); metrics.setAutoSizeTextTypeUniformWithConfiguration(9,landscape()?13:14,1,android.util.TypedValue.COMPLEX_UNIT_SP); metrics.setPadding(dp(6),0,dp(6),0); metrics.setOnClickListener(v -> openStats());
         metrics.setTypeface(android.graphics.Typeface.create("sans-serif-medium",android.graphics.Typeface.NORMAL)); details.addView(metrics,new LinearLayout.LayoutParams(0,-1,1));
         pluginRunButton=button(details,"执行",this::runOrCancelPlugin,0); fixedWidth(pluginRunButton,32); gapLeft(pluginRunButton,4); pluginRunButton.icon(KeyboardIcon.PLAY);
-        pluginButton=button(details,"插件",() -> openPluginSettings(activePlugin),0); fixedWidth(pluginButton,32); gapLeft(pluginButton,4); pluginButton.icon(KeyboardIcon.GRID_9); pluginButton.setContentDescription("Buffer 插件设置");
+        pluginButton=button(details,"插件",() -> openPluginSettings(activePlugin),0); fixedWidth(pluginButton,32); gapLeft(pluginButton,4); pluginButton.icon(KeyboardIcon.GRID_9); pluginButton.setContentDescription("缓冲区插件设置");
         candidateRow=row(keyboard,32);
         layoutButton=button(candidateRow,theme.glyph,this::cycleTheme,0); fixedWidth(layoutButton,32); gapRight(layoutButton,4);
         layoutButton.setTag("keyboard.pet.candidate"); KeyboardPetButton.configure(layoutButton,this::cycleTheme,this::toggleAppearance);
@@ -1050,29 +1196,31 @@ public final class RimesInputMethodService extends InputMethodService {
             candidate.setAutoSizeTextTypeWithDefaults(TextView.AUTO_SIZE_TEXT_TYPE_NONE); candidate.setTextSize(20); candidates.add(candidate);
         }
         next=button(candidateRow,"›",() -> candidatePage(true),0); fixedWidth(next,32); ((KeyButton)next).plain(true); next.setContentDescription("下一页候选"); ((KeyButton)next).icon(KeyboardIcon.CHEVRON_RIGHT,16);
+        dismissAssociations=button(candidateRow,"×",() -> { associations=java.util.Collections.emptyList(); render(); },0);
+        fixedWidth(dismissAssociations,32); dismissAssociations.plain(true); dismissAssociations.setContentDescription("收起联想"); dismissAssociations.setTag("keyboard.associations.close"); dismissAssociations.setVisibility(View.GONE);
         expandCandidates=button(candidateRow,"⌃",this::toggleCandidateMatrix,0);
         fixedWidth(expandCandidates,32); expandCandidates.plain(true);
         expandCandidates.setTag("keyboard.candidates.expand");
-        bufferButton=button(candidateRow,"▤",() -> { if(pending==0 && !snapshot.composing() && retained.isEmpty()) { cancelChord(); buffer.setEnabled(!buffer.isEnabled()); if(!buffer.isEnabled()) { cancelPlugin(); pluginSession.clear(); activePlugin=null; pluginSettingsOpen=false; } render(); } },0);
+        bufferButton=button(candidateRow,"▤",this::toggleBuffer,0);
         fixedWidth(bufferButton,32); gapLeft(bufferButton,4); ((KeyButton)bufferButton).appearance(false,false,true); ((KeyButton)bufferButton).icon(KeyboardIcon.STACK_LAYERS);
-        spellingRow=row(keyboard,34); spellingButtons.clear();
-        for(int i=0;i<9;i++) { final int index=i; KeyButton spelling=button(spellingRow,"",() -> chooseSpelling(spellingPage+index),1); spellingButtons.add(spelling); }
+        spellingRow=new HorizontalScrollView(this); spellingRow.setHorizontalScrollBarEnabled(false); spellingRow.setTag("keyboard.nineKey.spellings"); spellingButtons.clear();
+        spellingStrip=new LinearLayout(this); spellingRow.addView(spellingStrip,new HorizontalScrollView.LayoutParams(-2,-1));
+        // Above the candidates, so that a syllable is chosen before a word.
+        LinearLayout.LayoutParams spellingFrame=new LinearLayout.LayoutParams(-1,dp(34)); spellingFrame.bottomMargin=dp(4); keyboard.addView(spellingRow,keyboard.indexOfChild(candidateRow),spellingFrame);
         retryButton=new KeyButton(this); chromeButtons.add((KeyButton)retryButton); retryButton.setText(R.string.retry);
         retryButton.setOnClickListener(v -> { if(failed) initialize(); else retryRetained(); }); keyboard.addView(retryButton,new LinearLayout.LayoutParams(-1,dp(44)));
         surfaceContainer=new FrameLayout(this);
-        keys=new KeyboardSurface(this,keyHandler); keys.applyPreferences(settings); surfaceContainer.addView(keys,new FrameLayout.LayoutParams(-1,-1));
+        keys=new KeyboardSurface(this,keyHandler); keys.applyPreferences(settings); customLayoutRevision=null; loadCustomLayout(); surfaceContainer.addView(keys,new FrameLayout.LayoutParams(-1,-1));
         chords=new ChordSurface(this,new ChordSurface.Handler() {
-            public void onChord(String code) { chordPreview=""; typeChord(code); }
-            public void onKey(String text) { type(uppercase?text.toUpperCase(Locale.ROOT):text); }
+            public void onChord(String code) { countKey(); chordPreview=""; typeChord(code); }
+            public void onKey(String text) { countKey(); type(uppercase?text.toUpperCase(Locale.ROOT):text); }
             public void onPreview(ChordGesture.Preview preview) { if(preview!=null && heldPreview==null) invalidatePlugin(); heldPreview=preview; String value=preview==null?"":preview.combined!=null?preview.combined:(preview.left==null?"":preview.left.keys)+(preview.right==null?"":preview.right.keys);
                 chordPreview=value; render(); }
-            public void onControl(ChordLayout.Action action) { if(action==ChordLayout.Action.DELETE) delete(); else { settleAndSwitch(() -> { emoji=true; numeric=false; }); } }
+            public void onControl(ChordLayout.Action action) { if(action==ChordLayout.Action.DELETE) { countKey(); delete(); } else { settleAndSwitch(() -> { emoji=true; numeric=false; }); } }
             public String label(ChordLayout.Action action) { return action==ChordLayout.Action.DELETE?"⌫":"☺"; }
             public String description(ChordLayout.Action action) { return action==ChordLayout.Action.DELETE?getString(R.string.backspace):"表情"; }
             public boolean canRepeatDelete() { return RimesInputMethodService.this.canRepeatDelete(); }
         }); surfaceContainer.addView(chords,new FrameLayout.LayoutParams(-1,-1));
-        DeleteRepeatTouch chordDelete=new DeleteRepeatTouch(chords.utilityButton(ChordLayout.Action.DELETE),chords::canRepeatDelete);
-        chords.setUtilityRetirementListener(chordDelete::cancel);
         appearancePanel=new KeyboardAppearancePanel(this,this::chooseLayout,settings::setTheme,this::toggleAppearance);
         appearancePanel.action("表情", "表情", () -> {
             appearanceOpen=false;
@@ -1080,7 +1228,7 @@ public final class RimesInputMethodService extends InputMethodService {
         });
         appearancePanel.schemes(schema,this::chooseSchema);
         appearancePanel.action("全部插入",getString(R.string.insert_all),() -> insert(true));
-        appearancePanel.action("清空 Buffer",getString(R.string.clear),this::clearBuffer);
+        appearancePanel.action("清空缓冲区",getString(R.string.clear),this::clearBuffer);
         appearancePanel.action("粘贴剪贴板文字",getString(R.string.clipboard_paste),this::pasteClipboard);
         appearancePanel.action("本地剪贴板",getString(R.string.clipboard_history),this::openClipboard);
         appearancePanel.action("系统键盘",getString(R.string.switch_keyboard),() -> { endTarget(); getSystemService(InputMethodManager.class).showInputMethodPicker(); });
@@ -1094,6 +1242,10 @@ public final class RimesInputMethodService extends InputMethodService {
             public void onClose() { pluginSettingsOpen=false; render(); }
             public void onDirection(String direction) { settings.setTranslationDirection(direction); render(); }
         }); surfaceContainer.addView(pluginPanel,new FrameLayout.LayoutParams(-1,-1));
+        statsPanel=new TypingStatsPanel(this,new TypingStatsPanel.Listener() {
+            public void insert(String text) { insertStats(text); }
+            public void close() { closeStats(); render(); }
+        }); surfaceContainer.addView(statsPanel,new FrameLayout.LayoutParams(-1,-1));
         pluginOutput=new BufferRail(this);
         renderedPluginMode=false;
         keyboard.addView(surfaceContainer,new LinearLayout.LayoutParams(-1,dp(KeyboardLayout.height(landscape()))));
@@ -1105,7 +1257,7 @@ public final class RimesInputMethodService extends InputMethodService {
             button.classic(true); button.fontStyle(false,action==KeyboardLayout.Action.SHIFT?17:14,true); button.appearance(action!=KeyboardLayout.Action.SPACE,true,action==KeyboardLayout.Action.RETURN); if(!chordControls.isEmpty()) gapLeft(button,2); chordControls.add(button);
             if(action==KeyboardLayout.Action.SPACE) footerSpaceTouch=new SpaceKeyTouch(button,spaceListener);
         }
-        rebuildKeys(); render(); return keyboard;
+        attachChordProfile(); rebuildKeys(); render(); return keyboard;
     }
     private String pluginName(String id) {
         AssistantSettings.Preset preset=assistants==null?null:assistants.snapshot().preset(id); if(preset!=null) return preset.name;
@@ -1179,7 +1331,7 @@ public final class RimesInputMethodService extends InputMethodService {
         }
         if(state.status==PluginSession.Status.RUNNING) return activePlugin.equals("translate")?"本机词典查译中…":"Mock 生成中…";
         if(state.status==PluginSession.Status.ERROR) return state.message;
-        if(!"translate".equals(activePlugin) && !aiMockEnabled) return "AI Mock 已关闭 · 在 犀术IME 主应用中启用";
+        if(!"translate".equals(activePlugin) && !aiMockEnabled) return "还没有 AI 服务 · 在犀术IME 的“AI 服务”里填写";
         return activePlugin.equals("translate")?"本机中英词典 · 输入后自动翻译":"OpenAI 格式 Mock · 点执行生成";
     }
     private void runOrCancelPlugin() {
@@ -1199,12 +1351,19 @@ public final class RimesInputMethodService extends InputMethodService {
         PluginSession.Request request=pluginSession.start(buffer);
         if(request==null) return;
         InputEpoch.Ticket ticket=epoch.issue(); InputConnection connection=target;
-        pluginSettingsOpen=false; render();
-        pluginJob=pluginExecutor.run(AssistantSettings.basePlugin(request.plugin),request.source.text,translationDirection,cometProfile,assistants.instruction(request.plugin),new BufferPluginExecutor.Listener() {
+        pluginSettingsOpen=false;
+        PluginOptions options=new PluginOptions(this); boolean online=cometProfile.remote(AssistantSettings.basePlugin(request.plugin)); String own=assistants.instruction(request.plugin);
+        try {
+            String rules=options.rules(request.plugin,request.source.text);
+            if(online && rules!=null) own=officialPlugins.instruction(request.plugin)+"\n"+rules;
+        } catch(Exception refused) { pluginSession.fail(request,buffer,refused.getMessage()==null?"插件内容不可用":refused.getMessage()); render(); return; }
+        org.scholay.rimes.core.TextArt picture=online && "art".equals(request.plugin)?options.art():null;
+        render();
+        pluginJob=pluginExecutor.run(AssistantSettings.basePlugin(request.plugin),request.source.text,translationDirection,cometProfile,own,new BufferPluginExecutor.Listener() {
             public void onUpdate(String text,boolean complete) { main.post(() -> {
                 if(!epoch.current(ticket) || connection!=target || !ownsTarget() || privateField || !pluginAllowed()
                         || !authorization.equals(pluginGrant(request.plugin))) return;
-                if(pluginSession.update(request,buffer,text,complete)) { if(pluginSession.snapshot(buffer).status==PluginSession.Status.ERROR) cancelPlugin(); else if(complete) pluginJob=null; render(); }
+                if(pluginSession.update(request,buffer,complete && picture!=null?String.join("\n",picture.normalize(text)):text,complete)) { if(pluginSession.snapshot(buffer).status==PluginSession.Status.ERROR) cancelPlugin(); else if(complete) pluginJob=null; render(); }
             }); }
             public void onFailure(String message) { main.post(() -> {
                 if(!epoch.current(ticket) || connection!=target || !ownsTarget() || privateField || !pluginAllowed()
@@ -1241,8 +1400,9 @@ public final class RimesInputMethodService extends InputMethodService {
     private void candidateTapped(int index) {
         if(!chordPreview.isEmpty()) return;
         if(punctuationOpen) {
-            if(index<PunctuationLayout.STRIP.size()) { punctuationOpen=false; punctuate(PunctuationLayout.STRIP.get(index)); }
+            if(index<PunctuationLayout.NINE_SYMBOLS.size()) { punctuationOpen=false; punctuate(PunctuationLayout.NINE_SYMBOLS.get(index)); }
         } else if(snapshot.composing()) select(index);
+        else if(associationsShown()) chooseAssociation(index);
     }
     private void closeCandidateMatrix() {
         matrixGeneration++; matrixExpanded=false; matrixLoading=false;
@@ -1285,9 +1445,23 @@ public final class RimesInputMethodService extends InputMethodService {
         if(chords!=null && chords.isChordActive()) return;
         dispatch(() -> Result.state(engine.selectCandidate(session,item.index)));
     }
-    private void candidatePage(boolean forward) {
-        if(spellingOpen) { spellingPage=Math.max(0,Math.min(((spellingChoices.size()-1)/9)*9,spellingPage+(forward?9:-9))); render(); }
-        else page(forward);
+    private void candidatePage(boolean forward) { page(forward); }
+    /** Spellings scroll in their own strip whenever there is a choice to make. */
+    private void renderSpellings() {
+        String signature=String.join(" ",spellingChoices);
+        if(!signature.equals(spellingRow.getContentDescription())) { spellingRow.setContentDescription(signature); spellingRow.scrollTo(0,0); }
+        while(spellingButtons.size()<spellingChoices.size()) {
+            int index=spellingButtons.size(); KeyButton spelling=button(spellingStrip,"",() -> chooseSpelling(index),0);
+            LinearLayout.LayoutParams frame=new LinearLayout.LayoutParams(-2,-1); frame.setMarginEnd(dp(4)); spelling.setLayoutParams(frame);
+            spelling.shortcut(true); spelling.setMinWidth(dp(48)); spelling.setMinimumWidth(dp(48)); spelling.setPadding(dp(12),0,dp(12),0);
+            spelling.setAutoSizeTextTypeWithDefaults(TextView.AUTO_SIZE_TEXT_TYPE_NONE); spelling.setTextSize(17); spelling.theme(theme); spellingButtons.add(spelling);
+        }
+        for(int i=0;i<spellingButtons.size();i++) {
+            KeyButton key=spellingButtons.get(i); boolean exists=i<spellingChoices.size(); key.setVisibility(exists?View.VISIBLE:View.GONE);
+            if(exists) { String value=spellingChoices.get(i); setText(key,value); key.setContentDescription("拼音 "+value); }
+            key.setEnabled(exists && !busyVisible());
+        }
+        spellingRow.setVisibility(spellingChoices.isEmpty()?View.GONE:View.VISIBLE);
     }
     private void render() {
         if(pending==0) { busyAppearance=false; main.removeCallbacks(showBusyAppearance); }
@@ -1297,20 +1471,20 @@ public final class RimesInputMethodService extends InputMethodService {
         if(clipboardOpen && !clipboardCurrent()) closeClipboard();
         KeyboardTheme.Palette palette=theme.palette(this); keyboard.setBackgroundColor(palette.background);
         for(KeyButton button:chromeButtons) button.theme(theme);
-        KeyboardPetButton.render(layoutButton,theme,appearanceOpen);
+        KeyboardPetButton.render(layoutButton,theme,appearanceOpen); KeyboardPetButton.act(layoutButton,theme,candidatePet,PetDrawable.State.IDLE);
         layoutButton.setVisibility(buffer.isEnabled()?View.GONE:View.VISIBLE);
-        KeyboardPetButton.render(themeButton,theme,appearanceOpen);
+        KeyboardPetButton.render(themeButton,theme,appearanceOpen); KeyboardPetButton.act(themeButton,theme,bufferPet,petState());
 
         bufferButton.setContentDescription(getString(buffer.isEnabled()?R.string.buffer_on:R.string.buffer_off)); bufferButton.setSelected(buffer.isEnabled());
         bufferButton.setEnabled(buffer.isPermitted() && !busyVisible() && !snapshot.composing() && retained.isEmpty() && !chords.isChordActive());
         String status=failed?getString(R.string.engine_failed):!ready?getString(R.string.engine_loading):"";
         if(!retained.isEmpty()) status=getString(R.string.delivery_pending);
         setText(preedit,status); preedit.setTextColor(palette.accentText); preedit.setVisibility(!directOnly && !status.isEmpty()?View.VISIBLE:View.GONE);
-        spellingChoices=importedScheme==null && nineKeyVisible()?spellings.choices(snapshot.raw):java.util.Collections.emptyList();
-        if(spellingChoices.isEmpty()) spellingOpen=false;
-        if(spellingPage>=spellingChoices.size()) spellingPage=0;
+        spellingChoices=importedScheme==null && nineKeyVisible()?spellings.choices(snapshot.raw,snapshot.comments.isEmpty()?null:snapshot.comments.get(0)):java.util.Collections.emptyList();
+        if(!nineKeyVisible()) punctuationOpen=false;
         candidateRow.setVisibility(View.VISIBLE);
         boolean idle=!snapshot.composing() && snapshot.candidates.isEmpty() && heldPreview==null && chordPreview.isEmpty() && !chords.isChordActive() && !punctuationOpen;
+        boolean following=associationsShown() && idle; if(following) idle=false;
         pluginShortcuts.setVisibility(idle && !privateField && !directOnly?View.VISIBLE:View.GONE);
         pluginShortcuts.render(theme,buffer.isEnabled()?activePlugin:null,!busyVisible() && pluginSelectableWhenIdle(),this::pluginInstalled);
         candidateScroll.setVisibility(!matrixExpanded && heldPreview==null && !idle?View.VISIBLE:View.GONE); chordReadout.setVisibility(heldPreview==null?View.GONE:View.VISIBLE);
@@ -1324,15 +1498,15 @@ public final class RimesInputMethodService extends InputMethodService {
         expandCandidates.setContentDescription(matrixExpanded?"收起候选":"展开候选");
         expandCandidates.setEnabled(!busyVisible());
         boolean marks=punctuationOpen;
-        int count=directOnly?0:!chordPreview.isEmpty()?1:marks?PunctuationLayout.STRIP.size():snapshot.candidates.size();
+        int count=directOnly?0:!chordPreview.isEmpty()?1:marks?PunctuationLayout.NINE_SYMBOLS.size():following?associations.size():snapshot.candidates.size();
         for(int i=0;i<candidates.size();i++) {
             Button item=candidates.get(i); boolean exists=i<count;
             item.setVisibility(exists?View.VISIBLE:View.GONE);
             if(exists) {
-                String value=!chordPreview.isEmpty()?chordPreview:marks?PunctuationLayout.STRIP.get(i):snapshot.candidates.get(i);
-                String comment=marks || !chordPreview.isEmpty() || nineKeyEngine() || i>=snapshot.comments.size()?"":snapshot.comments.get(i);
+                String value=!chordPreview.isEmpty()?chordPreview:marks?PunctuationLayout.NINE_SYMBOLS.get(i):following?associations.get(i):snapshot.candidates.get(i);
+                String comment=marks || following || !chordPreview.isEmpty() || nineKeyEngine() || i>=snapshot.comments.size()?"":snapshot.comments.get(i);
                 ((KeyButton)item).candidate(value,comment);
-                item.setContentDescription(marks?value:"候选"+(i+1)+" "+value+(comment.isEmpty()?"":" "+comment));
+                item.setContentDescription(marks?value:following?"联想 "+value:"候选"+(i+1)+" "+value+(comment.isEmpty()?"":" "+comment));
             }
             item.setSelected(spaceCandidate==i && spaceTarget==target && snapshot.raw.equals(spaceRaw));
             item.setEnabled(exists && !busyVisible() && chordPreview.isEmpty());
@@ -1340,9 +1514,12 @@ public final class RimesInputMethodService extends InputMethodService {
         if(renderedPage!=snapshot.pageStart || !renderedRaw.equals(snapshot.raw)) {
             candidateScroll.scrollTo(0,0); renderedPage=snapshot.pageStart; renderedRaw=snapshot.raw;
         }
-        previous.setVisibility(matrixExpanded || idle || marks && !spellingOpen || directOnly || heldPreview!=null || !spellingOpen && snapshot.pageStart==0?View.GONE:View.VISIBLE); next.setVisibility(matrixExpanded || idle || marks && !spellingOpen || directOnly || heldPreview!=null?View.GONE:View.VISIBLE);
-        previous.setEnabled(!busyVisible() && (spellingOpen?spellingPage>0:snapshot.pageStart>0));
-        next.setEnabled(!busyVisible() && (spellingOpen?spellingPage+9<spellingChoices.size():!snapshot.lastPage));
+        if(following && renderedAssociations!=associations) candidateScroll.scrollTo(0,0);
+        renderedAssociations=associations;
+        dismissAssociations.setVisibility(following?View.VISIBLE:View.GONE);
+        previous.setVisibility(matrixExpanded || idle || marks || following || directOnly || heldPreview!=null || snapshot.pageStart==0?View.GONE:View.VISIBLE); next.setVisibility(matrixExpanded || idle || marks || following || directOnly || heldPreview!=null?View.GONE:View.VISIBLE);
+        previous.setEnabled(!busyVisible() && snapshot.pageStart>0);
+        next.setEnabled(!busyVisible() && !snapshot.lastPage);
         bufferRow.setVisibility(buffer.isEnabled()?View.VISIBLE:View.GONE);
         boolean plugin=buffer.isEnabled() && activePlugin!=null;
         if(plugin!=renderedPluginMode) {
@@ -1354,20 +1531,18 @@ public final class RimesInputMethodService extends InputMethodService {
         if(buffer.isEnabled()) {
             bufferRail.placeholder(plugin?pluginPlaceholder(activePlugin):"输入内容暂存于此");
             bufferRail.render(buffer.blocks(),compositionText(),theme,landscape());
-            String text=buffer.text(); setText(metrics,text.codePointCount(0,text.length())+" 字 · "+buffer.blockCount()+" 块");
-            metrics.setContentDescription(null);
+            refreshStats();
             if(plugin) {
                 PluginSession.Snapshot state=pluginSession.snapshot(buffer);
                 pluginOutput.placeholder(pluginStatus(state));
                 pluginOutput.render(state.output.isEmpty()?java.util.Collections.emptyList():java.util.Collections.singletonList(state.output),"",theme,landscape());
-                pluginOutput.setContentDescription("插件输出："+pluginName(activePlugin)+" · "+state.status+" · "+(state.output.isEmpty()?pluginStatus(state):state.output));
+                pluginOutput.setContentDescription("插件输出："+pluginName(activePlugin)+" · "+state.status+" · "+(state.output.isEmpty()?pluginStatus(state):state.output)+(aiWrote(state)?" · 内容由 AI 生成":""));
+                pluginOutput.mark(aiWrote(state)?"AI 生成":"");
             }
         }
         metrics.setTextColor(palette.ink);
         if(metrics.getTag()==null || !metrics.getTag().equals(palette.ink)) { android.graphics.drawable.GradientDrawable output=new android.graphics.drawable.GradientDrawable(); output.setColor((palette.ink&0xffffff)|0x10000000); output.setCornerRadius(dp(7)); metrics.setBackground(output); metrics.setTag(palette.ink); }
-        spellingRow.setVisibility(spellingOpen?View.VISIBLE:View.GONE);
-        for(int i=0;i<9;i++) { KeyButton key=spellingButtons.get(i); boolean exists=spellingPage+i<spellingChoices.size(); key.setVisibility(exists?View.VISIBLE:View.GONE);
-            if(exists) { String value=spellingChoices.get(spellingPage+i); setText(key,value); key.setContentDescription("拼音 "+value); } key.setEnabled(exists && !busyVisible()); }
+        renderSpellings();
         PluginSession.Status pluginState=pluginSession.snapshot(buffer).status;
         pluginRunButton.setVisibility(plugin && (!"translate".equals(activePlugin) || pluginState==PluginSession.Status.RUNNING || pluginState==PluginSession.Status.ERROR)?View.VISIBLE:View.GONE);
         pluginRunButton.setContentDescription(pluginState==PluginSession.Status.RUNNING?"取消执行":"translate".equals(activePlugin)?"重试翻译":"执行"+pluginName(activePlugin));
@@ -1378,8 +1553,9 @@ public final class RimesInputMethodService extends InputMethodService {
         retryButton.setVisibility(failed || !retained.isEmpty()?View.VISIBLE:View.GONE);
         boolean chord=chordVisible();
         float width=(keyboard.getWidth()>0?keyboard.getWidth():getResources().getDisplayMetrics().widthPixels)-keyboard.getPaddingLeft()-keyboard.getPaddingRight();
-        float surfaceHeight=chord?ChordLayout.height(Math.max(1,width/getResources().getDisplayMetrics().density),"splitOrthogonal".equals(layout)):keys.desiredHeight();
-        boolean panelOpen=appearanceOpen || pluginSettingsOpen || clipboardOpen;
+        float surfaceHeight=chord?chords.height(Math.max(1,width/getResources().getDisplayMetrics().density),"splitOrthogonal".equals(layout)):keys.desiredHeight(visibleMode());
+        if(statsOpen && !countsTyping()) closeStats();
+        boolean panelOpen=appearanceOpen || pluginSettingsOpen || clipboardOpen || statsOpen;
         if(chord && panelOpen) surfaceHeight+=landscape()?35:41;
         int desiredHeight=Math.round(surfaceHeight*getResources().getDisplayMetrics().density);
         if(surfaceContainer.getLayoutParams().height!=desiredHeight) { surfaceContainer.getLayoutParams().height=desiredHeight; surfaceContainer.requestLayout(); }
@@ -1405,6 +1581,7 @@ public final class RimesInputMethodService extends InputMethodService {
             appearancePanel.importedLayouts(importedScheme==null?null:importedScheme.layouts,importedScheme!=null);
             appearancePanel.render(importedScheme==null?layout:nineKeyEngine()?"nineKey":"qwerty",theme);
         }
+        statsPanel.setVisibility(statsOpen?View.VISIBLE:View.GONE); if(statsOpen) { statsPanel.theme(theme); statsPanel.bringToFront(); }
         pluginPanel.setVisibility(pluginSettingsOpen?View.VISIBLE:View.GONE);
         if(pluginSettingsOpen) pluginPanel.render(theme,activePlugin,translationDirection);
         clipboardPanel.setVisibility(clipboardOpen?View.VISIBLE:View.GONE);
