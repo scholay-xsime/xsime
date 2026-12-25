@@ -169,7 +169,13 @@ func TestLoginAndAccount(t *testing.T) {
 	d := newDevice("Mac")
 	// Mixed case and spaces normalise to the same account.
 	e.advance(step)
-	id, ch := e.start("  User@Example.com ")
+	e.advance(-step)
+	_, raw := e.call("POST", "/v1/auth/email/start", "", map[string]string{"email": "  User@Example.com "})
+	if raw["email"] != "user@example.com" {
+		t.Fatalf("normalised email not returned: %v", raw)
+	}
+	e.advance(step)
+	id, ch := e.start("user@example.com")
 	st, body := e.verify(d, "user@example.com", id, ch, e.mail.code(t, "user@example.com"), origin)
 	if st != 200 {
 		t.Fatalf("verify: %d %v", st, body)
