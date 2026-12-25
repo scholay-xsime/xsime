@@ -6127,6 +6127,16 @@ final class RIMESController: IMKInputController {
                 // mode-switch event itself is deferred until release.
                 chord.flush()
                 mutualPairingState.reset()
+            }
+            if let bundleID = currentLease(matching: client)?.bundleID,
+               StandaloneShiftHostRules.current.passesThroughShift(in: bundleID) {
+                shiftGesture = nil
+                changes.remove(.shift)
+                lastModifiers = modifiers
+                IMELog.write("standalone Shift passthrough bundle=\(bundleID)")
+                return false
+            }
+            if pressed {
                 let otherModifiers = modifiers.intersection([
                     .control, .option, .command, .function,
                 ])
