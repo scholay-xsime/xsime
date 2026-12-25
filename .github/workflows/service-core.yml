@@ -35,7 +35,7 @@ jobs:
           # An ARM processor, as phones have, with the library phones get, held against OpenSSL.
           - name: ARM with libsodium
             machine: ubuntu-24.04-arm
-            type: Debug
+            type: RelWithDebInfo
             flags: -fsanitize=address,undefined -fno-sanitize-recover=undefined
             libsodium: 'ON'
     steps:
