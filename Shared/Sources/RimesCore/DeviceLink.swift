@@ -24,14 +24,17 @@ public struct LinkedDevice: Identifiable, Equatable, Sendable {
     public let status: Status
     public let pairedAt: Date?
     public let lastSeen: Date?
+    /// Whether this computer types what the phone sends at the cursor, without asking.
+    public let mayType: Bool
 
-    public init(id: DeviceID, name: String, platform: DevicePlatform, status: Status, pairedAt: Date? = nil, lastSeen: Date? = nil) {
+    public init(id: DeviceID, name: String, platform: DevicePlatform, status: Status, pairedAt: Date? = nil, lastSeen: Date? = nil, mayType: Bool = false) {
         self.id = id
         self.name = name
         self.platform = platform
         self.status = status
         self.pairedAt = pairedAt
         self.lastSeen = lastSeen
+        self.mayType = mayType
     }
 }
 
@@ -104,7 +107,7 @@ public struct DeviceTransfer: Identifiable, Equatable, Sendable {
         case waiting
         /// At the service, until the other device fetches it.
         case sent
-        /// The other device has it, to be confirmed there.
+        /// The other device has it. It does not say what became of the text there.
         case delivered
         case tooLong
         case blocked
@@ -208,9 +211,12 @@ public struct ReceivedDeviceText: Equatable, Sendable, CustomStringConvertible, 
     public let device: DeviceID
     public let deviceName: String
     public let platform: DevicePlatform
+    /// By the sender's clock, in whole seconds.
     public let sentAt: Date
+    /// The user of this computer lets this phone type at the cursor without asking.
+    public let mayType: Bool
 
-    public init(id: String, text: String, title: String, device: DeviceID, deviceName: String, platform: DevicePlatform, sentAt: Date) {
+    public init(id: String, text: String, title: String, device: DeviceID, deviceName: String, platform: DevicePlatform, sentAt: Date, mayType: Bool = false) {
         self.id = id
         self.text = text
         self.title = title
@@ -218,6 +224,7 @@ public struct ReceivedDeviceText: Equatable, Sendable, CustomStringConvertible, 
         self.deviceName = deviceName
         self.platform = platform
         self.sentAt = sentAt
+        self.mayType = mayType
     }
 
     public var description: String { "ReceivedDeviceText" }
@@ -239,6 +246,9 @@ public enum DeviceInboxAnswer: Equatable, Sendable {
 public protocol DeviceTextInbox: Sendable {
     /// Stores a text for the user to look at. It has to be on disk before this answers
     /// `.accepted`. A text must never be typed, or put into the buffer, without the user.
+    ///
+    /// The one exception is a text with `mayType`: a computer may type it at the cursor instead,
+    /// once, and `.accepted` says that too. Handed in again it must not be typed again.
     func receive(_ text: ReceivedDeviceText) async -> DeviceInboxAnswer
 }
 
@@ -352,7 +362,7 @@ public actor DeviceLink {
             let seen = listed?[peer.id]
             return LinkedDevice(id: peer.id, name: record.shownName, platform: record.platform,
                                 status: !peer.confirmed ? .waiting : listed != nil && seen == nil ? .away : .paired,
-                                pairedAt: peer.pairedAt, lastSeen: seen?.lastSeen)
+                                pairedAt: peer.pairedAt, lastSeen: seen?.lastSeen, mayType: peer.mayType == true)
         }
         next.unpaired = (listed ?? [:]).values.filter { vault?.peer($0.id) == nil }.sorted { ($1.lastSeen ?? .distantPast) < ($0.lastSeen ?? .distantPast) }
         if vault?.sync?.enabled != true { next.sync = .off } else if next.sync == .off { next.sync = .working }
@@ -762,6 +772,22 @@ public actor DeviceLink {
         }
     }
 
+    /// Whether what a phone sends may be typed at this computer's cursor without asking. That is
+    /// for whoever uses this computer to say, so it is kept with the pairing and told to nobody.
+    public func setMayType(_ mayType: Bool, for device: DeviceID) async {
+        do {
+            try await locked { link, stored in
+                guard link.platform.isComputer, stored.record(of: device)?.platform.isComputer == false else { return }
+                var next = stored
+                next.setMayType(mayType, for: device)
+                try link.keep(next)
+            }
+            publish()
+        } catch {
+            note(error)
+        }
+    }
+
     // MARK: Removing
 
     /// How long a device that has taken on to replace the sync key has for it, before the others do.
@@ -1109,8 +1135,11 @@ public actor DeviceLink {
 
     /// Seals a text for a paired device and sends it, now or as soon as the service can be
     /// reached. Only call this for something the user chose to send.
+    ///
+    /// `whenSealed` is called once the text is in the outbox: it cannot get lost any more, and one
+    /// that is sealed after it leaves after it.
     @discardableResult
-    public func send(_ text: String, title: String = "", to device: DeviceID) async throws -> DeviceTransfer {
+    public func send(_ text: String, title: String = "", to device: DeviceID, whenSealed: @Sendable () -> Void = {}) async throws -> DeviceTransfer {
         guard text.contains(where: { !$0.isWhitespace }) else { throw DeviceSendError.empty }
         guard text.count <= Self.maximumCharacters, text.utf8.count <= DeviceMessage.maximumTextBytes else { throw DeviceSendError.tooLong }
         entitlements = await cloud.entitlements()
@@ -1132,6 +1161,7 @@ public actor DeviceLink {
         } catch {
             throw DeviceSendError.storage
         }
+        whenSealed()
         await flush()
         guard let entry = (try? storage.outbox())?.entries.first(where: { $0.id == id }) else { throw DeviceSendError.storage }
         return transfer(entry, to: shownName(of: device))
@@ -1428,7 +1458,8 @@ public actor DeviceLink {
                     try keep(next)
                     finishPairing(with: sender)
                     return .text(ReceivedDeviceText(id: DeviceBase64.encode(id), text: text, title: title, device: sender, deviceName: envelope.sender.shownName,
-                                                    platform: envelope.sender.platform, sentAt: Date(timeIntervalSince1970: TimeInterval(envelope.createdAt))), envelope)
+                                                    platform: envelope.sender.platform, sentAt: Date(timeIntervalSince1970: TimeInterval(envelope.createdAt)),
+                                                    mayType: stored.peer(sender)?.mayType == true), envelope)
                 }
             case .receipt(let message, let about):
                 var outbox = try storage.outbox()

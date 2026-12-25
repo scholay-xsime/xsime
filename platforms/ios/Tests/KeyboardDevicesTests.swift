@@ -180,9 +180,9 @@ import XCTest
         let plane = controller.developmentSendKey, insert = controller.layoutViews.insert
         try await waitUntil { devices.computers.count == 1 }
         controller.developmentBuffer(""); window.layoutIfNeeded()
-        XCTAssertFalse(plane.isHidden); XCTAssertFalse(plane.isEnabled, "There is nothing to send yet")
+        XCTAssertFalse(plane.isHidden); XCTAssertFalse(plane.isSelected, "There is nothing to send yet")
         controller.developmentBuffer("第一句。第二句。"); window.layoutIfNeeded()
-        XCTAssertTrue(plane.isEnabled); XCTAssertTrue(insert.isHidden)
+        XCTAssertTrue(plane.isEnabled); XCTAssertTrue(plane.isSelected); XCTAssertTrue(insert.isHidden)
         XCTAssertEqual(plane.convert(plane.bounds, to: controller.view), insert.convert(insert.bounds, to: controller.view))
         XCTAssertEqual(plane.accessibilityLabel?.contains("书房的 Mac"), true)
         // Twice in a row is once.
@@ -333,6 +333,15 @@ import XCTest
         XCTAssertEqual(controller.developmentBufferSource.text, "已经发出的。还在写")
     }
 
+    /// Two can be under way at once when 连续打 ends. Which of them the service answers first is not up to them.
+    func testTextsHandedOverAtOnceArriveInOrder() async throws {
+        let theirs = Received(), demo = DeviceLinkDemo(computerInbox: theirs), (window, _, devices) = try await paired(demo)
+        defer { window.isHidden = true }
+        for number in 1...8 { devices.send("第 \(number) 句。", title: "", to: devices.computers[0]) { _, _ in } }
+        let there = try await arrived(theirs, 8)
+        XCTAssertEqual(there, (1...8).map { "第 \($0) 句。" }); XCTAssertFalse(devices.isSending)
+    }
+
     func testTheComputerUsedLastComesFirst() async throws {
         let demo = DeviceLinkDemo(), devices = KeyboardDevices(inbox: store, defaults: defaults) { _ in demo.phone.link }
         await demo.pair()
@@ -352,7 +361,7 @@ import XCTest
         let second = devices.computers[1], plane = controller.developmentSendKey
         controller.developmentBuffer("一段文字"); window.layoutIfNeeded()
         XCTAssertTrue(plane.showsMenuAsPrimaryAction, "The first tap asks which computer")
-        XCTAssertEqual(plane.menu?.children.map(\.title), devices.computers.map(\.name))
+        XCTAssertEqual(plane.menu?.children.prefix(2).map(\.title), devices.computers.map(\.name))
         plane.sendActions(for: .touchUpInside)
         XCTAssertFalse(devices.isSending)
         let sent = await withCheckedContinuation { done in
@@ -360,6 +369,9 @@ import XCTest
             XCTAssertTrue(devices.isSending, "From the call on, not only once its task runs")
         }
         XCTAssertEqual(sent.0, .sent, sent.1); XCTAssertFalse(devices.isSending)
+        // One of the two is a Mac, the only kind that can be allowed to type what comes in.
+        XCTAssertEqual(continuousItem(plane)?.title, L("连续打", "Continuous typing"))
+        XCTAssertEqual((continuousItem(plane) as? UIAction)?.subtitle?.contains("书房的 Mac"), true)
         XCTAssertEqual(devices.computers.first, second)
         XCTAssertFalse(plane.showsMenuAsPrimaryAction, "From then on a tap goes to the one used last")
         XCTAssertEqual(plane.menu?.children.compactMap { ($0 as? UIAction)?.state }, [.on, .off])
@@ -371,8 +383,249 @@ import XCTest
         XCTAssertEqual(later.computers.first, second); XCTAssertEqual(later.lastComputer, second.id)
     }
 
+    // MARK: 连续打
+
+    func testInContinuousTypingEachFinishedSentenceGoesByItself() async throws {
+        let theirs = Received(), demo = DeviceLinkDemo(computerInbox: theirs), (window, controller, devices) = try await paired(demo)
+        defer { window.isHidden = true }
+        let plane = controller.developmentSendKey
+        // It starts with an empty Buffer: a tap opens the menu, where only this can be chosen.
+        XCTAssertTrue(plane.isEnabled); XCTAssertFalse(plane.isSelected); XCTAssertTrue(plane.showsMenuAsPrimaryAction)
+        XCTAssertEqual((plane.menu?.children.first as? UIAction)?.attributes, .disabled)
+        try await start(controller)
+        XCTAssertTrue(plane.isSelected); XCTAssertNil(plane.menu); XCTAssertFalse(plane.showsMenuAsPrimaryAction)
+        XCTAssertEqual(plane.image(for: .normal), UIImage(systemName: "paperplane.fill")); XCTAssertFalse(controller.developmentStatus.isEmpty)
+
+        write("今天下午开会", controller)
+        XCTAssertTrue(controller.developmentStatus.isEmpty, "The words go with the first key")
+        XCTAssertEqual(controller.developmentBufferSource.text, "今天下午开会"); XCTAssertFalse(devices.isSending)
+        write("。", controller)
+        XCTAssertEqual(controller.developmentBufferSource.text, "", "It leaves at once, so that the next one can be written")
+        write("他说：“好", controller)
+        var there = try await arrived(theirs, 1)
+        XCTAssertEqual(there, ["今天下午开会。"]); XCTAssertEqual(controller.developmentBufferSource.text, "他说：“好")
+        try await waitUntil { plane.image(for: .normal) == UIImage(systemName: "checkmark") }
+        write("！", controller); there = try await arrived(theirs, 2)
+        // The mark that still belongs to it follows, and so does a sentence in another language.
+        write("”", controller); there = try await arrived(theirs, 3)
+        write("See rimes.app. ", controller); there = try await arrived(theirs, 4)
+        XCTAssertEqual(there, ["今天下午开会。", "他说：“好！", "”", "See rimes.app. "])
+        try await waitUntil { plane.image(for: .normal) == UIImage(systemName: "paperplane.fill") }
+        XCTAssertTrue(plane.isSelected, "Lit for as long as it is on"); XCTAssertTrue(controller.layoutProxy.native.text.isEmpty)
+        XCTAssertEqual(devices.lastComputer, devices.computers[0].id)
+    }
+
+    func testATapEndsContinuousTypingAndKeepsWhatIsNotFinished() async throws {
+        let theirs = Received(), demo = DeviceLinkDemo(computerInbox: theirs), (window, controller, _) = try await paired(demo)
+        defer { window.isHidden = true }
+        let plane = controller.developmentSendKey
+        // What is finished when it starts goes along.
+        controller.developmentBuffer("第一句。第二"); try await start(controller)
+        XCTAssertEqual(controller.developmentBufferSource.text, "第二")
+        plane.sendActions(for: .touchUpInside)
+        var there = try await arrived(theirs, 1)
+        try await waitUntil { plane.image(for: .normal) == UIImage(systemName: "paperplane") }
+        write("句。", controller)
+        XCTAssertEqual(controller.developmentBufferSource.text, "第二句。", "From now on it waits for a tap again")
+        XCTAssertNotNil(plane.menu); XCTAssertTrue(plane.isSelected)
+        plane.sendActions(for: .touchUpInside); there = try await arrived(theirs, 2)
+        XCTAssertEqual(there, ["第一句。", "第二句。"]); XCTAssertTrue(controller.layoutProxy.native.text.isEmpty)
+    }
+
+    /// The Mac gets every text once and in order, also after a while without a connection.
+    func testWhatIsFinishedWhileATextIsUnderWayFollowsAsOne() async throws {
+        let theirs = Received(), demo = DeviceLinkDemo(computerInbox: theirs), (window, controller, devices) = try await paired(demo)
+        defer { window.isHidden = true }
+        try await start(controller)
+        await demo.cloud.setOffline(true)
+        write("一。", controller); XCTAssertTrue(devices.isSending)
+        write("二。", controller); write("三？", controller); write("四", controller)
+        XCTAssertEqual(controller.developmentBufferSource.text, "四")
+        await demo.cloud.setOffline(false)
+        let there = try await arrived(theirs, 2)
+        XCTAssertEqual(there, ["一。", "二。三？"]); XCTAssertTrue(controller.developmentSendKey.isSelected)
+        XCTAssertTrue(controller.developmentStatus.isEmpty, "Nothing to say: it is still on")
+    }
+
+    func testContinuousTypingKeepsToWhatTheServiceTakes() async throws {
+        var pace = SendingPace(), texts = 0
+        for tick in 0..<600 where pace.next(at: 100 + Double(tick) / 10) == 0 { texts += 1 }
+        XCTAssertLessThan(texts * 2, 60, "Each text brings a receipt, and both count")
+        XCTAssertGreaterThan(texts, 25)
+        var long = SendingPace()
+        for _ in 0..<4 { XCTAssertEqual(long.next(at: 7), 0) }
+        XCTAssertEqual(long.next(at: 8), 1.5, accuracy: 0.001); XCTAssertEqual(long.next(at: 9.5), 0)
+        for _ in 0..<4 { XCTAssertEqual(long.next(at: 500), 0) }
+        XCTAssertEqual(long.next(at: 500), 2.5, accuracy: 0.001)
+
+        let theirs = Received(), demo = DeviceLinkDemo(computerInbox: theirs), (window, controller, devices) = try await paired(demo)
+        defer { window.isHidden = true }
+        try await start(controller)
+        for count in 1...4 { write("快。", controller); _ = try await arrived(theirs, count); try await waitUntil { !devices.isSending } }
+        write("五。", controller); write("六。", controller)
+        XCTAssertFalse(devices.isSending); XCTAssertEqual(controller.developmentBufferSource.text, "")
+        let there = try await arrived(theirs, 5)
+        XCTAssertEqual(there.last, "五。六。")
+    }
+
+    func testClosingTheKeyboardEndsContinuousTypingAndLosesNothingThatIsFinished() async throws {
+        let theirs = Received(), demo = DeviceLinkDemo(computerInbox: theirs), (window, controller, devices) = try await paired(demo)
+        defer { window.isHidden = true }
+        try await start(controller)
+        write("第一句。没写完", controller)
+        controller.viewWillDisappear(false)
+        var there = try await arrived(theirs, 1)
+        XCTAssertEqual(there, ["第一句。"])
+        controller.viewWillAppear(false); controller.developmentBuffer("")
+        XCTAssertFalse(controller.developmentSendKey.isSelected); XCTAssertEqual(controller.developmentBufferSource.text, "")
+        write("第二句。", controller)
+        XCTAssertEqual(controller.developmentBufferSource.text, "第二句。", "Off until the user starts it again")
+
+        // Closed while one waits for the network and more is finished: all of it is kept, in order.
+        controller.developmentBuffer(""); try await start(controller)
+        await demo.cloud.setOffline(true)
+        write("三。", controller); write("四。", controller); controller.viewWillDisappear(false)
+        try await waitUntil { !devices.isSending }
+        await demo.cloud.setOffline(false); devices.refresh()
+        there = try await arrived(theirs, 3)
+        XCTAssertEqual(there, ["第一句。", "三。", "四。"])
+    }
+
+    func testAShortInterruptionOrAnotherFieldEndsContinuousTypingInWords() async throws {
+        let theirs = Received(), demo = DeviceLinkDemo(computerInbox: theirs), (window, controller, _) = try await paired(demo)
+        defer { window.isHidden = true }
+        let plane = controller.developmentSendKey
+        try await start(controller); write("第一句。", controller)
+        controller.developmentHostResigned(); controller.developmentResume()
+        XCTAssertFalse(controller.layoutViews.buffer.isHidden); XCTAssertFalse(plane.isSelected)
+        XCTAssertEqual(controller.developmentStatus, ContinuousTyping.ended())
+
+        try await start(controller); write("第二句。留着", controller)
+        controller.layoutProxy.documentIdentifier = UUID(); controller.textDidChange(nil)
+        XCTAssertEqual(controller.developmentStatus, ContinuousTyping.ended()); XCTAssertEqual(controller.developmentBufferSource.text, "留着")
+        write("。", controller)
+        let there = try await arrived(theirs, 2)
+        XCTAssertEqual(there, ["第一句。", "第二句。"]); XCTAssertEqual(controller.developmentBufferSource.text, "留着。")
+    }
+
+    func testWhatTheServiceDoesNotTakeComesBackInFrontAndEndsContinuousTyping() async throws {
+        let demo = DeviceLinkDemo(), (window, controller, devices) = try await paired(demo)
+        defer { window.isHidden = true }
+        try await start(controller)
+        await demo.cloud.setMember(false)
+        write("第一句。", controller); write("第二句。", controller); write("第三", controller)
+        try await waitUntil { !devices.isSending && !controller.developmentStatus.isEmpty }
+        XCTAssertEqual(controller.developmentBufferSource.text, "第一句。第二句。第三"); XCTAssertEqual(controller.developmentBufferCursor, 10)
+        XCTAssertTrue(controller.developmentStatus.hasPrefix(ContinuousTyping.ended())); XCTAssertGreaterThan(controller.developmentStatus.count, ContinuousTyping.ended().count)
+        XCTAssertNotEqual(controller.developmentSendKey.image(for: .normal), UIImage(systemName: "paperplane.fill"))
+    }
+
+    /// Tried for a while, then it ends: the Mac would no longer type what is that old.
+    func testWithoutAConnectionContinuousTypingEndsAndSendsNothingAhead() async throws {
+        let theirs = Received(), demo = DeviceLinkDemo(computerInbox: theirs), (window, _, devices) = try await paired(demo)
+        defer { window.isHidden = true }
+        var time: TimeInterval = 0, back: (unsent: String, words: String)?
+        let typing = ContinuousTyping(to: devices.computers[0], through: devices) { time }
+        typing.onProblem = { back = ($0, $1) }
+        await demo.cloud.setOffline(true)
+        typing.add("一。"); typing.add("二。")
+        time = 19; try await Task.sleep(nanoseconds: 2_500_000_000)
+        XCTAssertTrue(typing.isOn); XCTAssertNil(back)
+        time = 21
+        try await waitUntil { back != nil }
+        XCTAssertFalse(typing.isOn); XCTAssertEqual(back?.unsent, "二。"); XCTAssertEqual(back?.words.hasPrefix(ContinuousTyping.ended()), true)
+        typing.add("三。")
+        // The one that was tried is kept, and goes out with the next look.
+        await demo.cloud.setOffline(false); devices.refresh()
+        let there = try await arrived(theirs, 1)
+        XCTAssertEqual(there, ["一。"])
+    }
+
+    func testReturnSendsTheRestAndNothingTouchesTheAppDuringContinuousTyping() async throws {
+        let theirs = Received(), demo = DeviceLinkDemo(computerInbox: theirs), (window, controller, _) = try await paired(demo)
+        defer { window.isHidden = true; controller.developmentAutoDelay(0) }
+        var time: TimeInterval = 0; controller.defaultClockNow = { time }
+        controller.developmentAutoDelay(1, manualTicks: true)
+        controller.layoutProxy.native.text = "手机上的字"
+        try await start(controller)
+        // With an empty Buffer both keys belonged to the app until now.
+        controller.developmentEnter(); controller.developmentBackspace(); await controller.developmentWaitForDelivery()
+        XCTAssertEqual(controller.layoutProxy.native.text, "手机上的字")
+        write("还没写完", controller)
+        for _ in 0..<5 { time += 1; controller.developmentAutoTick() }
+        controller.developmentEnter()
+        var there = try await arrived(theirs, 1)
+        XCTAssertEqual(there, ["还没写完"]); XCTAssertEqual(controller.developmentBufferSource.text, "")
+        // Delete takes back what is still here, and sends nothing.
+        controller.developmentBuffer("放进来的。多的"); controller.developmentBackspace()
+        XCTAssertEqual(controller.developmentBufferSource.text, "放进来的。")
+        controller.developmentBackspace(); controller.developmentBackspace(); XCTAssertEqual(controller.developmentBufferSource.text, "")
+        // What is left at the end does not go into the app by itself either, until the user writes on.
+        write("剩下的", controller); controller.developmentSendKey.sendActions(for: .touchUpInside)
+        for _ in 0..<5 { time += 1; controller.developmentAutoTick() }
+        await controller.developmentWaitForDelivery()
+        XCTAssertEqual(controller.layoutProxy.native.text, "手机上的字"); XCTAssertEqual(controller.developmentBufferSource.text, "剩下的")
+        there = await theirs.texts.map(\.text); XCTAssertEqual(there, ["还没写完"])
+    }
+
+    func testAPluginOrAClosedBufferEndsContinuousTyping() async throws {
+        let theirs = Received(), demo = DeviceLinkDemo(computerInbox: theirs), (window, controller, _) = try await paired(demo)
+        defer { window.isHidden = true }
+        let plane = controller.developmentSendKey
+        try await start(controller); write("第一句。雨是", controller)
+        try XCTUnwrap(controller.developmentShortcuts.buttons.first { $0.plugin == .ask }).button.sendActions(for: .touchUpInside)
+        XCTAssertEqual(controller.developmentSelectedPlugin, .ask); XCTAssertEqual(controller.developmentBufferSource.text, "雨是")
+        XCTAssertFalse(plane.isSelected); XCTAssertFalse(plane.isEnabled, "It is offered for one's own words only")
+        write("怎么来的？", controller); XCTAssertEqual(controller.developmentBufferSource.text, "雨是怎么来的？")
+
+        controller.developmentBuffer(""); try await start(controller); write("第二句。第三", controller)
+        controller.developmentToggleBuffer()
+        let there = try await arrived(theirs, 2)
+        XCTAssertEqual(there, ["第一句。", "第二句。"])
+        controller.developmentToggleBuffer()
+        XCTAssertEqual(controller.developmentBufferSource.text, "第三"); XCTAssertNotNil(plane.menu)
+    }
+
+    func testContinuousTypingEndsWithItsMac() async throws {
+        let demo = DeviceLinkDemo(), (window, controller, devices) = try await paired(demo)
+        defer { window.isHidden = true }
+        try await start(controller); write("没写完", controller)
+        await demo.phone.link.remove(devices.computers[0].id)
+        try await waitUntil { !controller.developmentStatus.isEmpty }
+        XCTAssertTrue(controller.developmentStatus.hasPrefix(ContinuousTyping.ended())); XCTAssertEqual(controller.developmentBufferSource.text, "没写完")
+        XCTAssertTrue(controller.developmentSendKey.isHidden)
+        write("。", controller); XCTAssertEqual(controller.developmentBufferSource.text, "没写完。")
+    }
+
     // MARK: Helpers
 
+    /// A keyboard with an empty Buffer, paired with a Mac.
+    private func paired(_ demo: DeviceLinkDemo) async throws -> (UIWindow, KeyboardViewController, KeyboardDevices) {
+        let devices = KeyboardDevices(inbox: store, defaults: defaults) { _ in demo.phone.link }
+        await demo.pair()
+        let (window, controller) = host(devices)
+        try await waitUntil { devices.computers.count == 1 }
+        controller.developmentBuffer(""); window.layoutIfNeeded()
+        return (window, controller, devices)
+    }
+    /// What the plane key's menu has below the computers.
+    private func continuousItem(_ plane: UIButton) -> UIMenuElement? { (plane.menu?.children.last as? UIMenu)?.children.first }
+    /// Chosen from the menu, where it is again once the last text has gone.
+    private func start(_ controller: KeyboardViewController, file: StaticString = #filePath, line: UInt = #line) async throws {
+        try await waitUntil({ continuousItem(controller.developmentSendKey) != nil }, file: file, line: line)
+        (continuousItem(controller.developmentSendKey) as? UIAction)?.performWithSender(nil, target: nil)
+        XCTAssertTrue(controller.developmentSendKey.isSelected, file: file, line: line)
+    }
+    /// Key by key, as it is typed.
+    private func write(_ text: String, _ controller: KeyboardViewController) { for character in text { controller.developmentType(String(character)) } }
+    /// What the Mac has, once it is that many, and a moment later: none may come twice.
+    private func arrived(_ theirs: Received, _ count: Int, file: StaticString = #filePath, line: UInt = #line) async throws -> [String] {
+        for _ in 0..<140 where await theirs.texts.count < count { try await Task.sleep(nanoseconds: 50_000_000) }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        let texts = await theirs.texts.map(\.text)
+        XCTAssertEqual(texts.count, count, "\(texts)", file: file, line: line)
+        return texts
+    }
     /// The computer's list of what is waiting for its user.
     private actor Received: DeviceTextInbox {
         var texts: [ReceivedDeviceText] = []

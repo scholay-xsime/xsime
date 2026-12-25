@@ -65,6 +65,10 @@ extension MacAccount {
             let question = AccountQuestion(title: "移除“\(name)”？", text: DeviceLinkText.removal(of: name, chinese: true), action: "移除")
             guard await ask(question) != nil else { return }
             await link.remove(device)
+        case .setTyping(let phone, let isOn):
+            await link.setMayType(isOn, for: phone)
+            if isOn, !typingPermission.isGranted() { typingPermission.ask() }
+        case .allowTyping: typingPermission.ask()
         case .showProtection: await tell("文字怎样保护", DeviceLinkText.protection(chinese: true), ask)
 
         case .setSync(let isOn): await link.setSync(isOn)

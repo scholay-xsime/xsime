@@ -110,6 +110,8 @@ separate access requirements described below.
   Tap the paper plane for one block; hold it for one second for all remaining blocks.
   Once a computer is paired, the paper plane sends all of the Buffer to it instead, and
   holding it picks the computer. Return goes on inserting: a tap for one block, a hold for all.
+  For a Mac the same menu has 连续打: each sentence goes there as soon as it is finished, until
+  the key is tapped or the keyboard closes. Meanwhile Return sends what is not finished yet.
   The More menu contains explicit source insertion, cursor movement and Clear.
 - Local clipboard in the keyboard's Settings menu and Buffer settings. Collect
   current text uses an explicit native `UIPasteControl` tap and Full Access;

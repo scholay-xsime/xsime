@@ -7033,6 +7033,43 @@ final class RIMESController: IMKInputController {
         return true
     }
 
+    /// Whether something is under way in this field that a text from another
+    /// device must not get into: a composition, keys that have yet to settle,
+    /// or input that goes to the Buffer or to the Capsule's search instead.
+    func isInUse(_ lease: FocusLease) -> Bool {
+        guard lease.controller === self,
+              focusToken == lease.token,
+              let client = lease.client else { return true }
+        return lease.compositionActive
+            || composition.composing
+            || composition.markedTextActive
+            || chord.hasPending
+            || pendingFlyChordBase != nil
+            || BufferModel.shared.capturesInput(for: lease.token)
+            || ClipboardHistoryWindowController.shared.capturesSearchInput(
+                expected: lease.token,
+                client: client
+            )
+    }
+
+    /// Types a text that a phone of the user's own account has sent. Used only
+    /// by `DirectTyping`, which has made sure that the phone may do that.
+    func insertReceivedText(_ text: String, target: FocusLease) -> Bool {
+        guard RimeInputSourceAuthority.currentSourceIsOwn(),
+              InputFocusCoordinator.shared.liveTarget(
+                expected: target.token,
+                forceOverlayVisibilityRefresh: true
+              ) === target,
+              !isInUse(target),
+              let client = target.client,
+              ObjectIdentifier(client as AnyObject) == target.clientIdentity,
+              RimeInputSourceAuthority.currentSourceIsOwn() else {
+            IMELog.write("received text blocked; target changed token=\(target.token)")
+            return false
+        }
+        return Delivery.insert(text, into: client)
+    }
+
     static func refreshActiveUI() {
         if RimeInputSourceAuthority.currentSourceIsOwn(),
            let owner = InputFocusCoordinator.shared.interactionTarget(),

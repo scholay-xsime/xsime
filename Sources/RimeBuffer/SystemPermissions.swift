@@ -65,7 +65,7 @@ enum SystemPermission: String, CaseIterable {
         switch self {
         case .accessibility:
             return "剪贴板自动粘贴、工作台对齐目标输入框、输入框高亮提示、"
-                + "滚动截图的自动滚动"
+                + "滚动截图的自动滚动、手机直接打字"
         case .screenRecording:
             return "截图、滚动截图与录屏（查看已有图片和贴图无需此权限）"
         case .inputMonitoring:
@@ -83,7 +83,7 @@ enum SystemPermission: String, CaseIterable {
         switch self {
         case .accessibility:
             return "内容仍会写入剪贴板，但需要自己按 ⌘V；工作台改用光标位置定位；"
-                + "滚动截图只能手动滚动。"
+                + "滚动截图只能手动滚动；手机发来的文字都进 Mailbox。"
         case .screenRecording:
             return "无法取得新的屏幕画面；已有截图、编辑和历史仍可使用。"
         case .inputMonitoring:

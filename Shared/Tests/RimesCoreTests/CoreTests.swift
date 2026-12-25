@@ -310,6 +310,55 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(TextBlocks.split("One! Two?"), ["One!", " Two?"])
         XCTAssertFalse(TextBlocks.split("甲。\n\n乙\n").contains { $0.allSatisfy(\.isNewline) })
     }
+    func testFinishedSentencesLeaveTheBufferAndTheRestStays() {
+        // Typed one after the other: each time, what is finished goes, and together it is the same text.
+        func goes(_ typed: [String]) -> (taken: [String], left: String) {
+            var buffer = BufferSession(), taken: [String] = []
+            for text in typed {
+                buffer.insert(text)
+                let next = buffer.takeFinished()
+                if !next.isEmpty { taken.append(next) }
+            }
+            XCTAssertEqual(taken.joined() + buffer.source, typed.joined())
+            XCTAssertEqual(buffer.cursor, buffer.source.count); XCTAssertEqual(buffer.blocks.joined(), buffer.source)
+            return (taken, buffer.source)
+        }
+        func check(_ typed: [String], _ taken: [String], _ left: String = "", line: UInt = #line) {
+            let found = goes(typed)
+            XCTAssertEqual(found.taken, taken, line: line); XCTAssertEqual(found.left, left, line: line)
+        }
+        check(["今天", "下午", "开会", "。", "带", "伞"], ["今天下午开会。"], "带伞")
+        check(["好的", "，", "我", "知道", "了", "；"], [], "好的，我知道了；")
+        check(["第一句。第二句！第三"], ["第一句。第二句！"], "第三")
+        check(["甲\n乙"], ["甲\n"], "乙")
+        // What belongs to a sentence that has gone follows it.
+        check(["他说", "：“", "好", "。", "”", "然后", "走了", "？", "！"], ["他说：“好。", "”", "然后走了？", "！"])
+        check(["“", "好", "”", "。"], ["“好”。"]); check(["\"", "好"], [], "\"好")
+        check(["Hello", ".", " ", "See rimes.app, version 1.2", ".", " ", "Bye", "!"], ["Hello. ", "See rimes.app, version 1.2. Bye!"])
+        check(["He said \"yes.\"", " ", "Then"], ["He said \"yes.\" "], "Then")
+        // Nothing but space is no sentence. It goes in front of the next one.
+        check(["\n", " ", "好", "。"], ["\n 好。"])
+    }
+    func testFinishedSentencesAreTheOnesBeforeTheCursor() {
+        var buffer = BufferSession(); buffer.insert("今天开会"); buffer.insert("记得带伞。好")
+        buffer.moveCursor(-6)
+        XCTAssertEqual(buffer.takeFinished(), "")
+        buffer.insert("。")
+        XCTAssertEqual(buffer.takeFinished(), "今天开会。"); XCTAssertEqual(buffer.source, "记得带伞。好"); XCTAssertEqual(buffer.cursor, 0)
+        // A pair of quotes is put in as one, with the cursor between them.
+        buffer = .init(); buffer.insert("“”"); buffer.moveCursor(-1); buffer.insert("好。")
+        XCTAssertEqual(buffer.takeFinished(), "“好。”"); XCTAssertEqual(buffer.source, "")
+    }
+    func testWhatCouldNotBeSentComesBackInFront() {
+        var buffer = BufferSession(); buffer.insert("第一句。"); buffer.insert("第二"); buffer.insert("句")
+        XCTAssertEqual(buffer.takeFinished(), "第一句。"); XCTAssertEqual(buffer.blocks, ["第二", "句"])
+        buffer.moveCursor(-1); let revision = buffer.sourceRevision
+        buffer.putBack("第一句。")
+        XCTAssertEqual(buffer.blocks, ["第一句。", "第二", "句"]); XCTAssertEqual(buffer.cursor, 6); XCTAssertNotEqual(buffer.sourceRevision, revision)
+        buffer.moveCursor(-9)
+        XCTAssertEqual(buffer.takeAll(), "第一句。第二句"); XCTAssertEqual(buffer.source, ""); XCTAssertEqual(buffer.cursor, 0); XCTAssertEqual(buffer.takeAll(), "")
+        buffer.putBack("又来"); XCTAssertEqual(buffer.blocks, ["又来"]); XCTAssertEqual(buffer.cursor, 2)
+    }
     func testDefaultChordReachesNiang() {
         // uo alone is the fragment "uang"; n + uang is not a syllable, so niang needs its own chord.
         XCTAssertEqual(ChordProfile.builtIn.resolve(Set("dvuo"))?.preview, "niang")

@@ -35,6 +35,23 @@ public enum TextBlocks {
         if !current.isEmpty { blocks.append(current) }
         return blocks
     }
+    /// How many characters from the start are finished sentences: up to the last sentence ender or
+    /// line break before the cursor, with the marks behind it that still belong to it. A Latin full
+    /// stop counts once a space follows, since a web address goes on. Where a sentence is cut does
+    /// not matter to the text: what is taken and what stays always make it up.
+    ///
+    /// Closing marks at the very start belong to a sentence that has been taken already.
+    static func finishedLength(of text: String, before cursor: Int) -> Int {
+        let characters = Array(text), cursor = min(cursor, characters.count)
+        var end = characters.prefix(cursor).prefix { $0 != "\"" && closers.contains($0) }.count
+        var isStopped = false
+        for (index, c) in characters.prefix(cursor).enumerated() {
+            if c.isNewline || enders.contains(c) || (isStopped && c.isWhitespace) { end = index + 1 }
+            isStopped = c == "." ? index > 0 && characters[index - 1].isLetter : isStopped && closers.contains(c)
+        }
+        guard end > 0 else { return 0 }
+        return end + characters.dropFirst(end).prefix { $0.isNewline || enders.contains($0) || closers.contains($0) }.count
+    }
 }
 public struct BufferSession {
     public private(set) var source = ""
@@ -144,6 +161,22 @@ public struct BufferSession {
     public var pending: [String] { retainedResults + (result ?? blocks) }
     public mutating func invalidateResult() { cancel(); result = nil }
     public mutating func consumeSource() { edit("") }
+    /// Takes out the sentences that are finished before the cursor. The one that is still being
+    /// written stays as it is.
+    public mutating func takeFinished() -> String { take(TextBlocks.finishedLength(of: source, before: cursor)) }
+    public mutating func takeAll() -> String { take(source.count) }
+    /// Nothing but spaces and line breaks is not worth taking: it waits for what comes after it.
+    private mutating func take(_ count: Int) -> String {
+        let taken = String(source.prefix(count))
+        guard taken.contains(where: { !$0.isWhitespace }) else { return "" }
+        replace(String(source.dropFirst(count)), cursor: cursor - count, boundaries: boundaries.map { $0 - count })
+        return taken
+    }
+    /// Puts in front again what was taken and could not be used.
+    public mutating func putBack(_ text: String) {
+        guard !text.isEmpty else { return }
+        replace(text + source, cursor: cursor + text.count, boundaries: ([0] + boundaries).map { $0 + text.count })
+    }
     /// Once a translated block is inserted, retire its full source before another edit.
     public mutating func consumePlugin(all: Bool) {
         guard !generating else { return }

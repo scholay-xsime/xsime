@@ -12,17 +12,20 @@ func runAccountSmokeTest() async -> Bool {
         ("question", checkPairingQuestion), ("ended", checkEndedSignIn),
         ("inbox", checkDeviceInbox), ("settings", checkSyncedSettings), ("sync", checkAccountSync), ("sync-key", checkSyncKey),
     ]
-    // Side by side: each has an account and stores of its own, and most of the time is waiting.
-    let running = checks.map { name, check in
-        Task { @MainActor () -> String? in
-            do { return try await check().map { "\(name): \($0)" } } catch { return "\(name): threw \(error)" }
-        }
-    }
     var isFine = true
-    for task in running {
-        guard let problem = await task.value else { continue }
-        print("FAILED: account \(problem)")
-        isFine = false
+    // Side by side: each has an account and stores of its own, and most of the time is waiting.
+    // Not all at once, because a slow machine does not keep up with that.
+    for group in [checks, typingChecks] {
+        let running = group.map { name, check in
+            Task { @MainActor () -> String? in
+                do { return try await check().map { "\(name): \($0)" } } catch { return "\(name): threw \(error)" }
+            }
+        }
+        for task in running {
+            guard let problem = await task.value else { continue }
+            print("FAILED: account \(problem)")
+            isFine = false
+        }
     }
     // Alone: it goes through the Buffer, the Capsule and the Mailbox as the user does.
     var problem: String?
