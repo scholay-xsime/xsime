@@ -219,6 +219,7 @@ class Mirror {
       const auto id = sync::text::ParseUuid(Utf8(file.stem().wstring()));
       if (!id || name[0] == '.' || LowerExtension(file) != ".md") continue;
       present.insert(*id);
+      skipped_.erase(*id);
       const auto current = Document(*id);
       if (!current.document) { if (current.exists && !current.local_only) skipped_.insert(*id); continue; }
       const auto link = links_.find(*id);
@@ -233,7 +234,10 @@ class Mirror {
           skipped_.insert(*id);  // too long for a record of Windows, for example
         }
       }
-      if (sync::IsMedia(current.document->type)) used.insert(path);
+      if (sync::IsMedia(current.document->type)) {
+        used.insert(path);
+        if (Gone(Wide(path))) lost_.insert(*id);
+      }
     }
     for (auto link = links_.begin(); link != links_.end();) {
       if (present.contains(link->first)) { ++link; continue; }
@@ -256,6 +260,38 @@ class Mirror {
       if (media.ends_with(project)) media.resize(media.size() - project.size());
       if (!used.contains(media)) files_.Remove(assets / Wide(name));
     }
+  }
+
+  // The engine only fetches files into the private copy. A document whose own
+  // file is gone gets the words of the cloud and a place there; the second of
+  // two passes then brings the file. True when that is needed.
+  bool Restore(const fs::path& cloud_entries) {
+    bool again = false;
+    for (const auto& id : lost_) {
+      try {
+        const auto document = Document(id).document;
+        if (!document || !sync::IsMedia(document->type)) continue;
+        const auto source = fs::path(Wide(document->content));
+        if (!Own(source) || !Gone(source)) continue;
+        if (const auto record = Record(id)) {
+          // Someone's own file elsewhere may be on a disk that is not there now.
+          const auto mine = FromRecord(store_, *record);
+          const auto link = links_.find(id);
+          if (!mine || mine->body != document->content || source.parent_path() != store_.Root() / L"assets" || link == links_.end() ||
+              link->second.record != record->at("revision").get<std::uint64_t>() || link->second.document != document->revision) continue;
+        }
+        const auto file = cloud_entries / Wide(id + ".md");
+        if (files_.Inspect(file).kind != sync::ItemKind::File || files_.IsPlaceholder(file)) continue;
+        const auto cloud = sync::ParseCloudDocument(files_.Read(file, sync::kMaximumDocumentBytes, sync::Place::Cloud), file, hooks_);
+        if (cloud.type != document->type || cloud.asset.empty()) continue;
+        files_.Write(Path(id), sync::LocalData(cloud, Utf8((library_ / L"assets" / Wide(cloud.asset)).wstring())), false);
+        again = true;
+      } catch (const std::exception&) {
+        skipped_.insert(id);  // unreadable here or there: the others go on
+      }
+    }
+    lost_.clear();
+    return again;
   }
 
  private:
@@ -371,6 +407,9 @@ class Mirror {
       throw;
     }
   }
+  bool Gone(const fs::path& file) const {
+    try { return files_.Inspect(file).kind == sync::ItemKind::Missing; } catch (const std::exception&) { return false; }
+  }
   bool Own(const fs::path& file) const { return file.parent_path() != library_ / L"assets"; }
   void Deleted(const std::string& id, std::uint64_t revision) {
     const auto record = Record(id);
@@ -399,6 +438,7 @@ class Mirror {
   sync::Hooks hooks_;
   std::map<std::string, Link> links_;
   bool changed_ = false;
+  std::set<std::string> lost_;     // their file is not where the document says
   std::set<std::string> skipped_;  // a pass looks twice, each note counts once
 };
 fs::path KnownFolder(const wchar_t* variable) {
@@ -495,9 +535,19 @@ sync::Result CloudSync::Pass() {
   try {
     mirror.Import();  // what an interrupted pass left
     mirror.Export();
+    const bool again = mirror.Restore(configuration->folder / L"v1" / L"entries");
     sync::Engine engine({mirror.Library(), configuration->folder,
         sync::StatePath(root_ / L"cloud-sync" / L"state", configuration->library), configuration->library}, files_);
-    try { result = engine.Synchronize(); }
+    try {
+      result = engine.Synchronize();
+      if (again) {
+        auto second = engine.Synchronize();
+        second.uploaded += result.uploaded;
+        second.downloaded += result.downloaded;
+        second.deleted += result.deleted;
+        result = std::move(second);
+      }
+    }
     catch (...) { mirror.Import(); throw; }
     mirror.Import();
   } catch (...) { finish(); throw; }

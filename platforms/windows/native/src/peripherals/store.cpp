@@ -471,12 +471,18 @@ std::filesystem::path DeletedMark(const std::filesystem::path& root, const std::
 }
 void Store::Erase(const std::string& id, std::uint64_t expected) {
   std::lock_guard writing(WriteLock());
-  if (Get(id).at("revision") != expected)
+  const auto record = Get(id);
+  if (record.at("revision") != expected)
     throw std::runtime_error("内容已变化，请重新载入。");
-  // Written first: the sync tells a deletion from a lost file by it.
+  // Written first: the sync tells a deletion from a lost file by it. Needed
+  // for what the private copy holds, and for what a pass may be putting there.
   const auto mark = DeletedMark(root_, id);
+  const auto sync = root_ / L"cloud-sync";
+  const auto module = record.value("module", "");
   std::error_code ignored;
-  const bool synced = std::filesystem::is_directory(mark.parent_path().parent_path(), ignored);
+  const bool synced = std::filesystem::exists(sync / L"library" / L"entries" / Wide(id + ".md"), ignored) ||
+      ((module == "notes" || module == "capture" || module == "resources") && !record.value("temporaryCapture", false) &&
+       std::filesystem::exists(sync / L"folder.json", ignored));
   if (synced) {
     std::filesystem::create_directories(mark.parent_path(), ignored);
     std::ofstream(mark, std::ios::binary).put('\n');
@@ -757,6 +763,23 @@ CleanupResult Store::Cleanup(const std::set<std::string>& protected_ids,
     for (const auto& name : record.assets) { ++references[name]; record.bytes += assets.at(name).bytes; }
     records.push_back(std::move(record));
   }
+  // A file whose record got lost still belongs to its synced document, which
+  // brings the record back. What someone deleted has a mark.
+  bool unsure = false;
+  try {
+    std::set<std::string> known;
+    for (const auto& record : records) known.insert(Lower(record.value.at("id").get<std::string>()));
+    std::error_code none;
+    for (const auto& file : std::filesystem::directory_iterator(root_ / L"cloud-sync" / L"library" / L"entries", none)) {
+      const auto id = Lower(Utf8(file.path().stem().wstring()));
+      if (file.path().extension() != L".md" || known.contains(id) || std::filesystem::exists(DeletedMark(root_, id))) continue;
+      auto text = ReadFile(file.path(), 8 * 1024 * 1024);
+      while (!text.empty() && (text.back() == '\n' || text.back() == '\r')) text.pop_back();
+      const auto path = Lower(text.substr(text.rfind('\n') + 1));
+      for (const auto& name : {path, path + ".rimesproject"})
+        if (const auto asset = asset_paths.find(name); asset != asset_paths.end()) ++references[asset->second];
+    }
+  } catch (const std::exception&) { unsure = true; }  // being written just now
   CleanupResult result;
   std::set<std::string> retired_assets;
   const auto remove = [&](Record& record) {
@@ -797,7 +820,7 @@ CleanupResult Store::Cleanup(const std::set<std::string>& protected_ids,
   for (const auto& [name, asset] : assets) {
     if (references[name] != 0) continue;
     if (!retired_assets.contains(name) &&
-        (now <= asset.modified || now - asset.modified < policy.orphan_grace)) continue;
+        (unsure || now <= asset.modified || now - asset.modified < policy.orphan_grace)) continue;
     // Validated private assets only; never a resource path or source file.
     CheckPath(asset.path);
     std::error_code error;

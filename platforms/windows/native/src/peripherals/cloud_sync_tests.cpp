@@ -230,13 +230,101 @@ void Losses() {
   a->Pass();
   Require(fs::is_empty(root / L"cloud-sync" / L"deleted"), "nothing is left to remember");
 
-  // A picture whose file went too stays where it still is.
-  const auto lost = a->store.ImportData(p::Module::Capture, "丢", ".png", "only there now");
+}
+
+// The files of pictures and PDFs, after their records or they themselves got lost.
+void LostFiles() {
+  Folder folder;
+  const auto shared = folder.path / L"cloud"; fs::create_directories(shared);
+  const auto root = folder.path / L"a";
+  auto a = Joined(root, shared), b = Joined(folder.path / L"b", shared);
+  const auto id = [](const Json& record) { return record.at("id").get<std::string>(); };
+  const auto file = [&](const Json& record) { return root / L"records" / Wide(id(record) + ".json"); };
+  const auto again = [&] { a.reset(); a = std::make_unique<Computer>(root, false); };
+  constexpr std::uint64_t later = 0xffffffffffffULL * 100000;  // long after every grace
+  const auto picture = a->store.ImportData(p::Module::Capture, "图", ".png", "picture bytes");
+  const auto paper = folder.path / L"paper.pdf"; Put(paper, "%PDF-1.4 paper");
+  const auto pdf = a->store.Import(p::Module::Resources, paper);
+  const auto kept = b->store.ImportData(p::Module::Capture, "来的", ".png", "from the other one");
+  a->Pass(); b->Pass(); a->Pass(); b->Pass();
+  Require(a->Count() == 3 && b->Count() == 3, "three on both");
+  const auto whole = [&](Computer& computer, const std::string& what) {
+    Require(computer.Count() == 3 && Slurp(computer.store.Asset(computer.Get(id(picture)))) == "picture bytes" &&
+        Slurp(computer.store.Asset(computer.Get(id(kept)))) == "from the other one" &&
+        Slurp(Wide(computer.Get(id(pdf)).at("body").get<std::string>())) == "%PDF-1.4 paper", what);
+  };
+
+  // The start cleans up before the first pass.
+  fs::remove(file(picture)); fs::remove(file(kept)); again();
+  Require(a->store.Cleanup({}, {}, later).assets == 0, "files of lost records are not cleaned up");
+  auto result = a->Pass();
+  Require(!result.uploaded && !result.deleted && !result.skipped && !result.conflicts, "nothing to pass on: " + Counts(result));
+  whole(*a, "the records are back with their own files");
+
+  // Record and file are gone: the cloud still has them.
+  for (const auto& record : {picture, kept}) { fs::remove(a->store.Asset(a->Get(id(record)))); fs::remove(file(record)); }
+  fs::remove(file(pdf)); fs::remove(paper); again();
+  result = a->Pass();
+  Require(result.downloaded == 3 && !result.uploaded && !result.deleted && !result.skipped && !result.conflicts, "fetched again: " + Counts(result));
+  whole(*a, "record and file are back");
+  // Only the file is gone.
+  fs::remove(a->store.Asset(a->Get(id(picture))));
+  result = a->Pass();
+  Require(result.downloaded == 1 && !result.conflicts, "one file fetched: " + Counts(result));
+  whole(*a, "the file is back under its record");
+  const auto before = Tree(shared);
+  result = a->Pass(); b->Pass();
+  Require(!result.uploaded && !result.downloaded && Tree(shared) == before, "then it is quiet: " + Counts(result));
+  whole(*b, "and the other computer never noticed");
+
+  // The cloud's file is not there yet either: wait, then take it.
+  std::vector<std::pair<fs::path, std::string>> away;
+  for (const auto& asset : fs::directory_iterator(shared / L"v1" / L"assets")) away.emplace_back(asset.path(), Slurp(asset.path()));
+  for (const auto& [path, bytes] : away) fs::remove(path);
+  fs::remove(a->store.Asset(a->Get(id(picture)))); fs::remove(file(picture)); again();
+  for (int i = 0; i < 3; ++i) { result = a->Pass(); Require(!result.deleted && a->Count() == 2, "waiting: " + Counts(result)); }
+  for (const auto& [path, bytes] : away) Put(path, bytes);
+  a->Pass();
+  whole(*a, "it arrives later");
+
+  // What someone deletes is still cleaned up, at once and with sync stopped.
+  const auto own = a->store.Asset(a->Get(id(picture)));
+  a->store.Erase(id(picture), a->Get(id(picture)).at("revision"));
+  (void)a->store.Cleanup({}, {}, later);
+  Require(!fs::exists(own), "a deleted picture leaves no file");
   a->Pass(); b->Pass();
-  fs::remove(a->store.Asset(lost)); fs::remove(file(lost)); again();
-  try { a->Pass(); } catch (const std::exception&) {}
-  b->Pass();
-  Require(b->Has(id(lost)) && Slurp(b->store.Asset(b->Get(id(lost)))) == "only there now", "a lost file deletes nothing elsewhere");
+  Require(b->Count() == 2, "and goes everywhere");
+}
+
+void Marks() {
+  Folder folder;
+  const auto shared = folder.path / L"cloud"; fs::create_directories(shared);
+  auto a = Joined(folder.path / L"a", shared), b = Joined(folder.path / L"b", shared);
+  const auto marks = [&] {
+    std::error_code none; std::size_t count = 0;
+    for (const auto& mark : fs::directory_iterator(folder.path / L"a" / L"cloud-sync" / L"deleted", none)) { (void)mark; ++count; }
+    return count;
+  };
+  const auto erase = [&](const Json& record) { a->store.Erase(record.at("id"), record.at("revision")); };
+  const auto note = [&] { return a->store.Save({{"module", "notes"}, {"kind", "text"}, {"title", "记"}, {"body", "一条"}}); };
+  const auto passed = note();
+  a->Pass(); b->Pass();
+  erase(a->store.RecordClipboardText("copied"));
+  erase(a->store.Save({{"module", "passwords"}, {"kind", "text"}, {"title", "密码"}, {"body", "x"}}));
+  erase(a->store.ImportData(p::Module::Capture, "临时截图", ".png", "just now", "", true));
+  Require(marks() == 0, "what never syncs needs no mark");
+  erase(note());
+  Require(marks() == 1, "a new note may be on its way");
+  a->Pass();
+  Require(marks() == 0, "and is forgotten after the pass");
+  a->cloud.Disable();
+  for (int i = 0; i < 3; ++i) { erase(note()); erase(a->store.RecordClipboardText("copied")); }
+  Require(marks() == 0, "nothing piles up after stopping");
+  erase(a->Get(passed.at("id")));
+  Require(marks() == 1, "only what the folder still has is remembered");
+  a.reset(); a = Joined(folder.path / L"a", shared);
+  a->Pass(); b->Pass();
+  Require(!a->Count() && !b->Count() && marks() == 0, "and deleted there when sync starts again");
 }
 
 void Damaged() {
@@ -354,7 +442,7 @@ void Service() {
 int wmain(int argc, wchar_t** argv) {
   SetConsoleOutputCP(CP_UTF8);
   const std::pair<const char*, std::function<void()>> parts[] = {{"files", Files}, {"two computers", TwoComputers},
-      {"losses", Losses}, {"damaged record", Damaged}, {"annotations", Annotations},
+      {"losses", Losses}, {"lost files", LostFiles}, {"marks", Marks}, {"damaged record", Damaged}, {"annotations", Annotations},
       {"Mac library", [&] { Require(argc > 1, "fixture path"); MacLibrary(argv[1]); }}, {"service", Service}};
   int failed = 0;
   for (const auto& [name, run] : parts) {
