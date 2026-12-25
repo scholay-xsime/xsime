@@ -280,6 +280,7 @@ void ServiceAccountModel::SignIn(const ServiceBrowser& browser) {
             });
             throw;
         }
+        if (account_->HasReplacedUnreadable() && listener_.replaced) listener_.replaced();
         Change([&](ServiceAccountState& state) {
             state.credentials = std::move(credentials);
             ++session_;

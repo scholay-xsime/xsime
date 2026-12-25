@@ -17,7 +17,7 @@ struct Program {
         UserServiceParts parts;
         parts.transport = site;
         parts.secrets = store ? store : secrets;
-        parts.device_secrets = device_secrets;
+        parts.device_secrets = device_store ? device_store : device_secrets;
         parts.folder = folder / "service";
         parts.platform = platform;
         parts.device_name = name;
@@ -41,8 +41,9 @@ struct Program {
     const std::shared_ptr<MemoryDeviceSecretStore> device_secrets = std::make_shared<MemoryDeviceSecretStore>();
     const std::shared_ptr<TestInbox> inbox = std::make_shared<TestInbox>();
     const std::shared_ptr<TestSettings> settings = std::make_shared<TestSettings>(SettingValues{});
-    /// In place of `secrets`, from the next `Open`.
+    /// In place of those two, from the next `Open`.
     std::shared_ptr<ServiceSecretStore> store;
+    std::shared_ptr<DeviceSecretStore> device_store;
     std::unique_ptr<UserService> service;
 };
 
@@ -176,6 +177,9 @@ class SealedStore final : public ServiceSecretStore {
         sealed_.erase(key);
     }
 
+    /// Something that was there before.
+    void Put(const std::string& key, const Bytes& data) { base_.Write(key, data); }
+
   private:
     std::set<std::string> sealed_;
     MemoryStore base_;
@@ -222,6 +226,28 @@ class KeyringStore final : public ServiceSecretStore {
   private:
     const std::shared_ptr<Keyring> keyring_;
     const std::shared_ptr<ServiceSecretStore> base_;
+};
+/// The keys of the device, which may not open for a reason nobody knows, or for want of a password.
+class KeysStore final : public DeviceSecretStore {
+  public:
+    explicit KeysStore(std::shared_ptr<DeviceSecretStore> base) : base_(std::move(base)) {}
+    std::atomic<bool> is_sealed{false}, is_locked{false};
+    std::optional<Bytes> Read() override {
+        if (is_locked) throw StoreLockedError("Keys", 2);
+        if (is_sealed) throw SystemError("Keys", 1);
+        return base_->Read();
+    }
+    void Write(const Bytes& data) override {
+        base_->Write(data);
+        is_sealed = false;
+    }
+    void Delete() override {
+        base_->Delete();
+        is_sealed = false;
+    }
+
+  private:
+    const std::shared_ptr<DeviceSecretStore> base_;
 };
 } // namespace
 
@@ -274,6 +300,65 @@ TEST(user_service, TheUserIsAskedForThePasswordAgain) {
     program.SignIn();
     page.SignOut();
     CHECK(page.state().phase == Phase::SignedOut && !page.state().error);
+}
+
+/// The keys of the device were lost together with the sign-in: a new sign-in is enough to go on.
+TEST(user_service, KeysThatWereLostWithTheSignInAreMadeAnew) {
+    const auto devices = std::make_shared<ContractSite>();
+    Program program(devices, Platform::Windows, "办公室的电脑");
+    program.SignIn();
+    EVENTUALLY(program.devices().is_signed_in && program.device_secrets->Read());
+    const auto keys = std::make_shared<KeysStore>(program.device_secrets);
+    program.device_store = keys;
+    // Starts again, with a sign-in that opens or not.
+    const auto restart = [&](std::set<std::string> sealed) {
+        // The follower may still be writing.
+        program.service.reset();
+        const auto stored = std::make_shared<SealedStore>(std::move(sealed));
+        if (const auto credentials = program.secrets->Read(ServiceAccount::kCredentialsKey)) stored->Put(ServiceAccount::kCredentialsKey, *credentials);
+        program.store = stored;
+        program.Open();
+        program.service->ShowDevices();
+    };
+    const auto is_well = [&] { return program.devices().is_signed_in && !program.devices().problem && program.device_secrets->Read().has_value(); };
+    const auto identity = [&] {
+        const auto data = program.device_secrets->Read();
+        REQUIRE(data.has_value());
+        return DeviceVault::Decode(*data).Identity().id();
+    };
+    const auto first = identity();
+
+    // The keys do not open, but nothing is wrong with the sign-in: that is no reason to lose them.
+    keys->is_sealed = true;
+    restart({});
+    program.SignIn();
+    Sleep(0.1);
+    CHECK(keys->is_sealed && identity() == first);
+    keys->is_sealed = false;
+
+    // They open: a new sign-in leaves them alone.
+    restart({ServiceAccount::kCredentialsKey});
+    program.SignIn();
+    EVENTUALLY(is_well());
+    CHECK(identity() == first);
+
+    // They want a password: they are not lost.
+    keys->is_locked = true;
+    restart({ServiceAccount::kCredentialsKey});
+    program.SignIn();
+    Sleep(0.1);
+    CHECK(identity() == first);
+    keys->is_locked = false;
+
+    // Neither opens. Looking changes nothing.
+    keys->is_sealed = true;
+    restart({ServiceAccount::kCredentialsKey});
+    program.service->devices().Refresh();
+    CHECK(program.service->page().state().error && program.service->page().state().error->IsStoreLocked());
+    CHECK(keys->is_sealed && identity() == first);
+    program.SignIn();
+    EVENTUALLY(is_well());
+    CHECK(!keys->is_sealed && identity() != first);
 }
 
 /// Follows `checkMachine` of the macOS app.

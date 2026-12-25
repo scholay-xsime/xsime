@@ -3,6 +3,7 @@
 #include "service_ai.hpp"
 #include "service_client.hpp"
 #include "visits.hpp"
+#include <atomic>
 #include <filesystem>
 #include <functional>
 #include <future>
@@ -120,6 +121,8 @@ class ServiceAccount {
     ServiceSignInRequest BeginSignIn(std::string_view address) const;
     /// Finishes a sign-in with the address the browser came back with, and stores the session.
     ServiceCredentials CompleteSignIn(const ServiceSignInRequest& request, std::string_view callback, const std::string& device_name, const CancelToken& cancel = {});
+    /// Whether the last sign-in from here took the place of one that could not be read.
+    bool HasReplacedUnreadable() const { return has_replaced_unreadable_; }
     /// Why the service ended the sign-in that was here, until there is a new one or the user
     /// signs out. Another process is often the one that is told, and this one has the page to
     /// say it on.
@@ -214,6 +217,7 @@ class ServiceAccount {
     /// read from the store under it is still there when it is written.
     mutable std::mutex mutex_;
     std::optional<std::shared_future<ServiceCredentials>> refreshing_;
+    std::atomic<bool> has_replaced_unreadable_{false};
     /// How often the account's choice was changed from here, to tell an older answer by.
     int choices_ = 0;
     /// The spelling of each level of thinking the service took last.

@@ -100,6 +100,10 @@ void DeviceLink::SignedOut() {
     const DeviceLinkBody::Call call(*body_);
     body_->SignedOut();
 }
+void DeviceLink::SignInReplaced() {
+    const DeviceLinkBody::Call call(*body_);
+    body_->SignInReplaced();
+}
 void DeviceLink::LoadDevices() {
     const DeviceLinkBody::Call call(*body_);
     body_->LoadDevices();
@@ -430,14 +434,20 @@ DeviceVault DeviceLinkBody::OwnVault() {
 }
 
 void DeviceLinkBody::Forget() {
-    Alone([&] {
-        storage_.Erase();
-        vault_.reset();
-        is_registered_ = false;
-        listed_.reset();
-        used_hosts_.clear();
-        used_guests_.clear();
-    });
+    Alone([&] { Erase(); });
+    ShowForgotten();
+}
+
+void DeviceLinkBody::Erase() {
+    storage_.Erase();
+    vault_.reset();
+    is_registered_ = false;
+    listed_.reset();
+    used_hosts_.clear();
+    used_guests_.clear();
+}
+
+void DeviceLinkBody::ShowForgotten() {
     EndPairing(DevicePairingState());
     is_clock_behind_ = false;
     Publish([](auto& state) {
@@ -513,6 +523,24 @@ void DeviceLinkBody::SignedOut() {
         NoteCurrent();
     }
     Publish();
+}
+
+void DeviceLinkBody::SignInReplaced() {
+    try {
+        const bool are_gone = Alone([&] {
+            // The store has just taken the new sign-in, so it is at work. A file that another
+            // program has open for a moment must not cost the keys.
+            for (int looks = 0; looks < 3; ++looks) {
+                if (looks > 0 && !closing_.token().Sleep(0.2)) return false;
+                if (!storage_.AreKeysSealed()) return false;
+            }
+            Erase();
+            return true;
+        });
+        if (are_gone) ShowForgotten();
+    } catch (const std::exception&) {
+        NoteCurrent();
+    }
 }
 
 bool DeviceLinkBody::IsPairing() const {

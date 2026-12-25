@@ -206,6 +206,10 @@ not come back by itself for half an hour, but it does for what the user does: op
 犀术AI does not count, because a plug-in may ask while the user types. A store that asks for a password
 throws `StoreLockedError` when it does not get one, and takes `AskAgain` as the user's own wish.
 
+A new sign-in takes the place of one that does not open. If the keys of the device do not open
+either, and not for want of a password, they are given up then, and the computer is a new device to
+the others.
+
 ## Encryption
 
 `crypto.hpp` is the one interface: Ed25519, X25519, ChaCha20-Poly1305, HKDF and HMAC with SHA-256,

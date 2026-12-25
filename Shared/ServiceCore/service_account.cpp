@@ -121,7 +121,9 @@ ServiceCredentials ServiceAccount::CompleteSignIn(const ServiceSignInRequest& re
     const std::lock_guard<std::mutex> lock(mutex_);
     // Now, and not before the browser was opened: the user may have closed a question since.
     AskAgain();
+    const bool was_readable = IsReadable();
     store_->Write(kCredentialsKey, next.Encode());
+    has_replaced_unreadable_ = !was_readable;
     try {
         store_->Delete(kEndingKey);
     } catch (const SystemError&) {

@@ -23,7 +23,7 @@ UserService::UserService(UserServiceParts parts)
       page_(std::make_unique<ServiceAccountModel>(account_, parts.address, parts.device_name,
                                                   ServiceAccountListener{[this] { Changed(); },
                                                                          // Signed out by the user, or the account is gone. What belonged to it here goes as well.
-                                                                         [this] { devices_->SignedOut(); }},
+                                                                         [this] { devices_->SignedOut(); }, [this] { devices_->SignInReplaced(); }},
                                                   parts.now)) {
     teller_ = std::thread([this] { Tell(); });
     follower_ = std::thread([this] { Follow(); });

@@ -2,6 +2,7 @@
 #include "device_cloud.hpp"
 #include "json_reading.hpp"
 #include "private_file.hpp"
+#include "service_error.hpp"
 #include <algorithm>
 #include <limits>
 
@@ -549,6 +550,16 @@ std::optional<DeviceVault> DeviceStorage::StoredVault() const {
     if (host_ && host_->empty()) Unavailable();
     const auto data = Reaching([&] { return secrets_->Read(); });
     return data ? std::optional(DeviceVault::Decode(*data)) : std::nullopt;
+}
+
+bool DeviceStorage::AreKeysSealed() const {
+    try {
+        (void)secrets_->Read();
+    } catch (const StoreLockedError&) {
+    } catch (const SystemError&) {
+        return true;
+    }
+    return false;
 }
 
 bool DeviceStorage::NeedsRepair(std::uint64_t now) const {
