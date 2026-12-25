@@ -55,8 +55,9 @@ public:
     // Describes the entry itself. Never follows a link; a Windows reparse
     // point other than a cloud program's placeholder is a Link.
     virtual Item Inspect(const fs::path& path) = 0;
-    // UTF-8 names. Leaves out items the system marks as hidden (desktop.ini);
-    // names starting with a dot may be included, the engine skips them.
+    // UTF-8 names; U+FFFD stands for what is not valid in one. Leaves out
+    // items the system marks as hidden (desktop.ini); names starting with a
+    // dot may be included, the engine skips them.
     virtual std::vector<std::string> List(const fs::path& directory) = 0;
     // The whole ordinary file, 1..maximum bytes. UnsafeItem for anything else,
     // for links, and for hard links unless place is Media. Conflict when the
@@ -130,8 +131,9 @@ public:
     // library, or empty. Call it when the person chooses a folder.
     static std::string PrepareLibrary(const fs::path& cloud_root, Files& files, const Hooks& hooks = {},
                                       std::string_view preferred_id = {});
-    // One pass in both directions. A Failure leaves both sides usable; the
-    // next pass continues from there.
+    // One pass in both directions. Unavailable when the folder is not a
+    // library (any more): only PrepareLibrary makes one. A Failure leaves both
+    // sides usable; the next pass continues from there.
     Result Synchronize();
 
 private:

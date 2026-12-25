@@ -110,6 +110,8 @@ struct Observation {
 using Cloud = CloudDocument;
 using Local = LocalDocument;
 
+std::string OpenLibrary(const Layout& layout, Files& files, const Hooks& hooks, std::string id, bool create);
+
 class Pass {
 public:
     Pass(const Options& options, Files& files, const Hooks& hooks)
@@ -289,7 +291,7 @@ std::map<std::string, fs::path> Pass::Scan(const fs::path& directory, const char
         if (name.empty() || name[0] == '.') continue;
         if (++count > kMaximumRecords) throw Failure(Error::UnsafeItem, text::Utf8(directory));
         const auto path = directory / text::Path(name);
-        const auto what = ClassifyCloudName(name, extension);
+        const auto what = name.find("\xEF\xBF\xBD") == name.npos ? ClassifyCloudName(name, extension) : CloudName();
         switch (what.kind) {
         case CloudName::Kind::Unknown: Damaged(path); break;
         case CloudName::Kind::Arriving: pending->insert(what.id); break;
@@ -698,24 +700,29 @@ void Pass::Entry(const std::string& id) {
     }
 }
 
+// Only for the number on screen: the pass is done and saved. What does not
+// belong there is left alone.
 int Pass::RetainedConflicts() {
-    std::size_t count = 0, folders = 0;
-    for (const auto& name : files_.List(layout_.conflicts)) {
-        if (name.empty() || name[0] == '.') continue;
-        const auto directory = layout_.conflicts / text::Path(name);
-        if (++folders > kMaximumRecords || files_.Inspect(directory).kind != ItemKind::Directory)
-            throw Failure(Error::UnsafeItem, text::Utf8(directory));
-        for (const auto& file : files_.List(directory)) {
-            if (file.empty() || file[0] == '.') continue;
-            const auto path = directory / text::Path(file);
-            const auto extension = path.extension();
-            if (!IsArrivingName(file) && ((extension != ".md" && extension != ".json") ||
-                                          files_.Inspect(path).kind != ItemKind::File))
-                throw Failure(Error::UnsafeItem, text::Utf8(path));
-            if (++count > 100000) throw Failure(Error::UnsafeItem, text::Utf8(directory));
+    int count = 0;
+    std::size_t folders = 0;
+    try {
+        for (const auto& name : files_.List(layout_.conflicts)) {
+            if (name.empty() || name[0] == '.') continue;
+            const auto directory = layout_.conflicts / text::Path(name);
+            if (files_.Inspect(directory).kind != ItemKind::Directory) continue;
+            if (++folders > kMaximumRecords) break;
+            for (const auto& file : files_.List(directory)) {
+                if (file.empty() || file[0] == '.') continue;
+                const auto path = directory / text::Path(file);
+                const auto extension = path.extension();
+                if (IsArrivingName(file) || ((extension == ".md" || extension == ".json") &&
+                                             files_.Inspect(path).kind == ItemKind::File)) ++count;
+                if (count >= 100000) return count;
+            }
         }
+    } catch (const Failure&) {
     }
-    return static_cast<int>(count);
+    return count;
 }
 
 Result Pass::Run() {
@@ -723,13 +730,7 @@ Result Pass::Run() {
     files_.EnsureDirectory(state_directory, Place::Library);
     const auto guard = files_.Lock(state_directory / ".lock"); // one pass at a time on this device
     RequireRoot(layout_, files_);
-    // An unmounted cloud drive leaves an empty folder. Filling it would hide
-    // the notes under the mount and lose track of the real cloud versions.
-    // A state file, damaged or not, says that this device has synced here.
-    if (files_.Inspect(options_.state_file).kind != ItemKind::Missing &&
-        files_.Inspect(layout_.marker).kind == ItemKind::Missing)
-        throw Failure(Error::Unavailable, "文件夹里没有原来的同步内容，可能云盘还没有挂载或没有下载完");
-    Engine::PrepareLibrary(layout_.root, files_, hooks_, options_.library_id);
+    OpenLibrary(layout_, files_, hooks_, options_.library_id, false);
     auto saved = ReadState();
 
     local_ = library_.Load();
@@ -779,6 +780,39 @@ Result Pass::Run() {
     WriteState();
     result_.conflicts = std::max(result_.conflicts, RetainedConflicts());
     return result_;
+}
+
+// With an empty id any library will do.
+std::string OpenLibrary(const Layout& layout, Files& files, const Hooks& hooks, std::string id, bool create) {
+    RequireRoot(layout, files);
+    if (files.Inspect(layout.marker).kind != ItemKind::Missing) {
+        files.EnsureDirectory(layout.marker_directory, Place::Cloud);
+        if (files.IsPlaceholder(layout.marker)) throw Failure(Error::Unavailable, "云盘还没有下载完");
+        const auto marker = Json::parse(files.Read(layout.marker, kMaximumMarkerBytes, Place::Cloud), nullptr, false);
+        const auto format = StringField(marker, "format");
+        const auto found = UuidField(marker, "libraryID");
+        if (!format || !found || !Field(marker, "version")) throw Failure(Error::InvalidRoot, "已有的同步标记无法读取");
+        if (*format != "rimes-capsule-sync" || !IsVersion(marker, 1) || (!id.empty() && *found != id))
+            throw Failure(Error::InvalidRoot, "已有目录属于另一个或不兼容的 Capsule 镜像");
+        id = *found;
+    } else if (!create) {
+        // Choosing the folder wrote the marker. An unmounted cloud drive leaves
+        // an empty folder; filling it would hide the notes under the mount and
+        // lose track of the real cloud versions.
+        throw Failure(Error::Unavailable, "文件夹里没有原来的同步内容，可能云盘还没有挂载或没有下载完");
+    } else {
+        // Dot names belong to the sync program (.stfolder), not the person.
+        for (const auto& name : files.List(layout.root))
+            if (!name.empty() && name[0] != '.')
+                throw Failure(Error::InvalidRoot, "请选择空文件夹，或选择已有的 Capsule 同步文件夹");
+        if (id.empty()) id = text::Lower(hooks.new_uuid());
+        files.EnsureDirectory(layout.marker_directory, Place::Cloud);
+        files.Write(layout.marker, text::PrettyJson({{"format", "rimes-capsule-sync"}, {"version", 1},
+            {"libraryID", text::Upper(id)}}), true);
+    }
+    for (const auto& path : {layout.version, layout.entries, layout.assets, layout.tombstones, layout.conflicts})
+        files.EnsureDirectory(path, Place::Cloud);
+    return id;
 }
 } // namespace
 
@@ -858,38 +892,13 @@ Engine::Engine(Options options, Files& files, Hooks hooks)
 std::string Engine::PrepareLibrary(const fs::path& cloud_root, Files& files, const Hooks& raw_hooks,
                                    std::string_view preferred_id) {
     return Guarded([&] {
-        const auto hooks = WithDefaults(raw_hooks);
-        const Layout layout(cloud_root);
-        RequireRoot(layout, files);
         std::string id;
         if (!preferred_id.empty()) {
             const auto preferred = text::ParseUuid(preferred_id);
             if (!preferred) throw Failure(Error::InvalidRoot, "同步库标识不一致");
             id = *preferred;
         }
-        if (files.Inspect(layout.marker).kind != ItemKind::Missing) {
-            files.EnsureDirectory(layout.marker_directory, Place::Cloud);
-            if (files.IsPlaceholder(layout.marker)) throw Failure(Error::Unavailable, "云盘还没有下载完");
-            const auto marker = Json::parse(files.Read(layout.marker, kMaximumMarkerBytes, Place::Cloud), nullptr, false);
-            const auto format = StringField(marker, "format");
-            const auto found = UuidField(marker, "libraryID");
-            if (!format || !found || !Field(marker, "version")) throw Failure(Error::InvalidRoot, "已有的同步标记无法读取");
-            if (*format != "rimes-capsule-sync" || !IsVersion(marker, 1) || (!id.empty() && *found != id))
-                throw Failure(Error::InvalidRoot, "已有目录属于另一个或不兼容的 Capsule 镜像");
-            id = *found;
-        } else {
-            // Dot names belong to the sync program (.stfolder), not the person.
-            for (const auto& name : files.List(layout.root))
-                if (!name.empty() && name[0] != '.')
-                    throw Failure(Error::InvalidRoot, "请选择空文件夹，或选择已有的 Capsule 同步文件夹");
-            if (id.empty()) id = text::Lower(hooks.new_uuid());
-            files.EnsureDirectory(layout.marker_directory, Place::Cloud);
-            files.Write(layout.marker, text::PrettyJson({{"format", "rimes-capsule-sync"}, {"version", 1},
-                {"libraryID", text::Upper(id)}}), true);
-        }
-        for (const auto& path : {layout.version, layout.entries, layout.assets, layout.tombstones, layout.conflicts})
-            files.EnsureDirectory(path, Place::Cloud);
-        return id;
+        return OpenLibrary(Layout(cloud_root), files, WithDefaults(raw_hooks), id, true);
     });
 }
 

@@ -294,7 +294,12 @@ const std::map<std::string, std::vector<Json>> kGoesOn = {
     {"unknown file", {{1, 0, 0, 0, 0}, {0, 1, 0, 0, 0}, {0, 0, 0, 0, 0}}},
     {"malformed tombstone", {{1, 0, 0, 0, 0}, {0, 0, 0, 0, 0}, {0, 0, 0, 0, 0}}},
     {"tombstone for another id", {{1, 0, 0, 0, 0}, {0, 1, 0, 0, 0}, {0, 0, 0, 0, 0}}},
+    {"conflicts folder is a file", {{1, 0, 0, 0, 0}, {0, 1, 0, 0, 0}, {0, 0, 0, 0, 0}}},
+    {"stray file among conflicts", {{1, 0, 0, 0, 0}, {0, 1, 0, 0, 0}, {0, 0, 0, 0, 0}}},
+    {"conflict folder is a link", {{1, 0, 0, 0, 0}, {0, 1, 0, 0, 0}, {0, 0, 0, 0, 0}}},
 };
+// The Mac stopped only after its work was done: the files are the same.
+const std::set<std::string> kSameFiles = {"conflicts folder is a file", "stray file among conflicts", "conflict folder is a link"};
 void ReplayScenario(const Json& scenario, std::size_t index, const char* dump) {
     World world("scenario", scenario.at("devices").get<std::size_t>());
     std::size_t syncs = 0;
@@ -333,6 +338,8 @@ void ReplayScenario(const Json& scenario, std::size_t index, const char* dump) {
             const auto label = scenario.at("name").get<std::string>() + " sync " + std::to_string(syncs++);
             if (const auto ours = kGoesOn.find(scenario.at("name")); ours != kGoesOn.end()) {
                 Check(result == ours->second.at(syncs - 1), label + ": " + result.dump());
+                if (kSameFiles.count(ours->first))
+                    Check(Json(text::Sha256(snapshot).substr(0, 16)) == step.at("snapshot"), label + ": files differ");
                 continue;
             }
             Check(result == step.at("result"), label + ": " + result.dump() + ", Mac " + step.at("result").dump());
@@ -595,6 +602,48 @@ void BadFiles() {
         world.Sync(1);
         Check(fs::exists(world.Cloud("tombstones/" + kOther + ".json")) && fs::exists(world.Cloud("tombstones/" + kNote + ".json")), "until the listing is complete");
     }
+    // Strays among the conflicts are neither counted nor a failure.
+    {
+        World world("strays", 2);
+        Put(world.Entry(0, kNote), Document(kNote, "note", "标题", "正文"));
+        world.Sync(0);
+        world.Sync(1);
+        Edit(world.Entry(0, kNote), std::nullopt, "零", false);
+        Edit(world.Entry(1, kNote), std::nullopt, "一", false);
+        world.Sync(0);
+        const auto folder = world.Cloud("conflicts/" + kNote);
+        Expect(world.Sync(1), 0, 1, 0, 1, 0, "one kept version");
+        Put(world.Cloud("conflicts/x"), "x");
+        Put(folder / "x.txt", "x");
+        fs::create_directory(folder / "x.md");
+        fs::create_directory_symlink(world.root, world.Cloud("conflicts/link"));
+        Edit(world.Entry(1, kNote), std::nullopt, "二", false);
+        const auto result = world.Sync(1);
+        Expect(result, 1, 0, 0, 1, 0, "strays among the conflicts");
+        Check(!result.damaged && fs::exists(folder / "x.txt"), "are left alone");
+    }
+    // A name of another system, on both sides.
+    {
+        World world("names", 2);
+        for (const auto& id : {kNote, kOther}) Put(world.Entry(0, id), Document(id, "note", "标题", "正文"));
+        world.Sync(0);
+        const auto strange = [](const std::string& start) { return start + "\xb1\xca.md"; };
+        std::error_code refused; // by the file system of a Mac
+        for (const auto& path : {world.Local(0) / "entries" / strange(third), world.Cloud("entries") / strange(third),
+                                 world.Cloud("tombstones") / strange(""), world.Cloud("conflicts") / strange("")})
+            std::ofstream(path) << "x";
+        if (fs::exists(world.Cloud("entries") / strange(third), refused)) {
+            const auto result = world.Sync(1);
+            Expect(result, 0, 2, 0, 0, 0, "a name that is not UTF-8");
+            Check(result.damaged == 2 && result.damaged_files.front() == "v1/entries/" + third + "\uFFFD\uFFFD.md" &&
+                      text::ValidUtf8(CompletionMessage(result)), "is named: " + CompletionMessage(result));
+            fs::remove(world.Entry(0, kOther));
+            Check(world.Sync(0).deletions_wait && fs::exists(world.CloudEntry(kOther)), "and may be the missing one");
+            fs::remove(world.Cloud("entries") / strange(third));
+            fs::remove(world.Cloud("tombstones") / strange(""));
+            Expect(world.Sync(0), 0, 0, 1, 0, 0, "without it the deletion goes on");
+        }
+    }
     // Media.
     {
         World world("bad-media", 2);
@@ -718,8 +767,12 @@ void Mounts() {
         Put(world.StateFile(0), damaged);
         Check(Kind([&] { world.Sync(0); }) == "Unavailable" && fs::is_empty(world.root / "cloud"), "damaged state, empty mount point");
     }
+    // Nor does a missing one.
+    fs::remove(world.StateFile(0));
+    Check(Kind([&] { world.Sync(0); }) == "Unavailable" && fs::is_empty(world.root / "cloud"), "no state, empty mount point");
     fs::remove(world.root / "cloud");
     fs::rename(world.root / "drive", world.root / "cloud");
+    Expect(world.Sync(0), 0, 0, 0, 0, 0, "no state, mounted again");
     Put(world.StateFile(0), "");
     Expect(world.Sync(0), 0, 0, 0, 0, 0, "damaged state, mounted again");
     // Choosing an emptied folder again is how a person rebuilds it.
