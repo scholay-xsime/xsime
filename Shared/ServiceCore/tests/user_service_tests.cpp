@@ -1,5 +1,6 @@
 // The account and the device put together, and a sign-in that knows its machine.
 #include "../machine_store.hpp"
+#include "../service_text.hpp"
 #include "../user_service.hpp"
 #include "whole_site.hpp"
 
@@ -15,7 +16,7 @@ struct Program {
     void Open() {
         UserServiceParts parts;
         parts.transport = site;
-        parts.secrets = secrets;
+        parts.secrets = store ? store : secrets;
         parts.device_secrets = device_secrets;
         parts.folder = folder / "service";
         parts.platform = platform;
@@ -40,6 +41,8 @@ struct Program {
     const std::shared_ptr<MemoryDeviceSecretStore> device_secrets = std::make_shared<MemoryDeviceSecretStore>();
     const std::shared_ptr<TestInbox> inbox = std::make_shared<TestInbox>();
     const std::shared_ptr<TestSettings> settings = std::make_shared<TestSettings>(SettingValues{});
+    /// In place of `secrets`, from the next `Open`.
+    std::shared_ptr<ServiceSecretStore> store;
     std::unique_ptr<UserService> service;
 };
 
@@ -195,6 +198,82 @@ TEST(user_service, ASignInThatDoesNotOpenIsReplaced) {
     ServiceAccountModel other(unsure, "https://svc.test", "电脑");
     other.SignIn([&](const std::string& address) { return site->Agree(address); });
     CHECK(other.state().phase == Phase::SignedOut && other.state().error && account->Credentials().has_value());
+}
+
+namespace {
+/// A keyring that is locked, and whose question for the password the user closes each time.
+struct Keyring {
+    std::atomic<bool> is_locked{false}, may_ask{true};
+    std::atomic<int> questions{0};
+    void Open() {
+        if (!is_locked) return;
+        if (may_ask.exchange(false)) ++questions;
+        throw StoreLockedError("Keyring: locked", 2);
+    }
+};
+class KeyringStore final : public ServiceSecretStore {
+  public:
+    KeyringStore(std::shared_ptr<Keyring> keyring, std::shared_ptr<ServiceSecretStore> base) : keyring_(std::move(keyring)), base_(std::move(base)) {}
+    std::optional<Bytes> Read(const std::string& key) override { return keyring_->Open(), base_->Read(key); }
+    void Write(const std::string& key, const Bytes& data) override { keyring_->Open(), base_->Write(key, data); }
+    void Delete(const std::string& key) override { keyring_->Open(), base_->Delete(key); }
+    void AskAgain() override { keyring_->may_ask = true; }
+
+  private:
+    const std::shared_ptr<Keyring> keyring_;
+    const std::shared_ptr<ServiceSecretStore> base_;
+};
+} // namespace
+
+/// The question comes once for each thing the user does, and never by itself. What is said is a
+/// sentence, not the system's words.
+TEST(user_service, TheUserIsAskedForThePasswordAgain) {
+    const auto devices = std::make_shared<ContractSite>();
+    Program program(devices, Platform::Linux, "书房的电脑");
+    const auto keyring = std::make_shared<Keyring>();
+    program.store = std::make_shared<MachineBoundStore>(std::make_shared<KeyringStore>(keyring, program.secrets), "here");
+    program.Open();
+    program.SignIn();
+    EVENTUALLY(program.devices().is_signed_in && program.device_secrets->Read());
+    // The program starts again, and the keyring is locked.
+    program.service.reset();
+    keyring->is_locked = true;
+    program.Open();
+    auto& page = program.service->page();
+    program.service->Start();
+    page.Load();
+    CHECK_EQ(keyring->questions.load(), 1);
+    const auto says = [&](const char* where) {
+        REQUIRE(page.state().error);
+        CHECK_MSG(page.state().error->IsStoreLocked(), where);
+        CHECK_EQ(service_text::Message(*page.state().error, true), "登录信息暂时读不出来，请稍后再试，或重新登录。");
+    };
+    says("at the start");
+    page.Load();
+    program.service->devices().Refresh();
+    CHECK_EQ_MSG(keyring->questions.load(), 1, "nobody did anything");
+    program.service->ShowAccount();
+    CHECK_EQ_MSG(keyring->questions.load(), 2, "a page was opened");
+    says("the page");
+    page.SignOut();
+    CHECK_EQ(keyring->questions.load(), 3);
+    says("signing out");
+    keyring->is_locked = false;
+    program.service->ShowAccount();
+    CHECK(page.state().phase == Phase::SignedIn && !page.state().error);
+    // It is locked again while the page is open.
+    keyring->is_locked = true;
+    CHECK(!page.ForgetConversations());
+    CHECK_EQ(keyring->questions.load(), 4);
+    says("deleting the conversations");
+    CHECK(page.state().phase == Phase::SignedIn);
+    page.SignIn([&](const std::string& address) { return program.site->account.Agree(address); });
+    CHECK_EQ_MSG(keyring->questions.load(), 5, "once, although it is read and written");
+    says("signing in");
+    keyring->is_locked = false;
+    program.SignIn();
+    page.SignOut();
+    CHECK(page.state().phase == Phase::SignedOut && !page.state().error);
 }
 
 /// Follows `checkMachine` of the macOS app.

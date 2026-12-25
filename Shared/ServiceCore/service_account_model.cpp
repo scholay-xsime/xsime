@@ -111,6 +111,8 @@ ServiceError ServiceAccountModel::Failure(const std::exception_ptr& error) const
         failure = ServiceError(0, "network", network.what());
     } catch (const CancelledError&) {
         failure = ServiceError(0, "cancelled");
+    } catch (const SystemError& trouble) {
+        failure = account_->Trouble(trouble);
     } catch (const std::exception& other) {
         failure = ServiceError(0, other.what());
     }
@@ -181,7 +183,7 @@ void ServiceAccountModel::Load(const CancelToken& cancel) {
     }
     // It does open after all.
     const auto clear = [](ServiceAccountState& state) {
-        if (state.error == ServiceError::StoreLocked()) state.error.reset();
+        if (state.error && state.error->IsStoreLocked()) state.error.reset();
     };
     if (!stored) {
         const auto ending = account_->Ending();

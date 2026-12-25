@@ -277,6 +277,9 @@ std::string ServiceBridge::Call(const std::string& name, const std::string& text
         return Failure("cloud", error.code, device_link_text::Service(error, chinese, false));
     } catch (const StorageError&) {
         return Failure("storage", "storage", device_link_text::Problem({DeviceLinkProblem::Kind::Storage}, chinese));
+    } catch (const SystemError& error) {
+        const auto trouble = service_.account().Trouble(error);
+        return Failure("system", trouble.code, service_text::Message(trouble, chinese));
     } catch (const ArgumentError& error) {
         return Failure("argument", "argument", error.what());
     } catch (const std::exception& error) {

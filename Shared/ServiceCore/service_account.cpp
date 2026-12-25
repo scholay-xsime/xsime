@@ -86,6 +86,13 @@ bool ServiceAccount::IsReadable() const {
     }
 }
 
+ServiceError ServiceAccount::Trouble(const SystemError& error) const {
+    if (dynamic_cast<const StoreLockedError*>(&error) == nullptr && IsReadable()) return {0, error.what()};
+    auto locked = ServiceError::StoreLocked();
+    locked.message = error.what();
+    return locked;
+}
+
 void ServiceAccount::Close() {
     CallOff();
     visits_.WaitForOthers();
@@ -112,6 +119,8 @@ ServiceCredentials ServiceAccount::CompleteSignIn(const ServiceSignInRequest& re
     const ServiceClient client(request.address, transport_);
     const auto next = FromTokens(client.Exchange(code, request, device_name, cancel), client.origin());
     const std::lock_guard<std::mutex> lock(mutex_);
+    // Now, and not before the browser was opened: the user may have closed a question since.
+    AskAgain();
     store_->Write(kCredentialsKey, next.Encode());
     try {
         store_->Delete(kEndingKey);
@@ -325,6 +334,7 @@ ServiceCredentials ServiceAccount::Amend(const std::function<void(ServiceCredent
 
 void ServiceAccount::SetImprovement(bool agree, const CancelToken& cancel) {
     const Visits::Visit visit(visits_);
+    AskAgain();
     Authorized([&](const ServiceClient& client, const std::string& token) { client.SetImprovement(agree, built_in_ai::kImproveNotice, token, cancel); });
     {
         const std::lock_guard<std::mutex> lock(mutex_);
@@ -340,6 +350,7 @@ void ServiceAccount::SetImprovement(bool agree, const CancelToken& cancel) {
 
 void ServiceAccount::CheckSession() {
     const Visits::Visit visit(visits_);
+    AskAgain();
     const auto current = Stored();
     if (!current) throw ServiceError::SignedOut();
     (void)Refreshed(*current);
@@ -349,6 +360,7 @@ void ServiceAccount::CheckSession() {
 
 void ServiceAccount::DeleteAccount(const std::string& password, const CancelToken& cancel) {
     const Visits::Visit visit(visits_);
+    AskAgain();
     Authorized([&](const ServiceClient& client, const std::string& token) { client.DeleteAccount(token, password, cancel); });
     try {
         Forget();
@@ -370,6 +382,7 @@ void ServiceAccount::Forget() {
 
 void ServiceAccount::SignOut() {
     const Visits::Visit visit(visits_);
+    AskAgain();
     // A store that does not open would keep the sign-in. Nobody is to be told that it is gone then.
     if (const auto current = Stored()) {
         try {
@@ -409,6 +422,7 @@ std::string ServiceAccount::AskAi(const AiQuestion& question, const AiProgress& 
 
 void ServiceAccount::ForgetConversations(const CancelToken& cancel) {
     const Visits::Visit visit(visits_);
+    AskAgain();
     Authorized([&](const ServiceClient& client, const std::string& token) { client.ForgetConversations(token, cancel); });
 }
 

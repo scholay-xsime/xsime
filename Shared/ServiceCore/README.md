@@ -104,6 +104,7 @@ Membership is given by the owner of XSIME. No page may sound as if it could be b
 `user.account().AskAi(question, progress, cancel)` returns the whole answer; `progress` gets the
 answer and the thinking so far. On `ServiceError` show `account().Explain(error, chinese)`, which
 also words the refusal of the safety review and names the time a used-up period starts again. On
+`SystemError`, as while a keyring is locked, show `Message(account().Trouble(error), chinese)`. On
 any failure take what `progress` showed off the screen. The label `AiGenerated` stays beside every
 answer.
 
@@ -198,6 +199,12 @@ A store answers one of three ways, and a new one has to as well: the item; nothi
 can never be opened again (it is damaged, or its key stayed on another machine), which is left where
 it is until something new replaces it; or an error, when it cannot tell now, as while a keyring is
 locked. Taking an error for nothing would sign the user out and give up the keys of the device.
+
+A keyring that is locked asks the user for its password. When the user closes that question it does
+not come back by itself for half an hour, but it does for what the user does: opening a page
+(`ShowAccount`, `ShowDevices`), signing in or out, pairing, sending a text and so on. A question of
+犀术AI does not count, because a plug-in may ask while the user types. A store that asks for a password
+throws `StoreLockedError` when it does not get one, and takes `AskAgain` as the user's own wish.
 
 ## Encryption
 

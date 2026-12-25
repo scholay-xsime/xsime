@@ -384,7 +384,7 @@ TEST(platform, AKeyringThatStaysLocked) {
     const auto is_refused = [](const std::function<void()>& work) {
         try {
             work();
-        } catch (const SystemError&) {
+        } catch (const StoreLockedError&) {
             return true;
         }
         return false;
@@ -397,6 +397,9 @@ TEST(platform, AKeyringThatStaysLocked) {
     CHECK(is_refused([&] { device->Delete(); }));
     CHECK(is_refused([&] { store->Write("locked", "{}"); }));
     CHECK(is_refused([&] { store->Write("another", "{}"); }));
+    store->AskAgain();
+    device->AskAgain();
+    CHECK(is_refused([&] { store->Read("locked"); }));
     REQUIRE(keyring.Open());
     CHECK(store->Read("locked") == Bytes("{\"a\":1}"));
     CHECK(device->Read() == Bytes("keys"));

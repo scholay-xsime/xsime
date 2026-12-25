@@ -22,6 +22,10 @@ class ServiceSecretStore {
     virtual std::optional<Bytes> Read(const std::string& key) = 0;
     virtual void Write(const std::string& key, const Bytes& data) = 0;
     virtual void Delete(const std::string& key) = 0;
+    /// The user has just done something that needs what is kept here. A store that asks for a
+    /// password may do so again, although the user closed the question a moment ago. Never for
+    /// what runs by itself: the question would come back all the time.
+    virtual void AskAgain() {}
 };
 
 /// A signed-in session as persisted on the device.
@@ -104,6 +108,12 @@ class ServiceAccount {
     /// False when the store itself cannot be read now, as while it is locked. Nothing is known
     /// of the session then, and it must not be taken for a signed-out one.
     bool IsReadable() const;
+    /// The user has opened a page that needs the sign-in: see `ServiceSecretStore::AskAgain`. The
+    /// methods here for what only a user does (signing in and out, deleting, the choice about
+    /// conversations) do this by themselves.
+    void AskAgain() const { store_->AskAgain(); }
+    /// What a method here threw, as something that `service_text::Message` has a sentence for.
+    ServiceError Trouble(const SystemError& error) const;
 
     /// Starts a sign-in: the caller opens `url` in the system browser and brings back the
     /// address the page answers with. Nothing is sent or stored yet.

@@ -37,9 +37,11 @@ class ServiceError : public std::exception {
     static ServiceError RefreshBusy() { return {503, "refresh_busy"}; }
 
     /// This device's store for secrets does not open now, so nobody knows whether there is a sign-in.
+    /// `message` may say what the system calls it.
     static ServiceError StoreLocked() { return {0, "store_locked"}; }
 
     bool IsUnauthorized() const { return status == 401; }
+    bool IsStoreLocked() const { return code == "store_locked"; }
     bool IsRefreshBusy() const { return code == "refresh_busy"; }
     /// This device was removed from the account, from here or from another device, and its
     /// sign-in ended with that.
@@ -68,6 +70,12 @@ class SystemError : public std::runtime_error {
   public:
     SystemError(const std::string& where, long long number) : std::runtime_error(where + " " + std::to_string(number)), number(number) {}
     long long number;
+};
+
+/// The store for secrets wants a password, and the user has not given it. Nothing is lost.
+class StoreLockedError : public SystemError {
+  public:
+    using SystemError::SystemError;
 };
 
 } // namespace xsime::service

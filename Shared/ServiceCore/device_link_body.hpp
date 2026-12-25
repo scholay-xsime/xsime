@@ -52,6 +52,8 @@ class DeviceLinkBody {
 
     // All that follow are called with the lock held.
 
+    /// The user has asked for what follows.
+    void AskAgain() { storage_.secrets()->AskAgain(); }
     void Start();
     void Stop();
     void Look();

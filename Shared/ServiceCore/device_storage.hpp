@@ -38,6 +38,8 @@ class DeviceSecretStore {
     virtual std::optional<Bytes> Read() = 0;
     virtual void Write(const Bytes& data) = 0;
     virtual void Delete() = 0;
+    /// See `ServiceSecretStore::AskAgain`.
+    virtual void AskAgain() {}
 };
 
 /// For tests and previews. Nothing is stored.

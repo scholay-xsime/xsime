@@ -137,6 +137,7 @@ void UserService::Stop() { devices_->Stop(); }
 void UserService::Show(bool devices) {
     const Visits::Visit visit(visits_);
     const auto cancel = closing_.token();
+    account_->AskAgain();
     if (WasUsed()) devices_->Start();
     switch (page_->state().phase) {
     case Phase::SignedIn: page_->RefreshIfOlderThan(30, cancel); break;

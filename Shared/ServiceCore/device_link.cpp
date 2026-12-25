@@ -106,19 +106,23 @@ void DeviceLink::LoadDevices() {
 }
 void DeviceLink::Rename(const std::string& name) {
     const DeviceLinkBody::Call call(*body_);
+    body_->AskAgain();
     body_->Rename(name);
 }
 void DeviceLink::Remove(const DeviceId& device) {
     const DeviceId gone = device;
     const DeviceLinkBody::Call call(*body_);
+    body_->AskAgain();
     body_->Remove(gone);
 }
 void DeviceLink::ShowCode() {
     const DeviceLinkBody::Call call(*body_);
+    body_->AskAgain();
     body_->ShowCode();
 }
 void DeviceLink::AllowPairing() {
     const DeviceLinkBody::Call call(*body_);
+    body_->AskAgain();
     body_->AllowPairing();
 }
 void DeviceLink::DeclinePairing() {
@@ -127,6 +131,7 @@ void DeviceLink::DeclinePairing() {
 }
 void DeviceLink::Scan(const std::string& text) {
     const DeviceLinkBody::Call call(*body_);
+    body_->AskAgain();
     body_->Scan(text);
 }
 void DeviceLink::ClosePairing() {
@@ -135,6 +140,7 @@ void DeviceLink::ClosePairing() {
 }
 DeviceTransfer DeviceLink::Send(const std::string& text, const DeviceId& to, const std::string& title) {
     const DeviceLinkBody::Call call(*body_);
+    body_->AskAgain();
     return body_->Send(text, to, title);
 }
 void DeviceLink::InboxHasRoom() {
@@ -143,14 +149,17 @@ void DeviceLink::InboxHasRoom() {
 }
 void DeviceLink::SetSync(bool is_on) {
     const DeviceLinkBody::Call call(*body_);
+    body_->AskAgain();
     body_->SetSync(is_on);
 }
 void DeviceLink::ResetSync() {
     const DeviceLinkBody::Call call(*body_);
+    body_->AskAgain();
     body_->ResetSync();
 }
 void DeviceLink::ClearSync() {
     const DeviceLinkBody::Call call(*body_);
+    body_->AskAgain();
     body_->ClearSync();
 }
 void DeviceLink::SettingsChanged() {
