@@ -22,17 +22,51 @@ const SecretSchema* Schema() {
 void Check(GError* error) {
     if (!error) return;
     const int code = error->code;
+    const bool is_locked = g_error_matches(error, SECRET_ERROR, SECRET_ERROR_IS_LOCKED);
     const std::string where = std::string("Secret Service: ") + (error->message ? error->message : "");
     g_error_free(error);
+    if (is_locked) throw StoreLockedError(where, code);
     throw SystemError(where, code);
 }
 /// The user closed the question for the password. libsecret does not call that an error.
-[[noreturn]] void Locked() { throw SystemError("Secret Service: locked", SECRET_ERROR_IS_LOCKED); }
+[[noreturn]] void Locked() { throw StoreLockedError("Secret Service: locked", SECRET_ERROR_IS_LOCKED); }
 
 struct Unref {
     void operator()(gpointer object) const { g_object_unref(object); }
 };
 using Item = std::unique_ptr<SecretItem, Unref>;
+
+/// The question for the password of the keyring: one for the whole program, whichever store needs
+/// it. Much is read without the user having done anything, so a question that was closed does not
+/// come back for a while, unless the user does something that needs it.
+class Question {
+  public:
+    /// Held while it is on the screen. Whoever needs the same waits for the answer instead of
+    /// asking a second time.
+    std::unique_lock<std::mutex> Turn() { return std::unique_lock<std::mutex>(turn_); }
+    bool MayAsk() const {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        return !closed_at_ || Time::now() - *closed_at_ > std::chrono::minutes(30);
+    }
+    void WasClosed() {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        closed_at_ = Time::now();
+    }
+    void AskAgain() {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        closed_at_.reset();
+    }
+
+  private:
+    using Time = std::chrono::steady_clock;
+    std::mutex turn_;
+    mutable std::mutex mutex_;
+    std::optional<Time::time_point> closed_at_;
+};
+Question& TheQuestion() {
+    static Question question;
+    return question;
+}
 
 /// libsecret's own ways to look up and to clear a password pass over one that stays locked, as if
 /// there were none. Taken for that, a closed question would cost the sign-in and the keys of this
@@ -40,7 +74,7 @@ using Item = std::unique_ptr<SecretItem, Unref>;
 class LibsecretStore final : public ServiceSecretStore {
   public:
     std::optional<Bytes> Read(const std::string& key) override {
-        const auto items = Find(key, false);
+        const auto items = Find(key);
         // There are two when the user has changed the default keyring since. The later one counts.
         const auto last = std::max_element(items.begin(), items.end(), [](const Item& a, const Item& b) { return secret_item_get_modified(a.get()) < secret_item_get_modified(b.get()); });
         if (last == items.end()) return std::nullopt;
@@ -58,13 +92,18 @@ class LibsecretStore final : public ServiceSecretStore {
     void Write(const std::string& key, const Bytes& data) override {
         // Everything that is kept here is JSON.
         if (data.find('\0') != Bytes::npos || !g_utf8_validate(data.data(), static_cast<gssize>(data.size()), nullptr)) throw SystemError("Secret Service: not a text", 0);
+        // This asks by itself, for the password or for one for a new keyring.
+        const auto turn = TheQuestion().Turn();
+        if (!TheQuestion().MayAsk() && !IsDefaultOpen()) Locked();
         GError* error = nullptr;
         const bool is_stored = secret_password_store_sync(Schema(), SECRET_COLLECTION_DEFAULT, "犀术IME 账号", data.c_str(), nullptr, &error, "item", key.c_str(), nullptr);
+        // Here libsecret says "locked" when the question was closed.
+        if (!is_stored && (!error || g_error_matches(error, SECRET_ERROR, SECRET_ERROR_IS_LOCKED))) TheQuestion().WasClosed();
         Check(error);
         if (!is_stored) Locked();
     }
     void Delete(const std::string& key) override {
-        for (const auto& item : Find(key, true)) {
+        for (const auto& item : Find(key)) {
             GError* error = nullptr;
             const bool is_deleted = secret_item_delete_sync(item.get(), nullptr, &error);
             // Another process was quicker.
@@ -74,14 +113,20 @@ class LibsecretStore final : public ServiceSecretStore {
             if (!is_deleted && !is_gone) Locked();
         }
     }
+    void AskAgain() override { TheQuestion().AskAgain(); }
 
   private:
-    using Time = std::chrono::steady_clock;
-
-    /// Every item with this name, open. Throws while one of them stays locked. `must_ask`: shows
-    /// the question for the password even if the user has just closed it. Reading does not: much
-    /// is read without the user having done anything, and each time would bring it back.
-    std::vector<Item> Find(const std::string& key, bool must_ask) {
+    /// Whether something can be stored without a question.
+    static bool IsDefaultOpen() {
+        GError* error = nullptr;
+        const std::unique_ptr<SecretService, Unref> service(secret_service_get_sync(SECRET_SERVICE_NONE, nullptr, &error));
+        Check(error);
+        const std::unique_ptr<SecretCollection, Unref> collection(secret_collection_for_alias_sync(service.get(), SECRET_COLLECTION_DEFAULT, SECRET_COLLECTION_NONE, nullptr, &error));
+        Check(error);
+        return collection && !secret_collection_get_locked(collection.get());
+    }
+    /// Every item with this name, open. Throws while one of them stays locked.
+    static std::vector<Item> Find(const std::string& key) {
         GError* error = nullptr;
         const std::unique_ptr<SecretService, Unref> service(secret_service_get_sync(SECRET_SERVICE_NONE, nullptr, &error));
         Check(error);
@@ -99,24 +144,16 @@ class LibsecretStore final : public ServiceSecretStore {
             if (secret_item_get_locked(item.get())) locked = g_list_prepend(locked, item.get()), ++count;
         if (count == 0) return items;
         gint opened = 0;
-        if (must_ask || MayAsk()) opened = secret_service_unlock_sync(service.get(), locked, nullptr, nullptr, &error);
+        const auto turn = TheQuestion().Turn();
+        const bool may_ask = TheQuestion().MayAsk();
+        if (may_ask) opened = secret_service_unlock_sync(service.get(), locked, nullptr, nullptr, &error);
         g_list_free(locked);
         if (opened >= count && !error) return items;
-        {
-            const std::lock_guard<std::mutex> lock(mutex_);
-            closed_at_ = Time::now();
-        }
+        // Only then: whoever tries again and again must not put the next question off for ever.
+        if (may_ask) TheQuestion().WasClosed();
         Check(error);
         Locked();
     }
-    bool MayAsk() {
-        const std::lock_guard<std::mutex> lock(mutex_);
-        return !closed_at_ || Time::now() - *closed_at_ > std::chrono::minutes(30);
-    }
-
-    std::mutex mutex_;
-    /// When the question for the password was last closed without one.
-    std::optional<Time::time_point> closed_at_;
 };
 
 } // namespace

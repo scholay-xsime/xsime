@@ -26,7 +26,9 @@ void Require(bool worked) {
     if (!worked) throw std::runtime_error("OpenSSL refused an operation");
 }
 
-const unsigned char* In(std::string_view bytes) { return reinterpret_cast<const unsigned char*>(bytes.data()); }
+/// Never null: with a null pointer OpenSSL takes an empty key for a missing one.
+const char* Start(std::string_view bytes) { return bytes.data() == nullptr ? "" : bytes.data(); }
+const unsigned char* In(std::string_view bytes) { return reinterpret_cast<const unsigned char*>(Start(bytes)); }
 unsigned char* Out(Bytes& bytes) { return reinterpret_cast<unsigned char*>(bytes.data()); }
 int Length(std::string_view bytes) {
     Require(bytes.size() <= static_cast<std::size_t>(INT_MAX));
@@ -65,7 +67,7 @@ class OpenSslCrypto final : public Crypto {
     Bytes HmacSha256(std::string_view key, std::string_view data) const override {
         Bytes out(32, '\0');
         std::size_t length = 0;
-        Require(EVP_Q_mac(nullptr, "HMAC", nullptr, "SHA256", nullptr, key.data(), key.size(), In(data), data.size(), Out(out), out.size(), &length) != nullptr
+        Require(EVP_Q_mac(nullptr, "HMAC", nullptr, "SHA256", nullptr, Start(key), key.size(), In(data), data.size(), Out(out), out.size(), &length) != nullptr
                 && length == out.size());
         return out;
     }
@@ -78,8 +80,8 @@ class OpenSslCrypto final : public Crypto {
         char digest[] = "SHA256";
         const std::array<OSSL_PARAM, 4> parameters{
             OSSL_PARAM_construct_utf8_string(OSSL_KDF_PARAM_DIGEST, digest, 0),
-            OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_KEY, const_cast<char*>(secret.data()), secret.size()),
-            OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_INFO, const_cast<char*>(info.data()), info.size()),
+            OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_KEY, const_cast<char*>(Start(secret)), secret.size()),
+            OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_INFO, const_cast<char*>(Start(info)), info.size()),
             OSSL_PARAM_construct_end(),
         };
         Bytes out(count, '\0');

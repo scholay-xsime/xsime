@@ -11,7 +11,7 @@ struct Page {
     Page(const std::shared_ptr<ContractSite>& devices, Platform platform, const std::string& name) : site(std::make_shared<WholeSite>(devices)) {
         UserServiceParts parts;
         parts.transport = site;
-        parts.secrets = std::make_shared<MemoryStore>();
+        parts.secrets = secrets;
         parts.device_secrets = std::make_shared<MemoryDeviceSecretStore>();
         parts.folder = folder / "service";
         parts.platform = platform;
@@ -51,6 +51,7 @@ struct Page {
 
     const std::shared_ptr<WholeSite> site;
     const TemporaryFolder folder;
+    const std::shared_ptr<MemoryStore> secrets = std::make_shared<MemoryStore>();
     const std::shared_ptr<TestInbox> inbox = std::make_shared<TestInbox>();
     std::atomic<int> changes{0};
     mutable std::mutex mutex;
@@ -98,6 +99,12 @@ TEST(bridge, AccountAndAi) {
     CHECK_EQ(page.Ask("ask", {{"source", "x"}})["error"]["kind"], "network");
     page.Get("refreshAccount");
     page.site->account.Set([](auto& s) { s.offline = false; });
+    // The store for the sign-in does not open now: a sentence, and not what the system calls it.
+    page.secrets->is_closed = true;
+    const auto locked = page.Ask("ask", {{"source", "x"}})["error"];
+    CHECK(locked["kind"] == "system" && locked["code"] == "store_locked");
+    CHECK_EQ(locked["message"], service_text::Message(ServiceError::StoreLocked(), true));
+    page.secrets->is_closed = false;
 
     CHECK(page.Get("deleteAccount", {{"password", "wrong"}}) == false);
     CHECK_EQ(page.State()["account"]["error"]["message"], "密码不正确。");

@@ -186,7 +186,13 @@ class TestConnection final : public DeviceCloud {
     /// How often a connection for events was opened.
     int streams() const { return Get(streams_); }
 
-    std::optional<std::set<std::string>> Entitlements() override { return base->Entitlements(); }
+    /// Whether the store for the sign-in does not open.
+    std::atomic<bool> is_store_locked{false};
+
+    std::optional<std::set<std::string>> Entitlements() override {
+        if (is_store_locked) throw StorageError(StorageError::Kind::Unavailable);
+        return base->Entitlements();
+    }
     void SignOut() override { base->SignOut(); }
     void Register(const Bytes& record, const CancelToken& cancel) override {
         std::optional<std::uint64_t> stale;

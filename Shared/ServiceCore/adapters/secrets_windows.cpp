@@ -55,8 +55,9 @@ class ProtectedFiles final : public ServiceSecretStore {
         // Written on another machine, and it came here with the user's folder. It does not open here.
         const Bytes machine = MachineId(), from(rest.substr(0, kMachineLength));
         if (!machine.empty() && from != machine && from != Bytes(kMachineLength, '\0')) return std::nullopt;
-        // Whole, and from here. Right after somebody else has set the user's password, for one, it
-        // may well open again later.
+        // Whole, and from here. After somebody else has set the user's password, for one, it may
+        // open again later, or never.
+        if (!machine.empty() && from == machine) throw SealedError("CryptUnprotectData", error);
         throw SystemError("CryptUnprotectData", error);
     }
     void Write(const std::string& key, const Bytes& data) override {

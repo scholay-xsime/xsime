@@ -22,6 +22,7 @@ class MachineBoundStore final : public ServiceSecretStore {
     std::optional<Bytes> Read(const std::string& key) override;
     void Write(const std::string& key, const Bytes& data) override;
     void Delete(const std::string& key) override;
+    void AskAgain() override { base_->AskAgain(); }
 
   private:
     void Check();

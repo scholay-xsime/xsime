@@ -38,6 +38,8 @@ class DeviceSecretStore {
     virtual std::optional<Bytes> Read() = 0;
     virtual void Write(const Bytes& data) = 0;
     virtual void Delete() = 0;
+    /// See `ServiceSecretStore::AskAgain`.
+    virtual void AskAgain() {}
 };
 
 /// For tests and previews. Nothing is stored.
@@ -406,6 +408,9 @@ class DeviceStorage {
     /// The stored keys, or nothing when this is not a device yet. Keys that were made on another
     /// machine are not this one's: two machines must never be the same device.
     std::optional<DeviceVault> Vault() const;
+    /// Whether there are keys that the system refuses to decrypt. This may pass, so it alone is no
+    /// reason to give them up. Throws when they cannot be read at all.
+    bool AreKeysSealed() const;
     /// Whether `Repair` has something to do.
     bool NeedsRepair(std::uint64_t now) const;
     /// Deletes keys that came here from another machine, and makes the record of seen messages

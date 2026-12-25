@@ -397,6 +397,17 @@ TEST(delivery, AStoreThatIsLockedForAWhile) {
     mac.link->Stop();
 }
 
+/// `Send` throws one kind of error, also for a sign-in that cannot be read.
+TEST(delivery, SendingWithASignInThatDoesNotOpen) {
+    PairedDevices d;
+    d.mac.connection->is_store_locked = true;
+    CHECK_EQ(SendRefusal([&] { d.mac.link->Send("发不出去", d.phone.Id()); }), std::optional(DeviceSendError::Kind::Storage));
+    CHECK(d.mac.State().transfers.empty());
+    d.mac.connection->is_store_locked = false;
+    d.mac.link->Send("又能发了", d.phone.Id());
+    CHECK_EQ(d.mac.State().transfers.size(), 1u);
+}
+
 /// The thread that draws calls these while the system asks for the password of the keyring.
 TEST(delivery, AQuestionForAPasswordHoldsNobodyUp) {
     const auto secrets = std::make_shared<WatchedStore>();

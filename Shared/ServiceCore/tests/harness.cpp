@@ -11,6 +11,8 @@ namespace {
 std::mutex guard;
 int checks = 0, failures = 0;
 
+} // namespace
+
 std::string Environment(const char* name) {
 #ifdef _MSC_VER
     char* value = nullptr;
@@ -24,7 +26,6 @@ std::string Environment(const char* name) {
     return value == nullptr ? std::string() : std::string(value);
 #endif
 }
-} // namespace
 
 std::vector<Test>& Tests() {
     static std::vector<Test> tests;

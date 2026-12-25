@@ -22,6 +22,10 @@ class ServiceSecretStore {
     virtual std::optional<Bytes> Read(const std::string& key) = 0;
     virtual void Write(const std::string& key, const Bytes& data) = 0;
     virtual void Delete(const std::string& key) = 0;
+    /// The user has just done something that needs what is kept here. A store that asks for a
+    /// password may do so again, although the user closed the question a moment ago. Never for
+    /// what runs by itself: the question would come back all the time.
+    virtual void AskAgain() {}
 };
 
 /// A signed-in session as persisted on the device.
@@ -36,6 +40,10 @@ struct ServiceCredentials {
     /// Whether the service may use the account's conversations to improve the answers. Nothing
     /// where the service does not offer the choice.
     std::optional<bool> improvement;
+    /// This sign-in took the place of one that could not be read, and the keys of this device,
+    /// which are kept beside it, have not been looked at since. Kept in here, so that it is
+    /// written together with the sign-in and goes with it.
+    bool has_replaced_unreadable = false;
 
     /// An account without an address has no password either: its owner signs in through a
     /// platform, and the service deletes it only from its own page.
@@ -49,7 +57,8 @@ struct ServiceCredentials {
 
     friend bool operator==(const ServiceCredentials& a, const ServiceCredentials& b) {
         return a.address == b.address && a.email == b.email && a.access_token == b.access_token && a.access_expires_at == b.access_expires_at
-               && a.refresh_token == b.refresh_token && a.identities == b.identities && a.membership == b.membership && a.improvement == b.improvement;
+               && a.refresh_token == b.refresh_token && a.identities == b.identities && a.membership == b.membership && a.improvement == b.improvement
+               && a.has_replaced_unreadable == b.has_replaced_unreadable;
     }
     friend bool operator!=(const ServiceCredentials& a, const ServiceCredentials& b) { return !(a == b); }
 };
@@ -104,12 +113,21 @@ class ServiceAccount {
     /// False when the store itself cannot be read now, as while it is locked. Nothing is known
     /// of the session then, and it must not be taken for a signed-out one.
     bool IsReadable() const;
+    /// The user has opened a page that needs the sign-in: see `ServiceSecretStore::AskAgain`. The
+    /// methods here for what only a user does (signing in and out, deleting, the choice about
+    /// conversations) do this by themselves.
+    void AskAgain() const { store_->AskAgain(); }
+    /// What a method here threw, as something that `service_text::Message` has a sentence for.
+    ServiceError Trouble(const SystemError& error) const;
 
     /// Starts a sign-in: the caller opens `url` in the system browser and brings back the
     /// address the page answers with. Nothing is sent or stored yet.
     ServiceSignInRequest BeginSignIn(std::string_view address) const;
     /// Finishes a sign-in with the address the browser came back with, and stores the session.
     ServiceCredentials CompleteSignIn(const ServiceSignInRequest& request, std::string_view callback, const std::string& device_name, const CancelToken& cancel = {});
+    /// The keys of this device have been looked at: see `ServiceCredentials::has_replaced_unreadable`.
+    /// When this cannot be written now they are looked at once more, which does no harm.
+    void KeysAreSettled();
     /// Why the service ended the sign-in that was here, until there is a new one or the user
     /// signs out. Another process is often the one that is told, and this one has the page to
     /// say it on.

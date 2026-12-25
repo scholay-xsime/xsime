@@ -104,6 +104,7 @@ Membership is given by the owner of XSIME. No page may sound as if it could be b
 `user.account().AskAi(question, progress, cancel)` returns the whole answer; `progress` gets the
 answer and the thinking so far. On `ServiceError` show `account().Explain(error, chinese)`, which
 also words the refusal of the safety review and names the time a used-up period starts again. On
+`SystemError`, as while a keyring is locked, show `Message(account().Trouble(error), chinese)`. On
 any failure take what `progress` showed off the screen. The label `AiGenerated` stays beside every
 answer.
 
@@ -199,12 +200,28 @@ can never be opened again (it is damaged, or its key stayed on another machine),
 it is until something new replaces it; or an error, when it cannot tell now, as while a keyring is
 locked. Taking an error for nothing would sign the user out and give up the keys of the device.
 
+A keyring that is locked asks the user for its password. When the user closes that question it does
+not come back by itself for half an hour, but it does for what the user does: opening a page
+(`ShowAccount`, `ShowDevices`), signing in or out, pairing, sending a text and so on. A question of
+犀术AI does not count, because a plug-in may ask while the user types. A store that asks for a password
+throws `StoreLockedError` when it does not get one, and takes `AskAgain` as the user's own wish.
+
+A new sign-in takes the place of one that does not open. It carries a note of that until the keys of
+the device have been looked at, also over a restart. If the system refuses to decrypt them as well,
+they are given up, and the computer is a new device to the others. `SealedError` says exactly that and
+nothing else: a store throws it for an item that is there, whole and made on this machine. Keys that
+cannot be read for any other reason stay, and are looked at again.
+
 ## Encryption
 
 `crypto.hpp` is the one interface: Ed25519, X25519, ChaCha20-Poly1305, HKDF and HMAC with SHA-256,
-always from a library. Linux has OpenSSL 3. **Windows and Android have no adapter yet**: Windows 10
-and Android before 13 lack Ed25519. Until there is one everything compiles there, the adapters are
-tested, and a program does not link.
+always from a library. Linux has OpenSSL 3. Windows 10 and Android before 13 lack Ed25519, so
+Windows and Android take libsodium 1.0.23. CMake fetches its official source archive, refuses one
+with another checksum (`libsodium/libsodium.lock.json`) and links it in: there is no file more to
+ship. Without a network, `-DFETCHCONTENT_SOURCE_DIR_XSIME_LIBSODIUM=<unpacked archive>` names a copy.
+
+With `-DXSIME_SERVICE_LIBSODIUM=ON` Linux takes it too. The tests then hold the two libraries
+against each other.
 
 ## Not in here
 

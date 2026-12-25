@@ -40,6 +40,8 @@ struct Skipped {
 /// Runs the tests the arguments name, all of them without any. 0 when all is well.
 int Run(int argc, char** argv);
 
+/// An environment variable, or nothing at all.
+std::string Environment(const char* name);
 nlohmann::json Vectors(const std::string& name);
 Bytes Hex(const nlohmann::json& value);
 bool Eventually(const std::function<bool()>& condition, double seconds = 8);

@@ -50,7 +50,10 @@ extern "C" JNIEXPORT jint JNICALL Java_org_scholay_xsime_service_ServiceCoreTest
     };
     if (output != nullptr) {
         const auto file = text(output);
-        if (std::freopen(file.c_str(), "w", stdout) == nullptr || std::freopen(file.c_str(), "a", stderr) == nullptr) return 1;
+        // Both add to the end, or one would write over what the other said.
+        std::remove(file.c_str());
+        if (std::freopen(file.c_str(), "a", stdout) == nullptr || std::freopen(file.c_str(), "a", stderr) == nullptr) return 1;
+        std::setvbuf(stdout, nullptr, _IOLBF, 1 << 12);
     }
     std::vector<std::string> names{"tests"};
     for (jsize index = 0; index < java->GetArrayLength(wanted); ++index) names.push_back(text(static_cast<jstring>(java->GetObjectArrayElement(wanted, index))));

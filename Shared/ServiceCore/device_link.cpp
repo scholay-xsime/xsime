@@ -106,19 +106,23 @@ void DeviceLink::LoadDevices() {
 }
 void DeviceLink::Rename(const std::string& name) {
     const DeviceLinkBody::Call call(*body_);
+    body_->AskAgain();
     body_->Rename(name);
 }
 void DeviceLink::Remove(const DeviceId& device) {
     const DeviceId gone = device;
     const DeviceLinkBody::Call call(*body_);
+    body_->AskAgain();
     body_->Remove(gone);
 }
 void DeviceLink::ShowCode() {
     const DeviceLinkBody::Call call(*body_);
+    body_->AskAgain();
     body_->ShowCode();
 }
 void DeviceLink::AllowPairing() {
     const DeviceLinkBody::Call call(*body_);
+    body_->AskAgain();
     body_->AllowPairing();
 }
 void DeviceLink::DeclinePairing() {
@@ -127,6 +131,7 @@ void DeviceLink::DeclinePairing() {
 }
 void DeviceLink::Scan(const std::string& text) {
     const DeviceLinkBody::Call call(*body_);
+    body_->AskAgain();
     body_->Scan(text);
 }
 void DeviceLink::ClosePairing() {
@@ -135,6 +140,7 @@ void DeviceLink::ClosePairing() {
 }
 DeviceTransfer DeviceLink::Send(const std::string& text, const DeviceId& to, const std::string& title) {
     const DeviceLinkBody::Call call(*body_);
+    body_->AskAgain();
     return body_->Send(text, to, title);
 }
 void DeviceLink::InboxHasRoom() {
@@ -143,14 +149,17 @@ void DeviceLink::InboxHasRoom() {
 }
 void DeviceLink::SetSync(bool is_on) {
     const DeviceLinkBody::Call call(*body_);
+    body_->AskAgain();
     body_->SetSync(is_on);
 }
 void DeviceLink::ResetSync() {
     const DeviceLinkBody::Call call(*body_);
+    body_->AskAgain();
     body_->ResetSync();
 }
 void DeviceLink::ClearSync() {
     const DeviceLinkBody::Call call(*body_);
+    body_->AskAgain();
     body_->ClearSync();
 }
 void DeviceLink::SettingsChanged() {
@@ -421,14 +430,20 @@ DeviceVault DeviceLinkBody::OwnVault() {
 }
 
 void DeviceLinkBody::Forget() {
-    Alone([&] {
-        storage_.Erase();
-        vault_.reset();
-        is_registered_ = false;
-        listed_.reset();
-        used_hosts_.clear();
-        used_guests_.clear();
-    });
+    Alone([&] { Erase(); });
+    ShowForgotten();
+}
+
+void DeviceLinkBody::Erase() {
+    storage_.Erase();
+    vault_.reset();
+    is_registered_ = false;
+    listed_.reset();
+    used_hosts_.clear();
+    used_guests_.clear();
+}
+
+void DeviceLinkBody::ShowForgotten() {
     EndPairing(DevicePairingState());
     is_clock_behind_ = false;
     Publish([](auto& state) {
@@ -456,6 +471,7 @@ void DeviceLinkBody::Look() {
     try {
         // Throws when nobody can tell: what was known of the sign-in stands then.
         entitlements_ = Outside([&] { return cloud_->Entitlements(); });
+        SettleKeys();
         // Now, and not with the first message: whatever was written before a record of seen
         // messages was started anew has to be refused.
         if (storage_.NeedsRepair(Clock())) Alone([&] { storage_.Repair(Clock()); });
@@ -504,6 +520,21 @@ void DeviceLinkBody::SignedOut() {
         NoteCurrent();
     }
     Publish();
+}
+
+void DeviceLinkBody::SettleKeys() {
+    if (!entitlements_ || !Outside([&] { return cloud_->MayKeysBeLost(); })) return;
+    // Throws when they cannot be read now. It is looked at again then, also after a restart.
+    const bool are_gone = Alone([&] {
+        for (int looks = 0; looks < 3; ++looks) {
+            if (looks > 0 && !closing_.token().Sleep(0.2)) throw CancelledError();
+            if (!storage_.AreKeysSealed()) return false;
+        }
+        Erase();
+        return true;
+    });
+    if (are_gone) ShowForgotten();
+    Outside([&] { cloud_->KeysAreSettled(); });
 }
 
 bool DeviceLinkBody::IsPairing() const {
@@ -1093,7 +1124,12 @@ void DeviceLinkBody::FinishPairing(const DeviceId& device) {
 DeviceTransfer DeviceLinkBody::Send(const std::string& text, const DeviceId& to, const std::string& title) {
     if (Trimmed(text).empty()) throw DeviceSendError(SendKind::Empty);
     if (text.size() > DeviceMessage::kMaximumTextBytes || CharacterCount(text) > DeviceLink::kMaximumCharacters) throw DeviceSendError(SendKind::TooLong);
-    entitlements_ = Outside([&] { return cloud_->Entitlements(); });
+    try {
+        entitlements_ = Outside([&] { return cloud_->Entitlements(); });
+    } catch (const std::exception&) {
+        // The sign-in cannot be read now.
+        throw DeviceSendError(SendKind::Storage);
+    }
     if (!entitlements_) throw DeviceSendError(SendKind::SignedOut);
     if (!Allows(entitlements_, kRelayEntitlement)) throw DeviceSendError(SendKind::Membership);
     Bytes id;

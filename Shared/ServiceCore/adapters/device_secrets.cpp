@@ -9,6 +9,7 @@ class DeviceSecrets final : public DeviceSecretStore {
     std::optional<Bytes> Read() override { return store_->Read(kKey); }
     void Write(const Bytes& data) override { store_->Write(kKey, data); }
     void Delete() override { store_->Delete(kKey); }
+    void AskAgain() override { store_->AskAgain(); }
 
   private:
     static constexpr const char* kKey = "device-keys";

@@ -13,6 +13,8 @@ class SiteDeviceCloud final : public DeviceCloud {
     explicit SiteDeviceCloud(std::shared_ptr<ServiceAccount> account, WallClock now = Now) : account_(std::move(account)), now_(std::move(now)) {}
 
     std::optional<std::set<std::string>> Entitlements() override;
+    bool MayKeysBeLost() override;
+    void KeysAreSettled() override;
     void SignOut() override;
     void Register(const Bytes& record, const CancelToken& cancel) override;
     CloudDeviceList Devices(const CancelToken& cancel) override;
