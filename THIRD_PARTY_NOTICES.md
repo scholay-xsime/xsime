@@ -201,6 +201,10 @@ BeatBuddy recordings, MIDI content, or firmware are redistributed.
 - Windows and Linux: [yaml-cpp 0.8.0](https://github.com/jbeder/yaml-cpp/tree/0.8.0), [miniz 3.1.2](https://github.com/richgel999/miniz/tree/3.1.2), and [PicoSHA2](https://github.com/okdshin/PicoSHA2/tree/161cb3fc4170fa7a3eca9e582cebd27cc4d1fe29), MIT. Exact source hashes are pinned in `Shared/SchemeImport/CMakeLists.txt`; full notices are in `LICENSES/`.
 - Android: [SnakeYAML 2.4](https://bitbucket.org/snakeyaml/snakeyaml), Apache-2.0. Its upstream license is bundled under `assets/licenses/`.
 
+## libsodium (account, devices and settings sync)
+
+- Windows and Android: [libsodium 1.0.23](https://github.com/jedisct1/libsodium/releases/tag/1.0.23-RELEASE), ISC, by Frank Denis. `Shared/ServiceCore` compiles the unmodified official source archive as a static library; its address and SHA-256 are pinned in `Shared/ServiceCore/libsodium/libsodium.lock.json`. The full notice is in `LICENSES/libsodium-1.0.23-ISC.txt`, and for Android also under `assets/licenses/`. Linux uses the distribution's OpenSSL 3 instead.
+
 ## Linux clipboard data-control protocols
 
 The Capsule clipboard backend uses unmodified ext-data-control-v1 (wayland-protocols 1.45) and wlr-data-control-unstable-v1 (swaywm/wlr-protocols b010a03648b88d143236de193bddbfea0c08bc84) XML descriptions. Their permissive licenses are retained in the XML and `LICENSES/Wayland-data-control.txt`; exact hashes and source locations are in `platforms/linux/capsule/protocols/README.md`. Generated bindings link against the system Wayland client library. Clipboard storage links the system SQLite library (public domain).
