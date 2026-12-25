@@ -92,11 +92,13 @@ class LibsecretStore final : public ServiceSecretStore {
     void Write(const std::string& key, const Bytes& data) override {
         // Everything that is kept here is JSON.
         if (data.find('\0') != Bytes::npos || !g_utf8_validate(data.data(), static_cast<gssize>(data.size()), nullptr)) throw SystemError("Secret Service: not a text", 0);
-        // This asks by itself.
+        // This asks by itself, for the password or for one for a new keyring.
         const auto turn = TheQuestion().Turn();
+        if (!TheQuestion().MayAsk() && !IsDefaultOpen()) Locked();
         GError* error = nullptr;
         const bool is_stored = secret_password_store_sync(Schema(), SECRET_COLLECTION_DEFAULT, "犀术IME 账号", data.c_str(), nullptr, &error, "item", key.c_str(), nullptr);
-        if (!is_stored && !error) TheQuestion().WasClosed();
+        // Here libsecret says "locked" when the question was closed.
+        if (!is_stored && (!error || g_error_matches(error, SECRET_ERROR, SECRET_ERROR_IS_LOCKED))) TheQuestion().WasClosed();
         Check(error);
         if (!is_stored) Locked();
     }
@@ -114,6 +116,15 @@ class LibsecretStore final : public ServiceSecretStore {
     void AskAgain() override { TheQuestion().AskAgain(); }
 
   private:
+    /// Whether something can be stored without a question.
+    static bool IsDefaultOpen() {
+        GError* error = nullptr;
+        const std::unique_ptr<SecretService, Unref> service(secret_service_get_sync(SECRET_SERVICE_NONE, nullptr, &error));
+        Check(error);
+        const std::unique_ptr<SecretCollection, Unref> collection(secret_collection_for_alias_sync(service.get(), SECRET_COLLECTION_DEFAULT, SECRET_COLLECTION_NONE, nullptr, &error));
+        Check(error);
+        return collection && !secret_collection_get_locked(collection.get());
+    }
     /// Every item with this name, open. Throws while one of them stays locked.
     static std::vector<Item> Find(const std::string& key) {
         GError* error = nullptr;
