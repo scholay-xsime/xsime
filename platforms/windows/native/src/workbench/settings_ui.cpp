@@ -629,8 +629,22 @@ void SettingsUiHost::UpdateCloud() {
     text(cloud_status_, L"云端自动同步\n" + folder.status);
     text(cloud_actions_[0], folder.chosen ? L"更换文件夹…" : L"选择云端文件夹…");
   }
-  const auto left = layout_.body.left, top = layout_.body.top + 392;
-  Place(cloud_status_, {left, top, layout_.body.right, top + 48}, dpi_, shown);
+  const auto left = layout_.body.left;
+  auto top = layout_.body.top + 392;
+  // A state that names files can need more than the two usual lines.
+  auto height = 48.f;
+  if (shown) {
+    const auto status = GetText(cloud_status_);
+    RECT lines{0, 0, DipToPx({left, top, layout_.body.right, top}, dpi_).right - DipToPx({left, top, left, top}, dpi_).left, 0};
+    const auto dc = GetDC(hwnd_);
+    const auto old = SelectObject(dc, fonts_.body);
+    DrawTextW(dc, status.c_str(), -1, &lines, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+    SelectObject(dc, old);
+    ReleaseDC(hwnd_, dc);
+    height = (std::max)(height, static_cast<float>(lines.bottom) * 96.f / static_cast<float>(dpi_) + 8.f);
+  }
+  Place(cloud_status_, {left, top, layout_.body.right, top + height}, dpi_, shown);
+  top += height - 48.f;
   Place(cloud_actions_[0], {left, top + 54, left + 150, top + 86}, dpi_, shown);
   Place(cloud_actions_[1], {left + 162, top + 54, left + 262, top + 86}, dpi_, shown && folder.chosen);
   Place(cloud_actions_[2], {left + 274, top + 54, left + 414, top + 86}, dpi_, shown && folder.chosen);

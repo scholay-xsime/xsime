@@ -68,6 +68,18 @@ void Files() {
   Folder folder; p::CapsuleFiles files;
   const auto root = folder.path;
   Require(files.Inspect(root / L"无").kind == sync::ItemKind::Missing && files.Inspect(root).kind == sync::ItemKind::Directory, "kinds");
+  {
+    // Half a character, as some old programs leave it in a name.
+    Folder odd;
+    Put(odd.path / L"好.md", "x");
+    const std::wstring broken = {L'a', wchar_t{0xd800}, L'.', L'm', L'd'};
+    const auto handle = CreateFileW((odd.path / broken).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, 0, nullptr);
+    Require(handle != INVALID_HANDLE_VALUE, "a broken name");
+    CloseHandle(handle);
+    auto names = files.List(odd.path);
+    std::sort(names.begin(), names.end());
+    Require(names == std::vector<std::string>{"a\xEF\xBF\xBD.md", "好.md"}, "a broken name is marked, the others are listed");
+  }
   files.Write(root / L"笔记.md", "一", true);
   const auto first = files.Inspect(root / L"笔记.md");
   Refuses(sync::Error::Conflict, [&] { files.Write(root / L"笔记.md", "二", true); }, "create only");
@@ -345,6 +357,48 @@ void Damaged() {
   Require(!a->Pass().skipped && !a->Has(id), "readable again, it follows the deletion");
 }
 
+// One bad file, there or here, holds back only itself.
+void BadFiles() {
+  Folder folder;
+  const auto shared = folder.path / L"cloud"; fs::create_directories(shared);
+  auto a = Joined(folder.path / L"a", shared), b = Joined(folder.path / L"b", shared);
+  const auto note = [](Computer& computer, const char* body) {
+    return computer.store.Save({{"module", "notes"}, {"kind", "text"}, {"title", "记"}, {"body", body}}).at("id").get<std::string>();
+  };
+  const auto entries = shared / L"v1" / L"entries";
+  const auto one = note(*a, "一"), two = note(*a, "二");
+  a->Pass(); b->Pass();
+  const std::wstring broken = {L'a', wchar_t{0xd800}, L'.', L'm', L'd'};
+  const auto handle = CreateFileW((entries / broken).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, 0, nullptr);
+  Require(handle != INVALID_HANDLE_VALUE, "a broken name in the cloud");
+  CloseHandle(handle);
+  const auto whole = Slurp(entries / Wide(one + ".md"));
+  Put(entries / Wide(one + ".md"), "not a document");
+  const auto three = note(*a, "三");
+  a->store.Erase(two, a->Get(two).at("revision"));
+  auto result = a->Pass();
+  Require(result.damaged == 2 && result.uploaded == 1 && result.deletions_wait && !result.deleted, "the others go on, a deletion waits: " + Counts(result));
+  b->Pass();
+  Require(b->Has(three) && b->Has(two) && b->Get(one).at("body") == "一", "nothing is lost on the other computer");
+  DeleteFileW((entries / broken).c_str());
+  Put(entries / Wide(one + ".md"), whole);
+  result = a->Pass(); b->Pass();
+  Require(!result.damaged && result.deleted == 1 && !b->Has(two) && b->Has(one) && b->Has(three), "repaired, the deletion follows: " + Counts(result));
+
+  // The same in the private copy.
+  const auto mine = a->store.Root() / L"cloud-sync" / L"library" / L"entries" / Wide(one + ".md");
+  Put(mine, "");
+  const auto four = note(*b, "四"); b->Pass();
+  result = a->Pass(); b->Pass();
+  Require(result.skipped == 1 && a->Has(four) && a->Has(one) && b->Has(one), "an empty document here is only skipped: " + Counts(result));
+
+  // A folder that lost its mark is not filled anew.
+  fs::rename(shared / L"v1", folder.path / L"v1-away");
+  fs::rename(shared / L".rimes-capsule-sync", folder.path / L"mark-away");
+  Refuses(sync::Error::Unavailable, [&] { a->Pass(); }, "an emptied folder");
+  Require(fs::is_empty(shared) && a->Has(one) && a->Has(four), "it stays empty, and the notes stay here");
+}
+
 void Annotations() {
   Folder folder;
   const auto shared = folder.path / L"cloud"; fs::create_directories(shared);
@@ -442,7 +496,7 @@ void Service() {
 int wmain(int argc, wchar_t** argv) {
   SetConsoleOutputCP(CP_UTF8);
   const std::pair<const char*, std::function<void()>> parts[] = {{"files", Files}, {"two computers", TwoComputers},
-      {"losses", Losses}, {"lost files", LostFiles}, {"marks", Marks}, {"damaged record", Damaged}, {"annotations", Annotations},
+      {"losses", Losses}, {"lost files", LostFiles}, {"marks", Marks}, {"damaged record", Damaged}, {"bad files", BadFiles}, {"annotations", Annotations},
       {"Mac library", [&] { Require(argc > 1, "fixture path"); MacLibrary(argv[1]); }}, {"service", Service}};
   int failed = 0;
   for (const auto& [name, run] : parts) {

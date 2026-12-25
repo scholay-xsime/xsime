@@ -258,7 +258,8 @@ class Mirror {
       auto media = Utf8((assets / Wide(name)).wstring());
       constexpr std::string_view project = ".rimesproject";
       if (media.ends_with(project)) media.resize(media.size() - project.size());
-      if (!used.contains(media)) files_.Remove(assets / Wide(name));
+      const auto file = assets / Wide(name);
+      if (!used.contains(media) && files_.Inspect(file).kind == sync::ItemKind::File) files_.Remove(file);
     }
   }
 
@@ -303,7 +304,13 @@ class Mirror {
     if (files_.Inspect(Path(id)).kind == sync::ItemKind::Missing) return result;
     result.exists = true;
     sync::LocalDocument document;
-    const auto status = sync::ParseLocalDocument(files_.Read(Path(id), sync::kMaximumDocumentBytes, sync::Place::Library), Path(id), hooks_, &document);
+    std::string data;
+    try { data = files_.Read(Path(id), sync::kMaximumDocumentBytes, sync::Place::Library); }
+    catch (const sync::Failure& failure) {
+      if (failure.code != sync::Error::UnsafeItem) throw;
+      return result;  // empty or too large: it is there, and counted
+    }
+    const auto status = sync::ParseLocalDocument(std::move(data), Path(id), hooks_, &document);
     result.local_only = status == sync::LocalStatus::LocalOnly;
     if (status == sync::LocalStatus::Ok) result.document = std::move(document);
     return result;

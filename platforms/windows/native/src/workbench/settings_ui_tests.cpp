@@ -1737,6 +1737,17 @@ void TestCapsuleRecordingSettings() {
   folder.status = L"犀术 · 正在同步…";
   SendMessageW(host.hwnd(), WM_TIMER, 11, 0);
   Check(label(459).ends_with(L"正在同步…"), "the state follows the work without reopening the page");
+  const auto box = [&](int id) { RECT r{}; GetWindowRect(GetDlgItem(host.hwnd(), id), &r); return r; };
+  const auto usual = box(457).top;
+  folder.status = L"犀术 · 已同步，2 条格式待整理，未同步（3F2504E0-4F89-11D3-9A0C-0305E82C3301.md 等），"
+                  L"云端 1 个文件无法读取（7C9E6679-7425-40DE-944B-E07FC1F90AE7.md），删除暂缓";
+  SendMessageW(host.hwnd(), WM_TIMER, 11, 0);
+  Check(box(457).top > usual && box(459).bottom <= box(457).top && shown(457) && shown(458), "a long state pushes the buttons down");
+  if (pictures[0]) {
+    const auto com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    workbench::SaveWindowPicture(host.hwnd(), std::filesystem::path(pictures) / L"settings-capsule-cloud-files.png");
+    if (SUCCEEDED(com)) CoUninitialize();
+  }
   SendMessageW(GetDlgItem(host.hwnd(), 458), BM_CLICK, 0, 0);
   Check(cloud == std::vector{Cloud::CloudAction::kChoose, Cloud::CloudAction::kSync, Cloud::CloudAction::kStop} && !shown(457),
         "each button does its own thing");

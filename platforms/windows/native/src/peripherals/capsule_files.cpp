@@ -102,6 +102,14 @@ Item CapsuleFiles::Inspect(const fs::path& path) {
   result.fingerprint = Fingerprint(info);
   return result;
 }
+// A name that is not valid text gets U+FFFD in it. The engine reports such a
+// file and never opens it.
+static std::string ListedName(const std::wstring& name) {
+  const auto length = static_cast<int>(name.size());
+  std::string text(static_cast<std::size_t>(WideCharToMultiByte(CP_UTF8, 0, name.data(), length, nullptr, 0, nullptr, nullptr)), '\0');
+  WideCharToMultiByte(CP_UTF8, 0, name.data(), length, text.data(), static_cast<int>(text.size()), nullptr, nullptr);
+  return text;
+}
 std::vector<std::string> CapsuleFiles::List(const fs::path& directory) {
   if (Inspect(directory).kind != ItemKind::Directory) throw Failure(Error::UnsafeItem, Name(directory));
   WIN32_FIND_DATAW entry{};
@@ -117,7 +125,7 @@ std::vector<std::string> CapsuleFiles::List(const fs::path& directory) {
   for (;;) {
     const std::wstring name = entry.cFileName;
     if (name != L"." && name != L".." && !(entry.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN)) {
-      try { names.push_back(Utf8(name)); } catch (...) { throw Failure(Error::UnsafeItem, Name(directory)); }
+      names.push_back(ListedName(name));
     }
     if (FindNextFileW(find, &entry)) continue;
     const auto code = GetLastError();
