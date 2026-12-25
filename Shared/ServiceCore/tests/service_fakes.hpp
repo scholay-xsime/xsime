@@ -49,12 +49,14 @@ class MemoryStore final : public ServiceSecretStore {
     }
     void Delete(const std::string& key) override {
         const std::lock_guard<std::mutex> lock(mutex_);
+        if (deleting_fails != 0) throw SystemError("Store", deleting_fails);
         items_.erase(key);
     }
     /// Stands for a locked store: nothing can be read, not even that nothing is there.
     std::atomic<bool> is_closed{false};
     /// What the store answers to whatever it is given to keep, when it does not keep it.
     std::atomic<int> writing_fails{0};
+    std::atomic<int> deleting_fails{0};
 
   private:
     std::mutex mutex_;

@@ -133,6 +133,7 @@ std::string Message(const ServiceError& error, bool chinese) {
         {"account_grant_invalid", "登录已失效，请重新登录。", "You have been signed out. Sign in again."},
         {"signed_out", "登录已失效，请重新登录。", "You have been signed out. Sign in again."},
         {"refresh_busy", "登录正在更新，请稍后再试。", "The sign-in is being renewed. Try again in a moment."},
+        {"store_locked", "登录信息暂时读不出来，请稍后再试，或重新登录。", "The sign-in on this device cannot be read right now. Try again later, or sign in again."},
         {"network", "无法连接服务，请检查网络后再试。", "Could not reach the service. Check the network and try again."},
     };
     for (const auto& sentence : kSentences)

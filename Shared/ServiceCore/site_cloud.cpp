@@ -1,4 +1,5 @@
 #include "site_cloud.hpp"
+#include "device_storage.hpp"
 #include "json_reading.hpp"
 #include "url.hpp"
 
@@ -104,7 +105,12 @@ std::string SiteDeviceCloud::Call(const char* method, const std::string& path, c
 }
 
 std::optional<std::set<std::string>> SiteDeviceCloud::Entitlements() {
-    const auto credentials = account_->Credentials();
+    std::optional<ServiceCredentials> credentials;
+    try {
+        credentials = account_->Stored();
+    } catch (const SystemError&) {
+        throw StorageError(StorageError::Kind::Unavailable);
+    }
     if (!credentials) return std::nullopt;
     if (!credentials->membership || !credentials->membership->IsActive(now_())) return std::set<std::string>();
     const auto& names = credentials->membership->entitlements;

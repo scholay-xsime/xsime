@@ -115,6 +115,7 @@ class DeviceCloud {
     virtual ~DeviceCloud() = default;
 
     /// The entitlements of the signed-in account, or nothing while nobody is signed in. Sends nothing.
+    /// Throws when it cannot be told now: that is not the same as signed out.
     virtual std::optional<std::set<std::string>> Entitlements() = 0;
     /// Gives up this device's sign-in, here and at the service.
     virtual void SignOut() = 0;

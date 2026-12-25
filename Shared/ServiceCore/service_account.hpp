@@ -2,6 +2,7 @@
 // This device's session with one service: sign-in, token refresh and sign-out.
 #include "service_ai.hpp"
 #include "service_client.hpp"
+#include "visits.hpp"
 #include <filesystem>
 #include <functional>
 #include <future>
@@ -90,10 +91,15 @@ class ServiceAccount {
     /// Calls off every request that is under way, and each that comes after, for a program that
     /// ends: they throw `CancelledError`. The sign-in stays as it is and the next start goes on
     /// with it.
-    void Close() { closing_.Cancel(); }
+    void CallOff() { closing_.Cancel(); }
+    /// The same, and waits until no other thread is in a method any more.
+    void Close();
 
     /// The stored session, or nothing when signed out. Always re-read: another process sharing the
     /// store may have refreshed or signed out.
+    /// Throws `SystemError` when the store cannot be read now, as while it is locked.
+    std::optional<ServiceCredentials> Stored() const;
+    /// The same, with nothing also when the store cannot be read now.
     std::optional<ServiceCredentials> Credentials() const;
     /// False when the store itself cannot be read now, as while it is locked. Nothing is known
     /// of the session then, and it must not be taken for a signed-out one.
@@ -113,6 +119,7 @@ class ServiceAccount {
     /// about to expire and once more if the service rejects it. Throws a 401 `ServiceError` when
     /// the session is gone; the stored session is cleared in that case.
     template <typename Operation> auto Authorized(Operation&& operation) {
+        const Visits::Visit visit(visits_);
         ServiceCredentials current = Fresh();
         const ServiceClient client(current.address, transport_);
         try {
@@ -152,8 +159,10 @@ class ServiceAccount {
     /// Data on this device is not touched.
     void DeleteAccount(const std::string& password, const CancelToken& cancel = {});
     /// Signs this device out. The local session is cleared even if the service is unreachable.
+    /// Throws `SystemError` when the store does not let go of it: the user is still signed in then.
     void SignOut();
     /// Forgets the sign-in because the user is done with it, not because the service ended it.
+    /// Throws `SystemError` like `SignOut`.
     void Forget();
 
     /// Asks 犀术AI as the signed-in account and returns the whole answer, trying the other ways
@@ -186,6 +195,7 @@ class ServiceAccount {
 
     const std::shared_ptr<ServiceSecretStore> store_;
     CancelSource closing_;
+    Visits visits_;
     /// Ends every request when this is closed, whoever asked for it.
     const std::shared_ptr<Transport> transport_;
     const ServiceAccountOptions options_;

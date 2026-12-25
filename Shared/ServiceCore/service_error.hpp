@@ -36,6 +36,9 @@ class ServiceError : public std::exception {
     /// trouble at the service (5xx), so whoever waits and retries then does so here too.
     static ServiceError RefreshBusy() { return {503, "refresh_busy"}; }
 
+    /// This device's store for secrets does not open now, so nobody knows whether there is a sign-in.
+    static ServiceError StoreLocked() { return {0, "store_locked"}; }
+
     bool IsUnauthorized() const { return status == 401; }
     bool IsRefreshBusy() const { return code == "refresh_busy"; }
     /// This device was removed from the account, from here or from another device, and its

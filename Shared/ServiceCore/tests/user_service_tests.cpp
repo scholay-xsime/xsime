@@ -156,6 +156,47 @@ TEST(user_service, ClosingEndsWhatIsUnderWay) {
     program.site->account.Set([](auto& s) { s.me_delay = 0; });
 }
 
+/// Items that were there when it was sealed do not open any more. Nobody can say why.
+class SealedStore final : public ServiceSecretStore {
+  public:
+    explicit SealedStore(std::set<std::string> sealed) : sealed_(std::move(sealed)) {}
+    std::optional<Bytes> Read(const std::string& key) override {
+        if (sealed_.count(key) != 0) throw SystemError("Store", 1);
+        return base_.Read(key);
+    }
+    void Write(const std::string& key, const Bytes& data) override {
+        base_.Write(key, data);
+        sealed_.erase(key);
+    }
+    void Delete(const std::string& key) override {
+        base_.Delete(key);
+        sealed_.erase(key);
+    }
+
+  private:
+    std::set<std::string> sealed_;
+    MemoryStore base_;
+};
+
+/// The user is not locked out by an old sign-in that does not open: a new one takes its place.
+TEST(user_service, ASignInThatDoesNotOpenIsReplaced) {
+    const auto site = std::make_shared<FakeSite>();
+    const auto stored = std::make_shared<SealedStore>(std::set<std::string>{ServiceAccount::kCredentialsKey, "site-host"});
+    const auto account = std::make_shared<ServiceAccount>(std::make_shared<MachineBoundStore>(stored, "here"), site);
+    ServiceAccountModel page(account, "https://svc.test", "电脑");
+    page.Load();
+    CHECK(!page.state().loaded && page.state().error == ServiceError::StoreLocked());
+    CHECK_MSG(!account->IsReadable(), "looking changes nothing");
+    page.SignIn([&](const std::string& address) { return site->Agree(address); });
+    CHECK(page.state().phase == Phase::SignedIn && page.state().loaded && !page.state().error);
+    CHECK(stored->Read("site-host") == Base64Encode("here") && account->Credentials().has_value());
+    // Which machine this is has to be known all the same.
+    const auto unsure = std::make_shared<ServiceAccount>(std::make_shared<MachineBoundStore>(stored, ""), site);
+    ServiceAccountModel other(unsure, "https://svc.test", "电脑");
+    other.SignIn([&](const std::string& address) { return site->Agree(address); });
+    CHECK(other.state().phase == Phase::SignedOut && other.state().error && account->Credentials().has_value());
+}
+
 /// Follows `checkMachine` of the macOS app.
 TEST(user_service, ACopiedSignInIsNotUsed) {
     const auto site = std::make_shared<FakeSite>();

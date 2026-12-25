@@ -14,6 +14,7 @@ std::string SignInPage::Open(const std::string& page, const CancelToken& cancel)
         is_over_ = true;
         changed_.notify_all();
         changed_.wait(lock, [&] { return !is_waiting_; });
+        if (is_closed_) throw CancelledError();
         is_waiting_ = true;
         is_over_ = cancel.IsCancelled();
         answer_.reset();
@@ -31,6 +32,7 @@ std::string SignInPage::Open(const std::string& page, const CancelToken& cancel)
     changed_.notify_all();
     if (failure) std::rethrow_exception(failure);
     cancel.ThrowIfCancelled();
+    if (is_closed_) throw CancelledError();
     if (!could_open) throw ServiceError::SignInUnavailable();
     if (!answer_) throw ServiceError::SignInCancelled();
     return *std::move(answer_);
@@ -49,6 +51,14 @@ void SignInPage::Cancel() {
     const std::lock_guard<std::mutex> lock(mutex_);
     is_over_ = true;
     changed_.notify_all();
+}
+
+void SignInPage::Close() {
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        is_closed_ = true;
+    }
+    Cancel();
 }
 
 // The page
@@ -111,7 +121,13 @@ ServiceError ServiceAccountModel::Failure(const std::exception_ptr& error) const
 }
 
 /// The service has ended the sign-in. A session that only cannot be read now has not ended.
-bool ServiceAccountModel::HasEnded(const ServiceError& failure) const { return failure.IsUnauthorized() && !account_->Credentials() && account_->IsReadable(); }
+bool ServiceAccountModel::HasEnded(const ServiceError& failure) const {
+    try {
+        return failure.IsUnauthorized() && !account_->Stored();
+    } catch (const SystemError&) {
+        return false;
+    }
+}
 
 void ServiceAccountModel::ShowSignedOut(ServiceAccountState& state) {
     ++session_;
@@ -151,20 +167,36 @@ void ServiceAccountModel::Run(const std::function<void()>& action) {
 }
 
 void ServiceAccountModel::Load(const CancelToken& cancel) {
-    auto stored = account_->Credentials();
+    const Visits::Visit visit(visits_);
+    std::optional<ServiceCredentials> stored;
+    try {
+        stored = account_->Stored();
+    } catch (const SystemError&) {
+        // Nothing is known of the session. The page says so, and signing in is there for whoever
+        // does not get the old one back.
+        Change([&](ServiceAccountState& state) {
+            if (!state.busy && !state.loaded) state.error = ServiceError::StoreLocked();
+        });
+        return;
+    }
+    // It does open after all.
+    const auto clear = [](ServiceAccountState& state) {
+        if (state.error == ServiceError::StoreLocked()) state.error.reset();
+    };
     if (!stored) {
-        if (!account_->IsReadable()) return;
         const auto ending = account_->Ending();
         Change([&](ServiceAccountState& state) {
             state.loaded = true;
             // A sign-in that has begun meanwhile says by itself how it goes.
             if (state.busy) return;
+            clear(state);
             ShowSignedOut(state);
             if (ending) state.error = ending;
         });
         return;
     }
     Change([&](ServiceAccountState& state) {
+        clear(state);
         state.credentials = std::move(stored);
         state.phase = Phase::SignedIn;
         state.loaded = true;
@@ -173,6 +205,7 @@ void ServiceAccountModel::Load(const CancelToken& cancel) {
 }
 
 void ServiceAccountModel::RefreshIfOlderThan(double seconds, const CancelToken& cancel) {
+    const Visits::Visit visit(visits_);
     {
         const std::lock_guard<std::mutex> lock(mutex_);
         if (state_.phase != Phase::SignedIn || (checked_at_ && now_() - *checked_at_ <= seconds)) return;
@@ -181,6 +214,7 @@ void ServiceAccountModel::RefreshIfOlderThan(double seconds, const CancelToken& 
 }
 
 void ServiceAccountModel::Refresh(const CancelToken& cancel) {
+    const Visits::Visit visit(visits_);
     int asked = 0;
     {
         const std::lock_guard<std::mutex> lock(mutex_);
@@ -230,6 +264,7 @@ void ServiceAccountModel::Refresh(const CancelToken& cancel) {
 }
 
 void ServiceAccountModel::SignIn(const ServiceBrowser& browser) {
+    const Visits::Visit visit(visits_);
     bool is_done = false;
     Run([&] {
         const auto request = account_->BeginSignIn(address_);
@@ -261,6 +296,7 @@ void ServiceAccountModel::ClearError() {
 }
 
 bool ServiceAccountModel::DeleteAccount(const std::string& password) {
+    const Visits::Visit visit(visits_);
     if (password.empty()) return false;
     bool is_deleted = false;
     Run([&] {
@@ -277,6 +313,7 @@ bool ServiceAccountModel::DeleteAccount(const std::string& password) {
 }
 
 bool ServiceAccountModel::ConfirmDeletedOnSite() {
+    const Visits::Visit visit(visits_);
     if (state().phase != Phase::SignedIn) return false;
     Run([&] {
         account_->CheckSession();
@@ -284,7 +321,11 @@ bool ServiceAccountModel::ConfirmDeletedOnSite() {
         Change([&](ServiceAccountState& state) { state.credentials = std::move(stored); });
     });
     if (state().phase != Phase::SignedOut) return false;
-    account_->Forget();
+    try {
+        account_->Forget();
+    } catch (const SystemError&) {
+        // The sign-in is gone already. This was for what is left besides.
+    }
     Change([](ServiceAccountState& state) {
         state.error.reset();
         state.account_deleted = true;
@@ -294,6 +335,7 @@ bool ServiceAccountModel::ConfirmDeletedOnSite() {
 }
 
 bool ServiceAccountModel::SetImprovement(bool agree) {
+    const Visits::Visit visit(visits_);
     bool is_done = false;
     Run([&] {
         account_->SetImprovement(agree);
@@ -309,6 +351,7 @@ bool ServiceAccountModel::SetImprovement(bool agree) {
 }
 
 bool ServiceAccountModel::ForgetConversations() {
+    const Visits::Visit visit(visits_);
     bool is_gone = false;
     Run([&] {
         account_->ForgetConversations();
@@ -318,6 +361,7 @@ bool ServiceAccountModel::ForgetConversations() {
 }
 
 void ServiceAccountModel::SignOut() {
+    const Visits::Visit visit(visits_);
     bool is_done = false;
     Run([&] {
         account_->SignOut();
