@@ -60,7 +60,6 @@ class DeviceLinkBody {
     void Refresh();
     void AccountChanged();
     void SignedOut();
-    void SignInReplaced();
     void LoadDevices();
     void Rename(const std::string& name);
     void Remove(const DeviceId& device);
@@ -147,7 +146,11 @@ class DeviceLinkBody {
     DeviceRecord OwnRecord(const DeviceVault& vault) const { return {vault.Identity(), platform_, vault.name, vault.sequence}; }
     /// Forgets keys, trusted devices, sync key and what is under way. The next use makes a new device.
     void Forget();
-    /// Its two halves: what is stored, while `Alone`, and what is shown.
+    /// The user has replaced a sign-in that did not open by a new one. Keys that the system does not
+    /// decrypt either would keep this from ever being a device again, so they are given up, with
+    /// the devices this one trusted. Keys that open stay.
+    void SettleKeys();
+    /// The two halves of `Forget`: what is stored, while `Alone`, and what is shown.
     void Erase();
     void ShowForgotten();
 

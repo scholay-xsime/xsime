@@ -4,6 +4,9 @@
 #include "../adapters/platform.hpp"
 #include "../private_file.hpp"
 #include "service_fakes.hpp"
+#ifdef _WIN32
+#include <windows.h>
+#endif
 #if defined(__linux__) && !defined(__ANDROID__) && !defined(XSIME_TEST_JAVA)
 #define XSIME_TEST_LIBSECRET
 // Its parts for whoever speaks to the service directly.
@@ -307,15 +310,29 @@ TEST(platform, SecretsThatWindowsDoesNotOpen) {
     const auto file = folder / "secrets" / "one.bin";
     const Bytes stored = *ReadPrivateFile(file), sealed = stored.substr(48);
     CHECK(stored == SecretFile(platform::MachineId(), sealed));
-    // Whole, and from this machine: not now.
+    // Whole, and from this machine: Windows refuses it.
     WritePrivateFile(file, SecretFile(platform::MachineId(), "nothing that Windows made"));
-    bool is_refused = false;
-    try {
-        store->Read("one");
-    } catch (const SystemError&) {
-        is_refused = true;
+    const auto read = [&] {
+        try {
+            store->Read("one");
+        } catch (const SealedError&) {
+            return "sealed";
+        } catch (const SystemError&) {
+            return "not now";
+        }
+        return "read";
+    };
+    CHECK_EQ(std::string(read()), "sealed");
+    // Another program has it open. That says nothing of what is in it.
+    {
+        const HANDLE other = CreateFileW(file.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        REQUIRE(other != INVALID_HANDLE_VALUE);
+        CHECK_EQ(std::string(read()), "not now");
+        CloseHandle(other);
     }
-    CHECK(is_refused);
+    // Written while the machine had no name: nobody can tell.
+    WritePrivateFile(file, SecretFile(Bytes(32, '\0'), "nothing that Windows made"));
+    CHECK_EQ(std::string(read()), "not now");
     // From another machine: never.
     const Bytes foreign = SecretFile(Bytes(32, 'x'), "nothing that Windows made here");
     WritePrivateFile(file, foreign);
@@ -327,7 +344,7 @@ TEST(platform, SecretsThatWindowsDoesNotOpen) {
     // It is still there, so nobody is told that it is gone.
     const auto place = folder / "secrets" / "two.bin";
     std::filesystem::create_directories(place / "in it");
-    is_refused = false;
+    bool is_refused = false;
     try {
         store->Delete("two");
     } catch (const SystemError&) {

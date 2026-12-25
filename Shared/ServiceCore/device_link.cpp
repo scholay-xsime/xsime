@@ -100,10 +100,6 @@ void DeviceLink::SignedOut() {
     const DeviceLinkBody::Call call(*body_);
     body_->SignedOut();
 }
-void DeviceLink::SignInReplaced() {
-    const DeviceLinkBody::Call call(*body_);
-    body_->SignInReplaced();
-}
 void DeviceLink::LoadDevices() {
     const DeviceLinkBody::Call call(*body_);
     body_->LoadDevices();
@@ -475,6 +471,7 @@ void DeviceLinkBody::Look() {
     try {
         // Throws when nobody can tell: what was known of the sign-in stands then.
         entitlements_ = Outside([&] { return cloud_->Entitlements(); });
+        SettleKeys();
         // Now, and not with the first message: whatever was written before a record of seen
         // messages was started anew has to be refused.
         if (storage_.NeedsRepair(Clock())) Alone([&] { storage_.Repair(Clock()); });
@@ -525,22 +522,19 @@ void DeviceLinkBody::SignedOut() {
     Publish();
 }
 
-void DeviceLinkBody::SignInReplaced() {
-    try {
-        const bool are_gone = Alone([&] {
-            // The store has just taken the new sign-in, so it is at work. A file that another
-            // program has open for a moment must not cost the keys.
-            for (int looks = 0; looks < 3; ++looks) {
-                if (looks > 0 && !closing_.token().Sleep(0.2)) return false;
-                if (!storage_.AreKeysSealed()) return false;
-            }
-            Erase();
-            return true;
-        });
-        if (are_gone) ShowForgotten();
-    } catch (const std::exception&) {
-        NoteCurrent();
-    }
+void DeviceLinkBody::SettleKeys() {
+    if (!entitlements_ || !Outside([&] { return cloud_->MayKeysBeLost(); })) return;
+    // Throws when they cannot be read now. It is looked at again then, also after a restart.
+    const bool are_gone = Alone([&] {
+        for (int looks = 0; looks < 3; ++looks) {
+            if (looks > 0 && !closing_.token().Sleep(0.2)) throw CancelledError();
+            if (!storage_.AreKeysSealed()) return false;
+        }
+        Erase();
+        return true;
+    });
+    if (are_gone) ShowForgotten();
+    Outside([&] { cloud_->KeysAreSettled(); });
 }
 
 bool DeviceLinkBody::IsPairing() const {

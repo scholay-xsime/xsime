@@ -334,10 +334,6 @@ class DeviceLink {
     /// for the user's own choice only. A sign-in the service has ended keeps everything, and
     /// signing in to the same account again goes on from there.
     void SignedOut();
-    /// A new sign-in has replaced one that could not be read. Keys that the store does not open
-    /// either would keep this from ever being a device again, so they are given up, with the
-    /// devices this one trusted. Keys that open stay.
-    void SignInReplaced();
 
     // This device and the others
 

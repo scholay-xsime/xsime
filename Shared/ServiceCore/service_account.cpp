@@ -23,6 +23,7 @@ Bytes ServiceCredentials::Encode() const {
         if (membership->until) out["membership"]["until"] = *membership->until;
     }
     if (improvement) out["improvement"] = *improvement;
+    if (has_replaced_unreadable) out["replacedUnreadable"] = true;
     return json::Write(out);
 }
 
@@ -40,6 +41,7 @@ std::optional<ServiceCredentials> ServiceCredentials::Decode(std::string_view da
             for (const auto& name : names) membership.entitlements.push_back(json::Text(name).value_or(""));
         out.membership = std::move(membership);
     }
+    out.has_replaced_unreadable = json::Flag(in, "replacedUnreadable").value_or(false);
     return out;
 }
 
@@ -117,13 +119,17 @@ ServiceCredentials ServiceAccount::CompleteSignIn(const ServiceSignInRequest& re
     const Visits::Visit visit(visits_);
     const std::string code = ServiceClient::CodeFrom(callback, request);
     const ServiceClient client(request.address, transport_);
-    const auto next = FromTokens(client.Exchange(code, request, device_name, cancel), client.origin());
+    auto next = FromTokens(client.Exchange(code, request, device_name, cancel), client.origin());
     const std::lock_guard<std::mutex> lock(mutex_);
     // Now, and not before the browser was opened: the user may have closed a question since.
     AskAgain();
-    const bool was_readable = IsReadable();
+    try {
+        const auto before = Stored();
+        next.has_replaced_unreadable = before && before->has_replaced_unreadable;
+    } catch (const SystemError&) {
+        next.has_replaced_unreadable = true;
+    }
     store_->Write(kCredentialsKey, next.Encode());
-    has_replaced_unreadable_ = !was_readable;
     try {
         store_->Delete(kEndingKey);
     } catch (const SystemError&) {
@@ -228,6 +234,7 @@ ServiceCredentials ServiceAccount::Trade(const ServiceCredentials& stale) {
     auto next = FromTokens(*tokens, stale.address);
     // An answer that leaves the choice out does not take it back: `me` says whether it is still offered.
     if (!next.improvement) next.improvement = current->improvement;
+    next.has_replaced_unreadable = current->has_replaced_unreadable;
     store_->Write(kCredentialsKey, next.Encode());
     return next;
 }
@@ -345,6 +352,15 @@ void ServiceAccount::SetImprovement(bool agree, const CancelToken& cancel) {
     // The service has it. Where it cannot be written here now, the next look at the account brings it.
     try {
         (void)Amend([&](ServiceCredentials& current) { current.improvement = agree; });
+    } catch (const ServiceError&) {
+    } catch (const SystemError&) {
+    }
+}
+
+void ServiceAccount::KeysAreSettled() {
+    const Visits::Visit visit(visits_);
+    try {
+        (void)Amend([](ServiceCredentials& current) { current.has_replaced_unreadable = false; });
     } catch (const ServiceError&) {
     } catch (const SystemError&) {
     }

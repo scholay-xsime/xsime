@@ -553,13 +553,14 @@ std::optional<DeviceVault> DeviceStorage::StoredVault() const {
 }
 
 bool DeviceStorage::AreKeysSealed() const {
-    try {
-        (void)secrets_->Read();
-    } catch (const StoreLockedError&) {
-    } catch (const SystemError&) {
-        return true;
-    }
-    return false;
+    return Reaching([&] {
+        try {
+            (void)secrets_->Read();
+            return false;
+        } catch (const SealedError&) {
+            return true;
+        }
+    });
 }
 
 bool DeviceStorage::NeedsRepair(std::uint64_t now) const {

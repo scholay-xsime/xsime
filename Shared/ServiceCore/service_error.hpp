@@ -78,4 +78,11 @@ class StoreLockedError : public SystemError {
     using SystemError::SystemError;
 };
 
+/// The item is there, whole and made on this machine, and the system refuses to decrypt it. It may
+/// never open again. Only for exactly that: an item that could not be read is a `SystemError`.
+class SealedError : public SystemError {
+  public:
+    using SystemError::SystemError;
+};
+
 } // namespace xsime::service

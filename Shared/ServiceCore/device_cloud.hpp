@@ -117,6 +117,11 @@ class DeviceCloud {
     /// The entitlements of the signed-in account, or nothing while nobody is signed in. Sends nothing.
     /// Throws when it cannot be told now: that is not the same as signed out.
     virtual std::optional<std::set<std::string>> Entitlements() = 0;
+    /// Whether the sign-in took the place of one that could not be read, and nobody has looked since
+    /// whether the keys of this device were lost with that one. It stays so until `KeysAreSettled`,
+    /// also when the program ends in between.
+    virtual bool MayKeysBeLost() { return false; }
+    virtual void KeysAreSettled() {}
     /// Gives up this device's sign-in, here and at the service.
     virtual void SignOut() = 0;
     virtual void Register(const Bytes& record, const CancelToken& cancel) = 0;

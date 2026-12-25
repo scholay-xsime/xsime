@@ -82,10 +82,6 @@ struct ServiceAccountListener {
     /// `DeviceLink::SignedOut` belongs here. Not called for a sign-in that the service ended by
     /// itself, which signing in again goes on from.
     std::function<void()> left = {};
-    /// A new sign-in has taken the place of one that could not be read. What was kept beside that
-    /// one may be lost as well: `DeviceLink::SignInReplaced` belongs here. Called before the new
-    /// sign-in is in `state()`.
-    std::function<void()> replaced = {};
 };
 
 /// Every action blocks until it is done, so each runs away from the thread that draws. They may

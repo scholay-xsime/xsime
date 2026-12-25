@@ -408,8 +408,8 @@ class DeviceStorage {
     /// The stored keys, or nothing when this is not a device yet. Keys that were made on another
     /// machine are not this one's: two machines must never be the same device.
     std::optional<DeviceVault> Vault() const;
-    /// Whether there are keys that the store does not open, for another reason than a password it
-    /// wants. This may pass, so it alone is no reason to give them up.
+    /// Whether there are keys that the system refuses to decrypt. This may pass, so it alone is no
+    /// reason to give them up. Throws when they cannot be read at all.
     bool AreKeysSealed() const;
     /// Whether `Repair` has something to do.
     bool NeedsRepair(std::uint64_t now) const;

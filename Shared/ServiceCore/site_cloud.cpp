@@ -117,6 +117,12 @@ std::optional<std::set<std::string>> SiteDeviceCloud::Entitlements() {
     return std::set<std::string>(names.begin(), names.end());
 }
 
+bool SiteDeviceCloud::MayKeysBeLost() {
+    const auto credentials = account_->Credentials();
+    return credentials && credentials->has_replaced_unreadable;
+}
+void SiteDeviceCloud::KeysAreSettled() { account_->KeysAreSettled(); }
+
 void SiteDeviceCloud::SignOut() { account_->SignOut(); }
 
 // Devices
