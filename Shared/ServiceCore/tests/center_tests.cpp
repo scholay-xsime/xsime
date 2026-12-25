@@ -14,8 +14,8 @@ constexpr double kPace = 0.5, kDay = 86'400;
 const CancelToken kNever;
 
 std::string PracticeAddress() {
-    const char* address = std::getenv("XSIME_E2E_URL");
-    if (address == nullptr || *address == 0) throw Skipped{"XSIME_E2E_URL is not set"};
+    const std::string address = Environment("XSIME_E2E_URL");
+    if (address.empty()) throw Skipped{"XSIME_E2E_URL is not set"};
     return address;
 }
 std::shared_ptr<Transport> SystemTransport() {

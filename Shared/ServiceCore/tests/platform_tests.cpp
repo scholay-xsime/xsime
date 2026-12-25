@@ -243,7 +243,7 @@ TEST(platform, ManyRequestsAtOnce) {
 TEST(platform, Secrets) {
 #if !defined(_WIN32) && !defined(XSIME_TEST_JAVA)
     // It would be the keyring of whoever builds this. The test's own session says so.
-    if (std::getenv("XSIME_TEST_SECRET_SERVICE") == nullptr) throw Skipped{"no Secret Service of its own"};
+    if (Environment("XSIME_TEST_SECRET_SERVICE").empty()) throw Skipped{"no Secret Service of its own"};
 #endif
     const TemporaryFolder folder;
     const auto store = platform::MakeSecretStore(folder / "secrets"), other = platform::MakeSecretStore(folder / "secrets");

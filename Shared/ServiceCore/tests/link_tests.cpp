@@ -1035,9 +1035,10 @@ TEST(link, PrivateFiles) {
     WritePrivateFile(file, Bytes("\0two\n", 5));
     CHECK(ReadPrivateFile(file) == Bytes("\0two\n", 5));
 #ifndef _WIN32
-    using std::filesystem::perms;
-    CHECK(std::filesystem::status(file).permissions() == (perms::owner_read | perms::owner_write));
-    CHECK(std::filesystem::status(place).permissions() == perms::owner_all);
+    // Who may do what. In an app's cache on Android a folder also inherits a flag for its group (02700), which lets nobody in.
+    const auto Permissions = [](const auto& path) { return static_cast<int>(std::filesystem::status(path).permissions() & std::filesystem::perms::all); };
+    CHECK_EQ(Permissions(file), 0600);
+    CHECK_EQ(Permissions(place), 0700);
 #endif
     // What a crash left half written does not count, and is written over.
     std::filesystem::create_directory(place / "other.new");
