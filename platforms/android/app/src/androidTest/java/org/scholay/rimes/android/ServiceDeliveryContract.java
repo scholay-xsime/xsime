@@ -83,6 +83,9 @@ final class ServiceDeliveryContract {
                 contract.repeatDeleteAuthorization();
                 contract.ordinaryShiftDelivery();
                 contract.ownLayout();
+                contract.chosenLayoutLeavesOwn();
+                contract.unreadableFilesAreKept();
+                contract.continuationsFollowTheText();
                 contract.privateFieldsLeaveNoTrace();
                 contract.ownChordMap();
                 contract.pluginChoices();
@@ -95,6 +98,8 @@ final class ServiceDeliveryContract {
             contract.atomicSettingsPair(instrumentation);
             contract.deferredSettingsPair(instrumentation);
             contract.clearQueuedEngineWork(instrumentation);
+            contract.marksConfirmTheCandidate(instrumentation);
+            contract.latePicturesKeepTheNextPet(instrumentation);
             contract.clearPostedEngineResult(instrumentation);
             contract.clearRunningPlugin(instrumentation);
             contract.pendingDeleteRemainsOrdered(instrumentation);
@@ -522,6 +527,75 @@ final class ServiceDeliveryContract {
             store.remove("mine"); check(store.load().layouts.isEmpty() && store.load().active==null && store.active()==null,"deleting the layout in use leaves nothing behind");
         }
     }
+    /** The keyboard's own switch, whose settings changes the listener does not hear. */
+    private void chosenLayoutLeavesOwn() throws Exception {
+        try(Fixture fixture=new Fixture(false)) {
+            KeyboardLayoutStore store=new KeyboardLayoutStore(fixture.pluginContext); set(fixture.service,"layoutStore",store);
+            org.scholay.rimes.core.CustomKeyboardLayout layout=org.scholay.rimes.core.CustomKeyboardLayout.templates().get(1); layout.id="mine"; layout.rows.get(0).get(0).text="p"; layout.rows.get(0).get(9).text="q"; store.apply(layout);
+            fixture.settings.useCustomLayout("first"); set(fixture.service,"ready",true); fixture.service.onCreateInputView(); KeyboardSurface keys=(KeyboardSurface)get(fixture.service,"keys"); Class<?>[] name={String.class};
+            check(labels(keys).get(0).equals("p") && "qwerty".equals(get(fixture.service,"layout")),"the own layout is in use on the 26-key page");
+            invoke(fixture.service,"chooseLayout",name,"qwerty"); check(fixture.settings.customLayoutRevision()==null && labels(keys).get(0).equals("q"),"choosing 26 keys leaves the own layout at once");
+            store.apply(layout); fixture.settings.useCustomLayout("again"); check(labels(keys).get(0).equals("p"),"the own layout returns when it is applied");
+            invoke(fixture.service,"chooseLayout",name,"nineKey"); invoke(fixture.service,"chooseLayout",name,"qwerty"); check(labels(keys).get(0).equals("q"),"nine keys and then 26 keys show the standard keys");
+        }
+    }
+    private static java.io.File[] kept(Context context,String name) { return context.getFilesDir().listFiles((folder,file) -> file.startsWith(name+".unreadable-")); }
+    private static String read(java.io.File file) throws Exception { return new String(java.nio.file.Files.readAllBytes(file.toPath()),java.nio.charset.StandardCharsets.UTF_8); }
+    private static void put(java.io.File file,String value) throws Exception { java.nio.file.Files.write(file.toPath(),value.getBytes(java.nio.charset.StandardCharsets.UTF_8)); }
+    private void unreadableFilesAreKept() throws Exception {
+        try(Fixture fixture=new Fixture(false)) {
+            Context files=fixture.pluginContext; String layouts="keyboard-layouts-v1.json",chords="chord-profiles-v1.json"; java.io.File saved=new java.io.File(files.getFilesDir(),layouts),maps=new java.io.File(files.getFilesDir(),chords);
+            KeyboardLayoutStore store=new KeyboardLayoutStore(files); org.scholay.rimes.core.CustomKeyboardLayout layout=org.scholay.rimes.core.CustomKeyboardLayout.templates().get(0); store.save(layout); store.save(layout);
+            check(kept(files,layouts).length==0,"an ordinary save keeps no copies");
+            put(saved,"{broken"); check(store.load().layouts.isEmpty() && read(saved).equals("{broken"),"reading changes nothing"); store.save(layout);
+            check(kept(files,layouts).length==1 && read(kept(files,layouts)[0]).equals("{broken") && store.load().layouts.size()==1,"an unreadable layout file is kept beside the new one");
+            store.save(layout); check(kept(files,layouts).length==1,"it is kept once"); kept(files,layouts)[0].delete();
+            String partly=read(saved).replaceFirst("\\[","[{\"id\":7},"); put(saved,partly); store.save(layout); check(kept(files,layouts).length==1 && read(kept(files,layouts)[0]).equals(partly),"a layout that is left out is not lost");
+            ChordProfileStore profiles=new ChordProfileStore(files); org.scholay.rimes.core.ChordDraft draft=new org.scholay.rimes.core.ChordDraft(); draft.name="小方案"; draft.left="asd"; draft.right="jkl"; draft.mappings.add(new org.scholay.rimes.core.ChordDraft.Mapping("dl","zhuang",false));
+            put(maps,"[]"); profiles.save(draft); check(kept(files,chords).length==1 && read(kept(files,chords)[0]).equals("[]") && profiles.load().size()==1,"an unreadable map file is kept beside the new one");
+            put(maps,read(maps).replaceFirst("\\[","[{\"id\":\"damaged\"},")); check(profiles.profile(draft.id).id.equals(draft.id),"the chosen map is found beside a damaged one");
+            check(profiles.profile("damaged")==org.scholay.rimes.core.ChordProfile.builtIn() && profiles.profile("absent")==org.scholay.rimes.core.ChordProfile.builtIn(),"a damaged or absent map falls back to the built-in one");
+        }
+    }
+    private void continuationsFollowTheText() throws Exception {
+        try(Fixture fixture=new Fixture(false)) {
+            Class<?>[] commit={String.class,boolean.class}; fixture.expected().clear(); fixture.expected().add(9); set(fixture.service,"selection",9); set(fixture.service,"selectionStart",9);
+            invoke(fixture.service,"committed",commit,"你好",false); check("你好".equals(get(fixture.service,"lastCommitted")),"a word begins a chain");
+            fixture.service.onUpdateSelection(7,7,9,9,-1,-1); check("你好".equals(get(fixture.service,"lastCommitted")),"the caret of the own commit keeps the chain");
+            fixture.service.onUpdateSelection(9,9,2,2,-1,-1); check(get(fixture.service,"lastCommitted")==null && ((List<?>)get(fixture.service,"associations")).isEmpty(),"moving the caret ends the chain");
+            set(fixture.service,"selection",-1); set(fixture.service,"selectionStart",-1); invoke(fixture.service,"committed",commit,"你好",false);
+            fixture.service.onUpdateSelection(2,2,4,4,-1,-1); check("你好".equals(get(fixture.service,"lastCommitted")),"an own commit from an unknown caret keeps the chain");
+        }
+        try(Fixture fixture=new Fixture(false)) {
+            invoke(fixture.service,"committed",new Class<?>[]{String.class,boolean.class},"你好",false); fixture.clear(); check(get(fixture.service,"lastCommitted")==null,"clearing the Buffer ends the chain");
+        }
+    }
+    /** Marks that only own layouts and the symbol page offer confirm the word like the common ones. */
+    private void marksConfirmTheCandidate(Instrumentation instrumentation) throws Exception {
+        for(String mark:new String[]{"，","《","》","·","—","～"}) {
+            AtomicReference<Fixture> reference=new AtomicReference<>(); RecordingEngine engine=new RecordingEngine("ni"); engine.current=new RimeEngine.Snapshot(true,"ni","ni",2,"",new String[]{"你"},new String[]{"ni"},0,0,true); engine.chosen="你";
+            try {
+                onMain(instrumentation,() -> {
+                    Fixture fixture=new Fixture(false); reference.set(fixture); fixture.buffer.clear(); set(fixture.service,"engine",engine); set(fixture.service,"session",1L); set(fixture.service,"ready",true); set(fixture.service,"snapshot",engine.current);
+                    List<org.scholay.rimes.core.KeyboardLayout.Key> keys=new ArrayList<>(); for(org.scholay.rimes.core.KeyboardLayout.Mode page:new org.scholay.rimes.core.KeyboardLayout.Mode[]{org.scholay.rimes.core.KeyboardLayout.Mode.NUMERIC,org.scholay.rimes.core.KeyboardLayout.Mode.SYMBOLS}) keys.addAll(org.scholay.rimes.core.KeyboardLayout.keys(392,false,page,true));
+                    ((KeyboardSurface.Handler)get(fixture.service,"keyHandler")).press(keys.stream().filter(k -> k.text.equals(mark)).findFirst().get());
+                });
+                engineIdle(instrumentation); onMain(instrumentation,() -> check(reference.get().buffer.text().equals("你"+mark),"a mark confirms the candidate first: "+mark));
+            } finally { onMain(instrumentation,() -> { if(reference.get()!=null) reference.get().close(); }); engineIdle(instrumentation); }
+        }
+    }
+    /** Pictures of the previous pet that are read only after the next one was chosen. */
+    private void latePicturesKeepTheNextPet(Instrumentation instrumentation) throws Exception {
+        java.lang.reflect.Field field=PetClip.class.getDeclaredField("CACHE"); field.setAccessible(true); java.util.Map<?,?> cache=(java.util.Map<?,?>)field.get(null); synchronized(cache) { cache.clear(); }
+        AtomicReference<PetDrawable> pet=new AtomicReference<>(); String next=java.util.Arrays.stream(KeyboardTheme.ALL).filter(theme -> !PetClip.moves(theme.id)).findFirst().get().id;
+        onMain(instrumentation,() -> {
+            KeyButton button=new KeyButton(context); pet.set(new PetDrawable(context));
+            KeyboardPetButton.act(button,KeyboardTheme.named("rhino"),pet.get(),PetDrawable.State.IDLE); KeyboardPetButton.act(button,KeyboardTheme.named(next),pet.get(),PetDrawable.State.READY);
+        });
+        long end=android.os.SystemClock.uptimeMillis()+20000; boolean read=false; while(!read && android.os.SystemClock.uptimeMillis()<end) { synchronized(cache) { read=cache.containsKey("rhino"); } if(!read) Thread.sleep(20); }
+        check(read,"the pictures of the previous pet arrive"); Thread.sleep(100); instrumentation.waitForIdleSync();
+        onMain(instrumentation,() -> check(pet.get().shows(next) && !pet.get().ready() && pet.get().state()==PetDrawable.State.READY,"late pictures do not bring the previous pet back"));
+    }
     private void pluginChoices() throws Exception {
         try(Fixture fixture=new Fixture(false)) {
             check(fixture.settings.petRotation().size()==KeyboardTheme.ALL.length,"every pet takes turns until someone chooses");
@@ -883,7 +957,7 @@ final class ServiceDeliveryContract {
         final ArrayDeque<Snapshot> plannedResults=new ArrayDeque<>();
         volatile Snapshot current;
         volatile String selected="";
-        String rejectedSchema;
+        String rejectedSchema,chosen;
         RecordingEngine(String raw) { current=new Snapshot(true,raw,raw,raw.length(),"",new String[0],new String[0],0,0,true); }
         synchronized void plan(int key,Snapshot result) { plannedKeys.add(key); plannedResults.add(result); }
         private void offMain() { if(Looper.myLooper()==Looper.getMainLooper()) throw new AssertionError("engine policy operation ran on main"); }
@@ -900,7 +974,7 @@ final class ServiceDeliveryContract {
             if(plannedKeys.isEmpty() || plannedKeys.remove()!=key) throw new AssertionError("fixture received an unplanned engine key");
             keys.incrementAndGet(); processed.add(key); current=plannedResults.remove(); return current;
         }
-        public Snapshot selectCandidate(long session,int index) { throw new AssertionError("fixture cannot invent candidates"); }
+        public Snapshot selectCandidate(long session,int index) { offMain(); if(chosen==null) throw new AssertionError("fixture cannot invent candidates"); current=Snapshot.EMPTY; return new Snapshot(true,"","",0,chosen,new String[0],new String[0],0,0,true); }
         public Snapshot snapshot(long session) { offMain(); snapshots.incrementAndGet(); return current; }
         public void clearComposition(long session) { offMain(); clears.incrementAndGet(); current=Snapshot.EMPTY; }
     }
