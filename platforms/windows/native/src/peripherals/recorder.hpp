@@ -16,6 +16,8 @@ struct RecordingOptions {
 };
 // Even sizes the encoder accepts, scaled to the wanted height.
 SIZE RecordingSize(int width, int height, int max_height);
+// What the user is told when it ended by itself. The cause has no full stop.
+std::string RecordingEnd(const std::string& cause, bool saved);
 // Writes one screen area as H.264 / AAC into an MP4 file on its own thread.
 // The encoders belong to Windows and are loaded only when a recording starts,
 // so editions without them can still run everything else.

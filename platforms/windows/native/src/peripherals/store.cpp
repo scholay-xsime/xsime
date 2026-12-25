@@ -581,10 +581,12 @@ std::filesystem::path Store::Working(const std::string& extension) const {
   std::filesystem::create_directories(folder);
   CheckPath(folder);
   // A video without its end cannot be played: remove what a crash left behind.
+  // A whole one waits here for the next start.
   for (const auto& entry : std::filesystem::directory_iterator(folder)) {
     std::error_code error;
     if (ValidId(Utf8(entry.path().stem().wstring())) && entry.is_regular_file(error) &&
-        std::filesystem::file_time_type::clock::now() - entry.last_write_time(error) > std::chrono::hours(48) && !error)
+        std::filesystem::file_time_type::clock::now() - entry.last_write_time(error) > std::chrono::hours(48) && !error &&
+        !VideoSeconds(entry.path()))
       std::filesystem::remove(entry.path(), error);
   }
   return folder / Wide(NewId() + extension);
@@ -614,6 +616,81 @@ Json Store::Adopt(Json record, const std::filesystem::path& file, const std::str
     if (!poster.empty()) std::filesystem::remove(poster, ignored);
     throw;
   }
+}
+int Store::RecoverRecordings() {
+  const auto folder = root_ / L"working";
+  int found = 0;
+  std::error_code none;
+  std::vector<std::filesystem::path> files;
+  for (const auto& entry : std::filesystem::directory_iterator(folder, none))
+    if (entry.path().extension() == L".mp4" && ValidId(Utf8(entry.path().stem().wstring()))) files.push_back(entry.path());
+  for (const auto& file : files) {
+    try {
+      const auto seconds = VideoSeconds(file);
+      if (!seconds) continue;
+      WIN32_FILE_ATTRIBUTE_DATA data{};
+      SYSTEMTIME utc{}, time{};
+      if (!GetFileAttributesExW(file.c_str(), GetFileExInfoStandard, &data) || !FileTimeToSystemTime(&data.ftLastWriteTime, &utc) ||
+          !SystemTimeToTzSpecificLocalTime(nullptr, &utc, &time)) GetLocalTime(&time);
+      wchar_t title[64]{};
+      swprintf_s(title, L"录屏 %04u-%02u-%02u %02u-%02u-%02u", time.wYear, time.wMonth, time.wDay, time.wHour, time.wMinute, time.wSecond);
+      Adopt({{"module", "capture"}, {"kind", "video"}, {"title", Utf8(title)},
+          {"seconds", static_cast<int>(*seconds + 0.5)}, {"review", "pending"}}, file);
+      ++found;
+    } catch (const std::exception&) {}  // it stays where it is, for the next start
+  }
+  return found;
+}
+std::optional<double> VideoSeconds(const std::filesystem::path& path) {
+  std::ifstream in(path, std::ios::binary);
+  std::error_code error;
+  const auto size = std::filesystem::file_size(path, error);
+  if (!in || error) return {};
+  const auto number = [&](int bytes) {
+    std::uint64_t value = 0;
+    for (int i = 0; i < bytes; ++i) value = value << 8 | static_cast<unsigned char>(in.get());
+    return value;
+  };
+  struct Box { std::uint64_t content = 0, end = 0; std::string type; };
+  const auto next = [&](std::uint64_t at, std::uint64_t limit) {
+    Box box;
+    if (limit < 8 || at > limit - 8) return box;
+    in.clear();
+    in.seekg(static_cast<std::streamoff>(at));
+    auto length = number(4);
+    std::string type(4, '\0');
+    in.read(type.data(), 4);
+    std::uint64_t header = 8;
+    if (length == 1) { length = number(8); header = 16; }
+    // 0 means "to the end": the length nobody came to fill in.
+    if (!in || length < header || length > limit - at) return box;
+    box = {at + header, at + length, std::move(type)};
+    return box;
+  };
+  std::optional<double> seconds;
+  bool pictures = false;
+  std::uint64_t at = 0;
+  while (at < size) {
+    const auto box = next(at, size);
+    if (!box.end) return {};
+    if (!at && box.type != "ftyp") return {};
+    if (box.type == "mdat") pictures = true;
+    if (box.type == "moov") {
+      seconds = 0;
+      for (auto inner = next(box.content, box.end); inner.end; inner = next(inner.end, box.end)) {
+        if (inner.type != "mvhd") continue;
+        in.clear();
+        in.seekg(static_cast<std::streamoff>(inner.content));
+        const bool wide = number(1) == 1;
+        in.seekg(static_cast<std::streamoff>(inner.content + (wide ? 20 : 12)));
+        const auto scale = number(4), duration = number(wide ? 8 : 4);
+        if (in && scale) seconds = static_cast<double>(duration) / static_cast<double>(scale);
+        break;
+      }
+    }
+    at = box.end;
+  }
+  return pictures ? seconds : std::nullopt;
 }
 CleanupResult Store::Cleanup(const std::set<std::string>& protected_ids,
                              CleanupPolicy policy, std::uint64_t now) {

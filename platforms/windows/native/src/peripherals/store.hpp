@@ -43,6 +43,8 @@ std::string ReadFile(const std::filesystem::path&,
 void AtomicWrite(const std::filesystem::path&, const std::string&);
 // Says that a record was deleted, not lost, until the sync has passed it on.
 std::filesystem::path DeletedMark(const std::filesystem::path& root, const std::string& id);
+// The length of an MP4 file that was written to its end, nothing for any other.
+std::optional<double> VideoSeconds(const std::filesystem::path&);
 std::string Seal(const std::string&);
 std::string Unseal(const std::string&);
 void Wipe(std::string&);
@@ -81,6 +83,9 @@ class Store {
   std::filesystem::path Working(const std::string& extension) const;
   // Takes over a finished file by moving it, so its size does not matter.
   Json Adopt(Json record, const std::filesystem::path& file, const std::string& poster_png = "");
+  // Recordings that ended with the program, before anyone could take them over.
+  // Only at the start, when nothing is being recorded. Returns how many.
+  int RecoverRecordings();
   CleanupResult Cleanup(const std::set<std::string>& protected_ids = {},
                         CleanupPolicy policy = {}, std::uint64_t now = 0);
   bool Enabled(Module) const;

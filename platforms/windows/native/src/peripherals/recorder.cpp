@@ -78,7 +78,7 @@ class AudioInput {
       DWORD flags = 0;
       const auto result = capture_->GetBuffer(&data, &frames, &flags, nullptr, nullptr);
       if (result == AUDCLNT_S_BUFFER_EMPTY) return;
-      Require(result, "声音设备已断开，已保存前面录下的内容。");
+      Require(result, "声音设备已断开");
       if (keep) {
         const auto* samples = reinterpret_cast<const std::int16_t*>(data);
         const auto count = static_cast<std::size_t>(frames) * kChannels;
@@ -151,7 +151,7 @@ class Writer {
       for (const auto value : mixed) *out++ = static_cast<std::int16_t>(std::clamp(value, -32768, 32767));
     });
   }
-  void Finish() { Require(writer_->Finalize(), "录屏没有正常结束，视频可能无法播放。"); }
+  void Finish() { Require(writer_->Finalize(), "录屏没有正常结束"); }
 
  private:
   void Video(IMFMediaType* type, int fps) const {
@@ -173,7 +173,7 @@ class Writer {
   }
   template <class Fill>
   void Write(DWORD stream, DWORD bytes, std::int64_t time, std::int64_t duration, Fill fill) {
-    constexpr auto message = "视频写入中断，已保存前面录下的内容。";
+    constexpr auto message = "视频写入中断";
     ComPtr<IMFMediaBuffer> buffer;
     ComPtr<IMFSample> sample;
     BYTE* data = nullptr;
@@ -243,6 +243,9 @@ SIZE RecordingSize(int width, int height, int max_height) {
   // Below this the encoder of Windows refuses the size.
   return {(std::max)(48, width / 2 * 2), (std::max)(48, height / 2 * 2)};
 }
+std::string RecordingEnd(const std::string& cause, bool saved) {
+  return cause + (saved ? "，已保存前面录下的内容。" : "，这段录屏没有保存。");
+}
 Recorder::~Recorder() {
   stop_ = true;
   if (thread_.joinable()) thread_.join();
@@ -265,7 +268,8 @@ std::string Recorder::Error() const { std::lock_guard lock(mutex_); return error
 CaptureImage Recorder::FirstFrame() const { std::lock_guard lock(mutex_); return first_; }
 void Recorder::Run(RECT area, std::filesystem::path file, RecordingOptions options, Source source) {
   const auto com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-  std::string error;
+  std::string error, cause;
+  bool ending = false;
   try {
     const int width = area.right - area.left, height = area.bottom - area.top;
     const auto size = RecordingSize(width, height, options.max_height);
@@ -332,19 +336,25 @@ void Recorder::Run(RECT area, std::filesystem::path file, RecordingOptions optio
           ULARGE_INTEGER free{};
           if (GetDiskFreeSpaceExW(file.parent_path().c_str(), &free, nullptr, nullptr) &&
               free.QuadPart < options.minimum_free_bytes)
-            throw Failure("磁盘空间不足，已停止录屏并保存前面的内容。");
+            throw Failure("磁盘空间不足");
         }
         const auto rest = (written + 1) * step - (Now() - started - idle);
         if (rest > 0) Sleep(static_cast<DWORD>((std::min)(rest, step) / 10000));
       }
-    } catch (const std::exception& e) {
-      error = e.what();
+    } catch (const Failure& e) {
+      cause = e.what();
+    } catch (const std::exception&) {
+      cause = "录屏意外中断";
     }
+    ending = true;
     writer.Finish();
   } catch (const std::exception& e) {
-    if (error.empty()) error = e.what();
-    usable_ = false;
+    // Closed by now. Only a file with its end can be played.
+    usable_ = usable_ && VideoSeconds(file);
+    if (!ending) error = e.what();
+    else if (cause.empty()) cause = e.what();
   }
+  if (!cause.empty()) error = RecordingEnd(cause, usable_);
   if (SUCCEEDED(com)) CoUninitialize();
   {
     std::lock_guard lock(mutex_);

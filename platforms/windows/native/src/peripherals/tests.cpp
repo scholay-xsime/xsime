@@ -2601,6 +2601,39 @@ void FileNames(const std::filesystem::path& root) {
       ReadFile(store.Asset({{"asset", video.at("poster")}}), 100) == "poster" &&
       !video.value("temporaryCapture", false), "a recording is moved in and never cleaned up by itself");
 }
+// Recordings that were still running when the program ended.
+void LeftRecordings(const std::filesystem::path& root) {
+  Store store(root);
+  const auto number = [](std::uint32_t value) {
+    std::string bytes;
+    for (int shift = 24; shift >= 0; shift -= 8) bytes += static_cast<char>(value >> shift & 255);
+    return bytes;
+  };
+  const auto box = [&](const char* type, const std::string& content) {
+    return number(static_cast<std::uint32_t>(content.size() + 8)) + type + content;
+  };
+  const auto begin = box("ftyp", "mp42") + box("mdat", std::string(300, 'v'));
+  const auto whole = begin + box("moov", box("mvhd", std::string(12, '\0') + number(1000) + number(12600) + std::string(80, '\0')));
+  const auto finished = store.Working(".mp4");
+  AtomicWrite(finished, whole);
+  const auto broken = store.Working(".mp4"), open = store.Working(".mp4"), cut = store.Working(".mp4");
+  AtomicWrite(broken, begin);
+  AtomicWrite(open, box("ftyp", "mp42") + number(0) + "mdat" + std::string(300, 'v'));
+  AtomicWrite(cut, whole.substr(0, whole.size() - 20));
+  Check(VideoSeconds(finished) == 12.6 && !VideoSeconds(broken) && !VideoSeconds(open) && !VideoSeconds(cut) &&
+      !VideoSeconds(root / L"none.mp4"), "only a video with its end counts");
+  for (const auto& file : {finished, broken})
+    std::filesystem::last_write_time(file, std::filesystem::file_time_type::clock::now() - std::chrono::hours(72));
+  (void)store.Working(".mp4");
+  Check(std::filesystem::exists(finished) && !std::filesystem::exists(broken), "an old whole recording is not thrown away");
+  Check(store.RecoverRecordings() == 1 && store.RecoverRecordings() == 0, "it is taken over once");
+  const auto items = store.List(Module::Capture);
+  Check(items.size() == 1 && items[0].at("kind") == "video" && items[0].at("seconds") == 13 &&
+      ReadFile(store.Asset(items[0]), 4096) == whole && !std::filesystem::exists(finished) && std::filesystem::exists(open),
+      "and is a video in the Capsule");
+  Check(RecordingEnd("磁盘空间不足", true) == "磁盘空间不足，已保存前面录下的内容。" &&
+      RecordingEnd("磁盘空间不足", false) == "磁盘空间不足，这段录屏没有保存。", "only what was saved is called saved");
+}
 CaptureImage TextImage(const wchar_t* text, int width, int height, int size) {
   CaptureImage image{width, height, std::vector<std::uint32_t>(static_cast<std::size_t>(width) * height, 0xffffffffU)};
   const auto shapes = ui::AcquireSmoothShapes();
@@ -2890,6 +2923,25 @@ void ScreenRecording(const std::filesystem::path& root, const std::filesystem::p
   real.Protect();
   PumpCaptureUntil(real, [&] { return !real.Recording(); });
   Check(notifications == 2 && store.List(Module::Capture).size() == 2 && !real.StackWindow(), "locking keeps the video and shows nothing");
+
+  // The program ends in the middle of a recording; the next start finds it.
+  {
+    CaptureWindows leaving(store, [&] { ++notifications; }, [] { return "day"; },
+        [&] { return std::make_pair(desktop, RECT{100, 100, 740, 500}); },
+        [](HWND, Store&, const Json&) { return ClipboardWriteResult{true, 1}; });
+    leaving.Record();
+    SendMessageW(leaving.SelectionWindow(), WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(20, 20));
+    SendMessageW(leaving.SelectionWindow(), WM_LBUTTONUP, 0, MAKELPARAM(341, 221));
+    SendMessageW(leaving.RecordingWindow(), WM_COMMAND, 1, 0);
+    const auto enough = GetTickCount64() + 1500;
+    PumpCaptureUntil(leaving, [&] { return GetTickCount64() >= enough; });
+  }
+  Check(store.List(Module::Capture).size() == 2 && store.RecoverRecordings() == 1 && store.List(Module::Capture).size() == 3,
+      "a recording cut short by leaving is kept");
+  for (const auto& video : store.List(Module::Capture)) {
+    const auto seconds = VideoSeconds(store.Asset(video));
+    Check(seconds && *seconds > 0.2 && *seconds < 10, "every recording has its length");
+  }
 }
 
 int wmain(int argc, wchar_t** argv) {
@@ -2920,6 +2972,7 @@ int wmain(int argc, wchar_t** argv) {
       Codes();
       References(root / L"references", output);
       FileNames(root / L"file-names");
+      LeftRecordings(root / L"left-recordings");
       CaptureTools(root / L"capture-tools", output);
       std::cout << "PASS: codes, citations, file names, capture tools, joining, recognised text and pins" << std::endl;
       std::filesystem::remove_all(root);

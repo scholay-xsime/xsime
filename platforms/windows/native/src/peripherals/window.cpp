@@ -286,6 +286,7 @@ struct Windows::Impl {
   std::uint64_t clipboard_retry = 0;
   unsigned clipboard_attempts = 0;
   std::uint64_t cleanup_due = 0;
+  bool recordings_checked = false;
   std::string clipboard_record;
   bool protected_session = false;
   std::optional<ui::ThemeId> preview_theme;
@@ -3891,6 +3892,7 @@ void Windows::Impl::Cleanup() {
   // Startup, hourly maintenance, and after collection. No host-wide mutex or
   // engine lock is held while scanning the private store.
   cleanup_due = GetTickCount64() + 3600000;
+  const bool found = !std::exchange(recordings_checked, true) && !(capture && capture->Recording()) && store.RecoverRecordings();
   auto protected_ids = capture ? capture->ActiveRecords() : std::set<std::string>{};
   if (!clipboard_record.empty() && clipboard.sequence() == clipboard_sequence)
     protected_ids.insert(clipboard_record);
@@ -3898,7 +3900,7 @@ void Windows::Impl::Cleanup() {
     if (pane && IsWindowVisible(pane->hwnd) && pane->selected.contains("id"))
       protected_ids.insert(pane->selected.at("id"));
   const auto result = store.Cleanup(protected_ids);
-  if (result.records) for (auto* pane : {capsule.get(), mailbox.get()})
+  if (result.records || found) for (auto* pane : {capsule.get(), mailbox.get()})
     if (pane && pane->hwnd && !pane->dirty) pane->Refresh();
 }
 void Windows::Impl::ClearSecretClipboard() {
