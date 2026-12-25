@@ -327,6 +327,8 @@ public final class RimesInputMethodService extends InputMethodService {
         changingSettingsPair=true;
         try { write.run(); KeyboardSettings.Snapshot saved=settings.snapshot(); schema=saved.schema; layout=saved.layout; }
         finally { changingSettingsPair=false; }
+        // The listener was silent, so an own layout that this choice left is dropped here.
+        loadCustomLayout();
     }
     private void applySettingsPair(KeyboardSettings.Snapshot saved) {
         if(saved.schema.equals(schema) && saved.layout.equals(layout)) { deferredSettingsPair=null; return; }
@@ -616,6 +618,8 @@ public final class RimesInputMethodService extends InputMethodService {
         }
         if(newStart==oldStart && newEnd==oldEnd) return;
         if(hostComposing && newStart==newEnd && newEnd==candidatesEnd) return;
+        // Another place in the text continues another sentence. An unknown caret has not moved.
+        if(selection>=0 && (newStart!=selectionStart || newEnd!=selection)) breakAssociations();
         // A host/user selection change revokes pending work, including keys still in the worker queue.
         cancelPlugin(); pluginSession.clear();
         cancelChord(); epoch.revoke(); pending=0; expectedSelections.clear(); snapshot=RimeEngine.Snapshot.EMPTY; retained=""; retainedResults.clear();
@@ -714,7 +718,7 @@ public final class RimesInputMethodService extends InputMethodService {
     };
     private void clearBuffer() {
         if(!ownsTarget() || !buffer.isEnabled() || !buffer.isPermitted() || privateField) return;
-        cancelChord(); invalidatePlugin(); pluginResultAuthorization=null;
+        cancelChord(); invalidatePlugin(); breakAssociations(); pluginResultAuthorization=null;
         // Clear is an explicit discard, never a delivery retry after freeing capacity.
         // Retire work already queued or posted before resetting the worker's session.
         epoch.revoke(); pending=0; snapshot=RimeEngine.Snapshot.EMPTY;
@@ -874,7 +878,7 @@ public final class RimesInputMethodService extends InputMethodService {
         dispatch(() -> replaceNineKey(raw));
     }
     private void chooseLayout(String selected) {
-        if(selected.equals(layout) && (!selected.equals("nineKey") || schema.equals("rimes_pinyin"))
+        if(settings.customLayoutRevision()==null && selected.equals(layout) && (!selected.equals("nineKey") || schema.equals("rimes_pinyin"))
                 && (importedScheme==null || selected.equals(nineKeyEngine()?"nineKey":"qwerty"))) return;
         settleAndSwitch(() -> {
             changeSettingsPair(() -> settings.setLayout(selected)); numeric=false; symbols=false; emoji=false; resetShift();
@@ -1081,7 +1085,8 @@ public final class RimesInputMethodService extends InputMethodService {
                     // A sentence mark typed first is a one-shot number-page visit.
                     boolean oneShot=numeric && numberPageFresh && chinesePages() && retained.isEmpty() && PunctuationLayout.returnsToLetters(text);
                     numberPageFresh=false;
-                    if(chinesePages() && PunctuationLayout.STRIP.contains(text)) punctuate(text); else type(text);
+                    // Own layouts carry marks of every kind; no full-width one is pinyin.
+                    if(chinesePages() && text.codePointAt(0)>127) punctuate(text); else type(text);
                     if(!numeric && !emoji && ordinaryShift.consumeLetter(key.text)) { uppercase=false; render(); }
                     if(oneShot) { numeric=false; symbols=false; render(); }
                     break;
