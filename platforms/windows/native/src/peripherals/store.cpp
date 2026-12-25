@@ -466,12 +466,26 @@ Json Store::Save(Json value, std::uint64_t expected) {
   AtomicWrite(path, value.dump(2));
   return value;
 }
+std::filesystem::path DeletedMark(const std::filesystem::path& root, const std::string& id) {
+  return root / L"cloud-sync" / L"deleted" / Wide(id);
+}
 void Store::Erase(const std::string& id, std::uint64_t expected) {
   std::lock_guard writing(WriteLock());
   if (Get(id).at("revision") != expected)
     throw std::runtime_error("内容已变化，请重新载入。");
-  if (!std::filesystem::remove(RecordPath(id)))
+  // Written first: the sync tells a deletion from a lost file by it.
+  const auto mark = DeletedMark(root_, id);
+  std::error_code ignored;
+  const bool synced = std::filesystem::is_directory(mark.parent_path().parent_path(), ignored);
+  if (synced) {
+    std::filesystem::create_directories(mark.parent_path(), ignored);
+    std::ofstream(mark, std::ios::binary).put('\n');
+  }
+  std::error_code error;
+  if (!std::filesystem::remove(RecordPath(id), error)) {
+    if (synced) std::filesystem::remove(mark, ignored);
     throw std::runtime_error("删除失败。");
+  }
   // Assets may be referenced by another record; never delete a source file.
 }
 Json Store::Import(Module module, const std::filesystem::path& source,

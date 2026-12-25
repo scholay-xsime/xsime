@@ -187,6 +187,100 @@ void TwoComputers() {
   Require(b->Count() == before && a->Count() == before, "an emptied folder is filled again: " + std::to_string(a->Count()) + " of " + std::to_string(before));
 }
 
+// What a computer loses is not what its user deleted.
+void Losses() {
+  Folder folder;
+  const auto shared = folder.path / L"cloud"; fs::create_directories(shared);
+  const auto root = folder.path / L"a";
+  auto a = Joined(root, shared), b = Joined(folder.path / L"b", shared);
+  const auto id = [](const Json& record) { return record.at("id").get<std::string>(); };
+  const auto file = [&](const Json& record) { return root / L"records" / Wide(id(record) + ".json"); };
+  const auto again = [&] { a.reset(); a = std::make_unique<Computer>(root, false); };
+  const auto one = a->store.Save({{"module", "notes"}, {"kind", "text"}, {"title", "一"}, {"body", "第一条"}});
+  const auto picture = a->store.ImportData(p::Module::Capture, "图", ".png", "picture bytes");
+  a->Pass(); b->Pass();
+  Require(b->Count() == 2, "two to begin with");
+  fs::remove(file(one)); fs::remove(file(picture)); again();
+  auto result = a->Pass(); b->Pass();
+  Require(!result.deleted && b->Count() == 2 && a->Count() == 2, "two notes in an emptied folder come back: " + Counts(result));
+  Require(a->Get(id(one)).at("body") == "第一条" && Slurp(a->store.Asset(a->Get(id(picture)))) == "picture bytes", "whole, with the picture");
+  std::vector<Json> more;
+  for (int i = 0; i < 6; ++i) more.push_back(a->store.Save({{"module", "notes"}, {"kind", "text"}, {"title", "多" + std::to_string(i)}, {"body", "一条"}}));
+  a->Pass(); b->Pass();
+  for (int i = 0; i < 4; ++i) fs::remove(file(more[i]));
+  again(); a->store.Erase(id(more[5]), a->Get(id(more[5])).at("revision"));
+  a->Pass(); b->Pass();
+  Require(a->Count() == 7 && b->Count() == 7 && !a->Has(id(more[5])) && !b->Has(id(more[5])), "of a folder half put back only the deleted note goes");
+
+  // An older version from a backup does not replace the newer one.
+  const auto old = Slurp(file(one));
+  for (const auto* body : {"第二稿", "第三稿"}) { auto now = a->Get(id(one)); now["body"] = body; a->store.Save(now, now.at("revision")); }
+  a->Pass(); b->Pass();
+  Put(file(one), old); again();
+  a->Pass(); b->Pass(); a->Pass(); b->Pass();
+  for (auto* computer : {a.get(), b.get()}) {
+    std::string all; for (const auto& record : computer->store.Everything(nullptr)) all += record.value("body", "") + "\n";
+    Require(all.find("第三稿") != std::string::npos && all.find("第一条") != std::string::npos, "the old and the new text are both there");
+  }
+
+  // The last ones can still be deleted, by hand.
+  for (const auto& record : a->store.Everything(nullptr)) a->store.Erase(id(record), record.at("revision"));
+  a->Pass(); b->Pass();
+  Require(!a->Count() && !b->Count(), "deleting everything deletes everything");
+  a->Pass();
+  Require(fs::is_empty(root / L"cloud-sync" / L"deleted"), "nothing is left to remember");
+
+  // A picture whose file went too stays where it still is.
+  const auto lost = a->store.ImportData(p::Module::Capture, "丢", ".png", "only there now");
+  a->Pass(); b->Pass();
+  fs::remove(a->store.Asset(lost)); fs::remove(file(lost)); again();
+  try { a->Pass(); } catch (const std::exception&) {}
+  b->Pass();
+  Require(b->Has(id(lost)) && Slurp(b->store.Asset(b->Get(id(lost)))) == "only there now", "a lost file deletes nothing elsewhere");
+}
+
+void Damaged() {
+  Folder folder;
+  const auto shared = folder.path / L"cloud"; fs::create_directories(shared);
+  auto a = Joined(folder.path / L"a", shared), b = Joined(folder.path / L"b", shared);
+  const auto bad = a->store.Save({{"module", "notes"}, {"kind", "text"}, {"title", "坏"}, {"body", "读不出来"}});
+  a->Pass(); b->Pass();
+  const auto id = bad.at("id").get<std::string>();
+  const auto file = folder.path / L"a" / L"records" / Wide(id + ".json");
+  const auto whole = Slurp(file);
+  Put(file, "{ half a rec");
+  b->store.Erase(id, b->Get(id).at("revision")); b->Pass();
+  const auto fine = b->store.Save({{"module", "notes"}, {"kind", "text"}, {"title", "好"}, {"body", "后来的"}}); b->Pass();
+  for (int i = 0; i < 2; ++i) Require(a->Pass().skipped == 1, "the damaged one is counted, the pass ends");
+  Require(a->Has(fine.at("id")) && Slurp(file) == "{ half a rec", "the others arrive, the damaged file stays");
+  Put(file, whole);
+  Require(!a->Pass().skipped && !a->Has(id), "readable again, it follows the deletion");
+}
+
+void Annotations() {
+  Folder folder;
+  const auto shared = folder.path / L"cloud"; fs::create_directories(shared);
+  auto a = Joined(folder.path / L"a", shared), b = Joined(folder.path / L"b", shared);
+  const auto picture = a->store.ImportData(p::Module::Capture, "图", ".png", "with an arrow");
+  const auto id = picture.at("id").get<std::string>();
+  const auto source = p::NewId() + ".png";
+  Put(a->store.Root() / L"assets" / Wide(source), "without");
+  auto got = a->Get(id);
+  got["captureDocument"] = {{"source", source}, {"operations", Json::array()}};
+  a->store.Save(got, got.at("revision"));
+  a->Pass(); b->Pass();
+  got = b->Get(id); got["title"] = "新名字"; b->store.Save(got, got.at("revision"));
+  b->Pass(); a->Pass();
+  got = a->Get(id);
+  Require(got.at("title") == "新名字" && got.at("captureDocument").at("source") == source, "a new name leaves the marks editable");
+  const auto drawn = p::NewId() + ".png";
+  Put(b->store.Root() / L"assets" / Wide(drawn), "drawn over elsewhere");
+  got = b->Get(id); got["asset"] = drawn; b->store.Save(got, got.at("revision"));
+  b->Pass(); a->Pass();
+  got = a->Get(id);
+  Require(Slurp(a->store.Asset(got)) == "drawn over elsewhere" && !got.contains("captureDocument"), "a new picture does not open the old one");
+}
+
 void MacLibrary(const fs::path& fixture) {
   Folder folder;
   const auto shared = folder.path / L"cloud";
@@ -260,6 +354,7 @@ void Service() {
 int wmain(int argc, wchar_t** argv) {
   SetConsoleOutputCP(CP_UTF8);
   const std::pair<const char*, std::function<void()>> parts[] = {{"files", Files}, {"two computers", TwoComputers},
+      {"losses", Losses}, {"damaged record", Damaged}, {"annotations", Annotations},
       {"Mac library", [&] { Require(argc > 1, "fixture path"); MacLibrary(argv[1]); }}, {"service", Service}};
   int failed = 0;
   for (const auto& [name, run] : parts) {

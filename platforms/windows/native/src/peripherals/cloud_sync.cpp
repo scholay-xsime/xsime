@@ -166,27 +166,27 @@ class Mirror {
   }
   fs::path Library() const { return library_; }
   bool Changed() const { return changed_; }
-  int Skipped() const { return skipped_; }
+  int Skipped() const { return static_cast<int>(skipped_.size()); }
 
   // Records changed here go into the copy.
   void Export() {
     std::set<std::string> unreadable, present;
     const auto records = store_.Everything(&unreadable);
-    // An emptied folder is a fresh start, not the wish to delete everything
-    // on every computer. The next step brings the notes back.
-    if (records.empty() && unreadable.empty() && links_.size() > 3) { links_.clear(); return; }
     for (const auto& record : records) {
       const auto id = record.at("id").get<std::string>();
       present.insert(id);
       const auto revision = record.at("revision").get<std::uint64_t>();
       const auto link = links_.find(id);
       if (link != links_.end() && link->second.record == revision) continue;
+      // Older than what was passed on: someone put an old folder back. It must
+      // not replace the newer text; the next step keeps both.
+      if (link != links_.end() && revision < link->second.record) { links_.erase(link); continue; }
       std::optional<Entry> entry;
       try { entry = FromRecord(store_, record); } catch (const std::exception&) {}
       if (!entry) continue;
       const auto current = Document(id);
       if (current.exists && (!current.document || link == links_.end() || link->second.document != current.document->revision)) {
-        ++skipped_;  // something arrived that could not be taken in yet
+        skipped_.insert(id);  // something arrived that could not be taken in yet
         continue;
       }
       const auto data = Compose(*entry, id, record.at("updated").get<std::uint64_t>(), current.document ? &*current.document : nullptr);
@@ -195,12 +195,21 @@ class Mirror {
         links_[id] = {revision, sync::text::Sha256(data)};
       } else links_[id].record = revision;
     }
+    // Only what someone deleted is deleted everywhere. A record that is missing
+    // without a word was lost with its folder, or an older folder was put back:
+    // its link goes, and the next step brings it back.
     for (auto link = links_.begin(); link != links_.end();) {
       if (present.contains(link->first) || unreadable.contains(link->first)) { ++link; continue; }
-      if (files_.Inspect(Path(link->first)).kind == sync::ItemKind::File) files_.Remove(Path(link->first));
+      if (fs::exists(DeletedMark(store_.Root(), link->first)) && files_.Inspect(Path(link->first)).kind == sync::ItemKind::File)
+        files_.Remove(Path(link->first));
       link = links_.erase(link);
     }
     Save();
+    std::error_code ignored;
+    for (const auto& mark : fs::directory_iterator(DeletedMark(store_.Root(), {}), ignored)) {
+      const auto id = Utf8(mark.path().filename().wstring());
+      if (!links_.contains(id) && !present.contains(id)) fs::remove(mark.path(), ignored);
+    }
   }
   // What the engine wrote into the copy goes into the records.
   void Import() {
@@ -211,7 +220,7 @@ class Mirror {
       if (!id || name[0] == '.' || LowerExtension(file) != ".md") continue;
       present.insert(*id);
       const auto current = Document(*id);
-      if (!current.document) { if (current.exists && !current.local_only) ++skipped_; continue; }
+      if (!current.document) { if (current.exists && !current.local_only) skipped_.insert(*id); continue; }
       const auto link = links_.find(*id);
       auto path = current.document->content;
       if (link == links_.end() || link->second.document != current.document->revision) {
@@ -219,16 +228,22 @@ class Mirror {
           path = Take(*current.document);
         } catch (const sync::Failure& failure) {
           if (failure.code != sync::Error::UnsafeItem) throw;
-          ++skipped_;  // its file is gone
+          skipped_.insert(*id);  // its file is gone
         } catch (const std::exception&) {
-          ++skipped_;  // too long for a record of Windows, for example
+          skipped_.insert(*id);  // too long for a record of Windows, for example
         }
       }
       if (sync::IsMedia(current.document->type)) used.insert(path);
     }
     for (auto link = links_.begin(); link != links_.end();) {
       if (present.contains(link->first)) { ++link; continue; }
-      Deleted(link->first, link->second.record);
+      try {
+        Deleted(link->first, link->second.record);
+      } catch (const std::exception&) {
+        skipped_.insert(link->first);  // damaged or in use: it stays, and must not stop the others
+        ++link;
+        continue;
+      }
       link = links_.erase(link);
     }
     Save();
@@ -320,6 +335,8 @@ class Mirror {
         const auto target = store_.Root() / L"assets" / Wide(name);
         files_.Write(target, files_.Read(source, sync::kMaximumAssetBytes, sync::Place::Media), true);
         added.push_back(target);
+        // Its marks belong to the picture before; the editor would open that one.
+        record.erase("captureDocument");
         auto project = source, beside = target;
         project += L".rimesproject"; beside += L".rimesproject";
         record.erase("project");
@@ -330,11 +347,21 @@ class Mirror {
         }
         if (record.at("module") == "resources" && !record.contains("asset")) record["body"] = Utf8(target.wstring());
         else record["asset"] = name;
+      } else if (!existing) {
+        // The file never left: a record that got lost, or a second one for the same picture.
+        if (files_.Inspect(source).kind != sync::ItemKind::File) throw sync::Failure(sync::Error::UnsafeItem, "附件不在了");
+        const auto name = Utf8(source.filename().wstring());
+        if (record.at("module") == "resources") record["body"] = entry.body;
+        else if (source.parent_path() == store_.Root() / L"assets") {
+          record["asset"] = name;
+          if (files_.Inspect(Wide(entry.body + ".rimesproject")).kind == sync::ItemKind::File) record["project"] = name + ".rimesproject";
+        } else throw sync::Failure(sync::Error::UnsafeItem, "附件不在胶囊里");
       }
       if (entry.reference.empty()) record.erase("reference");
       else record["reference"] = entry.reference;
     }
     try {
+      if (!existing && !id.empty()) fs::remove(DeletedMark(store_.Root(), id));
       auto saved = store_.Save(record, existing ? existing->at("revision").get<std::uint64_t>() : 0);
       changed_ = true;
       return saved;
@@ -354,9 +381,10 @@ class Mirror {
       // text goes on as a new note.
       auto copy = *record;
       copy.erase("id");
-      (void)store_.Save(copy);
-    }
-    store_.Erase(id, current);
+      copy = store_.Save(copy);
+      try { store_.Erase(id, current); }
+      catch (...) { store_.Erase(copy.at("id"), copy.at("revision")); throw; }  // or every pass would add one
+    } else store_.Erase(id, current);
     changed_ = true;
   }
   void Save() {
@@ -371,7 +399,7 @@ class Mirror {
   sync::Hooks hooks_;
   std::map<std::string, Link> links_;
   bool changed_ = false;
-  int skipped_ = 0;
+  std::set<std::string> skipped_;  // a pass looks twice, each note counts once
 };
 fs::path KnownFolder(const wchar_t* variable) {
   wchar_t path[32768]{};

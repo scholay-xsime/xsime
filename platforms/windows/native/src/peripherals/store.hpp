@@ -41,6 +41,8 @@ std::filesystem::path DefaultRoot();
 std::string ReadFile(const std::filesystem::path&,
                      std::size_t limit = 1024 * 1024);
 void AtomicWrite(const std::filesystem::path&, const std::string&);
+// Says that a record was deleted, not lost, until the sync has passed it on.
+std::filesystem::path DeletedMark(const std::filesystem::path& root, const std::string& id);
 std::string Seal(const std::string&);
 std::string Unseal(const std::string&);
 void Wipe(std::string&);

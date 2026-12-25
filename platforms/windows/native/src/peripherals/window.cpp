@@ -3743,7 +3743,8 @@ void Windows::Impl::Generate(Pane& pane) {
 }
 void Windows::Impl::Tick() {
   if (!protected_session && GetTickCount64() >= cleanup_due) Cleanup();
-  if (cloud.TakeChanges() && capsule && capsule->hwnd && !capsule->dirty) {
+  // Unsaved text comes first; the change waits until it is saved.
+  if (capsule && capsule->hwnd && !capsule->dirty && cloud.TakeChanges()) {
     capsule->Refresh();
     capsule->Load();
   }
