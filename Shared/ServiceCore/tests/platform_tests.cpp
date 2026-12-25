@@ -4,6 +4,12 @@
 #include "../adapters/platform.hpp"
 #include "../private_file.hpp"
 #include "service_fakes.hpp"
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(XSIME_TEST_JAVA)
+#define XSIME_TEST_LIBSECRET
+// Its parts for whoever speaks to the service directly.
+#define SECRET_API_SUBJECT_TO_CHANGE
+#include <libsecret/secret.h>
+#endif
 
 namespace xsime::service::testing {
 namespace {
@@ -271,17 +277,135 @@ TEST(platform, Secrets) {
     store->Write("one", "a secret");
     for (const auto& file : std::filesystem::directory_iterator(folder / "secrets")) {
         CHECK(ReadPrivateFile(file.path()).value_or("a secret").find("a secret") == Bytes::npos);
+        // Damaged: nobody can open it again. It is as if there were none, and a new one takes its place.
         WritePrivateFile(file.path(), "damaged");
+        CHECK(!store->Read("one"));
+        CHECK_MSG(ReadPrivateFile(file.path()) == Bytes("damaged"), "reading deletes nothing");
     }
+    store->Write("one", "a new one");
+    CHECK(store->Read("one") == Bytes("a new one"));
+#endif
+}
+
+#ifdef _WIN32
+namespace {
+/// As `secrets_windows.cpp` puts a file together.
+Bytes SecretFile(const Bytes& machine, const Bytes& sealed) {
+    std::uint64_t sum = 0xcbf29ce484222325;
+    for (const char byte : machine + sealed) sum = (sum ^ static_cast<std::uint8_t>(byte)) * 0x100000001b3;
+    Bytes out = "XSIMESEC";
+    for (int shift = 56; shift >= 0; shift -= 8) out.push_back(static_cast<char>(sum >> shift));
+    return out + machine + sealed;
+}
+} // namespace
+
+/// Windows does not say whether what it does not open now will open later. The file does.
+TEST(platform, SecretsThatWindowsDoesNotOpen) {
+    const TemporaryFolder folder;
+    const auto store = platform::MakeSecretStore(folder / "secrets");
+    store->Write("one", "a secret");
+    const auto file = folder / "secrets" / "one.bin";
+    const Bytes stored = *ReadPrivateFile(file), sealed = stored.substr(48);
+    CHECK(stored == SecretFile(platform::MachineId(), sealed));
+    // Whole, and from this machine: not now.
+    WritePrivateFile(file, SecretFile(platform::MachineId(), "nothing that Windows made"));
     bool is_refused = false;
     try {
         store->Read("one");
     } catch (const SystemError&) {
         is_refused = true;
     }
-    CHECK_MSG(is_refused, "what cannot be opened is not the same as nothing");
-#endif
+    CHECK(is_refused);
+    // From another machine: never.
+    const Bytes foreign = SecretFile(Bytes(32, 'x'), "nothing that Windows made here");
+    WritePrivateFile(file, foreign);
+    CHECK(!store->Read("one"));
+    CHECK(ReadPrivateFile(file) == foreign);
+    // One that opens is good wherever it was written.
+    WritePrivateFile(file, SecretFile(Bytes(32, 'x'), sealed));
+    CHECK(store->Read("one") == Bytes("a secret"));
+    // It is still there, so nobody is told that it is gone.
+    const auto place = folder / "secrets" / "two.bin";
+    std::filesystem::create_directories(place / "in it");
+    is_refused = false;
+    try {
+        store->Delete("two");
+    } catch (const SystemError&) {
+        is_refused = true;
+    }
+    CHECK(is_refused);
 }
+#endif
+
+#ifdef XSIME_TEST_LIBSECRET
+namespace {
+/// Locks the keyring of the test's own session, or opens it with the password it was made with.
+class Keyring {
+  public:
+    Keyring() : service_(secret_service_get_sync(SECRET_SERVICE_OPEN_SESSION, nullptr, nullptr)), collection_(secret_collection_for_alias_sync(service_, SECRET_COLLECTION_DEFAULT, SECRET_COLLECTION_NONE, nullptr, nullptr)) {}
+    ~Keyring() {
+        g_object_unref(collection_);
+        g_object_unref(service_);
+    }
+    Keyring(const Keyring&) = delete;
+    Keyring& operator=(const Keyring&) = delete;
+    bool Lock() const {
+        GList* all = g_list_prepend(nullptr, collection_);
+        const gint count = secret_service_lock_sync(service_, all, nullptr, nullptr, nullptr);
+        g_list_free(all);
+        return count == 1;
+    }
+    bool Open() const {
+        SecretValue* password = secret_value_new("test", -1, "text/plain");
+        GVariant* answer = g_dbus_proxy_call_sync(G_DBUS_PROXY(service_), "org.gnome.keyring.InternalUnsupportedGuiltRiddenInterface.UnlockWithMasterPassword",
+                                                  g_variant_new("(o@(oayays))", g_dbus_proxy_get_object_path(G_DBUS_PROXY(collection_)), secret_service_encode_dbus_secret(service_, password)),
+                                                  G_DBUS_CALL_FLAGS_NONE, -1, nullptr, nullptr);
+        secret_value_unref(password);
+        if (!answer) return false;
+        g_variant_unref(answer);
+        return true;
+    }
+
+  private:
+    SecretService* const service_;
+    SecretCollection* const collection_;
+};
+} // namespace
+
+/// Nobody answers the question for the password here, so it ends as when the user closes it.
+TEST(platform, AKeyringThatStaysLocked) {
+    if (std::getenv("XSIME_TEST_SECRET_SERVICE") == nullptr) throw Skipped{"no Secret Service of its own"};
+    const auto store = platform::MakeSecretStore({});
+    const auto device = platform::MakeDeviceSecretStore(store);
+    store->Write("locked", "{\"a\":1}");
+    device->Write("keys");
+    const Keyring keyring;
+    REQUIRE(keyring.Lock());
+    const auto is_refused = [](const std::function<void()>& work) {
+        try {
+            work();
+        } catch (const SystemError&) {
+            return true;
+        }
+        return false;
+    };
+    for (int time = 0; time < 2; ++time) {
+        CHECK_MSG(is_refused([&] { store->Read("locked"); }), "not the same as no such item");
+        CHECK(is_refused([&] { device->Read(); }));
+    }
+    CHECK_MSG(is_refused([&] { store->Delete("locked"); }), "it is still there");
+    CHECK(is_refused([&] { device->Delete(); }));
+    CHECK(is_refused([&] { store->Write("locked", "{}"); }));
+    CHECK(is_refused([&] { store->Write("another", "{}"); }));
+    REQUIRE(keyring.Open());
+    CHECK(store->Read("locked") == Bytes("{\"a\":1}"));
+    CHECK(device->Read() == Bytes("keys"));
+    CHECK(!store->Read("another"));
+    store->Delete("locked");
+    device->Delete();
+    CHECK(!store->Read("locked") && !device->Read());
+}
+#endif
 
 TEST(platform, TheMachineHasOneName) {
     const auto id = platform::MachineId();
