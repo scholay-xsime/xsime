@@ -1402,13 +1402,13 @@ final class ServiceAccountTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: lock) }
         let app = make(site, store: store, clock: clock, lock: lock), keyboard = make(site, store: store, clock: clock, lock: lock)
         let first = try await signIn(app, site)
-        site.meDelay = 200_000_000
-        async let asked = app.refreshAccount()
-        try await Task.sleep(nanoseconds: 50_000_000)
-        try await keyboard.checkSession()
-        // Granted after the keyboard's refresh, so only `me` can tell the app.
-        site.membership = memberJSON
-        let known = try await asked
+        site.beforeMe = {
+            site.beforeMe = nil // the app asks once more with the new token
+            do { try await keyboard.checkSession() } catch { XCTFail("\(error)") }
+            // Granted after the keyboard's refresh, so only `me` can tell the app.
+            site.membership = memberJSON
+        }
+        let known = try await app.refreshAccount()
         XCTAssertEqual(known.membership, member)
         XCTAssertNotEqual(known.refreshToken, first.refreshToken)
         XCTAssertEqual(known.refreshToken, site.refresh)
