@@ -16,18 +16,28 @@ concurrency:
 jobs:
   linux:
     name: Linux ${{ matrix.name }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.machine }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         include:
           - name: Release
+            machine: ubuntu-24.04
             type: Release
             flags: ''
+            libsodium: 'OFF'
           - name: with memory checks
+            machine: ubuntu-24.04
             type: Debug
             flags: -fsanitize=address,undefined -fno-sanitize-recover=undefined
+            libsodium: 'OFF'
+          # An ARM processor, as phones have, with the library phones get, held against OpenSSL.
+          - name: ARM with libsodium
+            machine: ubuntu-24.04-arm
+            type: Debug
+            flags: -fsanitize=address,undefined -fno-sanitize-recover=undefined
+            libsodium: 'ON'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -42,7 +52,8 @@ jobs:
           sudo apt-get install -y --no-install-recommends cmake dbus g++ gnome-keyring libcurl4-openssl-dev libsecret-1-dev libssl-dev ninja-build pkg-config
       - name: Build
         run: |
-          cmake -S Shared/ServiceCore -B build -G Ninja -DCMAKE_BUILD_TYPE=${{ matrix.type }} -DCMAKE_CXX_FLAGS='${{ matrix.flags }}' -DXSIME_SERVICE_JNI=ON
+          cmake -S Shared/ServiceCore -B build -G Ninja -DCMAKE_BUILD_TYPE=${{ matrix.type }} -DCMAKE_C_FLAGS='${{ matrix.flags }}' -DCMAKE_CXX_FLAGS='${{ matrix.flags }}' \
+            -DXSIME_SERVICE_JNI=ON -DXSIME_SERVICE_LIBSODIUM=${{ matrix.libsodium }}
           cmake --build build
       - name: Test, with a keyring of its own
         env:
