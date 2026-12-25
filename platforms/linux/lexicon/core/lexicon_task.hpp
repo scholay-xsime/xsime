@@ -45,6 +45,8 @@ private:
     std::string Text(const Exported& exported) const;
     Exported Export(Dictionaries& rime, const std::string& dictionary, const std::string& name) const;
     int Import(Dictionaries& rime, const std::string& text) const;
+    void Backup(Dictionaries& rime) const; // before words are merged in
+    void RemoveOldBackups() const;
     Json FinishCaptures();
     std::optional<std::string> State() const;
 

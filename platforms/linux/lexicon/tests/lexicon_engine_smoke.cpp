@@ -170,7 +170,7 @@ int main(int argc, char** argv) {
     // Two rounds of the same second stand in no particular order.
     const auto rounds = library().rounds;
     const auto open = std::find_if(rounds.begin(), rounds.end(), [](const auto& round) { return !round.undone_at; });
-    CHECK(rounds.size() == 2 && open != rounds.end() && storage.List(lx::Files(dictionary).Backups()).size() == 2);
+    CHECK(rounds.size() == 2 && open != rounds.end() && storage.List(lx::Files(dictionary).Backups()).size() == 5);
     undo.round = open->id;
     CHECK(run(undo).at("ok") == true && library().entries.count(key) == 1);
     CHECK(host.Type("putao") == learned);

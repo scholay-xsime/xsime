@@ -89,6 +89,17 @@ struct Fixture {
         return request;
     }
     Library Read() const { return ReadLibrary(Dictionary(), storage->Reader()); }
+    // The words of every backup.
+    std::multiset<std::set<Key>> Backups() const {
+        std::multiset<std::set<Key>> result;
+        const Files files(Dictionary());
+        for (const auto& name : storage->List(files.Backups())) {
+            std::set<Key> words;
+            for (const auto& [key, count] : ParseExport(*storage->Read(files.Backups() + "/" + name, kStateLimit))) words.insert(key);
+            result.insert(words);
+        }
+        return result;
+    }
     bool TransfersEmpty() const { return !fs::exists(storage->TransferRoot()) || fs::is_empty(storage->TransferRoot()); }
 };
 
@@ -145,6 +156,7 @@ void DeleteAndUndo() {
     undo.round = result.at("round");
     CHECK(f.Do(undo).at("ok") == true);
     CHECK((f.rime.dictionaries[f.Dictionary()].at({"苹果", "ping guo"}) == 3));
+    CHECK(f.Backups().size() == 2 && f.Backups().count({{"香蕉", "xiang jiao"}}) == 1); // as it was before the undo
     CHECK(f.Refused(undo) == Message(Error::AlreadyUndone));
     undo.round = "20260101-000000-abcd";
     CHECK(f.Refused(undo) == Message(Error::RoundNotFound));
@@ -212,6 +224,39 @@ void Transfers() {
     f.storage->RemoveTransfers(request.id);
     CHECK(f.TransfersEmpty());
 }
+void ImportsAreBackedUp() {
+    const std::set<Key> before = {{"苹果", "ping guo"}, {"香蕉", "xiang jiao"}};
+    for (const bool snapshot : {false, true}) {
+        Fixture f;
+        (void)f.Do({}); // makes the folder
+        auto request = f.Ask(Request::Kind::Import);
+        const auto give = [&] {
+            f.storage->Transfers().Write(request.id + kImportName, snapshot
+                ? "# Rime user dictionary\n#@/db_name\t" + f.Dictionary() + "\n#@/db_type\tuserdb\nying tao \t樱桃\tc=2 d=1 t=1\n"
+                : std::string("樱桃\tying tao\t2\n"));
+        };
+        const auto untouched = [&] { return f.rime.restored.empty() && f.rime.dictionaries[f.Dictionary()].size() == 2; };
+        // No backup, no import.
+        give();
+        f.rime.fail_export_after = 0;
+        CHECK(f.Refused(request) == Message(Error::ExportFailed) && untouched());
+        f.rime.fail_export_after = -1;
+        const auto folder = f.root / kDirectoryName / Files(f.Dictionary()).Backups();
+        Put(folder, "in the way");
+        give();
+        CHECK(!f.Refused(request).empty() && untouched());
+        fs::remove(folder);
+        give();
+        CHECK(f.Do(request).at("ok") == true && f.Backups() == std::multiset<std::set<Key>>({before}));
+        for (int i = 0; i < 12; ++i) { give(); (void)f.Do(request, kNow + i); }
+        CHECK(f.Backups().size() == kKeptBackups);
+        // Nothing learned yet: nothing to keep.
+        Fixture fresh;
+        fs::remove(fresh.root / (fresh.Dictionary() + ".userdb"));
+        fresh.storage->Transfers().Write(request.id + kImportName, "樱桃\tying tao\t2\n");
+        CHECK(fresh.Do(request).at("ok") == true && fresh.Backups().empty());
+    }
+}
 void Requests() {
     Fixture f;
     auto request = f.Ask(Request::Kind::Delete);
@@ -248,6 +293,7 @@ int main() {
     DeleteAndUndo();
     DeletionFailures();
     TenBackupsStay();
+    ImportsAreBackedUp();
     Transfers();
     Requests();
     Channel();

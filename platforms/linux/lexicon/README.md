@@ -20,7 +20,9 @@ writes the records after typing has resumed. Scheme and switches are kept. A
 worker that fails, hangs or dies gives the lock back with its last descriptor,
 so the addon always opens the dictionaries again.
 
-Deleting, importing and undoing make a snapshot first. Only the product's own
+Deleting, importing and undoing first write the learned words as they are to
+`lexicon-review/<dictionary>/backups`; without that copy nothing is changed. The
+newest ten stay. Only the product's own
 dictionaries in its own user folder are touched.
 
 ## Privacy

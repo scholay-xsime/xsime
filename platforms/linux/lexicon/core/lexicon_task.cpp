@@ -98,6 +98,26 @@ int Task::Import(Dictionaries& rime, const std::string& text) const {
     return rime.Import(request_.dictionary, storage_.TransferRoot() / name);
 }
 
+void Task::Backup(Dictionaries& rime) const {
+    if (!storage_.HasDictionary(request_.dictionary)) return; // nothing learned yet
+    const auto text = Text(Export(rime, request_.dictionary, "before"));
+    const Files files(request_.dictionary);
+    const auto existing = storage_.List(files.Backups());
+    for (int attempt = 0; attempt < 16; ++attempt) {
+        const auto name = DeletionID(now_, runtime::RandomID().substr(0, 4)) + ".tsv";
+        if (std::find(existing.begin(), existing.end(), name) != existing.end()) continue;
+        storage_.Write(FileWrite{files.Backups() + "/" + name, text});
+        return;
+    }
+    throw Failure(Error::WriteFailed, files.Backups());
+}
+void Task::RemoveOldBackups() const {
+    const Files files(request_.dictionary);
+    try {
+        for (const auto& name : BackupsToRemove(storage_.List(files.Backups()))) storage_.Remove(files.Backups() + "/" + name);
+    } catch (const Failure&) {} // an old backup too many does no harm
+}
+
 void Task::Run(Dictionaries& rime) noexcept {
     try {
         switch (request_.kind) {
@@ -125,10 +145,12 @@ void Task::Run(Dictionaries& rime) noexcept {
             break;
         }
         case Request::Kind::Undo:
+            Backup(rime);
             if (Import(rime, undo_->import_text) < 0) throw Failure(Error::DeleteRejected);
             after_ = Export(rime, request_.dictionary, "after");
             break;
         case Request::Kind::Import:
+            Backup(rime);
             if (transfer_->snapshot) imported_ = rime.Restore(Temporary(".userdb.txt")) ? static_cast<int>(transfer_->entries) : -1;
             else imported_ = rime.Import(request_.dictionary, Temporary(".import.tsv"));
             break;
@@ -155,6 +177,7 @@ Json Task::FinishCaptures() {
     return {{"ok", !first}, {"captured", done}, {"failed", captures_.size() - done}, {"added", added}, {"reused", reused}, {"message", ""}};
 }
 Json Task::Finish() {
+    if (request_.Writes()) RemoveOldBackups();
     if (failure_) std::rethrow_exception(failure_);
     const Files files(request_.dictionary.empty() ? std::string("none") : request_.dictionary);
     switch (request_.kind) {
@@ -169,9 +192,6 @@ Json Task::Finish() {
             throw;
         }
         storage_.Write(result->writes);
-        try {
-            for (const auto& name : BackupsToRemove(storage_.List(files.Backups()))) storage_.Remove(files.Backups() + "/" + name);
-        } catch (const Failure&) {} // an old backup too many does no harm
         return {{"ok", true}, {"count", result->round.words.size()}, {"round", result->round.id}, {"message", text::Deleted(*result)}};
     }
     case Request::Kind::Undo: {
