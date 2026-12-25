@@ -81,7 +81,7 @@
     },
     {
       "id": "builtin.claude-code-cli",
-      "version": "1.2.0",
+      "version": "1.3.0",
       "nameZH": "Claude",
       "nameEN": "Claude",
       "summaryZH": "通过 Claude Code CLI 使用 Claude 生成内容，可选择模型与推理深度。",
@@ -89,8 +89,8 @@
       "producerID": "anthropic",
       "defaultInstalled": false,
       "defaultEnabled": false,
-      "downloadAssetName": "preset-plugin-builtin.claude-code-cli-1.2.0.json",
-      "sha256": "2c0e8ca250f3736373dcd926c4cd21bef5c5d411d524a8b49e4ae769d56370e6"
+      "downloadAssetName": "preset-plugin-builtin.claude-code-cli-1.3.0.json",
+      "sha256": "6e170e6c0de070ed8ba1f30fbe0d9054ee50dfc62a9a18de5aa3e3861b2b76af"
     },
     {
       "id": "builtin.codex-cli",
@@ -120,7 +120,7 @@
     },
     {
       "id": "builtin.latex",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "nameZH": "LaTeX",
       "nameEN": "LaTeX",
       "summaryZH": "把公式图片或自然语言说明转换为可复制的 LaTeX 公式。",
@@ -128,8 +128,8 @@
       "producerID": "scholay",
       "defaultInstalled": false,
       "defaultEnabled": false,
-      "downloadAssetName": "preset-plugin-builtin.latex-1.1.0.json",
-      "sha256": "19f8c5306ddde8c532fe1bfd8c33ee9350ee0f01eba51d400934b29d64dca204"
+      "downloadAssetName": "preset-plugin-builtin.latex-1.2.0.json",
+      "sha256": "fa59a1f7a979e7dce85e490a45c018c41795463e0e18927599b242d1434c6a96"
     },
     {
       "id": "builtin.lexicon-review",
@@ -142,7 +142,7 @@
       "defaultInstalled": true,
       "defaultEnabled": true,
       "downloadAssetName": "preset-plugin-builtin.lexicon-review-1.1.0.json",
-      "sha256": "a557776acfcbb7d65ca2828c2badb6b24dd4f7f7ad624d7899af9e4ce5aaf56c"
+      "sha256": "b49b13c21649595de1b0114911de34208260b5057ad8c2c2d830b1e0aa82a1a1"
     },
     {
       "id": "builtin.mailbox.chat",
@@ -198,7 +198,7 @@
     },
     {
       "id": "builtin.morse",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "nameZH": "摩斯电码",
       "nameEN": "Morse Code",
       "summaryZH": "用空格键拍发摩斯电码：短按为点、长按为划，停顿即成字母，带侧音与解码提示音；上方显示映射槽、待组合槽与走纸线，下方输出英文。",
@@ -206,12 +206,12 @@
       "producerID": "official",
       "defaultInstalled": false,
       "defaultEnabled": false,
-      "downloadAssetName": "preset-plugin-builtin.morse-0.1.0.json",
-      "sha256": "0d01372aef14c52995f0d9d2d586a09b39c9ead9635960d2750e87b306d9248b"
+      "downloadAssetName": "preset-plugin-builtin.morse-0.2.0.json",
+      "sha256": "b10cc0950007e2ce115f3aef741eacb61fde36dba34070914247334cb2ffb6c2"
     },
     {
       "id": "builtin.music",
-      "version": "0.2.3",
+      "version": "0.3.0",
       "nameZH": "电音演奏",
       "nameEN": "Electronic Music",
       "summaryZH": "演奏四弦贝斯排列的 40 键电音，搭配真实采样架子鼓、八种加花和两轨 Loop；演奏键仅在音乐面板获焦时生效。",
@@ -219,8 +219,8 @@
       "producerID": "official",
       "defaultInstalled": false,
       "defaultEnabled": false,
-      "downloadAssetName": "preset-plugin-builtin.music-0.2.3.json",
-      "sha256": "a4db37bb7e24da87421e3cd3e4eb815d5956514c5e954136686cdb7dad28345d"
+      "downloadAssetName": "preset-plugin-builtin.music-0.3.0.json",
+      "sha256": "b16a1a01623b8fe405149aa2ee2a96c6be9b3e9597dd01e36659f474498d7027"
     },
     {
       "id": "builtin.openai-compatible",
@@ -237,7 +237,7 @@
     },
     {
       "id": "builtin.polisher",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "nameZH": "Polisher",
       "nameEN": "Polisher",
       "summaryZH": "将输入文字润色或改写为清晰、严谨的学术语言，保留原意。",
@@ -245,12 +245,12 @@
       "producerID": "scholay",
       "defaultInstalled": false,
       "defaultEnabled": false,
-      "downloadAssetName": "preset-plugin-builtin.polisher-1.1.0.json",
-      "sha256": "49e38b28b8597df83abb4728d2938b97f42e67f3d061dfd9897b4a6409946959"
+      "downloadAssetName": "preset-plugin-builtin.polisher-1.2.0.json",
+      "sha256": "f67eaefe40611540fd820d804788170a8340ed5fe5e75bd4f901a1f052652a4f"
     },
     {
       "id": "builtin.scholay",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "nameZH": "Reference",
       "nameEN": "Reference",
       "summaryZH": "检索学术论文，把一个观点改写成带夹注的正文与对应参考文献。",
@@ -258,8 +258,8 @@
       "producerID": "scholay",
       "defaultInstalled": false,
       "defaultEnabled": false,
-      "downloadAssetName": "preset-plugin-builtin.scholay-0.1.0.json",
-      "sha256": "80b48af924f9ad24833a30c1116f66f3f3831e764ba1e5c800b9af731e17edc6"
+      "downloadAssetName": "preset-plugin-builtin.scholay-0.2.0.json",
+      "sha256": "58df5401001c167efe960cd20d6eaac300f455e1f94343c5cb7856666472f44e"
     },
     {
       "id": "builtin.statistics",
@@ -276,7 +276,7 @@
     },
     {
       "id": "builtin.stream-input",
-      "version": "1.4.0",
+      "version": "1.5.0",
       "nameZH": "意识流输入",
       "nameEN": "Stream of Consciousness Input",
       "summaryZH": "连续输入全拼，由本地 Rime + Octagram 模块低延迟解码，复杂输入再回退到独立 AI 渠道，并给出 1–5 个完整候选。",
@@ -284,8 +284,8 @@
       "producerID": "official",
       "defaultInstalled": true,
       "defaultEnabled": true,
-      "downloadAssetName": "preset-plugin-builtin.stream-input-1.4.0.json",
-      "sha256": "f38ff5db66e30e5edad9c16640786010cea8aa1cde16db4acff53a10b729e968"
+      "downloadAssetName": "preset-plugin-builtin.stream-input-1.5.0.json",
+      "sha256": "8921e66914acf3e10e4f0ed94dc428e16750aafcce881e7637d38d4cc89238f2"
     },
     {
       "id": "builtin.typing-speed",

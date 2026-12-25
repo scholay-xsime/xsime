@@ -41,5 +41,5 @@
   "sdkVersion": 1,
   "summaryEN": "Convert a formula image or natural-language description into copyable LaTeX.",
   "summaryZH": "把公式图片或自然语言说明转换为可复制的 LaTeX 公式。",
-  "version": "1.1.0"
+  "version": "1.2.0"
 }

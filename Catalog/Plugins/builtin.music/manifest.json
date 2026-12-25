@@ -40,5 +40,5 @@
   "sdkVersion": 1,
   "summaryEN": "Electronic Music official plugin; user data remains owned by the RIMES host.",
   "summaryZH": "演奏四弦贝斯排列的 40 键电音，搭配真实采样架子鼓、八种加花和两轨 Loop；演奏键仅在音乐面板获焦时生效。",
-  "version": "0.2.3"
+  "version": "0.3.0"
 }
