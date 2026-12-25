@@ -154,6 +154,9 @@ jobs:
           adb -s emulator-5554 shell am instrument -w -r -e mode delivery org.scholay.rimes.android.debug.test/org.scholay.rimes.android.EngineInstrumentation | tee .native/service-delivery.log
           grep -Fq 'PASS service delivery checks=' .native/service-delivery.log
           grep -Fq 'INSTRUMENTATION_CODE: -1' .native/service-delivery.log
+          adb -s emulator-5554 shell am instrument -w -r -e mode official-plugins org.scholay.rimes.android.debug.test/org.scholay.rimes.android.EngineInstrumentation | tee .native/official-plugins.log
+          grep -Fq 'PASS official plugin checks=' .native/official-plugins.log
+          grep -Fq 'INSTRUMENTATION_CODE: -1' .native/official-plugins.log
           python3 ../../scripts/input-schemes/fetch_fixture.py .native/wanxiang-original.zip
           adb -s emulator-5554 shell run-as org.scholay.rimes.android.debug mkdir -p cache
           # Stream the unchanged archive as the debuggable app's own UID;

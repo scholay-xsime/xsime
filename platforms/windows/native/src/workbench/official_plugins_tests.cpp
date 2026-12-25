@@ -104,6 +104,31 @@ int main() {
     Check(restarted.Grant(official::kAI).empty(), "installed file is reverified before execution");
     Check(!restarted.Enable(official::kAI, true, &error), "corrupt file cannot be enabled");
     Check(restarted.Uninstall(official::kAI, &error), "corrupt package is removable");
+    {
+      // A receipt from before an update of the program. The user's choice stays.
+      const auto receipt = location / L"builtin.apple-translation.state.json";
+      const auto change = [&](const auto& edit) {
+        core::Json value;
+        { std::ifstream input(receipt); value = core::Json::parse(input); }
+        value["sha256"] = std::string(64, '0'); value["bundled"] = false; edit(value);
+        std::ofstream(receipt, std::ios::trunc) << value.dump();
+      };
+      Check(restarted.Enable(official::kTranslation, true, &error), "prepare update fixture");
+      const auto grant = restarted.Grant(official::kTranslation);
+      change([](core::Json& value) { value.erase("capabilities"); });
+      Check(restarted.Grant(official::kTranslation) == grant && !grant.empty(), "an update keeps an enabled plugin");
+      Check(restarted.Package(official::kTranslation).at("id") == official::kTranslation, "the content is the package in the program");
+      Check(restarted.Enable(official::kTranslation, false, &error), "an updated plugin can be turned off");
+      change([](core::Json&) {});
+      Check(restarted.Grant(official::kTranslation).empty() && restarted.Enable(official::kTranslation, true, &error), "an update keeps a disabled plugin off");
+      change([](core::Json& value) { value["capabilities"] = core::Json::array(); });
+      Check(restarted.Grant(official::kTranslation).empty(), "an update takes no new right by itself");
+      Check(restarted.Enable(official::kTranslation, true, &error) && !restarted.Grant(official::kTranslation).empty(), "the new right can be granted");
+      Check(restarted.Uninstall(official::kTranslation, &error), "an updated plugin can be removed");
+      change([](core::Json&) {});
+      Check(restarted.Grant(official::kTranslation).empty() && !restarted.Enable(official::kTranslation, true, &error), "an update brings back no removed plugin");
+      Check(restarted.Install(official::kTranslation, &error), "a removed plugin can be installed after an update");
+    }
     for (const bool obsolete : {false, true}) {
       Check(restarted.Enable(official::kTranslation, true, &error), "prepare repair fixture");
       const auto old = GrantFor(restarted, official::kTranslation);
@@ -111,7 +136,7 @@ int main() {
       std::string bytes = "corrupt receipt";
       if (obsolete) {
         std::ifstream input(receipt);
-        auto value = core::Json::parse(input); value["sha256"] = std::string(64, '0'); bytes = value.dump();
+        auto value = core::Json::parse(input); value["sha256"] = "older"; bytes = value.dump();
       }
       std::ofstream(receipt, std::ios::trunc) << bytes;
       Check(restarted.Grant(official::kTranslation).empty(), "bad receipt remains unauthorized");

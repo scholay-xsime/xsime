@@ -147,6 +147,45 @@ int main(int argc, char** argv) {
         update.Enable(id, true, update.Inspect(id).grant);
         Check(update.Package(id).at("version") == "1.0.1", "upgrade did not publish new content");
 
+        // The program brings the newer package itself: the user's choice stays.
+        {
+            const auto folder = root / "adopted";
+            const auto files = [&] {
+                int count = 0;
+                for (const auto& item : std::filesystem::directory_iterator(folder))
+                    if (item.path().filename().string().find(".state.") == std::string::npos && item.path().extension() == ".json") ++count;
+                return count;
+            };
+            PackageStore before(folder, catalog, {{id, manifest.dump()}}, adapters, "1.1.5");
+            before.Install(id, manifest.dump(), before.Inspect(id).grant);
+            PackageStore after(folder, Catalog(next), {{id, next.dump()}}, adapters, "1.1.5");
+            Check(after.Inspect(id).installed && !after.Inspect(id).enabled && after.Inspect(id).error.empty(), "an update changed a plugin that was off");
+            before.Enable(id, true, before.Inspect(id).grant);
+            const auto kept = after.Inspect(id);
+            Check(kept.enabled && kept.grant == before.Inspect(id).grant, "an update turned a plugin off");
+            Check(after.Package(id).at("version") == "1.0.1", "an update kept the older content");
+            after.Enable(id, false, kept.grant);
+            Check(after.Inspect(id).installed && !after.Inspect(id).enabled, "an updated plugin could not be turned off");
+            after.Uninstall(id, after.Inspect(id).grant);
+            Check(!before.Inspect(id).installed && !after.Inspect(id).installed, "an update brought back a removed plugin");
+
+            // Removed right after an update, the older file goes as well.
+            before.Install(id, manifest.dump(), before.Inspect(id).grant);
+            Check(files() == 1, "no downloaded package");
+            after.Uninstall(id, after.Inspect(id).grant);
+            Check(files() == 0, "the older package was left behind");
+
+            // More than the user agreed to: it stays installed, and off.
+            before.Install(id, manifest.dump(), before.Inspect(id).grant);
+            before.Enable(id, true, before.Inspect(id).grant);
+            auto receipt = Json::parse(*PrivateDirectory(folder).Read(id + ".state.json", 8192));
+            receipt["capabilities"] = {"buffer.read"};
+            PrivateDirectory(folder).Write(id + ".state.json", receipt.dump());
+            Check(after.Inspect(id).installed && !after.Inspect(id).enabled, "an update took a new right by itself");
+            after.Enable(id, true, after.Inspect(id).grant);
+            Check(after.Inspect(id).enabled, "the new right could not be granted");
+        }
+
         // Persistent user content lives outside the package directory.
         PrivateDirectory content(root / "content"); content.Write("learning.json", "keep");
         update.Uninstall(id, update.Inspect(id).grant);

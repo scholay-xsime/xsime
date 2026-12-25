@@ -117,6 +117,19 @@ Json PackageStore::State(const std::string& id) const {
         !Hex(state.at("grant"), 32) || !Hex(state.at("sha256"), 64) ||
         (state.at("enabled").get<bool>() && !state.at("installed").get<bool>()))
         throw std::runtime_error("Invalid plugin state");
+    const auto& entry = Entry(id);
+    if (state.at("sha256") != entry.at("sha256") && bundled_.count(id)) {
+        // Written before an update brought another package. What the user chose
+        // stays; the content is the package in the program, never the older
+        // one. A package that wants more than before has to be enabled again.
+        if (state.contains("capabilities")) {
+            const auto before = state.at("capabilities").get<std::set<std::string>>();
+            for (const auto& wanted : entry.at("capabilities"))
+                if (!before.count(wanted.get<std::string>())) state["enabled"] = false;
+        }
+        state["bundled"] = true;
+        state["sha256"] = entry.at("sha256");
+    }
     return state;
 }
 
@@ -201,6 +214,7 @@ Json PackageStore::CheckedState(const std::string& id, const std::string& expect
 
 void PackageStore::WriteState(const std::string& id, Json state) const {
     state["grant"] = runtime::RandomID();
+    state["capabilities"] = Entry(id).at("capabilities");
     files_.Write(id + ".state.json", state.dump());
 }
 
@@ -235,8 +249,9 @@ void PackageStore::RestoreBundled(const std::string& id, const std::string& expe
 void PackageStore::Uninstall(const std::string& id, const std::string& expected_grant) {
     auto lock = files_.Lock();
     auto state = CheckedState(id, expected_grant);
-    const bool downloaded = state.at("installed").get<bool>() && !state.at("bundled").get<bool>();
-    const auto previous = state;
+    // As written, not as an update of the program made it look: its file goes.
+    const auto previous = Json::parse(files_.Read(id + ".state.json", 8192).value());
+    const bool downloaded = previous.at("installed").get<bool>() && !previous.at("bundled").get<bool>();
     state["installed"] = false; state["enabled"] = false;
     WriteState(id, state);
     if (downloaded) files_.Remove(Filename(id, previous));
