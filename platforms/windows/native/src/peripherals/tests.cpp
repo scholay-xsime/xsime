@@ -2861,16 +2861,22 @@ void ScreenRecording(const std::filesystem::path& root, const std::filesystem::p
     const auto until = GetTickCount64() + milliseconds;
     PumpCaptureUntil(ui, [&] { return GetTickCount64() >= until; });
   };
-  wait(1500);
+  // A slow computer starts its encoder late, so pictures count, not time.
+  PumpCaptureUntil(ui, [&] { return frames > 0; });
+  auto from = GetTickCount64();
+  PumpCaptureUntil(ui, [&] { return frames >= 30; });
   SendMessageW(bar, WM_COMMAND, 5, 0);
+  auto recorded = GetTickCount64() - from;
   wait(100);
   const int paused = frames;
   if (!output.empty()) CaptureUI(bar, output / L"recording-paused.png", imaging.Get());
   wait(700);
   Check(frames == paused, "nothing is recorded during a pause");
   SendMessageW(bar, WM_COMMAND, 5, 0);
+  from = GetTickCount64();
   wait(500);
   SendMessageW(bar, WM_COMMAND, 6, 0);
+  recorded += GetTickCount64() - from;
   PumpCaptureUntil(ui, [&] { return !ui.Recording(); });
   Check(notifications == 1 && !IsWindowVisible(bar), "the video appears by itself after stopping");
   const auto item = store.List(Module::Capture).at(0);
@@ -2884,8 +2890,7 @@ void ScreenRecording(const std::filesystem::path& root, const std::filesystem::p
   Check(SUCCEEDED(MFStartup(MF_VERSION)), "media platform");
   const auto little = DecodeVideo(file, 400, 300);
   Check(little.frames >= 10 && little.Starts(0xe02020U) && little.Ends(0x20c040U), "colours and order are right");
-  Check(little.end > 9000000 &&  // a slow computer starts its encoder late
-       little.end < 26000000, "the pause is not part of the video");
+  Check(little.end > 9000000 && little.end < static_cast<LONGLONG>(recorded + 300) * 10000, "the pause is not part of the video");
   {
     // Large pictures are written, and read, with the other colour matrix.
     const auto large = root / L"large.mp4";
@@ -2918,7 +2923,7 @@ void ScreenRecording(const std::filesystem::path& root, const std::filesystem::p
   SendMessageW(real.SelectionWindow(), WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(20, 20));
   SendMessageW(real.SelectionWindow(), WM_LBUTTONUP, 0, MAKELPARAM(341, 221));
   SendMessageW(real.RecordingWindow(), WM_COMMAND, 1, 0);
-  const auto until = GetTickCount64() + 800;
+  const auto until = GetTickCount64() + 2500;
   PumpCaptureUntil(real, [&] { return GetTickCount64() >= until; });
   real.Protect();
   PumpCaptureUntil(real, [&] { return !real.Recording(); });
@@ -2933,7 +2938,7 @@ void ScreenRecording(const std::filesystem::path& root, const std::filesystem::p
     SendMessageW(leaving.SelectionWindow(), WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(20, 20));
     SendMessageW(leaving.SelectionWindow(), WM_LBUTTONUP, 0, MAKELPARAM(341, 221));
     SendMessageW(leaving.RecordingWindow(), WM_COMMAND, 1, 0);
-    const auto enough = GetTickCount64() + 1500;
+    const auto enough = GetTickCount64() + 2500;
     PumpCaptureUntil(leaving, [&] { return GetTickCount64() >= enough; });
   }
   Check(store.List(Module::Capture).size() == 2 && store.RecoverRecordings() == 1 && store.List(Module::Capture).size() == 3,
