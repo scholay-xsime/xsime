@@ -57,7 +57,7 @@ Json MessagesBody(const Json& chat) {
     for (const char* field : {"model", "stream", "max_tokens", "temperature", "top_p"})
         if (const Json& value = At(chat, field); !value.is_null()) body[field] = value;
     if (const Json& stop = At(chat, "stop"); stop.is_string())
-        body["stop_sequences"] = {stop};
+        body["stop_sequences"] = Json::array({stop}); // `{stop}` alone is a list for GCC and Clang, and not for MSVC
     else if (stop.is_array())
         body["stop_sequences"] = stop;
     if (const Json& thinking = At(chat, "thinking"); Text(thinking, "type")) body["thinking"] = thinking;
