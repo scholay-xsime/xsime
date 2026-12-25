@@ -183,7 +183,7 @@ ServiceBridge::ServiceBridge(UserServiceParts parts, std::function<bool(const st
 }
 
 void ServiceBridge::Close() {
-    sign_in_page_.Cancel();
+    sign_in_page_.Close();
     service_.Close();
 }
 

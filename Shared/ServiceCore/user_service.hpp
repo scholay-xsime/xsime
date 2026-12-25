@@ -71,8 +71,9 @@ class UserService {
     /// `Showing` or `Asking`: a code that is not on the screen is void.
     void ShowDevices() { Show(true); }
 
-    /// Gives up whatever is under way and waits for it, for a program that ends. A sign-in that
-    /// waits for its page is the program's own to cancel, before this.
+    /// Gives up whatever is under way and waits for it, for a program that ends: also for the
+    /// calls of other threads, which end with an error. A sign-in that waits for its page ends only
+    /// when that does, so close the `SignInPage` first. Not from something this calls.
     void Close();
 
   private:
@@ -93,6 +94,7 @@ class UserService {
     std::unique_ptr<DeviceLink> devices_;
     std::unique_ptr<ServiceAccountModel> page_;
     CancelSource closing_;
+    Visits visits_;
 
     std::mutex mutex_;
     std::condition_variable wake_;

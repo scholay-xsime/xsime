@@ -177,6 +177,8 @@ TEST(bridge, WhatMakesNoSenseIsRefused) {
     page.bridge->Close();
     CHECK(work.get()["result"] == false);
     CHECK(page.Ask("refresh").is_object());
+    // A thread that was a little late to ask for the sign-in must not wait for ever.
+    CHECK(page.Ask("signIn")["result"] == false);
 }
 
 } // namespace xsime::service::testing

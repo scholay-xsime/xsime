@@ -283,7 +283,7 @@ class DeviceSendError : public std::exception {
 ///
 /// Every method may be called from any thread. Those that ask the service block until it has
 /// answered, so none belongs on a thread that draws or types; `State`, `Observe`, `Stop` and
-/// `SettingsChanged` return at once. Only `Send` and `ClearSync` throw: how the others went is
+/// `SettingsChanged` return at once, also while the system asks for the password of a keyring. Only `Send` and `ClearSync` throw: how the others went is
 /// in the state.
 class DeviceLink {
   public:
@@ -299,13 +299,14 @@ class DeviceLink {
     /// minutes of thirty of these, so that a test need not take that long.
     DeviceLink(std::shared_ptr<DeviceCloud> cloud, DeviceStorage storage, Platform platform, std::string name, std::shared_ptr<DeviceTextInbox> inbox,
                std::shared_ptr<SyncedSettingsSource> settings, double pace = 2, WallClock now = Now);
-    /// Closes. Not from an observer, and not while another thread is still in a method.
+    /// Closes. Not from an observer.
     ~DeviceLink();
     DeviceLink(const DeviceLink&) = delete;
     DeviceLink& operator=(const DeviceLink&) = delete;
 
-    /// Ends whatever is under way and waits for it, for a process that is about to end. What is
-    /// not finished is on disk, and goes on the next time. Nothing works after that.
+    /// Ends whatever is under way and waits for it, also for calls of other threads, for a process
+    /// that is about to end. What is not finished is on disk, and goes on the next time. Nothing
+    /// works after that.
     void Close();
 
     // State

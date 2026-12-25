@@ -40,10 +40,14 @@ void UserService::Close() {
         wake_.notify_all();
     }
     closing_.Cancel();
-    account_->Close();
+    account_->CallOff();
     devices_->Close();
     follower_.join();
     teller_.join();
+    // Threads of the program that are still in here. Each ends, now that everything is called off.
+    page_->Close();
+    visits_.WaitForOthers();
+    account_->Close();
 }
 
 void UserService::Observe(std::function<void()> handler) {
@@ -124,10 +128,14 @@ bool UserService::WasUsed() const {
     return std::filesystem::exists(devices_folder_, ignored);
 }
 
-void UserService::Start() { devices_->Start(); }
+void UserService::Start() {
+    const Visits::Visit visit(visits_);
+    devices_->Start();
+}
 void UserService::Stop() { devices_->Stop(); }
 
 void UserService::Show(bool devices) {
+    const Visits::Visit visit(visits_);
     const auto cancel = closing_.token();
     if (WasUsed()) devices_->Start();
     switch (page_->state().phase) {

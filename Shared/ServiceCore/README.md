@@ -54,7 +54,7 @@ if (user.WasUsed()) user.Start();
 
 1. **Nothing on the thread that draws or types.** Every call may wait for the network. Only
    these return at once: `state()`, `State()`, `Observe`, `Stop`, `SettingsChanged`, `ClearError`,
-   `SignInPage::Answer` and `SignInPage::Cancel`. Calls may run at the same time from any threads.
+   `SignInPage::Answer`, `Cancel` and `Close`. Calls may run at the same time from any threads.
 2. **The observer runs on a thread of its own**, without a lock. Several changes may come as one
    call. Hand it on, then read both states on the thread that draws.
 3. **One `UserService` in a program, and only one process calls `Start`.** The service takes one
@@ -62,8 +62,9 @@ if (user.WasUsed()) user.Start();
    and the secrets and take turns by locks on files.
 4. **`Start` at the start of a program only when `WasUsed()`**, so that whoever never signed in
    causes no traffic and sees no question of a keyring. The pages start it by themselves.
-5. **`Close` ends whatever is under way and waits for it.** What was not finished is on disk and
-   goes on next time. Cancel a `SignInPage` first.
+5. **`Close` ends whatever is under way and waits for it**, also for calls of other threads, which
+   end with an error. What was not finished is on disk and goes on next time. `Close` a `SignInPage`
+   first: the call that signs in waits for it. Never close from the observer or from `progress`.
 6. **Never log** a text, the pairing code, an address that `Answer` gets, or a token.
 7. Sending is for what the user chose to send, never by itself.
 
@@ -74,6 +75,7 @@ if (user.WasUsed()) user.Start();
 | State | Show |
 | --- | --- |
 | `!loaded` | nothing yet: whether anybody is signed in is not known |
+| `!loaded` with an `error` | the error, and the button 登录: the store for secrets does not open now |
 | `SignedOut` | the button 登录, and `SignedOutNote` under it |
 | `SigningIn` | 取消, which calls `SignInPage::Cancel`: a browser does not say when it is closed |
 | `SignedIn` | `credentials->DisplayName()`, `MembershipValidity`, `MembershipAiBenefit`, the allowance |
@@ -191,6 +193,11 @@ On Windows it is not the Credential Manager: an item there holds at most 2,560 b
 device keys are longer. DPAPI is what protects its items too. Everything else is in `folder`: the
 queue, the record of what has arrived, and what sync knows, encrypted where it is private. A home
 folder that is copied to another machine does not become a second copy of the same device.
+
+A store answers one of three ways, and a new one has to as well: the item; nothing, also for one that
+can never be opened again (it is damaged, or its key stayed on another machine), which is left where
+it is until something new replaces it; or an error, when it cannot tell now, as while a keyring is
+locked. Taking an error for nothing would sign the user out and give up the keys of the device.
 
 ## Encryption
 

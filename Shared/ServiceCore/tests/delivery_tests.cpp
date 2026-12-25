@@ -44,12 +44,18 @@ std::vector<bool> NeedsHello(const TestDevice& device) {
 class WatchedStore final : public DeviceSecretStore {
   public:
     std::atomic<bool> is_locked{false};
+    /// The user is being asked for the password, and takes time.
+    std::atomic<bool> is_asking{false};
+    std::atomic<int> waiting{0};
     std::optional<Bytes> Read() override { return Opened().Read(); }
     void Write(const Bytes& data) override { Opened().Write(data); }
     void Delete() override { Opened().Delete(); }
 
   private:
     MemoryDeviceSecretStore& Opened() {
+        ++waiting;
+        while (is_asking) Sleep(0.005);
+        --waiting;
         if (is_locked) throw SystemError("Store", 1);
         return base_;
     }
@@ -389,6 +395,64 @@ TEST(delivery, AStoreThatIsLockedForAWhile) {
     secrets->is_locked = false;
     EVENTUALLY(mac.inbox->texts() == Names{"锁着的时候"} && !mac.problem());
     mac.link->Stop();
+}
+
+/// The thread that draws calls these while the system asks for the password of the keyring.
+TEST(delivery, AQuestionForAPasswordHoldsNobodyUp) {
+    const auto secrets = std::make_shared<WatchedStore>();
+    const TemporaryFolder folder;
+    const auto cloud = std::make_shared<MemoryDeviceCloud>();
+    const TestDevice phone(cloud, Platform::Ios, "手机");
+    const TestDevice mac(std::make_shared<TestConnection>(cloud->SignIn()), Platform::MacOs, "Mac", {}, DeviceStorage(secrets, folder.path() / "devices"));
+    Pair(mac, phone);
+    mac.link->Start();
+    EVENTUALLY(cloud->ListenerCount() == 1);
+    secrets->is_asking = true;
+    auto looking = Meanwhile([&] { mac.link->Look(); });
+    EVENTUALLY(secrets->waiting > 0);
+    std::atomic<int> told{0};
+    auto drawing = Meanwhile([&] {
+        CHECK(mac.link->State().devices.size() == 1);
+        mac.link->Observe([&](const DeviceLinkState&) { ++told; });
+        mac.link->SettingsChanged();
+        mac.link->Stop();
+    });
+    const bool is_free = drawing.wait_for(std::chrono::duration<double>(2 * Patience())) == std::future_status::ready;
+    CHECK(is_free && secrets->waiting > 0);
+    if (is_free) EVENTUALLY(told > 0);
+    secrets->is_asking = false;
+    looking.get();
+    drawing.get();
+    // What was asked for meanwhile is done then, in its order.
+    EVENTUALLY(cloud->ListenerCount() == 0);
+    secrets->is_asking = true;
+    looking = Meanwhile([&] { mac.link->Look(); });
+    EVENTUALLY(secrets->waiting > 0);
+    mac.link->Stop();
+    auto starting = Meanwhile([&] { mac.link->Start(); });
+    secrets->is_asking = false;
+    looking.get();
+    starting.get();
+    EVENTUALLY(cloud->ListenerCount() == 1);
+    mac.link->Close();
+    mac.link->Stop();
+    mac.link->SettingsChanged();
+}
+
+/// A computer that is started before its keyring is opened connects by itself afterwards.
+TEST(delivery, AKeyringThatIsOpenedLater) {
+    const auto secrets = std::make_shared<WatchedStore>();
+    const TemporaryFolder folder;
+    const auto cloud = std::make_shared<MemoryDeviceCloud>();
+    const TestDevice phone(cloud, Platform::Ios, "手机");
+    const TestDevice mac(std::make_shared<TestConnection>(cloud->SignIn()), Platform::MacOs, "Mac", {}, DeviceStorage(secrets, folder.path() / "devices"));
+    Pair(mac, phone);
+    secrets->is_locked = true;
+    const auto restarted = mac.Restarted();
+    restarted.link->Start();
+    CHECK(restarted.problem() == ProblemKind::Storage && cloud->ListenerCount() == 0);
+    secrets->is_locked = false;
+    EVENTUALLY(cloud->ListenerCount() == 1 && !restarted.problem());
 }
 
 /// No event of the service tells that this device's clock was put right.
