@@ -3,7 +3,7 @@ package org.scholay.rimes.android;
 import android.content.Context;
 import android.graphics.drawable.Drawable;
 
-/** Native vectors converted from a pinned official Lucide subset; see resources/icons/. */
+/** Native vectors: a pinned official Lucide subset (see resources/icons/), then our own drawings. */
 enum KeyboardIcon {
     SETTINGS(R.drawable.rimes_icon_settings),
     SLIDERS(R.drawable.rimes_icon_sliders),
@@ -30,7 +30,16 @@ enum KeyboardIcon {
     SPACE(R.drawable.rimes_icon_space),
     KEYBOARD(R.drawable.rimes_icon_keyboard),
     CLEAR(R.drawable.rimes_icon_clear),
-    WRITE(R.drawable.rimes_icon_write);
+    WRITE(R.drawable.rimes_icon_write),
+    // Drawn for XSIME, not part of the Lucide lock file.
+    HOME(R.drawable.rimes_icon_home),
+    PUZZLE(R.drawable.rimes_icon_puzzle),
+    PERSON(R.drawable.rimes_icon_person),
+    SHARE(R.drawable.rimes_icon_share),
+    SAVE(R.drawable.rimes_icon_save),
+    PLUS(R.drawable.rimes_icon_plus),
+    TRASH(R.drawable.rimes_icon_trash),
+    PAW(R.drawable.rimes_icon_paw);
 
     private final int resource;
     KeyboardIcon(int resource) { this.resource=resource; }

@@ -25,6 +25,10 @@ final class BufferRail extends HorizontalScrollView {
     void sendProgress(float value) { sendProgress=Math.max(0,Math.min(1,value));invalidate(); }
     @Override protected void dispatchDraw(Canvas canvas) {
         super.dispatchDraw(canvas);
+        if(!mark.isEmpty() && content.palette!=null) {
+            Paint.FontMetrics lines=markPaint.getFontMetrics(); markPaint.setColor((content.palette.ink&0xffffff)|0x99000000);
+            canvas.drawText(mark,getScrollX()+getWidth()-getPaddingRight()+dp(6),getHeight()/2f-(lines.ascent+lines.descent)/2,markPaint);
+        }
         if(sendProgress<=0 || content.palette==null) return;
         int saved=canvas.save();canvas.translate(getScrollX(),getScrollY());
         float inset=dp(1);RectF box=new RectF(inset,inset,getWidth()-inset,getHeight()-inset);
@@ -34,6 +38,13 @@ final class BufferRail extends HorizontalScrollView {
         measure.getSegment(0,measure.getLength()*sendProgress,segment,true);
         sendPaint.setColor(content.palette.accent);sendPaint.setStyle(Paint.Style.STROKE);sendPaint.setStrokeWidth(dp(2));sendPaint.setStrokeCap(Paint.Cap.ROUND);
         canvas.drawPath(segment,sendPaint);canvas.restoreToCount(saved);
+    }
+    private String mark="";
+    private final Paint markPaint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.SUBPIXEL_TEXT_FLAG);
+    /** Words that stay in sight at the end of the line while its text scrolls; empty removes them. */
+    void mark(String value) {
+        if(mark.equals(value)) return; mark=value; markPaint.setTextSize(10*getResources().getDisplayMetrics().scaledDensity); markPaint.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
+        setPadding(0,0,value.isEmpty()?0:(int)Math.ceil(markPaint.measureText(value)+dp(12)),0); followPending=true; invalidate();
     }
     private List<String> lastBlocks=Collections.emptyList();
     private List<String> lastSource;
@@ -88,7 +99,7 @@ final class BufferRail extends HorizontalScrollView {
     }
     /** Scrub old-target text, drawing caches and accessibility together. */
     void clearProjection() {
-        sendProgress(0);removeCallbacks(followCaret); followPending=false; lastBlocks=Collections.emptyList(); lastSource=null; lastComposition=""; lastTheme=null;
+        sendProgress(0);mark("");removeCallbacks(followCaret); followPending=false; lastBlocks=Collections.emptyList(); lastSource=null; lastComposition=""; lastTheme=null;
         placeholder="输入内容暂存于此"; content.clear(); setContentDescription(null); scrollTo(0,0); content.requestLayout(); content.invalidate();
     }
     int visibleChipCount() { return content.visibleChips; }
@@ -166,7 +177,7 @@ final class BufferRail extends HorizontalScrollView {
             // canvases then see bounded viewport coordinates even at the 16K-character limit.
             canvas.translate(scroll,0); canvas.getClipBounds(clip);
             float left=Math.max(clip.left,dp(2.5f));
-            float right=Math.min(clip.right,BufferRail.this.getWidth()-dp(2.5f));
+            float right=Math.min(clip.right,BufferRail.this.getWidth()-BufferRail.this.getPaddingRight()-dp(2.5f));
             windowLeft=left+scroll; windowRight=right+scroll;
             clipAccepted=canvas.clipRect(left,dp(2.5f),right,getHeight()-dp(2.5f));
             if(!clipAccepted) { canvas.restoreToCount(saved); return; }

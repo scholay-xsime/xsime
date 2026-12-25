@@ -36,4 +36,6 @@
     <string name="engine_failed">Chinese unavailable. Tap Retry; English is available.</string>
     <string name="delivery_pending">Text is retained. Free Buffer space or retry insertion.</string>
     <string name="retry">Retry</string>
+    <string name="typing_stats_empty">Type a little in Buffer first</string>
+    <string name="typing_stats_failed">Could not create the picture</string>
 </resources>
