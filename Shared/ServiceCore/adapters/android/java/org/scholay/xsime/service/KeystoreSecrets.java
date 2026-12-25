@@ -10,8 +10,10 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.KeyStore;
+import java.security.KeyStoreException;
 import java.util.Arrays;
 
+import javax.crypto.AEADBadTagException;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
@@ -29,6 +31,8 @@ public final class KeystoreSecrets implements ServiceCore.Secrets {
 
     private final File folder;
     private final String alias;
+    /** There was no key, for sure, when it was last looked for. */
+    private boolean isGone;
 
     /** @param folder is not backed up: {@code new File(context.getNoBackupFilesDir(), "service/secrets")} */
     public KeystoreSecrets(File folder) { this(folder, "org.scholay.xsime.service"); }
@@ -39,29 +43,34 @@ public final class KeystoreSecrets implements ServiceCore.Secrets {
         this.alias = alias;
     }
 
+    /**
+     * Null also for a file that nobody can ever open again: its key is gone, or it is damaged. The
+     * user signs in anew, which replaces it. It is not deleted for that: only {@link #delete} does.
+     */
     @Override public byte[] read(String key) throws Exception {
         synchronized (LOCK) {
             File file = file(key);
             if (!file.exists()) return null;
-            SecretKey secret = existing();
-            // The key is gone for good, so nobody can ever open this again. The user signs in anew.
-            if (secret == null) {
-                delete(key);
-                return null;
-            }
             byte[] stored = all(file);
-            if (stored.length <= IV_LENGTH) throw new IOException("damaged");
+            SecretKey secret = existing();
+            if (secret == null || stored.length <= IV_LENGTH) return null;
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(Cipher.DECRYPT_MODE, secret, new GCMParameterSpec(TAG_BITS, stored, 0, IV_LENGTH));
             cipher.updateAAD(key.getBytes(StandardCharsets.UTF_8));
-            return cipher.doFinal(stored, IV_LENGTH, stored.length - IV_LENGTH);
+            try {
+                return cipher.doFinal(stored, IV_LENGTH, stored.length - IV_LENGTH);
+            } catch (AEADBadTagException damaged) {
+                return null;
+            }
         }
     }
 
     @Override public void write(String key, byte[] data) throws Exception {
         synchronized (LOCK) {
+            // A new key would close all that is there: another process may have made one by now.
+            isGone = false;
             SecretKey secret = existing();
-            if (secret == null) secret = create();
+            if (secret == null) secret = create(alias);
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(Cipher.ENCRYPT_MODE, secret);
             byte[] iv = cipher.getIV();
@@ -96,13 +105,35 @@ public final class KeystoreSecrets implements ServiceCore.Secrets {
         return new File(folder, key + ".bin");
     }
 
+    /**
+     * Null when there is no key, for sure. Until Android 11 the keystore also says so when it only
+     * could not be asked. The answer counts once it knows a key made just before, and gives it again.
+     */
     private SecretKey existing() throws Exception {
-        KeyStore store = KeyStore.getInstance(STORE);
-        store.load(null);
-        return store.containsAlias(alias) ? (SecretKey) store.getKey(alias, null) : null;
+        SecretKey secret = find(alias);
+        if (secret != null || isGone) {
+            isGone = secret == null;
+            return secret;
+        }
+        String probe = alias + ".probe";
+        create(probe);
+        boolean isAnswering = find(probe) != null;
+        store().deleteEntry(probe);
+        if (!isAnswering) throw new KeyStoreException("the keystore does not answer");
+        secret = find(alias);
+        isGone = secret == null;
+        return secret;
     }
 
-    private SecretKey create() throws Exception {
+    private static SecretKey find(String alias) throws Exception { return (SecretKey) store().getKey(alias, null); }
+
+    private static KeyStore store() throws Exception {
+        KeyStore store = KeyStore.getInstance(STORE);
+        store.load(null);
+        return store;
+    }
+
+    private static SecretKey create(String alias) throws Exception {
         KeyGenerator generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, STORE);
         generator.init(new KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
