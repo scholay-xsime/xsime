@@ -31,7 +31,16 @@ std::optional<Bytes> MachineBoundStore::Read(const std::string& key) {
 
 void MachineBoundStore::Write(const std::string& key, const Bytes& data) {
     const std::lock_guard<std::mutex> lock(mutex_);
-    Check();
+    try {
+        Check();
+    } catch (const SystemError&) {
+        if (machine_.empty() || key != kAccountKeys[0]) throw;
+        // Nothing here has been read yet, so this is a new sign-in and not the old one renewed. It
+        // takes the place of one that does not open: the user would be locked out for good.
+        for (const char* old : kAccountKeys) base_->Delete(old);
+        base_->Delete(kMachineKey);
+        is_checked_ = true;
+    }
     // First, so that no sign-in is ever there without it.
     const Bytes machine = Base64Encode(machine_);
     if (base_->Read(kMachineKey) != machine) base_->Write(kMachineKey, machine);

@@ -247,6 +247,7 @@ int Run(const std::string& address, const std::filesystem::path& folder, Platfor
         Show(service);
         Print("done", ++count);
     }
+    page.Close();
     finish_signing();
     service.Close();
     return 0;

@@ -33,6 +33,7 @@ public final class TestInstrumentation extends Instrumentation {
             Os.setenv("XSIME_VECTORS", vectors.getPath(), true);
             Os.setenv("TMPDIR", folder.getPath(), true);
             Os.setenv("XSIME_TEST_PATIENCE", "3", true);
+            if (suites.isEmpty() || (" " + suites + " ").contains(" platform ")) KeystoreSecretsTests.run(new File(folder, "keystore-tests"));
             System.loadLibrary("xsime_service_tests");
             code = ServiceCoreTests.run(suites.isEmpty() ? new String[0] : suites.split(" +"), output.getPath());
             result.putString("stream", "\n" + new String(Files.readAllBytes(output.toPath()), java.nio.charset.StandardCharsets.UTF_8));

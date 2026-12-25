@@ -1,5 +1,7 @@
 #include "private_file.hpp"
 #include "service_error.hpp"
+#include <chrono>
+#include <thread>
 #ifdef _WIN32
 #include <windows.h>
 #else
@@ -17,10 +19,20 @@ std::filesystem::path Draft(std::filesystem::path file) { return file += ".new";
 
 } // namespace
 
-void RemoveFile(const std::filesystem::path& file) noexcept {
-    std::error_code ignored;
-    std::filesystem::remove(file, ignored);
-    std::filesystem::remove(Draft(file), ignored);
+void RemoveFile(const std::filesystem::path& file) {
+    for (const auto& one : {file, Draft(file)}) {
+        std::error_code error;
+        for (int attempts = 20; !std::filesystem::remove(one, error) && error; --attempts) {
+#ifdef _WIN32
+            // A virus scanner may have it open for a moment.
+            const bool is_busy = error.value() == ERROR_ACCESS_DENIED || error.value() == ERROR_SHARING_VIOLATION;
+#else
+            const bool is_busy = false;
+#endif
+            if (attempts <= 0 || !is_busy) throw SystemError("remove", error.value());
+            std::this_thread::sleep_for(std::chrono::milliseconds(25));
+        }
+    }
 }
 
 #ifdef _WIN32

@@ -7,6 +7,7 @@
 #include "device_link.hpp"
 #include "device_pairing.hpp"
 #include "service_error.hpp"
+#include "visits.hpp"
 #include <condition_variable>
 #include <deque>
 #include <list>
@@ -30,6 +31,24 @@ class DeviceLinkBody {
 
     void Close();
     void Observe(std::function<void(const DeviceLinkState&)> handler);
+    /// The state as it was published last. Never waits for `mutex_`.
+    DeviceLinkState Shown() const {
+        const std::lock_guard<std::mutex> lock(notices_mutex_);
+        return shown_;
+    }
+    /// Runs something short with the lock held: now, or as soon as the lock is free. For a thread
+    /// that must not wait. It comes before every call that is made after it.
+    void Soon(std::function<void()> work);
+
+    /// A call from outside: it holds the lock, and `Close` waits for it.
+    class Call {
+      public:
+        explicit Call(DeviceLinkBody& body) : visit_(body.visits_), lock_(body.mutex_) { body.RunErrands(); }
+
+      private:
+        const Visits::Visit visit_;
+        const std::lock_guard<std::mutex> lock_;
+    };
 
     // All that follow are called with the lock held.
 
@@ -62,6 +81,8 @@ class DeviceLinkBody {
   private:
     // Waiting and threads
 
+    /// Does what `Soon` was given and has not been done. With the lock held.
+    void RunErrands();
     /// Does what has to wait without the lock.
     template <typename Work> auto Outside(Work&& work) {
         struct Away {
@@ -320,8 +341,17 @@ class DeviceLinkBody {
     std::list<Worker> workers_;
     bool is_closed_ = false;
 
+    Visits visits_;
+    std::mutex errands_mutex_;
+    std::condition_variable errands_changed_;
+    std::deque<std::function<void()>> errands_;
+    bool errands_are_over_ = false;
+    std::thread errander_;
+
     using Observer = std::shared_ptr<const std::function<void(const DeviceLinkState&)>>;
-    std::mutex notices_mutex_;
+    /// Held for a moment only, also by those who must not wait.
+    mutable std::mutex notices_mutex_;
+    DeviceLinkState shown_;
     std::condition_variable notices_changed_;
     std::deque<std::pair<Observer, DeviceLinkState>> notices_;
     bool notices_are_over_ = false;

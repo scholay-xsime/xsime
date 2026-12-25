@@ -964,11 +964,17 @@ TEST(link, ObserversHearOfEveryChangeInOrder) {
 /// goes on the next time.
 TEST(link, ClosingEndsWhatIsUnderWayAndLosesNothing) {
     PairedDevices d;
-    d.phone.connection->OnNextSend([] { Sleep(0.3); });
+    std::atomic<bool> is_inside{false};
+    d.phone.connection->OnNextSend([&] {
+        is_inside = true;
+        Sleep(0.3);
+        is_inside = false;
+    });
     const auto id = d.mac.Id();
     auto sending = Meanwhile([&] { (void)SendRefusal([&] { d.phone.link->Send("关掉时还在发", id); }); });
-    EVENTUALLY(d.phone.link->IsAtWork());
+    EVENTUALLY(is_inside);
     d.phone.link->Close();
+    CHECK_MSG(!is_inside, "closing waits for other threads");
     sending.get();
     const auto before = d.phone.secrets().Read();
     d.phone.link->Rename("关了以后");
@@ -1053,6 +1059,15 @@ TEST(link, PrivateFiles) {
     RemoveFile(file);
     RemoveFile(file);
     CHECK(!ReadPrivateFile(file));
+    // One that stays is not passed over in silence.
+    WritePrivateFile(place / "other.new" / "in it", "x");
+    is_refused = false;
+    try {
+        RemoveFile(place / "other");
+    } catch (const SystemError&) {
+        is_refused = true;
+    }
+    CHECK(is_refused);
 }
 
 /// The pages say the same as on the Apple apps. A few of the sentences, with what is filled in.

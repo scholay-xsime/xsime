@@ -64,10 +64,14 @@ ServiceAccount::ServiceAccount(std::shared_ptr<ServiceSecretStore> store, std::s
 
 // Session state
 
+std::optional<ServiceCredentials> ServiceAccount::Stored() const {
+    const auto data = store_->Read(kCredentialsKey);
+    return data ? ServiceCredentials::Decode(*data) : std::nullopt;
+}
+
 std::optional<ServiceCredentials> ServiceAccount::Credentials() const {
     try {
-        const auto data = store_->Read(kCredentialsKey);
-        return data ? ServiceCredentials::Decode(*data) : std::nullopt;
+        return Stored();
     } catch (const SystemError&) {
         return std::nullopt;
     }
@@ -75,11 +79,16 @@ std::optional<ServiceCredentials> ServiceAccount::Credentials() const {
 
 bool ServiceAccount::IsReadable() const {
     try {
-        (void)store_->Read(kCredentialsKey);
+        (void)Stored();
         return true;
     } catch (const SystemError&) {
         return false;
     }
+}
+
+void ServiceAccount::Close() {
+    CallOff();
+    visits_.WaitForOthers();
 }
 
 ServiceCredentials ServiceAccount::FromTokens(const ServiceTokens& tokens, const std::string& address) const {
@@ -98,6 +107,7 @@ ServiceCredentials ServiceAccount::FromTokens(const ServiceTokens& tokens, const
 ServiceSignInRequest ServiceAccount::BeginSignIn(std::string_view address) const { return ServiceClient(address, transport_).SignInRequest(); }
 
 ServiceCredentials ServiceAccount::CompleteSignIn(const ServiceSignInRequest& request, std::string_view callback, const std::string& device_name, const CancelToken& cancel) {
+    const Visits::Visit visit(visits_);
     const std::string code = ServiceClient::CodeFrom(callback, request);
     const ServiceClient client(request.address, transport_);
     const auto next = FromTokens(client.Exchange(code, request, device_name, cancel), client.origin());
@@ -126,7 +136,7 @@ std::optional<ServiceError> ServiceAccount::Ending() const {
 // Authorized calls
 
 ServiceCredentials ServiceAccount::Fresh() {
-    auto current = Credentials();
+    auto current = Stored();
     if (!current) throw ServiceError::SignedOut();
     return current->access_expires_at - options_.now() < kRefreshMargin ? Refreshed(*current) : *std::move(current);
 }
@@ -172,7 +182,7 @@ ServiceCredentials ServiceAccount::Refreshed(const ServiceCredentials& stale) {
 ServiceCredentials ServiceAccount::Trade(const ServiceCredentials& stale) {
     // Another process may already have rotated the tokens. Reusing a rotated refresh
     // token ends the session on the server, so adopt the stored ones instead.
-    const auto stored = Credentials();
+    const auto stored = Stored();
     if (!stored) throw ServiceError::SignedOut();
     if (stored->refresh_token != stale.refresh_token) return *stored;
     const ServiceClient client(stale.address, transport_);
@@ -201,7 +211,7 @@ ServiceCredentials ServiceAccount::Trade(const ServiceCredentials& stale) {
     }
     // Signing out, or in again, waits for no turn. What it left meanwhile stands.
     const std::lock_guard<std::mutex> lock(mutex_);
-    const auto current = Credentials();
+    const auto current = Stored();
     if (!current) throw ServiceError::SignedOut();
     if (current->refresh_token != stale.refresh_token) return *current;
     auto next = FromTokens(*tokens, stale.address);
@@ -237,11 +247,13 @@ ServiceCredentials ServiceAccount::InTurn(const std::function<ServiceCredentials
 }
 
 std::pair<std::string, WallTime> ServiceAccount::AccessToken() {
+    const Visits::Visit visit(visits_);
     const auto current = Fresh();
     return {current.access_token, current.access_expires_at};
 }
 
 ServiceAiStatus ServiceAccount::AiStatus(const CancelToken& cancel) {
+    const Visits::Visit visit(visits_);
     try {
         return Authorized([&](const ServiceClient& client, const std::string& token) {
             const auto session = client.AiSession(token, cancel);
@@ -260,6 +272,7 @@ ServiceAiStatus ServiceAccount::AiStatus(const CancelToken& cancel) {
 }
 
 ServiceCredentials ServiceAccount::RefreshAccount(const CancelToken& cancel) {
+    const Visits::Visit visit(visits_);
     const auto choices = [&] {
         const std::lock_guard<std::mutex> lock(mutex_);
         return choices_;
@@ -271,7 +284,7 @@ ServiceCredentials ServiceAccount::RefreshAccount(const CancelToken& cancel) {
     } catch (const ServiceError& error) {
         if (error.IsUnauthorized()) throw;
     }
-    auto known = Credentials();
+    auto known = Stored();
     if (!known) throw ServiceError::SignedOut();
     if (!answer) return *std::move(known);
     // Chosen here while this answer was on its way: it may be from before.
@@ -293,7 +306,7 @@ ServiceCredentials ServiceAccount::Amend(const std::function<void(ServiceCredent
             // Read again in turn, and written only then: tokens another process has just traded must
             // not be put back as they were before.
             const std::lock_guard<std::mutex> lock(mutex_);
-            auto current = Credentials();
+            auto current = Stored();
             if (!current) throw ServiceError::SignedOut();
             if (is_guarded) {
                 change(*current);
@@ -304,13 +317,14 @@ ServiceCredentials ServiceAccount::Amend(const std::function<void(ServiceCredent
     } catch (const ServiceError& error) {
         if (!error.IsRefreshBusy()) throw;
         // Not written this time. The service is asked again before long.
-        auto current = Credentials();
+        auto current = Stored();
         if (!current) throw ServiceError::SignedOut();
         return *std::move(current);
     }
 }
 
 void ServiceAccount::SetImprovement(bool agree, const CancelToken& cancel) {
+    const Visits::Visit visit(visits_);
     Authorized([&](const ServiceClient& client, const std::string& token) { client.SetImprovement(agree, built_in_ai::kImproveNotice, token, cancel); });
     {
         const std::lock_guard<std::mutex> lock(mutex_);
@@ -325,7 +339,8 @@ void ServiceAccount::SetImprovement(bool agree, const CancelToken& cancel) {
 }
 
 void ServiceAccount::CheckSession() {
-    const auto current = Credentials();
+    const Visits::Visit visit(visits_);
+    const auto current = Stored();
     if (!current) throw ServiceError::SignedOut();
     (void)Refreshed(*current);
 }
@@ -333,22 +348,30 @@ void ServiceAccount::CheckSession() {
 // Leaving
 
 void ServiceAccount::DeleteAccount(const std::string& password, const CancelToken& cancel) {
+    const Visits::Visit visit(visits_);
     Authorized([&](const ServiceClient& client, const std::string& token) { client.DeleteAccount(token, password, cancel); });
-    Forget();
+    try {
+        Forget();
+    } catch (const SystemError&) {
+        // The account is gone all the same. What is left here is good for nothing.
+    }
 }
 
 void ServiceAccount::Forget() {
+    const Visits::Visit visit(visits_);
     const std::lock_guard<std::mutex> lock(mutex_);
-    for (const char* key : {kCredentialsKey, kEndingKey}) {
-        try {
-            store_->Delete(key);
-        } catch (const SystemError&) {
-        }
+    store_->Delete(kCredentialsKey);
+    try {
+        store_->Delete(kEndingKey);
+    } catch (const SystemError&) {
+        // Says why an earlier sign-in ended, and nothing else.
     }
 }
 
 void ServiceAccount::SignOut() {
-    if (const auto current = Credentials()) {
+    const Visits::Visit visit(visits_);
+    // A store that does not open would keep the sign-in. Nobody is to be told that it is gone then.
+    if (const auto current = Stored()) {
         try {
             ServiceClient(current->address, transport_).Revoke(current->refresh_token, closing_.token());
         } catch (const std::exception&) {
@@ -361,6 +384,7 @@ void ServiceAccount::SignOut() {
 // 犀术AI
 
 std::string ServiceAccount::AskAi(const AiQuestion& question, const AiProgress& progress, const CancelToken& cancel) {
+    const Visits::Visit visit(visits_);
     const auto spellings = AiThinkingSpellings(question.thinking);
     const auto level = static_cast<std::size_t>(question.thinking);
     // This level's spellings in order, starting from the one the service accepted before.
@@ -384,10 +408,12 @@ std::string ServiceAccount::AskAi(const AiQuestion& question, const AiProgress& 
 }
 
 void ServiceAccount::ForgetConversations(const CancelToken& cancel) {
+    const Visits::Visit visit(visits_);
     Authorized([&](const ServiceClient& client, const std::string& token) { client.ForgetConversations(token, cancel); });
 }
 
 std::string ServiceAccount::Explain(const ServiceError& refusal, bool chinese, const CancelToken& cancel) {
+    const Visits::Visit visit(visits_);
     std::optional<ServiceAiAllowance> allowance;
     if (UsedUp(refusal)) {
         try {

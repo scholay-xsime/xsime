@@ -71,98 +71,93 @@ DeviceLink::DeviceLink(std::shared_ptr<DeviceCloud> cloud, DeviceStorage storage
 DeviceLink::~DeviceLink() = default;
 
 void DeviceLink::Close() { body_->Close(); }
-DeviceLinkState DeviceLink::State() const {
-    const Lock lock(body_->mutex_);
-    return body_->state_;
-}
+DeviceLinkState DeviceLink::State() const { return body_->Shown(); }
 void DeviceLink::Observe(std::function<void(const DeviceLinkState&)> handler) { body_->Observe(std::move(handler)); }
 bool DeviceLink::IsAtWork() const {
-    const Lock lock(body_->mutex_);
+    const DeviceLinkBody::Call call(*body_);
     return body_->IsAtWork();
 }
 void DeviceLink::Start() {
-    const Lock lock(body_->mutex_);
+    const DeviceLinkBody::Call call(*body_);
     body_->Start();
 }
 void DeviceLink::Stop() {
-    const Lock lock(body_->mutex_);
-    body_->Stop();
+    body_->Soon([body = body_.get()] { body->Stop(); });
 }
 void DeviceLink::Look() {
-    const Lock lock(body_->mutex_);
+    const DeviceLinkBody::Call call(*body_);
     body_->Look();
 }
 void DeviceLink::Refresh() {
-    const Lock lock(body_->mutex_);
+    const DeviceLinkBody::Call call(*body_);
     body_->Refresh();
 }
 void DeviceLink::AccountChanged() {
-    const Lock lock(body_->mutex_);
+    const DeviceLinkBody::Call call(*body_);
     body_->AccountChanged();
 }
 void DeviceLink::SignedOut() {
-    const Lock lock(body_->mutex_);
+    const DeviceLinkBody::Call call(*body_);
     body_->SignedOut();
 }
 void DeviceLink::LoadDevices() {
-    const Lock lock(body_->mutex_);
+    const DeviceLinkBody::Call call(*body_);
     body_->LoadDevices();
 }
 void DeviceLink::Rename(const std::string& name) {
-    const Lock lock(body_->mutex_);
+    const DeviceLinkBody::Call call(*body_);
     body_->Rename(name);
 }
 void DeviceLink::Remove(const DeviceId& device) {
     const DeviceId gone = device;
-    const Lock lock(body_->mutex_);
+    const DeviceLinkBody::Call call(*body_);
     body_->Remove(gone);
 }
 void DeviceLink::ShowCode() {
-    const Lock lock(body_->mutex_);
+    const DeviceLinkBody::Call call(*body_);
     body_->ShowCode();
 }
 void DeviceLink::AllowPairing() {
-    const Lock lock(body_->mutex_);
+    const DeviceLinkBody::Call call(*body_);
     body_->AllowPairing();
 }
 void DeviceLink::DeclinePairing() {
-    const Lock lock(body_->mutex_);
+    const DeviceLinkBody::Call call(*body_);
     body_->DeclinePairing();
 }
 void DeviceLink::Scan(const std::string& text) {
-    const Lock lock(body_->mutex_);
+    const DeviceLinkBody::Call call(*body_);
     body_->Scan(text);
 }
 void DeviceLink::ClosePairing() {
-    const Lock lock(body_->mutex_);
+    const DeviceLinkBody::Call call(*body_);
     body_->ClosePairing();
 }
 DeviceTransfer DeviceLink::Send(const std::string& text, const DeviceId& to, const std::string& title) {
-    const Lock lock(body_->mutex_);
+    const DeviceLinkBody::Call call(*body_);
     return body_->Send(text, to, title);
 }
 void DeviceLink::InboxHasRoom() {
-    const Lock lock(body_->mutex_);
+    const DeviceLinkBody::Call call(*body_);
     body_->Fetch();
 }
 void DeviceLink::SetSync(bool is_on) {
-    const Lock lock(body_->mutex_);
+    const DeviceLinkBody::Call call(*body_);
     body_->SetSync(is_on);
 }
 void DeviceLink::ResetSync() {
-    const Lock lock(body_->mutex_);
+    const DeviceLinkBody::Call call(*body_);
     body_->ResetSync();
 }
 void DeviceLink::ClearSync() {
-    const Lock lock(body_->mutex_);
+    const DeviceLinkBody::Call call(*body_);
     body_->ClearSync();
 }
 void DeviceLink::SettingsChanged() {
-    const Lock lock(body_->mutex_);
-    body_->SettingsChanged();
+    body_->Soon([body = body_.get()] { body->SettingsChanged(); });
 }
 void DeviceLink::SyncNow() {
-    const Lock lock(body_->mutex_);
+    const DeviceLinkBody::Call call(*body_);
     body_->SyncNow();
 }
 
@@ -183,12 +178,60 @@ void DeviceLinkBody::Close() {
     }
     closing_.Cancel();
     for (auto& worker : workers) worker.thread.join();
+    visits_.WaitForOthers();
+    {
+        const Lock lock(errands_mutex_);
+        errands_are_over_ = true;
+        errands_changed_.notify_all();
+    }
+    if (errander_.joinable()) errander_.join();
     {
         const Lock lock(notices_mutex_);
         notices_are_over_ = true;
         notices_changed_.notify_all();
     }
     if (notifier_.joinable()) notifier_.join();
+}
+
+void DeviceLinkBody::Soon(std::function<void()> work) {
+    {
+        const Lock lock(errands_mutex_);
+        if (errands_are_over_) return;
+        errands_.push_back(std::move(work));
+    }
+    if (mutex_.try_lock()) {
+        const Lock lock(mutex_, std::adopt_lock);
+        return RunErrands();
+    }
+    // Whoever has the lock may be waiting for a question of the store for secrets.
+    const Lock lock(errands_mutex_);
+    if (errands_are_over_ || errands_.empty()) return;
+    errands_changed_.notify_all();
+    if (errander_.joinable()) return;
+    errander_ = std::thread([this] {
+        for (;;) {
+            {
+                std::unique_lock<std::mutex> waiting(errands_mutex_);
+                errands_changed_.wait(waiting, [&] { return errands_are_over_ || !errands_.empty(); });
+                if (errands_are_over_) return;
+            }
+            const Lock lock(mutex_);
+            RunErrands();
+        }
+    });
+}
+
+void DeviceLinkBody::RunErrands() {
+    for (;;) {
+        std::function<void()> work;
+        {
+            const Lock lock(errands_mutex_);
+            if (errands_.empty()) return;
+            work = std::move(errands_.front());
+            errands_.pop_front();
+        }
+        work();
+    }
 }
 
 void DeviceLinkBody::Spawn(std::function<void()> work) {
@@ -229,12 +272,11 @@ bool DeviceLinkBody::SleepUntil(Instant at, const CancelToken& cancel) {
 // State
 
 void DeviceLinkBody::Observe(std::function<void(const DeviceLinkState&)> handler) {
-    const Lock lock(mutex_);
-    if (is_closed_) return;
     const auto observer = std::make_shared<const std::function<void(const DeviceLinkState&)>>(std::move(handler));
+    const Lock lock(notices_mutex_);
+    if (notices_are_over_) return;
     observers_.push_back(observer);
-    const Lock notices(notices_mutex_);
-    notices_.emplace_back(observer, state_);
+    notices_.emplace_back(observer, shown_);
     notices_changed_.notify_all();
     if (notifier_.joinable()) return;
     notifier_ = std::thread([this] {
@@ -286,11 +328,10 @@ void DeviceLinkBody::Publish(const std::function<void(DeviceLinkState&)>& change
     if (!(next == state_)) {
         ++next.revision;
         state_ = std::move(next);
-        if (!observers_.empty()) {
-            const Lock lock(notices_mutex_);
-            for (const auto& observer : observers_) notices_.emplace_back(observer, state_);
-            notices_changed_.notify_all();
-        }
+        const Lock lock(notices_mutex_);
+        shown_ = state_;
+        for (const auto& observer : observers_) notices_.emplace_back(observer, shown_);
+        if (!observers_.empty()) notices_changed_.notify_all();
     }
     ReconsiderConnection();
 }
@@ -412,8 +453,9 @@ void DeviceLinkBody::Stop() {
 }
 
 void DeviceLinkBody::Look() {
-    entitlements_ = Outside([&] { return cloud_->Entitlements(); });
     try {
+        // Throws when nobody can tell: what was known of the sign-in stands then.
+        entitlements_ = Outside([&] { return cloud_->Entitlements(); });
         // Now, and not with the first message: whatever was written before a record of seen
         // messages was started anew has to be refused.
         if (storage_.NeedsRepair(Clock())) Alone([&] { storage_.Repair(Clock()); });
@@ -430,6 +472,8 @@ void DeviceLinkBody::Look() {
     } catch (const std::exception&) {
         Publish([](auto& state) { state.is_loaded = true; });
         NoteCurrent();
+        // The keyring may be opened a while after the program has started.
+        RetryLater(std::current_exception());
     }
 }
 
@@ -1029,9 +1073,9 @@ void DeviceLinkBody::Accept(const DeviceRecord& computer, const PairingGuest& gu
 }
 
 void DeviceLinkBody::Leave() {
-    Outside([&] { cloud_->SignOut(); });
-    entitlements_.reset();
     try {
+        Outside([&] { cloud_->SignOut(); });
+        entitlements_.reset();
         Forget();
         EndPairing(FailureKind::RemovedBefore);
     } catch (const std::exception&) {

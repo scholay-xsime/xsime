@@ -726,6 +726,54 @@ TEST(account, ClosingKeepsTheSession) {
     CHECK_EQ(account->AccessToken().first, "rssd_at_3");
 }
 
+/// Whoever is in a call when the account is closed is out of it afterwards: a program may take
+/// everything down then.
+TEST(account, ClosingWaitsForWhoeverIsInside) {
+    Setting setting;
+    const auto account = setting.Account();
+    setting.SignIn(*account);
+    setting.site->PlanAi({{200, "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"好\"}}\n\n"}});
+    Gate answering;
+    std::atomic<bool> is_inside{false};
+    auto asking = InBackground([&] {
+        return CODE(account->AskAi({"译", "good"}, [&](const std::string&, const std::string&) {
+            is_inside = true;
+            answering.Open();
+            Sleep(0.3);
+            is_inside = false;
+        }));
+    });
+    answering.Wait();
+    account->Close();
+    CHECK(!is_inside);
+    CHECK(asking.get() != "accepted");
+}
+
+/// A keyring that is locked, or a question for its password that the user closed.
+TEST(account, AStoreThatDoesNotOpenIsNotASignOut) {
+    Setting setting;
+    const auto account = setting.Account();
+    const auto saved = setting.SignIn(*account);
+    setting.store->is_closed = true;
+    CHECK_EQ(CODE(account->Stored()), "system");
+    CHECK_EQ(CODE(account->AccessToken()), "system");
+    CHECK_EQ(CODE(account->AiStatus()), "system");
+    CHECK_EQ(CODE(account->RefreshAccount()), "system");
+    CHECK_EQ(CODE(account->CheckSession()), "system");
+    CHECK_EQ(CODE(account->SignOut()), "system");
+    CHECK_MSG(setting.site->seen().revoked.empty(), "still signed in here, so at the service as well");
+    setting.store->is_closed = false;
+    CHECK(account->Credentials() == saved);
+    CHECK_EQ(CODE(account->AccessToken()), "accepted");
+    // It can be read, but does not let go of the sign-in.
+    setting.store->deleting_fails = 1;
+    CHECK_EQ(CODE(account->SignOut()), "system");
+    CHECK(account->Credentials().has_value());
+    setting.store->deleting_fails = 0;
+    CHECK_EQ(CODE(account->SignOut()), "accepted");
+    CHECK(!account->Credentials());
+}
+
 /// Removed from the account on another device. The keyboard is the first to be told, and the app
 /// says why on the account page until there is a new sign-in.
 TEST(account, ARemovedDeviceIsToldWhy) {
@@ -1123,6 +1171,41 @@ TEST(model, TheSignInPageWaitsForItsAnswer) {
     CHECK_EQ(ending.get(), "cancelled");
     SignInPage broken([](const std::string&) { return false; });
     CHECK_EQ(CODE(broken.Open("https://a.test")), "sign_in_unavailable");
+}
+
+/// A program that ends, also when the page is only about to be opened.
+TEST(model, AClosedSignInPageOpensNoMore) {
+    std::atomic<int> pages{0};
+    SignInPage page([&](const std::string&) {
+        ++pages;
+        return true;
+    });
+    auto waiting = InBackground([&] { return CODE(page.Open("https://a.test")); });
+    EVENTUALLY(pages == 1);
+    page.Close();
+    CHECK_EQ(waiting.get(), "cancelled");
+    CHECK_EQ(CODE(page.Open("https://b.test")), "cancelled");
+    CHECK_EQ(pages.load(), 1);
+}
+
+TEST(model, SaysThatTheSignInCannotBeRead) {
+    Setting setting;
+    const auto account = setting.Account();
+    setting.SignIn(*account);
+    auto model = setting.Model(account);
+    setting.store->is_closed = true;
+    model.Load();
+    CHECK(!model.state().loaded && model.state().error == ServiceError::StoreLocked());
+    setting.store->is_closed = false;
+    model.Load();
+    CHECK(model.state().loaded && model.state().phase == Phase::SignedIn && !model.state().error);
+    // The user is told that this did not work, and is still signed in.
+    setting.store->is_closed = true;
+    model.SignOut();
+    CHECK(model.state().phase == Phase::SignedIn && model.state().error && !model.state().busy);
+    setting.store->is_closed = false;
+    model.SignOut();
+    CHECK(model.state().phase == Phase::SignedOut && !model.state().error);
 }
 
 TEST(model, HasTheSwitchToImprove) {

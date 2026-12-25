@@ -577,8 +577,10 @@ void DeviceStorage::Save(const DeviceVault& vault) const {
 }
 
 void DeviceStorage::Erase() const {
-    Reaching([&] { secrets_->Delete(); });
-    for (const char* name : {kSeenFile, kOutboxFile, kBaseFile}) RemoveFile(directory_ / name);
+    Reaching([&] {
+        secrets_->Delete();
+        for (const char* name : {kSeenFile, kOutboxFile, kBaseFile}) RemoveFile(directory_ / name);
+    });
 }
 
 std::optional<Bytes> DeviceStorage::Read(const char* name) const {
@@ -628,7 +630,7 @@ std::optional<SettingsSyncBase> DeviceStorage::SyncBase() const {
 
 void DeviceStorage::Save(const std::optional<SettingsSyncBase>& base, const DeviceId& device) const {
     if (base) Write(kBaseFile, base->Encode(device));
-    else RemoveFile(directory_ / kBaseFile);
+    else Reaching([&] { RemoveFile(directory_ / kBaseFile); });
 }
 
 } // namespace xsime::service

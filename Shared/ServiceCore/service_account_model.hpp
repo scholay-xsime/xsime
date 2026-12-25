@@ -63,12 +63,14 @@ class SignInPage {
     bool Answer(const std::string& address);
     /// The user no longer wants to sign in: the browser does not say when its page is closed.
     void Cancel();
+    /// Cancels, also whatever is opened from now on, for a program that ends.
+    void Close();
 
   private:
     const std::function<bool(const std::string&)> open_;
     std::mutex mutex_;
     std::condition_variable changed_;
-    bool is_waiting_ = false, is_over_ = false;
+    bool is_waiting_ = false, is_over_ = false, is_closed_ = false;
     std::optional<std::string> answer_;
 };
 
@@ -102,7 +104,7 @@ class ServiceAccountModel {
     std::string PrivacyPage() const;
 
     /// Shows the stored session, if any, and refreshes it from the service. While the store
-    /// cannot be read nothing changes.
+    /// cannot be read nothing changes, except that `error` says so when nothing is loaded yet.
     void Load(const CancelToken& cancel = {});
     /// Asks the service how it knows this account and what it offers it now. While it cannot
     /// be reached, what was known before stays as it is. What the user does meanwhile comes
@@ -135,6 +137,10 @@ class ServiceAccountModel {
     /// answers. Returns true when they are gone; otherwise `error` says why.
     bool ForgetConversations();
 
+    /// Waits until no other thread is in a method any more, for a program that ends. Closing the
+    /// account, and the sign-in page, is what makes them come back.
+    void Close() { visits_.WaitForOthers(); }
+
   private:
     void Change(const std::function<void(ServiceAccountState&)>& change);
     /// Runs one user action, recording its error and clearing the session when it has ended.
@@ -145,6 +151,7 @@ class ServiceAccountModel {
     void ShowSignedOut(ServiceAccountState& state);
     void Left() const;
 
+    Visits visits_;
     const std::shared_ptr<ServiceAccount> account_;
     const std::string address_, device_name_;
     const Listener listener_;
