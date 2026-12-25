@@ -19,7 +19,7 @@ class TimeoutTests(unittest.TestCase):
         cls.directory = tempfile.TemporaryDirectory(prefix="rimes-timeout-test-")
         cls.root = Path(cls.directory.name)
         cls.helpers = {}
-        for mode in ("normal", "eperm-established", "eperm-denied", "eperm-denied-stop"):
+        for mode in ("normal", "eperm-established", "eperm-denied", "eperm-denied-stop", "eperm-passing"):
             source = SOURCE
             if mode != "normal":
                 source = cls.root / (mode + ".c")
@@ -27,6 +27,9 @@ class TimeoutTests(unittest.TestCase):
                 if mode == "eperm-denied-stop":
                     establish += (' if (pid == 0) { int fd = open(getenv("RIMES_TEST_CHILD_PID"), O_WRONLY | O_CREAT, 0600);'
                                   ' if (fd >= 0) { (void)dprintf(fd, "%d\\n", getpid()); close(fd); } raise(SIGSTOP); }')
+                if mode == "eperm-passing":
+                    # Neither side succeeds at first, as when the two calls meet in the kernel.
+                    establish = "static int calls; if (calls++ >= 3) return setpgid(pid, group);"
                 source.write_text(
                     '#include <errno.h>\n#include <fcntl.h>\n#include <signal.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <sys/types.h>\n#include <unistd.h>\n'
                     'static int injected_setpgid(pid_t pid, pid_t group) {\n'
@@ -62,6 +65,11 @@ class TimeoutTests(unittest.TestCase):
             self.assertEqual(result.returncode, 23, result.stderr)
             self.assertEqual(result.stdout, b"grouped\n")
 
+    def test_passing_group_failure_is_looked_at_again(self):
+        for _ in range(8):
+            result = self.run_helper("eperm-passing", "/bin/sh", "-c", 'group=$(/bin/ps -p $$ -o pgid=); test "$group" -eq "$$" || exit 99; exit 23')
+            self.assertEqual(result.returncode, 23, result.stderr)
+
     def test_genuine_group_failure_rejects_command_and_reaps_child(self):
         marker = self.root / "must-not-execute"
         started = time.monotonic()
@@ -82,7 +90,8 @@ class TimeoutTests(unittest.TestCase):
     def test_fast_serial_parallel_and_nested_commands(self):
         for mode in ("normal", "eperm-established"):
             for _ in range(32):
-                self.assertEqual(self.run_helper(mode, "/usr/bin/true").returncode, 0)
+                result = self.run_helper(mode, "/usr/bin/true")
+                self.assertEqual(result.returncode, 0, result.stderr)
             with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
                 results = list(pool.map(lambda _: self.run_helper(mode, "/usr/bin/true").returncode, range(64)))
             self.assertEqual(set(results), {0})
