@@ -1093,7 +1093,12 @@ void DeviceLinkBody::FinishPairing(const DeviceId& device) {
 DeviceTransfer DeviceLinkBody::Send(const std::string& text, const DeviceId& to, const std::string& title) {
     if (Trimmed(text).empty()) throw DeviceSendError(SendKind::Empty);
     if (text.size() > DeviceMessage::kMaximumTextBytes || CharacterCount(text) > DeviceLink::kMaximumCharacters) throw DeviceSendError(SendKind::TooLong);
-    entitlements_ = Outside([&] { return cloud_->Entitlements(); });
+    try {
+        entitlements_ = Outside([&] { return cloud_->Entitlements(); });
+    } catch (const std::exception&) {
+        // The sign-in cannot be read now.
+        throw DeviceSendError(SendKind::Storage);
+    }
     if (!entitlements_) throw DeviceSendError(SendKind::SignedOut);
     if (!Allows(entitlements_, kRelayEntitlement)) throw DeviceSendError(SendKind::Membership);
     Bytes id;
