@@ -75,7 +75,7 @@ std::vector<AccountItem> AccountItems(const AccountView& view, service::WallTime
   const bool working = view.action != AccountAction::kNone || state.busy;
   const AccountItem::Button retry{AccountCommand::kRetry, "重试", !working};
   if (view.failed) return {Problem(text::Message(service::ServiceError::StoreLocked(), true), {retry})};
-  if (!state.loaded && !state.error) return items;
+  if (!state.loaded && !state.error && state.phase == Phase::SignedOut) return items;
   if (state.phase != Phase::SignedIn) {
     if (state.account_deleted) items.push_back({Kind::kCard, "账号已注销", "本机的词库和设置没有变化。"});
     if (state.error) items.push_back(Problem(text::Message(*state.error, true), state.loaded ? std::vector<AccountItem::Button>{} : std::vector{retry}));

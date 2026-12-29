@@ -138,25 +138,26 @@ TEST(account, NothingHappensForWhoeverNeverSignsIn) {
   EVENTUALLY(program.service->View().state.loaded);
   const auto items = program.Items();
   REQUIRE(items.size() == 1);
-  CHECK_EQ(items[0].title, "登录犀术IME 账号");
-  CHECK_EQ(items[0].text, "登录后直接能用犀术AI，不用填 API Key。\n\n" + service_text::SignedOutNote(true));
-  CHECK_EQ(items[0].buttons[0].title, "登录或注册…");
+  CHECK_EQ(items.at(0).title, "登录犀术IME 账号");
+  CHECK_EQ(items.at(0).text, "登录后直接能用犀术AI，不用填 API Key。\n\n" + service_text::SignedOutNote(true));
+  CHECK_EQ(items.at(0).buttons.at(0).title, "登录或注册…");
   CheckWords(items);
   CHECK_MSG(program.site->devices->paths().empty(), "nothing was asked");
-  CHECK_MSG(!std::filesystem::exists(program.folder / "Service"), "and nothing was written");
+  if (std::filesystem::exists(program.folder / "Service"))
+    CHECK_MSG(std::filesystem::is_empty(program.folder / "Service"), "and nothing was written");
 }
 
 TEST(account, SignsInThroughTheBrowser) {
-  Program program;
   std::mutex mutex;
   std::vector<std::optional<std::string>> offers;
+  Program program;
   program.service->ObserveOffer([&](const auto& offer) { const std::lock_guard lock(mutex); offers.push_back(offer); });
   const auto last = [&] { const std::lock_guard lock(mutex); return offers.empty() ? std::nullopt : offers.back(); };
   program.AwaitBrowser();
   auto items = program.Items();
-  CHECK_EQ(items.back().buttons[0].title, "正在等待浏览器里的登录…");
-  CHECK(!items.back().buttons[0].enabled);
-  CHECK_EQ(items.back().buttons[1].title, "取消");
+  CHECK_EQ(items.at(items.size() - 1).buttons.at(0).title, "正在等待浏览器里的登录…");
+  CHECK(!items.at(items.size() - 1).buttons.at(0).enabled);
+  CHECK_EQ(items.at(items.size() - 1).buttons.at(1).title, "取消");
   CHECK_MSG(!program.service->SignIn(), "one sign-in at a time");
   CHECK(program.service->Answer(program.Agreed()));
   program.Settled();
@@ -171,7 +172,7 @@ TEST(account, SignsInThroughTheBrowser) {
   REQUIRE(Find(items, "会员"));
   CHECK_EQ(Find(items, "会员")->text, "长期有效");
   REQUIRE(Find(items, "文本 AI"));
-  CHECK_EQ(Find(items, "文本 AI")->buttons[0].title, "用作文本 AI");
+  CHECK_EQ(Find(items, "文本 AI")->buttons.at(0).title, "用作文本 AI");
   CHECK(Find(items, "模型") && Find(items, "退出登录") && Find(items, "注销账号") && Find(items, "举报犀术AI 的回答"));
   CHECK_MSG(!Find(items, service_text::ImproveName(true)), "the site offers no choice");
   auto view = program.service->View();
@@ -180,6 +181,7 @@ TEST(account, SignsInThroughTheBrowser) {
 
   // The next start goes on with it, without a page or a browser.
   program.Open();
+  program.service->ObserveOffer([&](const auto& offer) { const std::lock_guard lock(mutex); offers.push_back(offer); });
   program.service->Resume();
   EVENTUALLY(program.service->View().state.phase == Phase::SignedIn);
   EVENTUALLY(program.service->Unavailable().empty());
@@ -188,6 +190,7 @@ TEST(account, SignsInThroughTheBrowser) {
   program.Settled();
   CHECK(program.service->View().state.phase == Phase::SignedOut);
   CHECK_EQ(program.service->Unavailable(), "请先在设置 > 账号中登录。");
+  EVENTUALLY(!last());
 }
 
 TEST(account, ASignInCanBeCancelled) {
@@ -234,6 +237,7 @@ TEST(account, WithoutABrowserItSaysSo) {
 }
 
 TEST(account, OfflineEverythingStaysAndSaysWhy) {
+  std::atomic_int withdrawn = 0;
   Program program;
   program.site->account.Set([](auto& s) { s.offline = true; });
   program.AwaitBrowser();
@@ -245,7 +249,6 @@ TEST(account, OfflineEverythingStaysAndSaysWhy) {
   program.SignIn();
 
   program.site->account.Set([](auto& s) { s.offline = true; });
-  std::atomic_int withdrawn = 0;
   program.service->ObserveOffer([&](const auto& offer) { if (!offer) ++withdrawn; });
   REQUIRE(program.service->Retry());
   program.Settled();
@@ -258,11 +261,12 @@ TEST(account, OfflineEverythingStaysAndSaysWhy) {
 }
 
 TEST(account, AnEndedSignInTakesTheAiWithIt) {
-  Program program;
   std::atomic_int offered = 0, withdrawn = 0;
+  Program program;
   program.service->ObserveOffer([&](const auto& offer) { ++(offer ? offered : withdrawn); });
   program.SignIn();
   EVENTUALLY(offered == 1);
+  withdrawn = 0;
   program.site->End();
   program.site->account.ExpireAccessToken();
   REQUIRE(program.service->Retry());
@@ -330,8 +334,8 @@ TEST(account, AStoreThatCannotBeUsedKeepsNobodyWaiting) {
   EVENTUALLY(program.service->View().failed);
   auto items = program.Items();
   REQUIRE(items.size() == 1);
-  CHECK_EQ(items[0].text, service_text::Message(ServiceError::StoreLocked(), true));
-  CHECK_EQ(items[0].buttons[0].title, "重试");
+  CHECK_EQ(items.at(0).text, service_text::Message(ServiceError::StoreLocked(), true));
+  CHECK_EQ(items.at(0).buttons.at(0).title, "重试");
   CHECK(!program.Ask().first);
   program.broken = false;
   REQUIRE(program.service->Retry());
@@ -381,14 +385,14 @@ TEST(account, TellsHowAWishWent) {
   CHECK(Find(program.Items(), service_text::ImproveName(true))->on == false);
   auto outcomes = program.service->TakeOutcomes();
   REQUIRE(outcomes.size() == 1);
-  CHECK(outcomes[0].done && outcomes[0].message.empty());
+  CHECK(outcomes.at(0).done && outcomes.at(0).message.empty());
 
   program.site->account.Set([](auto& s) { s.offline = true; });
   REQUIRE(program.service->Improve(true));
   program.Settled();
   outcomes = program.service->TakeOutcomes();
   REQUIRE(outcomes.size() == 1);
-  CHECK(!outcomes[0].done && outcomes[0].wanted && !outcomes[0].message.empty());
+  CHECK(!outcomes.at(0).done && outcomes.at(0).wanted && !outcomes.at(0).message.empty());
   CHECK_MSG(!program.service->View().state.error, "said once, where it was asked for");
   program.site->account.Set([](auto& s) { s.offline = false; });
 

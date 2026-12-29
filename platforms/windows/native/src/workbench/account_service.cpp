@@ -182,15 +182,16 @@ void AccountService::Changed() {
   if (tell && !Work([this] { Tell(); })) { std::lock_guard lock(mutex_); telling_ = false; }
 }
 
-// Offline nothing is known, and what is set up stays.
+// Offline nothing is known, and what is set up stays. Signed out there is nothing to ask.
 void AccountService::Tell() {
   for (;;) {
     const auto user = Existing();
     const auto state = user ? user->page().state() : service::ServiceAccountState{};
+    const bool known = state.loaded && (state.ai_checked || state.phase == Phase::SignedOut);
     std::function<void(const std::optional<std::string>&)> handler;
     {
       std::lock_guard lock(mutex_);
-      if (closing_ || !state.loaded || !state.ai_checked || (offer_known_ && offer_ == state.ai)) { telling_ = false; return; }
+      if (closing_ || !known || (offer_known_ && offer_ == state.ai)) { telling_ = false; return; }
       offer_known_ = true; offer_ = state.ai;
       handler = offer_handler_;
     }
@@ -219,7 +220,10 @@ bool AccountService::Do(AccountAction action, bool wanted, std::function<void(se
 
 bool AccountService::SignIn() {
   return Do(AccountAction::kSignIn, true, [this](service::UserService& user) {
-    user.page().SignIn([this](const std::string& page) { return sign_in_.Open(page); });
+    // Whoever is quick meets a store that nobody has read yet.
+    if (!user.page().state().loaded) user.page().Load();
+    if (user.page().state().phase == Phase::SignedOut)
+      user.page().SignIn([this](const std::string& page) { return sign_in_.Open(page); });
   });
 }
 void AccountService::CancelSignIn() { sign_in_.Cancel(); }
