@@ -34,22 +34,26 @@ final class OpenAiSettings {
         /** 犀术AI of the signed-in account: it has no key, and UserAccount asks it. */
         final boolean builtIn;
         final String baseURL,model;
+        /** Who translates: never 犀术AI, so the user's own service beside it. */
+        private final Snapshot translator;
         private final String encryptedKey,iv;
-        Snapshot(boolean enabled,boolean translation,String baseURL,String model,String encryptedKey,String iv) { this(false,enabled,translation,baseURL,model,encryptedKey,iv); }
-        private Snapshot(boolean builtIn,boolean enabled,boolean translation,String baseURL,String model,String encryptedKey,String iv) {
-            this.builtIn=builtIn; this.enabled=enabled; this.translation=translation; this.baseURL=baseURL; this.model=model;
+        Snapshot(boolean enabled,boolean translation,String baseURL,String model,String encryptedKey,String iv) { this(null,enabled,translation,baseURL,model,encryptedKey,iv); }
+        private Snapshot(Snapshot own,boolean enabled,boolean translation,String baseURL,String model,String encryptedKey,String iv) {
+            translator=own; builtIn=own!=null; this.enabled=enabled; this.translation=translation; this.baseURL=baseURL; this.model=model;
             this.encryptedKey=encryptedKey; this.iv=iv;
         }
         String endpoint() { return baseURL+"/chat/completions"; }
         boolean hasKey() { return !encryptedKey.isEmpty() && !iv.isEmpty(); }
-        boolean remote(String plugin) { return enabled && (!"translate".equals(plugin) || translation); }
+        /** The service that does what this plug-in asks for. */
+        Snapshot forPlugin(String plugin) { return builtIn && "translate".equals(plugin)?translator:this; }
+        boolean remote(String plugin) { Snapshot asked=forPlugin(plugin); return asked.enabled && (!"translate".equals(plugin) || asked.translation); }
     }
     static Snapshot disabled() { return new Snapshot(false,false,DEFAULT_BASE_URL,DEFAULT_MODEL,"",""); }
     BuiltInAi.Note account() { return builtIn.note(); }
-    /** The AI service in use: 犀术AI, or the user's own. Translation never goes to 犀术AI. */
+    /** The AI service in use: 犀术AI, or the user's own. {@link Snapshot#forPlugin} says who translates. */
     Snapshot snapshot() {
         Snapshot own=own(); BuiltInAi.Note note=builtIn.note();
-        return note.inUse(own.enabled)?new Snapshot(true,true,false,BuiltInAi.SITE,"犀术AI · "+note.model,"",""):own;
+        return note.inUse(own.enabled)?new Snapshot(own,true,false,BuiltInAi.SITE,"犀术AI · "+note.model,"",""):own;
     }
     /** The service the user has set up with a key of their own, in use or not. */
     Snapshot own() {

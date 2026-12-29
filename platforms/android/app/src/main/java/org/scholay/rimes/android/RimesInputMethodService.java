@@ -1333,8 +1333,9 @@ public final class RimesInputMethodService extends InputMethodService {
     }
     private String pluginStatus(PluginSession.Snapshot state) {
         if(cometProfile.remote(activePlugin)) {
+            OpenAiSettings.Snapshot profile=cometProfile.forPlugin(activePlugin);
             if(state.status==PluginSession.Status.ERROR) return state.message;
-            return state.status==PluginSession.Status.RUNNING?"AI 生成中… · 点停止可取消":cometProfile.builtIn?"犀术AI · 点执行":"AI · "+cometProfile.model+("translate".equals(activePlugin)?" · 输入后自动翻译":" · 点执行");
+            return state.status==PluginSession.Status.RUNNING?"AI 生成中… · 点停止可取消":profile.builtIn?"犀术AI · 点执行":"AI · "+profile.model+("translate".equals(activePlugin)?" · 输入后自动翻译":" · 点执行");
         }
         if(state.status==PluginSession.Status.RUNNING) return activePlugin.equals("translate")?"本机词典查译中…":"Mock 生成中…";
         if(state.status==PluginSession.Status.ERROR) return state.message;
@@ -1379,8 +1380,9 @@ public final class RimesInputMethodService extends InputMethodService {
             }); }
         };
         String base=AssistantSettings.basePlugin(request.plugin),rules=own;
-        if(cometProfile.builtIn && online) builtInJob=UserAccount.of(this).ask(request.source.text,() -> rules==null?officialPlugins.instruction(base):rules,listener);
-        else pluginJob=pluginExecutor.run(base,request.source.text,translationDirection,cometProfile,own,listener);
+        OpenAiSettings.Snapshot profile=cometProfile.forPlugin(base);
+        if(profile.builtIn && online) builtInJob=UserAccount.of(this).ask(request.source.text,() -> rules==null?officialPlugins.instruction(base):rules,listener);
+        else pluginJob=pluginExecutor.run(base,request.source.text,translationDirection,profile,own,listener);
     }
     private void endJob() { pluginJob=null; builtInJob=null; }
     private boolean pluginInstalled(String id) { return officialPlugins.enabled(AssistantSettings.basePlugin(id)) && (!AssistantSettings.isPreset(id) || assistants.snapshot().preset(id)!=null); }

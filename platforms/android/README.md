@@ -49,7 +49,7 @@ deleting the account.
   enabled before signing in stays the one in use until the user chooses.
 - The browser returns through `xsime://sign-in`. An answer without a sign-in that
   waits for it does nothing.
-- Translation uses the offline dictionary, or one's own service, never 犀术AI.
+- Translation uses the offline dictionary, or one's own service, which goes on translating while 犀术AI does the rest.
 - Tokens are in `no_backup/service/secrets`, encrypted with a Keystore key.
 
 A debug build can use a practice service on the developer's machine instead of the
