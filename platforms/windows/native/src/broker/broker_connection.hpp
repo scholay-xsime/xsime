@@ -28,7 +28,8 @@ class BrokerConnection final {
   BrokerConnection(DWORD broker_session_id, engine::RimeEngine* engine,
                    workbench::Runtime* runtime = nullptr,
                    std::function<bool()> open_settings = {},
-                   bool input_only = false) noexcept;
+                   bool input_only = false,
+                   std::function<void(const std::string&)> sign_in_answer = {}) noexcept;
   ~BrokerConnection();
 
   BrokerConnection(const BrokerConnection&) = delete;
@@ -93,6 +94,7 @@ class BrokerConnection final {
   workbench::Runtime* runtime_;
   workbench::Runtime* settings_;
   std::function<bool()> open_settings_;
+  std::function<void(const std::string&)> sign_in_answer_;
   DWORD peer_process_ = 0;
   std::uint64_t next_session_id_ = 1;
   std::unordered_map<std::uint64_t, SessionState> sessions_;

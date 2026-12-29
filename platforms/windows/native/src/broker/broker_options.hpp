@@ -13,6 +13,9 @@ struct BrokerOptions {
   bool print_paths = false;
   bool show_help = false;
   bool open_settings = false;
+  // The address the sign-in page came back with, for the Broker that waits for
+  // it. Never written anywhere: it is good for one sign-in.
+  std::wstring sign_in_address;
   bool install_autostart = false;
   bool remove_autostart = false;
   bool used_default_paths = false;

@@ -3,6 +3,10 @@
 #include "../core/control.hpp"
 #include "../workbench/window.hpp"
 
+#include <functional>
+#include <vector>
+#include <string>
+#include <memory>
 #include <cstdlib>
 #include <iostream>
 #include <filesystem>
@@ -165,7 +169,7 @@ void TestInputOnlyConnectionCannotReachWorkbench() {
   workbench::Runtime runtime;
   int requests = 0;
   const auto before = runtime.Snapshot();
-  for (const auto* op : {"open_settings", "snapshot", "focus", "wait", "ack",
+  for (const auto* op : {"open_settings", "sign_in_answer", "snapshot", "focus", "wait", "ack",
                          "toggle", "bind", "send", "generate", "buffer_transition", "focus_ready", "delivery_guard", "unknown"}) {
     broker::BrokerConnection connection(42, nullptr, &runtime,
                                         [&] { ++requests; return true; }, true);
@@ -193,6 +197,45 @@ void TestInputOnlyConnectionCannotReachWorkbench() {
   const auto output = core::DecodeControl(response.payload);
   Check(output && output->value("kind", "") == "stale",
         "candidate guard refuses a foreign input session");
+}
+void TestSecondProcessHandsTheSignInOn() {
+  const std::string address = "xsime://sign-in/?code=a&state=b";
+  int opened = 0;
+  bool ready = true;
+  std::vector<std::string> answers;
+  const auto connect = [&](bool account) {
+    return std::make_unique<broker::BrokerConnection>(42, nullptr, nullptr, [&] { ++opened; return ready; }, false,
+        account ? std::function<void(const std::string&)>([&](const std::string& answer) { answers.push_back(answer); })
+                : std::function<void(const std::string&)>{});
+  };
+  core::Frame response;
+  auto connection = connect(true);
+  connection->Handle(Hello(100), 100, &response);
+  Check(connection->Handle(Command({{"op", "sign_in_answer"}, {"address", address}}), 100, &response) ==
+            broker::ClientAction::kContinue, "the running Broker takes the address");
+  auto output = core::DecodeControl(response.payload);
+  Check(output && output->value("kind", "") == "ok" && opened == 1 && answers == std::vector{address},
+        "it reaches the sign-in that waits, and the settings come up");
+  ready = false;
+  connection->Handle(Command({{"op", "sign_in_answer"}, {"address", address}}), 100, &response);
+  output = core::DecodeControl(response.payload);
+  Check(output && output->value("kind", "") == "starting" && answers.size() == 1,
+        "nobody can be waiting while the program starts");
+  ready = true;
+  Check(connection->Handle(Command({{"op", "sign_in_answer"}, {"address", address}}), 101, &response) ==
+            broker::ClientAction::kCloseAfterResponse && answers.size() == 1, "not from another process");
+  for (const auto& command : {core::Json{{"op", "sign_in_answer"}}, core::Json{{"op", "sign_in_answer"}, {"address", 7}},
+                              core::Json{{"op", "sign_in_answer"}, {"address", address}, {"more", true}},
+                              core::Json{{"op", "open_settings"}, {"address", address}}}) {
+    connection = connect(true);
+    connection->Handle(Hello(100), 100, &response);
+    Check(connection->Handle(Command(command), 100, &response) == broker::ClientAction::kCloseAfterResponse &&
+              answers.size() == 1, "malformed answers go nowhere");
+  }
+  connection = connect(false);
+  connection->Handle(Hello(100), 100, &response);
+  Check(connection->Handle(Command({{"op", "sign_in_answer"}, {"address", address}}), 100, &response) ==
+            broker::ClientAction::kCloseAfterResponse, "a Broker without an account refuses it");
 }
 int posted_commands = 0;
 LRESULT CALLBACK FixtureProcedure(HWND window, UINT message, WPARAM wparam,
@@ -313,6 +356,7 @@ int main(int argc, char** argv) {
   TestLatePeerAndMalformedCommandsCannotOpenSettings();
   TestStartupRetry();
   TestInputOnlyConnectionCannotReachWorkbench();
+  TestSecondProcessHandsTheSignInOn();
   TestUiDispatcherRetiresItsWindow();
   return failures ? EXIT_FAILURE : EXIT_SUCCESS;
 }

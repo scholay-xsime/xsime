@@ -122,8 +122,9 @@ bool VerifyServer(HANDLE pipe, const UserSecurityContext& security,
 }
 }
 
-bool RequestSettings(const UserSecurityContext& security,
-                     std::wstring* error) noexcept {
+namespace {
+bool Request(const UserSecurityContext& security, const core::Json& command,
+             std::wstring* error) noexcept {
   try {
     const auto deadline = GetTickCount64() + 15000;
     Handle pipe;
@@ -165,7 +166,7 @@ bool RequestSettings(const UserSecurityContext& security,
     for (std::uint32_t id = 2; Remaining(deadline); ++id) {
       if (!Exchange(pipe.get(), core::MessageType::kControl,
                     core::MessageType::kControlState, id,
-                    core::EncodeControl({{"op", "open_settings"}}),
+                    core::EncodeControl(command),
                     deadline, &response, error))
         return false;
       const auto result = core::DecodeControl(response.payload);
@@ -179,6 +180,27 @@ bool RequestSettings(const UserSecurityContext& security,
     return Fail(error, L"The settings window did not become ready.");
   } catch (...) {
     return Fail(error, L"Could not request the settings window.");
+  }
+}
+}  // namespace
+
+bool RequestSettings(const UserSecurityContext& security,
+                     std::wstring* error) noexcept {
+  try {
+    return Request(security, {{"op", "open_settings"}}, error);
+  } catch (...) {
+    return Fail(error, L"Could not request the settings window.");
+  }
+}
+bool ForwardSignIn(const UserSecurityContext& security,
+                   const std::wstring& address, std::wstring* error) noexcept {
+  try {
+    // `ParseBrokerOptions` lets only printable ASCII through.
+    std::string plain;
+    for (const wchar_t letter : address) plain.push_back(static_cast<char>(letter));
+    return Request(security, {{"op", "sign_in_answer"}, {"address", plain}}, error);
+  } catch (...) {
+    return Fail(error, L"Could not hand on the sign-in.");
   }
 }
 }

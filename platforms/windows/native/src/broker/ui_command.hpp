@@ -8,4 +8,8 @@ class UserSecurityContext;
 // session or document target is created.
 bool RequestSettings(const UserSecurityContext& security,
                      std::wstring* error) noexcept;
+// The same with the address the sign-in page came back with: the running Broker
+// is the one that waits for it.
+bool ForwardSignIn(const UserSecurityContext& security,
+                   const std::wstring& address, std::wstring* error) noexcept;
 }

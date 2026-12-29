@@ -113,6 +113,43 @@ void TestDiagnosticsNeedNoEngine() {
   }
 }
 
+void TestSignInAddressStandsAlone() {
+#if defined(_WIN32)
+  for (const wchar_t* address : {L"xsime://sign-in/?code=a&state=b", L"XSIME://sign-in?error=cancelled"}) {
+    Arguments arguments{L"RimesBroker.exe", L"--open-address", address};
+    BrokerOptions options;
+    std::wstring error;
+    EXPECT(Parse(&arguments, &options, &error));
+    EXPECT(options.open_settings && options.used_default_paths);
+    EXPECT(options.sign_in_address == address);
+    EXPECT(!options.serve_once && !options.deploy_only && !options.remove_autostart);
+  }
+#endif
+  const std::wstring too_long = L"xsime://sign-in?code=" + std::wstring(5000, L'a');
+  for (const wchar_t* address : {L"", L"xsime://", L"https://example.test/", L"--deploy-only",
+                                 L"xsime://a b", L"xsime://a\"b", L"xsime://\x4e2d", too_long.c_str()}) {
+    Arguments arguments{L"RimesBroker.exe", L"--open-address", address};
+    BrokerOptions options;
+    std::wstring error;
+    EXPECT(!Parse(&arguments, &options, &error));
+    EXPECT(options.sign_in_address.empty() && !options.open_settings);
+    // What a page put into it is not repeated.
+    EXPECT(error.find(L"sign-in?") == std::wstring::npos && error.find(L"example") == std::wstring::npos);
+  }
+  // An address cannot bring options along, on either side.
+  for (auto arguments : {Arguments{L"RimesBroker.exe", L"--open-address", L"xsime://sign-in?a", L"--rime-dll", kDllPath},
+                         Arguments{L"RimesBroker.exe", L"--settings", L"--open-address", L"xsime://sign-in?a"},
+                         Arguments{L"RimesBroker.exe", L"--open-address"}}) {
+    // The pointers of a copy are the original's.
+    Arguments own = arguments;
+    own.argv.clear();
+    for (auto& value : own.storage) own.argv.push_back(value.data());
+    BrokerOptions options;
+    std::wstring error;
+    EXPECT(!Parse(&own, &options, &error));
+  }
+}
+
 void TestExplicitEngineConfiguration() {
   Arguments arguments{
       L"RimesBroker.exe",
@@ -214,6 +251,7 @@ void TestRestartParentArguments() {
 int RunBrokerOptionsTests() {
   TestMissingEngineConfigurationUsesDefaults();
   TestDiagnosticsNeedNoEngine();
+  TestSignInAddressStandsAlone();
   TestExplicitEngineConfiguration();
   TestAmbiguousOrRelativeConfigurationFails();
   TestSettingsLaunchAndConflictingCommands();
