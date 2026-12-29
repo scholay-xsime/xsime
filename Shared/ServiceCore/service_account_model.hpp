@@ -60,7 +60,9 @@ class SignInPage {
     explicit SignInPage(std::function<bool(const std::string&)> open) : open_(std::move(open)) {}
     /// Blocks until `Answer` or `Cancel`. Throws `CancelledError` when `cancel` is called off.
     std::string Open(const std::string& page, const CancelToken& cancel = {});
-    /// The address the system handed over. True when somebody was waiting for one.
+    /// The address the system handed over. True when it answers the page that is open, by agreeing
+    /// or by declining. Any other is refused and the wait goes on: every web page and program can
+    /// open such an address.
     bool Answer(const std::string& address);
     /// The user no longer wants to sign in: the browser does not say when its page is closed.
     void Cancel();
@@ -72,7 +74,8 @@ class SignInPage {
     std::mutex mutex_;
     std::condition_variable changed_;
     bool is_waiting_ = false, is_over_ = false, is_closed_ = false;
-    std::optional<std::string> answer_;
+    /// The `state` of the page that is open, which its answer carries.
+    std::optional<std::string> page_state_, answer_;
 };
 
 struct ServiceAccountListener {

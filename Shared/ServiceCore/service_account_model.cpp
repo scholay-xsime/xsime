@@ -1,4 +1,5 @@
 #include "service_account_model.hpp"
+#include "url.hpp"
 #include <future>
 
 namespace xsime::service {
@@ -6,8 +7,26 @@ using Phase = ServiceAccountState::Phase;
 
 // The browser
 
+namespace {
+/// Whether the address answers the page with this `state`, by a code or by a refusal.
+bool Answers(const std::string& address, const std::string& state) {
+    ServiceSignInRequest request;
+    request.state = state;
+    try {
+        (void)ServiceClient::CodeFrom(address, request);
+        return true;
+    } catch (const ServiceError& refusal) {
+        return refusal == ServiceError::SignInCancelled();
+    }
+}
+} // namespace
+
 std::string SignInPage::Open(const std::string& page, const CancelToken& cancel) {
     const auto registration = cancel.OnCancel([this] { Cancel(); });
+    std::optional<std::string> asked;
+    if (const auto url = Url::Parse(page))
+        for (const auto& [name, value] : url->QueryItems())
+            if (name == "state") asked = value;
     {
         std::unique_lock<std::mutex> lock(mutex_);
         // The user started again: whoever waited for the page before has been given up.
@@ -18,6 +37,7 @@ std::string SignInPage::Open(const std::string& page, const CancelToken& cancel)
         is_waiting_ = true;
         is_over_ = cancel.IsCancelled();
         answer_.reset();
+        page_state_ = asked;
     }
     bool could_open = false;
     std::exception_ptr failure;
@@ -40,7 +60,7 @@ std::string SignInPage::Open(const std::string& page, const CancelToken& cancel)
 
 bool SignInPage::Answer(const std::string& address) {
     const std::lock_guard<std::mutex> lock(mutex_);
-    if (!is_waiting_ || is_over_) return false;
+    if (!is_waiting_ || is_over_ || !page_state_ || !Answers(address, *page_state_)) return false;
     answer_ = address;
     is_over_ = true;
     changed_.notify_all();

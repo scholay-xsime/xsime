@@ -1159,11 +1159,11 @@ TEST(model, TheSignInPageWaitsForItsAnswer) {
     // Opened a second time, the first page is given up.
     auto first = InBackground([&] { return CODE(page.Open("https://a.test")); });
     EVENTUALLY(pages == 3);
-    auto second = InBackground([&] { return page.Open("https://b.test"); });
+    auto second = InBackground([&] { return page.Open("https://b.test?state=b"); });
     CHECK_EQ(first.get(), "sign_in_cancelled");
     EVENTUALLY(pages == 4);
-    CHECK(page.Answer("b"));
-    CHECK_EQ(second.get(), "b");
+    CHECK(page.Answer("xsime://sign-in?code=c&state=b"));
+    CHECK_EQ(second.get(), "xsime://sign-in?code=c&state=b");
     CancelSource source;
     auto ending = InBackground([&] { return CODE(page.Open("https://c.test", source.token())); });
     EVENTUALLY(pages == 5);
@@ -1171,6 +1171,52 @@ TEST(model, TheSignInPageWaitsForItsAnswer) {
     CHECK_EQ(ending.get(), "cancelled");
     SignInPage broken([](const std::string&) { return false; });
     CHECK_EQ(CODE(broken.Open("https://a.test")), "sign_in_unavailable");
+}
+
+/// Any web page and any program can open `xsime://sign-in`. That must not end the user's sign-in.
+TEST(model, AForeignAddressDoesNotEndTheSignIn) {
+    Setting setting;
+    const auto account = setting.Account();
+    auto model = setting.Model(account);
+    std::string opened;
+    std::atomic<int> pages{0};
+    SignInPage page([&](const std::string& address) {
+        opened = address;
+        ++pages;
+        return true;
+    });
+    const auto begin = [&](int number) {
+        auto running = InBackground([&] { model.SignIn([&](const std::string& address) { return page.Open(address); }); });
+        EVENTUALLY(pages == number);
+        return running;
+    };
+    const auto state_of = [](const std::string& address) {
+        const auto items = Url::Parse(address)->QueryItems();
+        for (const auto& [name, value] : items)
+            if (name == "state") return value;
+        return std::string();
+    };
+    auto running = begin(1);
+    const std::string mine = state_of(opened);
+    REQUIRE(!mine.empty());
+    for (const auto& foreign : {std::string("xsime://sign-in?x"), std::string("xsime://sign-in"), std::string("xsime://sign-in?code=stolen&state=another"),
+                                std::string("xsime://sign-in?code=stolen"), std::string("xsime://sign-in?error=access_denied"), std::string("xsime://sign-in?error=access_denied&state=another"),
+                                std::string("xsime://sign-in?state=%zz&code=c"), "xsime://sign-in?state=" + mine, "xsime://sign-in?code=&state=" + mine,
+                                "xsime://other?code=c&state=" + mine, "https://sign-in?code=c&state=" + mine, std::string("nonsense"), std::string()})
+        CHECK_MSG(!page.Answer(foreign), foreign);
+    CHECK(model.state().phase == Phase::SigningIn && model.state().busy && !model.state().error);
+    CHECK_MSG(page.Answer(setting.site->Agree(opened)), "the real answer still finds the sign-in");
+    running.get();
+    CHECK(model.state().phase == Phase::SignedIn && !model.state().error);
+
+    // The user declines on the site's page: that is its own answer, and ends the wait.
+    model.SignOut();
+    running = begin(2);
+    CHECK_MSG(!page.Answer("xsime://sign-in?error=access_denied&state=" + mine), "the answer to the sign-in before");
+    // As Windows hands it over.
+    CHECK(page.Answer("xsime://sign-in/?error=access_denied&state=" + state_of(opened)));
+    running.get();
+    CHECK(model.state().phase == Phase::SignedOut && !model.state().error && !model.state().busy);
 }
 
 /// A program that ends, also when the page is only about to be opened.
