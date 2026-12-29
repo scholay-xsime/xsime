@@ -56,7 +56,7 @@ struct ParitySettings::Impl {
   bool gateway_enabled = true, advanced = false, auth_known = false, auth_ready = false;
   std::string auth_identity;
   std::map<std::string, std::pair<std::string, bool>> stored_keys;
-  std::string login_url, last_api_id;
+  std::string login_url, last_api_id, known_active;
   std::wstring feedback;
   bool feedback_error = false;
   std::map<unsigned, HWND> controls;
@@ -167,7 +167,8 @@ struct ParitySettings::Impl {
     const auto endpoint = Utf8(Text(H(6006)));
     return HasKey() || (ValidConnectionURL(endpoint) && endpoint.starts_with("http://"));
   }
-  bool TextReady() const { return EndpointReady() && KeyReady() && !Text(H(6007)).empty(); }
+  bool ServiceAi() const { return config.connections.at(selected).id == kServiceAiConnection; }
+  bool TextReady() const { return ServiceAi() || (EndpointReady() && KeyReady() && !Text(H(6007)).empty()); }
   void RefreshControls() {
     const auto& c = config.connections.at(selected);
     const bool claude = c.kind == kClaudeKind, api = c.kind == kApiKind, busy = probe != nullptr;
@@ -221,6 +222,7 @@ struct ParitySettings::Impl {
     if (config.connections.empty())
       return;
     auto &p = config.connections.at(selected);
+    if (p.id == kServiceAiConnection) return;  // the account's, nothing to edit
     p.name = Utf8(Text(H(6004)));
     if (p.kind != kApiKind)
       p.executable = Utf8(Text(H(6006)));
@@ -368,6 +370,7 @@ void ParitySettings::Create(HWND parent, const Settings &settings, ConnectorUiSe
   for (std::size_t i = 0; i < p.config.connections.size(); ++i)
     if (p.config.connections[i].id == p.config.active_connection)
       p.selected = i;
+  p.known_active = p.config.active_connection;
   p.profile = settings.chord_profile.is_null() ? BuiltinChordProfile()
                                                : settings.chord_profile;
   p.Combo(6000);
@@ -480,7 +483,8 @@ void ParitySettings::Layout(ui::SettingsPage page, int subpage,
   }
   const bool connector = page == ui::SettingsPage::kApi;
   const bool codex = p.config.connections[p.selected].kind != kApiKind;
-  const float height = subpage == 1 ? 472.f : codex ? (p.advanced ? 340.f : 238.f) : 512.f;
+  const bool service_ai = subpage == 0 && p.ServiceAi();
+  const float height = subpage == 1 ? 472.f : service_ai ? 268.f : codex ? (p.advanced ? 340.f : 238.f) : 512.f;
   p.scroll_max = connector ? (std::max)(0, static_cast<int>(height - body.height())) : 0;
   p.scroll = (std::clamp)(p.scroll, 0, p.scroll_max);
   const float x = body.left, y = body.top - p.scroll, w = body.width();
@@ -564,7 +568,14 @@ void ParitySettings::Layout(ui::SettingsPage page, int subpage,
         if (!p.auth_known && !p.probe && p.services.probe) p.BeginProbe(false);
       } else {
         put(6000, 12, 92, w - 306, 200);
-        put(6001, w - 286, 92, 62, 28); put(6002, w - 216, 92, 124, 28); put(6003, w - 84, 92, 72, 28);
+        put(6001, w - 286, 92, 62, 28); put(6002, w - 216, 92, 124, 28);
+        if (service_ai) {
+          put(6042, 12, 128, 156, 28);
+          put(6164, 12, 164, w - 24, 22);
+          p.route = {x + 12, y + 192, x + w - 12, y + 254};
+          put(6165, 22, 200, w - 44, 20); put(6163, 22, 224, w - 44, 18);
+        } else {
+        put(6003, w - 84, 92, 72, 28);
         field(6004, 6104, 128); field(6006, 6106, 162); field(6063, 6109, 196);
         field(6007, 6107, 230, true); field(6008, 6108, 264);
         put(6162, 96, 298, w - 108, 18);
@@ -574,6 +585,7 @@ void ParitySettings::Layout(ui::SettingsPage page, int subpage,
         put(6164, 12, 398, w - 24, 22);
         p.route = {x + 12, y + 426, x + w - 12, y + 500};
         put(6165, 22, 434, w - 44, 20); put(6163, 22, 458, w - 44, 18);
+        }
       }
     } else {
       put(6050, 0, 0, w, 36);
@@ -997,6 +1009,31 @@ void ParitySettings::Saved() {
   p.RefreshControls();
   // Keep the masked editor and its caret intact while the user is typing.
   // Capturing an unchanged value does not rewrite that vault entry again.
+}
+bool ParitySettings::Adopt(const Settings& current) {
+  auto& p = *impl_;
+  const auto entry = [](const Settings& s) {
+    const auto found = std::find_if(s.connections.begin(), s.connections.end(), [](const auto& c) { return c.id == kServiceAiConnection; });
+    return found == s.connections.end() ? std::string() : found->base_url;
+  };
+  const bool moved = current.active_connection != p.known_active;
+  p.known_active = current.active_connection;
+  if (!moved && entry(current) == entry(p.config)) return false;
+  p.CaptureConnection();
+  const auto shown = p.config.connections.at(p.selected).id, before = p.config.active_connection;
+  KeepServiceAi(current, &p.config);
+  if (moved) SelectConnection(&p.config, current.active_connection);
+  const auto index = [&](const std::string& id) {
+    return static_cast<std::size_t>(std::find_if(p.config.connections.begin(), p.config.connections.end(),
+        [&](const auto& c) { return c.id == id; }) - p.config.connections.begin());
+  };
+  // Who was looking at the one in use goes on doing so.
+  p.selected = index(shown == before ? p.config.active_connection : shown);
+  if (p.selected >= p.config.connections.size()) p.selected = index(p.config.active_connection);
+  if (p.selected >= p.config.connections.size()) p.selected = 0;
+  ++p.generation;
+  p.ShowConnection();
+  return true;
 }
 std::vector<HWND> ParitySettings::VisibleControls() const {
   std::vector<HWND> result;

@@ -4,6 +4,7 @@
 
 #include "runtime.hpp"
 namespace rimes::windows::workbench {
+class AccountService;
 // Broker-owned dispatcher. IPC workers only post commands; all settings UI
 // work remains on the window thread. Detaching retires the destination before
 // its HWND can be reused.
@@ -20,5 +21,6 @@ class UiCommands {
 };
 void RunWindow(Runtime& runtime, const std::function<void()>& stop,
                const std::function<void()>& deploy,
-               UiCommands* commands = nullptr, bool open_settings = false);
+               UiCommands* commands = nullptr, bool open_settings = false,
+               AccountService* account = nullptr);
 }

@@ -938,7 +938,7 @@ void TestPluginManagementAndChordSelection() {
   ShowWindow(window, SW_SHOWNOACTIVATE);
   ui::SettingsDraft draft;
   auto layout = Layout(window, draft);
-  Check(layout.nav.size() == 12, "brand home, core hosts and three native extension pages");
+  Check(layout.nav.size() == 13 && layout.nav[12].width() == 0, "brand home, core hosts and three native extension pages; no account without one");
   Click(window, layout.nav[4]);
   const HWND toggle = GetDlgItem(window, 5101);
   // SSH/CTest's Session 0 desktop can be hidden even when these owned windows

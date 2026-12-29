@@ -11,6 +11,7 @@
 #include "official_plugins.hpp"
 #include "parity_settings.hpp"
 #include "metrics_ui.hpp"
+#include "account_page.hpp"
 #include "../../../../../Shared/InputHabits/rime_options.hpp"
 
 namespace rimes::windows::workbench {
@@ -44,6 +45,7 @@ struct SettingsUiCallbacks {
   std::function<CloudFolder()> cloud_folder;
   std::function<void(CloudAction, HWND)> cloud_action;
   std::shared_ptr<metrics::Service> metrics;
+  AccountPageActions account;
   // Optional fixture override; production opens these fixed destinations with the OS.
   std::function<bool(const std::wstring&)> open_brand_link;
   ConnectorUiServices connectors;
@@ -58,6 +60,7 @@ class SettingsUiHost {
 
   void Open(HWND owner, bool visible = true);
   void Toggle(HWND owner);
+  void AccountChanged();  // the account or the connections it brings
   void OpenPage(HWND owner, ui::SettingsPage page, int subpage = 0, bool visible = true);
   void Close();
   [[nodiscard]] bool IsOpen() const noexcept { return hwnd_ != nullptr; }
@@ -88,6 +91,7 @@ class SettingsUiHost {
 
   std::shared_ptr<ui::SmoothShapesSession> smooth_shapes_ = ui::AcquireSmoothShapes();
   std::unique_ptr<ParitySettings> parity_;
+  std::unique_ptr<AccountPage> account_;
   std::unique_ptr<ExtensionPages> extensions_;
   SettingsUiCallbacks callbacks_;
   ui::SettingsDraft draft_{};

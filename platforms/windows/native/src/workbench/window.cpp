@@ -4,6 +4,7 @@
 #include "../core/product_brand.hpp"
 #include "rimes_version.hpp"
 #include "window.hpp"
+#include "account_service.hpp"
 
 #include <commctrl.h>
 #include <d2d1.h>
@@ -42,7 +43,7 @@
 
 namespace rimes::windows::workbench {
 namespace {
-constexpr UINT kChanged = WM_APP + 80, kTray = WM_APP + 81;
+constexpr UINT kChanged = WM_APP + 80, kTray = WM_APP + 81, kAccountChanged = WM_APP + 85;
 constexpr UINT kOpenSettings = WM_APP + 82;
 constexpr UINT kUpdateBufferZOrder = WM_APP + 83;
 constexpr UINT kMaintenanceExit = WM_APP + 84;
@@ -113,6 +114,7 @@ struct Window {
   Runtime& runtime;
   std::function<void()> stop, deploy;
   UiCommands* commands = nullptr;
+  AccountService* account = nullptr;
   UINT taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
   HWND window = nullptr;
   bool destroying = false;
@@ -241,7 +243,7 @@ ui::BufferPaintState Window::MakePaintState(const core::Json& state) const {
   paint.show_ai_effort = claude || chatgpt;
   if (official::ChoosesConnector(plugin_id)) {
     // These plug-ins choose the connector; its model is set where it is used.
-    paint.ai_model = claude ? L"Claude" : chatgpt ? L"ChatGPT" : L"AI Provider";
+    paint.ai_model = claude ? L"Claude" : chatgpt ? L"ChatGPT" : state.value("service_ai", false) ? Wide(kServiceAiName) : L"AI Provider";
   } else {
     paint.ai_model = Wide(state.value(claude ? "claude_model" : "chatgpt_model", ""));
     for (const auto& choice : kChatGPTModels) if (chatgpt && state.value("chatgpt_model", "") == choice.id) paint.ai_model = choice.title;
@@ -378,6 +380,29 @@ void Window::EnsureSettings() {
     return count > 0 && count < 32768 && reinterpret_cast<INT_PTR>(ShellExecuteW(window, L"open", path, L"--schemes", nullptr, SW_SHOWNORMAL)) > 32;
   };
   cb.load = [this] { return runtime.Configuration(); };
+  if (account) {
+    auto& page = cb.account;
+    page.view = [this] {
+      auto view = account->View();
+      view.uses_service_ai = AsksServiceAi(runtime.Configuration());
+      return view;
+    };
+    page.shown = [this] { account->Show(); };
+    page.sign_in = [this] { account->SignIn(); };
+    page.cancel_sign_in = [this] { account->CancelSignIn(); };
+    page.retry = [this] { account->Retry(); };
+    page.sign_out = [this] { account->SignOut(); };
+    page.delete_account = [this](std::string password) { account->DeleteAccount(std::move(password)); };
+    page.confirm_deleted = [this] { account->ConfirmDeleted(); };
+    page.forget_conversations = [this] { account->ForgetConversations(); };
+    page.improve = [this](bool agree) { account->Improve(agree); };
+    page.use_service_ai = [this] { if (!runtime.UseServiceAi()) MessageBeep(MB_OK); };
+    page.outcomes = [this] { return account->TakeOutcomes(); };
+    page.open = [this](const std::string& address) {
+      if (!address.starts_with("mailto:")) return account->OpenInBrowser(address);
+      return reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", Wide(address).c_str(), nullptr, nullptr, SW_SHOWNORMAL)) > 32;
+    };
+  }
   cb.open_capsule = [this] { OpenPeripheral(false); };
   cb.open_mailbox = [this] { OpenPeripheral(true); };
   cb.load_clipboard_recording = [this] {
@@ -691,7 +716,7 @@ void Window::PopupAIChoice(bool model) {
     return;
   }
   if (model && official::ChoosesConnector(plugin)) {
-    constexpr const wchar_t* names[] = {L"ChatGPT", L"Claude", L"AI Provider"};
+    const std::wstring names[] = {L"ChatGPT", L"Claude", snapshot.value("service_ai", false) ? Wide(kServiceAiName) : L"AI Provider"};
     for (UINT i = 0; i < 3; ++i) items.push_back({3100 + i, names[i], connector == connectors[i]});
     count = 3;
   } else if (claude) {
@@ -1279,6 +1304,9 @@ LRESULT CALLBACK Window::Procedure(HWND hwnd, UINT message, WPARAM wparam,
       case kOpenSettings:
         self->OpenSettings();
         return 0;
+      case kAccountChanged:
+        if (self->settings) self->settings->AccountChanged();
+        return 0;
       case kMaintenanceExit:
         // Buffer is disposable IME UI. Stop transient provider work and the
         // input engine through the same shutdown path as the tray's Exit.
@@ -1642,7 +1670,7 @@ bool UiCommands::RequestExit() {
 
 void RunWindow(Runtime& runtime, const std::function<void()>& stop,
                const std::function<void()>& deploy, UiCommands* commands,
-               bool open_settings) {
+               bool open_settings, AccountService* account) {
   CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
   struct Apartment {
     ~Apartment() { CoUninitialize(); }
@@ -1651,6 +1679,12 @@ void RunWindow(Runtime& runtime, const std::function<void()>& stop,
   INITCOMMONCONTROLSEX icc{sizeof(icc), ICC_WIN95_CLASSES};
   InitCommonControlsEx(&icc);
   Window ui(runtime, stop, deploy, commands);
+  ui.account = account;
+  // Ends the wait for a sign-in as well; nobody calls this window after it.
+  struct AccountEnd {
+    AccountService* account;
+    ~AccountEnd() { if (account) account->Close(); }
+  } account_end{account};
   if (FAILED(
           D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, &ui.factory)) ||
       FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED,
@@ -1772,6 +1806,9 @@ void RunWindow(Runtime& runtime, const std::function<void()>& stop,
   WTSRegisterSessionNotification(window, NOTIFY_FOR_THIS_SESSION);
   SetTimer(window, 1, 25, nullptr);
   if (commands) commands->Attach(window);
+  if (account) account->Observe([&ui] {
+    if (const auto handle = ui.notification.load()) PostMessageW(handle, kAccountChanged, 0, 0);
+  });
   if (open_settings) ui.OpenSettings();
   MSG message{};
   while (GetMessageW(&message, nullptr, 0, 0) > 0) {

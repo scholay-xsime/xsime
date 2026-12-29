@@ -22,6 +22,9 @@ public:
   bool Read(Settings *settings, std::string *error);
   const std::map<std::string, std::wstring> &Secrets() const;
   void Saved();
+  // The settings as they are now. What the account changed in them meanwhile is
+  // taken over; what the user is editing here stays. True when that shows.
+  bool Adopt(const Settings& current);
   std::vector<HWND> VisibleControls() const;
 
 private:

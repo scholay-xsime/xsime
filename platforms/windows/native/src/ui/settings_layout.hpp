@@ -26,13 +26,14 @@ enum class SettingsPage {
   kTyping = 9,
   kStatistics = 10,
   kHome = 11,
+  kAccount = 12,
 };
 
-inline constexpr int kSettingsPageCount = 12;
+inline constexpr int kSettingsPageCount = 13;
 // Stable page identities are independent of sidebar order. Core hosts are
 // peers; only plugin-contributed input features belong in Extensions.
 inline constexpr std::array<SettingsPage, kSettingsPageCount> kSettingsNavOrder = {
-    SettingsPage::kHome, SettingsPage::kInput, SettingsPage::kAppearance, SettingsPage::kBuffer,
+    SettingsPage::kHome, SettingsPage::kAccount, SettingsPage::kInput, SettingsPage::kAppearance, SettingsPage::kBuffer,
     SettingsPage::kMailbox, SettingsPage::kCapsule, SettingsPage::kApi,
     SettingsPage::kPlugins, SettingsPage::kAbout, SettingsPage::kChord,
     SettingsPage::kTyping, SettingsPage::kStatistics};
@@ -41,11 +42,11 @@ inline int SettingsNavIndex(SettingsPage page) {
       kSettingsNavOrder.end(), page) - kSettingsNavOrder.begin());
 }
 inline const wchar_t* const kSettingsPageTitles[] = {
-    L"输入法", L"外观", L"Buffer", L"连接器", L"插件", L"维护", L"并击", L"Capsule", L"Mailbox", L"打字测速", L"统计", rimes::branding::Name()};
+    L"输入法", L"外观", L"Buffer", L"连接器", L"插件", L"维护", L"并击", L"Capsule", L"Mailbox", L"打字测速", L"统计", rimes::branding::Name(), L"账号"};
 inline constexpr FluentIcon kSettingsPageIcons[] = {
     FluentIcon::kKeyboard, FluentIcon::kPalette, FluentIcon::kBuffer, FluentIcon::kConnector,
     FluentIcon::kPlugin, FluentIcon::kMaintenance, FluentIcon::kChord, FluentIcon::kCapsule,
-    FluentIcon::kMailbox, FluentIcon::kTyping, FluentIcon::kStatistics, FluentIcon::kHome};
+    FluentIcon::kMailbox, FluentIcon::kTyping, FluentIcon::kStatistics, FluentIcon::kHome, FluentIcon::kPerson};
 inline constexpr const wchar_t* kSettingsSchemeTitles[] = {
     L"雾凇全拼", L"自然码双拼", L"小鹤双拼", L"五笔 86", L"犀术五笔", L"英文", L"isaac2026"};
 inline constexpr FluentIcon kSettingsSchemeIcons[] = {
@@ -65,8 +66,9 @@ inline const wchar_t* const kSettingsSubpageLabels[][6] = {
     {L"文章跟打", L"成绩"},
     {L"每日", L"热力图"},
     {rimes::branding::Name(), L"README", L"License"},
+    {L"账号"},
 };
-inline int SettingsTabCount(SettingsPage page) { return page == SettingsPage::kCapsule ? 1 : page == SettingsPage::kHome ? 3 : page == SettingsPage::kPlugins ? 5 : page == SettingsPage::kBuffer ? 3 : 2; }
+inline int SettingsTabCount(SettingsPage page) { return page == SettingsPage::kCapsule || page == SettingsPage::kAccount ? 1 : page == SettingsPage::kHome ? 3 : page == SettingsPage::kPlugins ? 5 : page == SettingsPage::kBuffer ? 3 : 2; }
 
 struct SettingsHomeLink {
   const wchar_t* title;
@@ -114,6 +116,7 @@ struct SettingsMetrics {
 
 struct SettingsDraft {
   std::array<bool, 3> extensions_enabled{true, true, true};
+  bool account = false;  // whether this program has one
   ThemeId theme = ThemeId::kNight;
   ThemeId preview_theme = ThemeId::kNight;
   SettingsPage page = SettingsPage::kHome;
@@ -155,7 +158,8 @@ struct SettingsDraft {
 inline bool SettingsPageAvailable(const SettingsDraft& draft, SettingsPage page) {
   return page == SettingsPage::kChord ? draft.extensions_enabled[0] :
       page == SettingsPage::kTyping ? draft.extensions_enabled[1] :
-      page == SettingsPage::kStatistics ? draft.extensions_enabled[2] : true;
+      page == SettingsPage::kStatistics ? draft.extensions_enabled[2] :
+      page == SettingsPage::kAccount ? draft.account : true;
 }
 
 struct SettingsLayout {
