@@ -165,10 +165,14 @@ final class UserAccountContract {
         try(PracticeSite site=new PracticeSite()) {
             OpenAiSettings own=new OpenAiSettings(preferences); own.save("https://own.example.test/v1","own-model","synthetic-own-key",true,true); String stored=preferences.getString(OpenAiSettings.KEY,null);
             UserAccount account=account(site.address,folder()); signIn(account); check(note().offered && !service().builtIn && service().model.equals("own-model"),"a service set up before stays the one in use"); check(stored.equals(preferences.getString(OpenAiSettings.KEY,null)),"and is not touched");
-            BuiltInAi choice=new BuiltInAi(preferences); choice.choose(true); check(service().builtIn && own.own().model.equals("own-model") && own.credential(own.own()).equals("synthetic-own-key"),"the user may choose 犀术AI and keep their own"); choice.choose(false); check(!service().builtIn,"and go back");
+            BuiltInAi choice=new BuiltInAi(preferences); choice.choose(true); check(service().builtIn && own.own().model.equals("own-model") && own.credential(own.own()).equals("synthetic-own-key"),"the user may choose 犀术AI and keep their own"); check(panel("ask").contains("xsime.com") && panel("translate").contains("own.example.test") && !panel("translate").contains("犀术AI"),"the keyboard says who gets the text"); choice.choose(false); check(!service().builtIn,"and go back");
             choice.choose(true); own.save("https://own.example.test/v1","own-model","",false,false); own.save("https://own.example.test/v1","own-model","",true,false); check(!service().builtIn,"turning one's own on uses it");
             choice.choose(true); account.signOut(); until("signed out",() -> !account.state().signedIn() && !note().signedIn); check(service().model.equals("own-model"),"after signing out one's own is used"); own.clear(); check(!service().enabled,"nothing left"); account.close(); reset();
         }
+    }
+    /** What the keyboard's page about a plug-in says. */
+    private String panel(String plugin) {
+        StringBuilder all=new StringBuilder(); instrumentation.runOnMainSync(() -> { BufferPluginPanel panel=new BufferPluginPanel(context,(BufferPluginPanel.Listener)java.lang.reflect.Proxy.newProxyInstance(BufferPluginPanel.class.getClassLoader(),new Class<?>[]{BufferPluginPanel.Listener.class},(self,method,arguments) -> null)); panel.render(KeyboardTheme.named(KeyboardSettings.DEFAULT_THEME),plugin,"auto"); collect(panel,all); }); return all.toString();
     }
     private boolean done(java.util.function.Consumer<java.util.function.Consumer<Boolean>> call) throws Exception {
         CountDownLatch answered=new CountDownLatch(1); AtomicReference<Boolean> value=new AtomicReference<>(); call.accept(success -> { value.set(success); answered.countDown(); }); check(answered.await(20,TimeUnit.SECONDS),"answered"); return value.get();
