@@ -39,6 +39,8 @@ public final class SetupActivity extends SettingsActivity {
     private KeyboardSettings settings;
     private OfficialPluginStore officialPlugins;
     private String installingPlugin;
+    static final String CONTACT="pm@scholay.com";
+    private AccountPages account;
     private String tab="home",page="home",segment="buffer",license,habitScheme;
     private String renderedPage;
     /** Pages opened inside each tab, without the tab's own first page. */
@@ -51,7 +53,7 @@ public final class SetupActivity extends SettingsActivity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         officialPlugins=new OfficialPluginStore(this);
-        settings=new KeyboardSettings(this);
+        settings=new KeyboardSettings(this); account=new AccountPages(this);
         for(String name:TABS) stacks.put(name,new java.util.ArrayList<>());
         if(state!=null) {
             String saved=state.getString("settings.tab","home"); tab=stacks.containsKey(saved)?saved:"home";
@@ -70,6 +72,13 @@ public final class SetupActivity extends SettingsActivity {
         if(resumed && content!=null && !page.equals("playground")) render();
         resumed=true;
     }
+    @Override protected void onStart() { super.onStart(); account.start(); }
+    @Override protected void onStop() { account.stop(); super.onStop(); }
+    /** For the account, which changes while a page is open. */
+    String shownPage() { return page; }
+    void redraw() { if(!destroyed && content!=null && content.isAttachedToWindow()) render(); }
+    /** Goes back from this page if it is still the one shown. */
+    void leave(String from) { if(page.equals(from)) getWindow().getDecorView().post(() -> { if(!destroyed && page.equals(from)) goBack(); }); }
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
         state.putString("settings.tab",tab); state.putString("settings.segment",segment);
@@ -92,7 +101,7 @@ public final class SetupActivity extends SettingsActivity {
         else { finish(); return; }
         show(top());
     }
-    private void navigate(String destination) { stacks.get(tab).add(destination); show(destination); }
+    void navigate(String destination) { stacks.get(tab).add(destination); show(destination); }
     /** Tapping the tab one is on returns to its first page, as people know it from other apps. */
     private void openTab(String destination) {
         if(tab.equals(destination)) stacks.get(tab).clear();
@@ -101,7 +110,7 @@ public final class SetupActivity extends SettingsActivity {
     private void show(String destination) {
         getSystemService(InputMethodManager.class).hideSoftInputFromWindow(getWindow().getDecorView().getWindowToken(),0);
         if(currentScroll!=null) scrollPositions.put(page,currentScroll.getScrollY());
-        page=destination; render();
+        page=destination; render(); if(destination.equals(AccountPages.ACCOUNT)) UserAccount.of(this).show();
     }
     private boolean root() { return stacks.containsKey(page); }
     private void render() {
@@ -120,6 +129,7 @@ public final class SetupActivity extends SettingsActivity {
             case "chords":chords();break;case "mappings":mappings();break;
             case "translation":translation();break;case "ai":ai();break;case "assistant":assistant();break;case "poem":poem();break;case "pets":pets();break;
             case "plugins.buffer":plugins("buffer");break;case "plugins.extension":plugins("extension");break;
+            case AccountPages.ACCOUNT:account.account();break;case AccountPages.DELETE:account.delete();break;
             case "data":data();break;case "privacy":privacy();break;case "licenses":licenses();break;case "license":document();break;
             // A page saved by an older version of the app may no longer exist.
             default:stacks.get(tab).clear();page=tab;render();return;
@@ -149,6 +159,7 @@ public final class SetupActivity extends SettingsActivity {
             case "poem":return t("AI 作诗：句式与词卡","AI poems: forms & word cards");case "pets":return t("宠物轮换","Pet rotation");
             case "assistant":return t("AI 助手与快捷入口","AI assistants & shortcuts");
             case "translation":return t("本机翻译词典","On-device dictionary");case "ai":return t("AI 服务","AI services");
+            case AccountPages.ACCOUNT:return t("服务与账号","Service & account");case AccountPages.DELETE:return t("注销账号","Delete account");
             case "data":return t("数据管理","Data management");case "privacy":return t("隐私与第三方许可","Privacy & licenses");
             case "licenses":return t("第三方许可","Third-party licenses");case "license":return license==null?t("许可","License"):license;
             default:return "";
@@ -182,8 +193,9 @@ public final class SetupActivity extends SettingsActivity {
             line.setAutoSizeTextTypeUniformWithConfiguration(10,13,1,android.util.TypedValue.COMPLEX_UNIT_SP);
             line.setPadding(0,dp(i==0?6:4),0,0); identity.addView(line,new LinearLayout.LayoutParams(-1,-2));
         }
-        // The account row joins this card once signing in works here (as on the iPhone); nothing is shown until then.
-        hero.addView(identity,new LinearLayout.LayoutParams(0,-2,1)); content.addView(hero);
+        hero.addView(identity,new LinearLayout.LayoutParams(0,-2,1));
+        // One card: what the app is, and who is signed in.
+        LinearLayout brandCard=column(); brandCard.setBackground(hero.getBackground()); hero.setBackground(null); brandCard.setClipToOutline(true); brandCard.addView(hero); account.homeRow(brandCard); content.addView(brandCard);
         // A card already kept is what people come back for; before that, getting started comes first.
         org.scholay.rimes.core.TypingStats.Figures figures=TypingCard.figures(this);
         if(figures!=null) typingStats(figures);
@@ -228,6 +240,7 @@ public final class SetupActivity extends SettingsActivity {
             link(group(),KeyboardIcon.PUZZLE,"plugins.extension",null);
             link(group(t("并击","Slide chords")),KeyboardIcon.SLIDERS,"chords",null);
         } else {
+            account.aiEntry();
             LinearLayout ai=group(t("AI 助手","AI assistants")); link(ai,KeyboardIcon.MAGIC_WAND,"assistant",null); link(ai,KeyboardIcon.BOOK,"poem",null);
             LinearLayout buffer=group(t("缓冲插件","Buffer plugins")); link(buffer,KeyboardIcon.PUZZLE,"plugins.buffer",null);
             link(buffer,KeyboardIcon.TRANSLATE,"translation",directionName(settings.getTranslationDirection()));
@@ -244,7 +257,8 @@ public final class SetupActivity extends SettingsActivity {
         link(more,KeyboardIcon.MAGIC_WAND,"ai",null); link(more,KeyboardIcon.STACK_LAYERS,"data",null);
     }
     private void me() {
-        // 账号 and 我的设备 come first here once they work on Android.
+        account.card();
+        // 我的设备 follows the account once it works on Android.
         LinearLayout app=group();
         row(app,KeyboardIcon.SAVE,t("检查更新","Software update"),null,null,"settings.open.update",() -> startActivity(new Intent(this,AppUpdateActivity.class)));
         link(app,KeyboardIcon.BOOK,"privacy",null);
@@ -253,7 +267,7 @@ public final class SetupActivity extends SettingsActivity {
         catch(android.content.pm.PackageManager.NameNotFoundException error) { version=t("开发版","Development"); }
         TextView line=text(getString(R.string.app_name)+"  "+version,13,secondary,false); line.setGravity(Gravity.CENTER); line.setPadding(0,dp(24),0,0); content.addView(line,new LinearLayout.LayoutParams(-1,-2));
         contactLink("xsime.com","https://xsime.com",false);
-        contactLink("pm@scholay.com","mailto:pm@scholay.com",true);
+        contactLink(CONTACT,"mailto:"+CONTACT,true);
     }
     private void contactLink(String label,String destination,boolean email) {
         TextView link=text(label,13,accent,false); link.setGravity(Gravity.CENTER); link.setMinHeight(dp(44));
@@ -514,8 +528,9 @@ public final class SetupActivity extends SettingsActivity {
     private void ai() {
         LinearLayout assistants=group(t("个性化助手","Personal assistants"));
         row(assistants,KeyboardIcon.CHAT_QUESTION,t("助手与快捷入口","Assistants & shortcut bar"),t("自定义提示词、显示入口和排序","Custom prompts, visible entries and order"),null,"settings.ai.assistants",() -> navigate("assistant"));
-        OpenAiSettings comet=new OpenAiSettings(this); OpenAiSettings.Snapshot profile=comet.snapshot();
-        LinearLayout remote=group(t("联网 AI","Online AI"));
+        account.aiServices();
+        OpenAiSettings comet=new OpenAiSettings(this); OpenAiSettings.Snapshot profile=comet.own();
+        LinearLayout remote=group(t("自己的服务","Your own service"));
         row(remote,KeyboardIcon.MAGIC_WAND,t("联网 AI","Online AI"),profile.baseURL,profile.enabled?t("已启用","Enabled"):t("未启用","Off"),"settings.ai.comet",null);
         note(t("点执行时，这一次缓冲区里的文字会发给你填写的 AI 服务。平时打字不联网，密码框里不能用 AI。","Run sends the text now in the Buffer to the AI service you enter here. Ordinary typing stays offline, and AI is off in password fields."));
         LinearLayout configuration=group(t("连接设置","Connection settings"));
@@ -659,6 +674,8 @@ public final class SetupActivity extends SettingsActivity {
         LinearLayout input=group(t("输入与学习","Typing & learning")); paragraph(input,getString(R.string.privacy)+"\n\n"+getString(R.string.learning_detail));
         LinearLayout clipboard=group(t("本地剪贴板","Local clipboard")); paragraph(clipboard,t("键盘设置里的“本地剪贴板”只在主动点“收录当前文字”后保存文字，不自动监听。最多 40 条、总共 128 KiB、单条 16 KiB，保存在本机私有且不参与备份的目录。可逐条删除或清空；点条目加入缓冲区，结果确认后再插入；当前若启用实时 AI 翻译，会自动翻译已确认的原文。密码和私密输入框禁用。长按左上宠物，在面板中打开“本地剪贴板”。","Hold the top-left pet and open Local clipboard in its panel. Only Collect current text saves a record; there is no monitoring. Up to 40 entries, 128 KiB total and 16 KiB each stay in private device-only storage, excluded from backup. Delete entries or clear history. Tapping an entry adds it to Buffer; enabled live AI translation automatically translates confirmed source. Insert the result explicitly when ready. Password and private fields disable this feature."));
         LinearLayout plugins=group(t("翻译与 AI","Translation & AI")); paragraph(plugins,t("翻译默认查阅本机 CC-CEDICT 词典。联网 AI 需在 AI 服务中配置并启用。实时翻译自动处理已确认的缓冲区原文；若开启 AI 翻译，会自动发送本次原文给已配置的服务，其他 AI 插件需点执行。只有主动点“粘贴剪贴板文字”才读取当前文字到缓冲区，不监听剪贴板，不读取联系人或完整输入历史。结果只有点发送后进入当前输入框。","Translation defaults to bundled CC-CEDICT lookup. Online AI requires explicit configuration and enabling. Live translation runs on confirmed Buffer input; enabling AI translation sends that source automatically to the configured provider. Other AI plugins require Run. An explicit Paste clipboard text tap reads the current text into Buffer; there is no clipboard monitoring, contacts or full typing-history access. Results enter the current field only after you insert them."));
+        LinearLayout service=group(t("犀术账号与犀术AI","XSIME account & XSIME AI")); paragraph(service,t("使用犀术AI 时，你发送的内容由阿里云生成回答，对话保存在服务器上。存什么、存多久，见《隐私说明》。","When you use XSIME AI, Alibaba Cloud generates the answer from what you send, and the conversation is kept on the server. See the privacy notice for what is kept and for how long."));
+        row(service,null,t("《隐私说明》","Privacy notice"),null,null,"settings.privacy.service",() -> { if(!UserAccount.open(this,AccountPages.PRIVACY)) message(t("没有可用的浏览器","No browser is available.")); });
         LinearLayout legal=group(t("开源软件与资源","Open-source software & resources")); row(legal,KeyboardIcon.BOOK,t("第三方许可","Third-party licenses"),null,null,"settings.privacy.licenses",() -> navigate("licenses"));
     }
     private void licenses() {
