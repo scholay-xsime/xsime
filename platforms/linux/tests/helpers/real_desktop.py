@@ -359,12 +359,15 @@ class Desktop:
             node = seen.pop("node", None) or next(iter(self.look(program, name, role)), None)
             if not node:
                 return None
-            box = node.box
-            if box == seen.get("box") and box[2] > 1 and box[3] > 1 and node.showing and node.state(SENSITIVE):
+            box, showing, usable = node.box, node.showing, node.state(SENSITIVE)
+            if box == seen.get("box") and box[2] > 1 and box[3] > 1 and showing and usable:
                 return node
-            seen.update(node=node, box=box)
+            seen.update(box=box, why=f"at {box}, {'on the screen' if showing else 'hidden'}, {'usable' if usable else 'gray'}")
+            # One that was drawn anew leaves a dead widget behind, which answers and is never usable.
+            if showing and usable:
+                seen["node"] = node
             return None
-        node = self.wait(ready, lambda: f"{program}: {name} cannot be pressed: {self.texts(program)}", seconds)
+        node = self.wait(ready, lambda: f"{program}: {name} cannot be pressed ({seen.get('why', 'not there')}): {self.texts(program)}", seconds)
         x, y, width, height = seen["box"]
         self.point(x + width // 2, y + height // 2, "click", 1)
         return node

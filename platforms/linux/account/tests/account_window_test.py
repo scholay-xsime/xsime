@@ -76,7 +76,8 @@ class Account:
         self.desk.start("browser", "gio", "open", address)
 
     def to_the_end(self):
-        """Turns the wheel until the last row is there."""
+        """Turns the wheel until the last row is there. The rows of 犀术AI come later than the name."""
+        self.desk.shows(APP, "删除我的对话")
         self.desk.wait(lambda: self.desk.look(APP, "注销账号…") or self.desk.point(500, 500, "click", 5), "the end of the page is not reached")
 
     def saved(self):
@@ -242,7 +243,7 @@ def main():
                     part(account)
                 except Exception:
                     desk.picture(f"failed-{part.__name__}")
-                    print(desk.log("settings")[-3000:], file=sys.stderr)
+                    print(desk.log("settings")[-3000:], account.site.paths[-12:], file=sys.stderr)
                     raise
                 print(f"ok: {part.__name__} ({time.monotonic() - started:.1f} s): {part.__doc__}", flush=True)
         finally:
