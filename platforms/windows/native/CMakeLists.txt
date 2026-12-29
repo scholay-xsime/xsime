@@ -515,6 +515,7 @@ if(RIMES_BUILD_TESTS)
         ../../../Shared/ServiceCore/tests/harness.cpp
     )
     target_link_libraries(RimesAccountTests PRIVATE RimesWorkbench ws2_32)
+    add_dependencies(RimesAccountTests RimesCodexFixture)
     rimes_harden_target(RimesAccountTests)
     rimes_use_utf8_paths(RimesAccountTests)
     add_test(NAME RimesAccount COMMAND RimesAccountTests)

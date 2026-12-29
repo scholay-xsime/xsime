@@ -42,7 +42,8 @@ class Runtime {
     std::function<bool()> ready;
     std::function<bool(const std::function<bool()>&, std::string*)> prepare;
   };
-  struct Readiness { bool ready = false; std::string message; };
+  // `certain`: whether "not ready" is an answer, or there was none.
+  struct Readiness { bool ready = false; std::string message; bool certain = true; };
   using ReadinessProbe = std::function<Readiness(const Settings&, const std::function<bool()>&)>;
   explicit Runtime(APIGenerator generate = GenerateText, TranslationResources resources = {},
                    std::function<std::uint64_t()> clock = [] { return GetTickCount64(); },
@@ -193,7 +194,7 @@ class Runtime {
   std::map<std::string, CachedReadiness> readiness_cache_;
   bool EffectiveGenerationSettings(bool translation, Settings* effective);
   // 犀术AI, offered while nothing may change yet.
-  struct ServiceAiWish { std::optional<std::string> offer; bool in_use = false; };
+  struct ServiceAiWish { std::optional<std::string> offer; std::optional<bool> in_use; };
   std::optional<ServiceAiWish> service_ai_wish_;
   void ApplyServiceAiLocked();
   void AdoptLocked(Settings next);

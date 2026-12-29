@@ -53,10 +53,15 @@ Runtime::Readiness Runtime::ConnectorReadiness(const Settings& config, const std
   if (config.ai_connector == "codex-cli") {
     try {
       const auto exe = ResolveCodex(config.codex_path);
-      std::string error;
-      if (RunCodexControl(exe, {L"login", L"status"}, cancelled, &error)) return {true, {}};
-      return {false, "请在设置 > 连接器中登录 ChatGPT。"};
-    } catch (...) { return {false, "未找到 Codex CLI，请在设置 > 连接器中配置。"}; }
+      std::string error, said;
+      if (RunCodexControl(exe, {L"login", L"status"}, cancelled, &error, 10000, [&](std::string_view part) { if (said.size() < 4096) said.append(part); }))
+        return {true, {}};
+      // It fails in the same way when it is slow, broken or out of date.
+      return {false, "请在设置 > 连接器中登录 ChatGPT。", said.find("Not logged in") != std::string::npos};
+    } catch (...) {
+      // Where the user named the program themselves it may only be out of reach.
+      return {false, "未找到 Codex CLI，请在设置 > 连接器中配置。", config.codex_path.empty()};
+    }
   }
   if (config.ai_connector == kClaudeKind) {
     try {
@@ -841,10 +846,14 @@ void Runtime::ServiceAiOffered(const std::optional<std::string>& offer) {
   }
   // Nobody chose ChatGPT here, it is what a new installation starts with. Who
   // is signed in to it uses it all the same.
-  bool in_use = false;
-  try {
-    if (probe) in_use = probe(config, [this] { std::lock_guard lock(mutex_); return stopping_; }).ready;
-  } catch (...) {}
+  std::optional<bool> in_use = false;
+  if (probe) {
+    in_use.reset();
+    try {
+      const auto state = probe(config, [this] { std::lock_guard lock(mutex_); return stopping_; });
+      if (state.ready || state.certain) in_use = state.ready;
+    } catch (...) {}
+  }
   std::lock_guard lock(mutex_);
   service_ai_wish_ = {offer, in_use};
   ApplyServiceAiLocked();

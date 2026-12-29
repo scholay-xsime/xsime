@@ -40,10 +40,24 @@ Broker over the authenticated pipe (`sign_in_answer`) and ends. An address nobod
 waits for only opens the settings. It is never logged or repeated in an error. The
 sandboxed `.input` pipe refuses it.
 
+The Broker is a console program for the sake of its diagnostic commands. Its manifest
+asks Windows not to make a console of its own for it (`consoleAllocationPolicy`,
+Windows 11 24H2 and later); started from a console or with redirected output it writes
+as before. Earlier versions of Windows do not know the setting and show a console
+window for a moment when the browser hands the address over.
+
+Where another program had registered `xsime://`, the installer keeps that whole key,
+with names, values and kinds, under `HKCU\Software\Scholay\XSIME Previous Address`.
+Uninstalling removes only our own values and puts the kept key back; a failed step
+restores both as they were. An address that a third program took over later is left alone.
+
 犀术AI is one more OpenAI-compatible connection, `xsime-ai`, without a key: the
 account answers for it. `SyncServiceAi` adds and removes it with the sign-in and makes
 it the text model only where nobody uses another one; `text_ai_choice` keeps what the
-user chose. An editor cannot change or delete the entry. 意识流输入 does not use it.
+user chose. ChatGPT that is seen in use once counts as chosen, and while its state
+cannot be found out nothing is switched. `connection_before_service` remembers what was
+in use before; that comes back when 犀术AI goes, and ChatGPT where it is gone as well. An
+editor cannot change or delete the entry. 意识流输入 does not use it.
 
 The local gateway binds only `127.0.0.1:47700`. `GET /v1/health` is inert;
 `POST /v1/inbound` and `POST /mcp` require a dedicated bearer credential. Host and

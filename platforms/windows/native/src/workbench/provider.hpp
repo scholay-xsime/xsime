@@ -20,6 +20,8 @@ struct Settings {
   // Who chose the text AI in use: nobody, the user another one ("own"), or
   // 犀术AI ("service"), which comes back with the next sign-in.
   std::string text_ai_choice;
+  // What was in use when 犀术AI came, and is again when it goes.
+  std::string connection_before_service;
   unsigned buffer_width = 760, send_hold_ms = 600;
   bool follow_system_theme = false;
   bool align_to_input_box = true, reset_on_app_switch = false;
@@ -90,9 +92,9 @@ inline bool ValidStreamChoices(unsigned candidates, const std::string& pace) {
 void MigrateConnections(Settings* settings);
 // Brings the connections in line with what the account's service offers: an
 // address, or nothing. 犀术AI becomes the text AI in use only where no other one
-// is: `in_use` says that the current one is ready although nobody chose it.
-// True when something changed.
-bool SyncServiceAi(Settings* settings, const std::optional<std::string>& offer, bool in_use);
+// is: `in_use` says whether the current one is ready although nobody chose it,
+// or nothing where that could not be found out. True when something changed.
+bool SyncServiceAi(Settings* settings, const std::optional<std::string>& offer, std::optional<bool> in_use);
 // Settings that come back from an editor say nothing about 犀术AI: it stays as it
 // is in `current`, whatever the editor had read before.
 void KeepServiceAi(const Settings& current, Settings* edited);

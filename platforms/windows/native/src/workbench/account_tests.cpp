@@ -12,7 +12,9 @@
 #include "../../../../../Shared/ServiceCore/tests/whole_site.hpp"
 #include "account_page.hpp"
 #include "account_service.hpp"
+#include "official_plugins.hpp"
 #include "runtime.hpp"
+#include "settings_ui.hpp"
 #include "tool_window.hpp"
 
 namespace xsime::service::testing {
@@ -24,6 +26,13 @@ using Phase = ServiceAccountState::Phase;
 const std::string kWord = "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"你好\"}}\n\n";
 const FakeSite::AiAnswer kGood{200, kWord + "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n\n"
                                             "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"};
+// A whole answer that arrives in these parts.
+FakeSite::AiAnswer Said(const std::vector<std::string>& parts) {
+  std::string events;
+  for (const auto& part : parts)
+    events += "event: content_block_delta\ndata: " + Json{{"type", "content_block_delta"}, {"delta", {{"type", "text_delta"}, {"text", part}}}}.dump() + "\n\n";
+  return {200, events + kGood.body.substr(kWord.size())};
+}
 FakeSite::AiAnswer Refusal(int status, const std::string& code) { return {status, Json{{"error", {{"code", code}, {"message", code}}}}.dump()}; }
 
 struct Program {
@@ -331,6 +340,45 @@ TEST(account, AnswersAndRefusalsAreWorded) {
   CHECK(!program.Ask(nullptr, [] { return true; }).first);
 }
 
+TEST(account, AWholeAnswerIsNeverLost) {
+  Program program;
+  program.SignIn();
+  const std::vector<std::pair<std::vector<std::string>, std::string>> answers{
+      {{"\n\n你好", "。\n第二句", "。\n"}, "你好。\n第二句。"},
+      {{" ", "你好"}, "你好"},
+      {{"你好", " \n", "\n"}, "你好"},
+      {{"<thi", "nk>想一想</think>\n\n", "你好"}, "你好"},
+      {{"<", "你好>"}, "<你好>"}};
+  for (const auto& [parts, whole] : answers) {
+    program.site->account.PlanAi({Said(parts)});
+    std::string shown;
+    const auto [good, error] = program.Ask(&shown);
+    CHECK_MSG(good, whole + ": " + error);
+    CHECK_EQ(shown, whole);
+  }
+}
+
+TEST(account, WhoeverClosesSecondWaitsAsWell) {
+  Program program;
+  program.SignIn();
+  std::atomic_bool inside = false, leave = false, first = false, second = false;
+  program.service->Observe([&, here = std::this_thread::get_id()] {
+    if (std::this_thread::get_id() == here) return;
+    inside = true;
+    while (!leave) Sleep(0.005);
+  });
+  REQUIRE(program.service->Retry());
+  EVENTUALLY(inside.load());
+  std::thread one([&] { program.service->Close(); first = true; });
+  Sleep(0.1);
+  std::thread two([&] { program.service->Close(); second = true; });
+  Sleep(0.2);
+  const bool early = first || second;
+  leave = true;
+  one.join(); two.join();
+  CHECK_MSG(!early, "an observer was still at work");
+}
+
 TEST(account, WhoIsNotAMemberSeesNoRowForIt) {
   Program program;
   program.site->account.Set([](auto& s) { s.membership = nullptr; });
@@ -539,6 +587,148 @@ TEST(service_ai, TheRuntimeTakesItUpAndKeepsTheChoice) {
   again.Stop();
 }
 
+namespace {
+const auto kNothing = [](const wb::Settings&, const wb::Generation&, const std::function<bool(const std::string&)>&, const std::function<bool()>&, std::string*) { return false; };
+const auto kClock = [] { return GetTickCount64(); };
+const auto kNobody = [] { return std::uint32_t{0}; };
+wb::ConnectionProfile Own(const std::string& id) { return {id, id, wb::kApiKind, "https://" + id + ".test/v1", "model-of-" + id, ""}; }
+// The stand-in for the ChatGPT program; its name says how it stands with the sign-in.
+struct ChatGpt {
+  std::string Is(const std::wstring& state) {
+    wchar_t self[32768]{};
+    GetModuleFileNameW(nullptr, self, 32768);
+    const auto program = folder.path() / (L"codex-" + state + L".exe");
+    std::filesystem::copy_file(std::filesystem::path(self).parent_path() / "RimesCodexFixture.exe", program, std::filesystem::copy_options::overwrite_existing);
+    return wb::Utf8(program.wstring());
+  }
+  const TemporaryFolder folder;
+};
+}  // namespace
+
+TEST(service_ai, NobodyIsMovedAwayFromChatGptOnAGuess) {
+  ChatGpt chatgpt;
+  for (const auto& [state, moved] : std::vector<std::pair<std::wstring, bool>>{{L"out", true}, {L"in", false}, {L"broken", false}, {L"gone", false}}) {
+    const OwnSettings own;
+    wb::Runtime runtime(kNothing, {}, kClock, kNobody, wb::Runtime::ConnectorReadiness);
+    auto config = runtime.Configuration();
+    const auto program = chatgpt.Is(state);
+    if (state == L"gone") std::filesystem::remove(chatgpt.folder.path() / L"codex-gone.exe");
+    config.codex_path = program;
+    for (auto& connection : config.connections) if (connection.kind == wb::kCodexKind) connection.executable = program;
+    std::string error;
+    REQUIRE(runtime.Configure(config, L"", false, &error));
+    CHECK(runtime.Configuration().text_ai_choice.empty());
+    runtime.ServiceAiOffered(kOffer);
+    CHECK_MSG(wb::AsksServiceAi(runtime.Configuration()) == moved, wb::Utf8(state));
+    runtime.Stop();
+  }
+}
+
+TEST(service_ai, ChatGptOnceInUseStaysTheChoice) {
+  const OwnSettings own;
+  bool ready = true;
+  const auto probe = [&](const wb::Settings&, const std::function<bool()>&) { return wb::Runtime::Readiness{ready, {}}; };
+  {
+    wb::Runtime runtime(kNothing, {}, kClock, kNobody, probe);
+    runtime.ServiceAiOffered(kOffer);
+    CHECK(!wb::AsksServiceAi(runtime.Configuration()));
+    CHECK_EQ(runtime.Configuration().text_ai_choice, "own");
+    runtime.Stop();
+  }
+  // Signed out of ChatGPT meanwhile.
+  ready = false;
+  wb::Runtime again(kNothing, {}, kClock, kNobody, probe);
+  again.ServiceAiOffered(kOffer);
+  CHECK(!wb::AsksServiceAi(again.Configuration()));
+  again.Stop();
+}
+
+TEST(service_ai, WhenItGoesTheOneBeforeComesBack) {
+  const OwnSettings own;
+  const auto probe = [](const wb::Settings&, const std::function<bool()>&) { return wb::Runtime::Readiness{false, {}}; };
+  const auto start = [&] { return std::make_unique<wb::Runtime>(kNothing, wb::Runtime::TranslationResources{}, kClock, kNobody, probe); };
+  std::string error;
+  auto runtime = start();
+  auto config = runtime->Configuration();
+  config.connections.push_back(Own("unused"));
+  config.connections.push_back(Own("mine"));
+  REQUIRE(runtime->Configure(config, L"", false, &error));
+  // ChatGPT was in place, and the one never used stays so.
+  runtime->ServiceAiOffered(kOffer);
+  REQUIRE(wb::AsksServiceAi(runtime->Configuration()));
+  runtime->ServiceAiOffered(std::nullopt);
+  CHECK_EQ(runtime->Configuration().active_connection, "codex");
+  // Chosen on the page of the connections, with an editor that knew nothing of it, and kept over a restart.
+  for (const bool in_editor : {false, true}) {
+    config = runtime->Configuration();
+    REQUIRE(wb::SelectConnection(&config, "mine"));
+    REQUIRE(runtime->Configure(config, L"", false, &error));
+    runtime->ServiceAiOffered(kOffer);
+    if (in_editor) {
+      auto edited = runtime->Configuration();
+      REQUIRE(wb::SelectConnection(&edited, wb::kServiceAiConnection));
+      REQUIRE(runtime->Configure(edited, L"", false, &error));
+    } else REQUIRE(runtime->UseServiceAi());
+    REQUIRE(wb::AsksServiceAi(runtime->Configuration()));
+    runtime->Stop();
+    runtime = start();
+    REQUIRE(wb::AsksServiceAi(runtime->Configuration()));
+    runtime->ServiceAiOffered(std::nullopt);
+    CHECK_EQ(runtime->Configuration().active_connection, "mine");
+  }
+  // It is gone as well: still not the one that was never used.
+  runtime->ServiceAiOffered(kOffer);
+  REQUIRE(runtime->UseServiceAi());
+  config = runtime->Configuration();
+  std::erase_if(config.connections, [](const auto& connection) { return connection.id == "mine"; });
+  REQUIRE(runtime->Configure(config, L"", false, &error));
+  runtime->ServiceAiOffered(std::nullopt);
+  CHECK_EQ(runtime->Configuration().active_connection, "codex");
+  runtime->Stop();
+}
+
+TEST(service_ai, TranslatesInTheBuffer) {
+  const OwnSettings own;
+  Program program;
+  program.SignIn();
+  program.site->account.PlanAi({Said({"Hel", "lo.", "\n"})});
+  const wb::TextGenerator service = [&](const auto& config, const auto& job, const auto& chunk, const auto& cancelled, std::string* error) {
+    return program.service->Generate(config, job, chunk, cancelled, error);
+  };
+  wb::Runtime runtime([&](const wb::Settings& config, const wb::Generation& job, const auto& chunk, const auto& cancelled, std::string* error) {
+    return wb::GenerateTextWith(service, config, job, chunk, cancelled, error);
+  }, {}, kClock, kNobody);
+  auto config = runtime.Configuration();
+  config.translation_provider = "ai";
+  std::string error;
+  REQUIRE(runtime.Configure(config, L"", false, &error));
+  runtime.ServiceAiOffered(kOffer);
+  REQUIRE(wb::AsksServiceAi(runtime.Configuration()));
+  runtime.Bind(0);
+  runtime.Paste("你好。");
+  runtime.Generate(true);
+  EVENTUALLY(!runtime.Snapshot().value("busy", true) && !program.site->account.seen().ai_bodies.empty());
+  CHECK_EQ(runtime.Snapshot().value("result", ""), "Hello. ");
+  runtime.Stop();
+}
+
+// The runtime gives every job a `snapshot`, whoever answers it.
+TEST(service_ai, ClaudeTranslatesAsWell) {
+  ChatGpt program;
+  auto settings = Fresh();
+  settings.translation_provider = "ai";
+  settings.target_language = "Chinese";
+  settings.connections.push_back({"claude", "Claude", wb::kClaudeKind, "", "", program.Is(L"claude")});
+  REQUIRE(wb::SelectConnection(&settings, "claude"));
+  wb::Generation job;
+  job.instruction = "Translate."; job.source = "Hello. Second."; job.translation = true;
+  job.model = "claude-opus-5-5"; job.effort = "high";
+  job.snapshot = [](const std::string&) { return true; };
+  std::string error, text;
+  CHECK_MSG(wb::GenerateTextWith({}, settings, job, [&](const std::string& more) { text += more; return true; }, [] { return false; }, &error), error);
+  CHECK_EQ(text, "你好。第二句💡。");
+}
+
 TEST(service_ai, OnlyItsConnectionGoesToTheAccount) {
   int asked = 0;
   const wb::TextGenerator service = [&](const auto&, const auto&, const auto& chunk, const auto&, std::string*) { ++asked; return chunk("好"); };
@@ -710,6 +900,42 @@ TEST(account_page, EverythingCanBeReachedAtEveryScale) {
     CHECK(inside(AccountCommand::kDeleteAccount));
     for (int step = 0; step < 40; ++step) SendMessageW(shown.page->window(), WM_MOUSEWHEEL, MAKEWPARAM(0, WHEEL_DELTA), 0);
     CHECK(inside(AccountCommand::kManage));
+  }
+}
+
+TEST(account_page, TheProgramCanEndWhileItAsksOrTells) {
+  constexpr UINT_PTR kEverySoOften = 11;
+  for (const bool timer : {true, false}) {
+    // Whoever still reads the settings once they are gone does not get past this.
+    void* const place = VirtualAlloc(nullptr, sizeof(wb::SettingsUiHost), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    REQUIRE(place);
+    wb::SettingsUiHost* host = nullptr;
+    int told = 0;
+    bool have = false;
+    wb::SettingsUiCallbacks callbacks;
+    callbacks.load = [] { return Fresh(); };
+    callbacks.account.view = [] { return SignedIn(); };
+    callbacks.account.outcomes = [&] {
+      return std::exchange(have, false) ? std::vector<wb::AccountOutcome>{{AccountAction::kForgetConversations, true, true, {}},
+                                                                          {AccountAction::kForgetConversations, true, true, {}}}
+                                        : std::vector<wb::AccountOutcome>{};
+    };
+    callbacks.account.tell = [&](HWND, const std::string&, const std::string&) {
+      if (++told > 1) return;
+      host->~SettingsUiHost();
+      DWORD before = 0;
+      VirtualProtect(place, sizeof(wb::SettingsUiHost), PAGE_NOACCESS, &before);
+    };
+    host = new (place) wb::SettingsUiHost(std::move(callbacks));
+    host->OpenPage(nullptr, rimes::windows::ui::SettingsPage::kAccount, 0, false);
+    const HWND window = host->hwnd();
+    REQUIRE(window);
+    have = true;
+    if (timer) SendMessageW(window, WM_TIMER, kEverySoOften, 0);
+    else host->AccountChanged();
+    CHECK_EQ(told, 1);
+    CHECK(!IsWindow(window));
+    VirtualFree(place, 0, MEM_RELEASE);
   }
 }
 }  // namespace xsime::service::testing
