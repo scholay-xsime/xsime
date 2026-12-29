@@ -10,6 +10,9 @@ spec = importlib.util.spec_from_file_location('rimes_pinned_download', ROOT/'pla
 PINNED = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(PINNED)
 ASSOCIATIONS = ROOT/'platforms/ios/scripts/build-associations.py'
+# Signing in and 犀术AI: the library is shared with Windows and Linux, and libsodium is in it.
+SERVICE = ROOT/'Shared/ServiceCore'
+LIBRARIES = ('librimes_jni.so', 'libxsime_service.so')
 NDK = '29.0.14206865'
 CMAKE = '3.22.1'
 SCHEMAS = ('rimes_pinyin', 'rimes_pinyin9', 'rimes_ziranma', 'rimes_wubi', 'lingxi_wubi')
@@ -66,14 +69,30 @@ def bootstrap(cache):
     os.environ['RIME_PLUGINS'] = 'lua'
     return src
 
+def flags_for(abi, sdk):
+    flags = ['-G','Ninja',f'-DCMAKE_MAKE_PROGRAM={sdk/"cmake"/CMAKE/"bin/ninja"}', '-DCMAKE_BUILD_TYPE=Release', '-DBUILD_TESTING=OFF']
+    if abi != 'host':
+        flags += [f'-DCMAKE_TOOLCHAIN_FILE={sdk/"ndk"/NDK/"build/cmake/android.toolchain.cmake"}',
+                  f'-DANDROID_ABI={abi}', '-DANDROID_PLATFORM=android-26', '-DANDROID_STL=c++_static', '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON']
+    return flags
+
+def copy_library(library, abi):
+    destination = ANDROID/'app/build/generated/rime/jniLibs'/abi
+    destination.mkdir(parents=True,exist_ok=True)
+    shutil.copy2(library,destination/library.name)
+
+def build_service(abi, sdk):
+    """CMake fetches libsodium from its official address and refuses another checksum."""
+    cmake = sdk/'cmake'/CMAKE/'bin/cmake'
+    folder = WORK/abi/'service'
+    run(cmake,'-S',SERVICE,'-B',folder,*flags_for(abi,sdk))
+    run(cmake,'--build',folder,'--target','XsimeServiceJni','--parallel',str(os.cpu_count() or 6))
+    copy_library(folder/'libxsime_service.so',abi)
+
 def build(src, abi, sdk):
     cmake = sdk/'cmake'/CMAKE/'bin/cmake'
     prefix = WORK/abi/'install'
-    base = ['-G','Ninja',f'-DCMAKE_MAKE_PROGRAM={sdk/"cmake"/CMAKE/"bin/ninja"}', '-DCMAKE_BUILD_TYPE=Release',
-            f'-DCMAKE_INSTALL_PREFIX={prefix}', '-DCMAKE_POSITION_INDEPENDENT_CODE=ON', '-DBUILD_SHARED_LIBS=OFF', '-DBUILD_TESTING=OFF']
-    if abi != 'host':
-        base += [f'-DCMAKE_TOOLCHAIN_FILE={sdk/"ndk"/NDK/"build/cmake/android.toolchain.cmake"}',
-                 f'-DANDROID_ABI={abi}', '-DANDROID_PLATFORM=android-26', '-DANDROID_STL=c++_static', '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON']
+    base = flags_for(abi,sdk)+[f'-DCMAKE_INSTALL_PREFIX={prefix}', '-DCMAKE_POSITION_INDEPENDENT_CODE=ON', '-DBUILD_SHARED_LIBS=OFF']
     deps = [('leveldb',['-DLEVELDB_BUILD_TESTS=OFF','-DLEVELDB_BUILD_BENCHMARKS=OFF','-DHAVE_SNAPPY=OFF','-DHAVE_CRC32C=OFF','-DHAVE_TCMALLOC=OFF']),
             ('marisa-trie',['-DENABLE_TOOLS=OFF']), ('yaml-cpp',['-DYAML_CPP_BUILD_TESTS=OFF','-DYAML_CPP_BUILD_TOOLS=OFF','-DYAML_CPP_BUILD_CONTRIB=OFF']),
             ('opencc',['-DENABLE_GTEST=OFF','-DENABLE_DARTS=OFF','-DBUILD_DOCUMENTATION=OFF'])]
@@ -102,9 +121,7 @@ def build(src, abi, sdk):
     if abi != 'host':
         run(cmake,'-S',ANDROID/'native','-B',WORK/abi/'bridge',*base,f'-DRIME_SOURCE={src}',f'-DRIME_BUILD={folder}',f'-DRIME_DEPS={prefix}')
         run(cmake,'--build',WORK/abi/'bridge','--parallel','6')
-        destination = ANDROID/'app/build/generated/rime/jniLibs'/abi
-        destination.mkdir(parents=True,exist_ok=True)
-        shutil.copy2(WORK/abi/'bridge/librimes_jni.so', destination/'librimes_jni.so')
+        copy_library(WORK/abi/'bridge/librimes_jni.so',abi)
 
 def prepare_data():
     stage = WORK/'data-stage'
@@ -173,7 +190,9 @@ if __name__ == '__main__':
     source = bootstrap(args.source_cache)
     build(source,'host',sdk)
     prepare_data()
-    for abi in args.abis: build(source,abi,sdk)
+    for abi in args.abis:
+        build(source,abi,sdk)
+        build_service(abi,sdk)
     # Keep Gradle from accidentally packaging libraries built from older native inputs.
     inputs = [pathlib.Path(__file__).resolve(), ROOT/'LICENSE', ROOT/'NOTICE', ROOT/'OfficialPlugins/NOTICE', ROOT/'platforms/ios/dependencies.lock.json']
     inputs += list((ANDROID/'native').glob('*'))
@@ -186,7 +205,10 @@ if __name__ == '__main__':
     inputs += list((ROOT/'platforms/ios/Licenses').glob('*'))
     inputs += [ROOT/'platforms/ios/scripts/prepare-lua.py', ASSOCIATIONS, ROOT/'scripts/input-schemes/repair-rime-table.py']
     inputs += list((ROOT/'platforms/ios/scripts/lua-sandbox').glob('*'))
+    # What the library is made of: its sources, not its documents and tests.
+    inputs += [p for p in SERVICE.rglob('*') if p.suffix in ('.cpp','.hpp','.txt','.json') and 'tests' not in p.relative_to(SERVICE).parts]
+    inputs += list((ROOT/'platforms/windows/native/third_party').rglob('*.hpp'))
     receipt = {'inputs':{str(p.relative_to(ROOT)):sha(p) for p in sorted(inputs) if p.is_file()},
-               'libraries':{abi:sha(ANDROID/'app/build/generated/rime/jniLibs'/abi/'librimes_jni.so') for abi in args.abis},
+               'libraries':{abi:{name:sha(ANDROID/'app/build/generated/rime/jniLibs'/abi/name) for name in LIBRARIES} for abi in args.abis},
                'ndk':NDK,'cmake':CMAKE}
     (ANDROID/'app/build/generated/rime/build-receipt.json').write_text(json.dumps(receipt,sort_keys=True,indent=2)+'\n')
