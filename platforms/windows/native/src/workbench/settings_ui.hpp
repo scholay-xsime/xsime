@@ -61,6 +61,8 @@ class SettingsUiHost {
   void Open(HWND owner, bool visible = true);
   void Toggle(HWND owner);
   void AccountChanged();  // the account or the connections it brings
+  // For pictures at a scale this computer's screen does not have.
+  void FixScale(unsigned dpi) { fixed_dpi_ = dpi; Relayout(); }
   void OpenPage(HWND owner, ui::SettingsPage page, int subpage = 0, bool visible = true);
   void Close();
   [[nodiscard]] bool IsOpen() const noexcept { return hwnd_ != nullptr; }
@@ -144,7 +146,7 @@ class SettingsUiHost {
   std::array<HWND, 5> home_links_{};
   std::vector<PluginView> plugin_rows_;
   HBRUSH edit_brush_ = nullptr;
-  unsigned dpi_ = 96;
+  unsigned dpi_ = 96, fixed_dpi_ = 0;
   int pressed_hit_ = -2;
   std::array<int, ui::kSettingsPageCount> remembered_subpages_{};
 };

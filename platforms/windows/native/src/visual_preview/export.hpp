@@ -5,6 +5,11 @@
 #include <stdexcept>
 #include <tuple>
 
+#include "../../../../../Shared/ServiceCore/service_ai.hpp"
+#include "../workbench/account_page.hpp"
+#include "../workbench/tool_window.hpp"
+#include "../workbench/window_picture.hpp"
+
 // Offscreen fixture rendering using the production painters and child controls.
 // No desktop capture, input synthesis, user preferences, or IME registration.
 namespace parity_render {
@@ -84,7 +89,7 @@ inline void ExportAccount(const std::filesystem::path& directory, IWICImagingFac
   member.host = "xsime.com"; member.account_page = "https://service.example/account/"; member.privacy_page = "https://service.example/privacy/";
   member.uses_service_ai = true;
   auto plain = member;
-  plain.membership.reset(); plain.uses_service_ai = false;
+  plain.membership.reset(); plain.uses_service_ai = false; plain.state.credentials->email.clear();
   plain.state.ai_allowance = service::ServiceAiAllowance(20, 0, std::vector<service::ServiceAiWindow>{{service::ServiceAiPeriod::Month, 20, 0, now + 9 * 86400}});
   const std::pair<const wchar_t*, workbench::AccountView> states[] = {
       {L"signed-out", out}, {L"waiting", waiting}, {L"unreadable", offline}, {L"deleted", deleted}, {L"member", member}, {L"used-up", plain}};
@@ -97,7 +102,8 @@ inline void ExportAccount(const std::filesystem::path& directory, IWICImagingFac
     RECT outer{0, 0, MulDiv(980, dpi, 96), MulDiv(680, dpi, 96)};
     AdjustWindowRectExForDpi(&outer, WS_OVERLAPPEDWINDOW, FALSE, 0, dpi);
     RECT place{0, 0, outer.right - outer.left, outer.bottom - outer.top};
-    SendMessageW(settings.hwnd(), WM_DPICHANGED, MAKEWPARAM(dpi, dpi), reinterpret_cast<LPARAM>(&place));
+    SetWindowPos(settings.hwnd(), nullptr, 0, 0, place.right, place.bottom, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    settings.FixScale(dpi);
     const auto page = FindWindowExW(settings.hwnd(), nullptr, L"Rimes.AccountPage", nullptr);
     if (!page) throw std::runtime_error("account page missing");
     for (const bool end : {false, true}) {
@@ -114,6 +120,21 @@ inline void ExportAccount(const std::filesystem::path& directory, IWICImagingFac
       RestoreDC(canvas.dc, saved);
       canvas.Save(directory / (L"account-" + std::wstring(name) + (theme ? L"-day" : L"-night") + (dpi == 96 ? L"-100" : L"-150") + (end ? L"-end" : L"") + L".png"), imaging);
     }
+    if (view.state.phase != Phase::SignedIn) continue;
+    // Deleting the account, with a password to type and without one.
+    const int button = workbench::AccountPage::ControlId(workbench::AccountCommand::kDeleteAccount);
+    SendMessageW(page, WM_COMMAND, MAKEWPARAM(button, BN_CLICKED), reinterpret_cast<LPARAM>(GetDlgItem(page, button)));
+    const auto deleting = workbench::ToolWindow::Find(L"Rimes.AccountDeletion");
+    if (!deleting) throw std::runtime_error("deletion window missing");
+    const auto window = deleting->window();
+    const int own = static_cast<int>(GetDpiForWindow(window)), wanted = static_cast<int>(dpi);
+    RECT box{}; GetWindowRect(window, &box);
+    box.right = box.left + MulDiv(box.right - box.left, wanted, own);
+    box.bottom = box.top + MulDiv(box.bottom - box.top, wanted, own);
+    SendMessageW(window, WM_DPICHANGED, MAKEWPARAM(dpi, dpi), reinterpret_cast<LPARAM>(&box));
+    workbench::SaveWindowPicture(window, directory / (L"account-delete-" + std::wstring(view.state.credentials->HasPassword() ? L"password" : L"on-site") +
+                                                      (theme ? L"-day" : L"-night") + (dpi == 96 ? L"-100" : L"-150") + L".png"));
+    DestroyWindow(window);
   }
 }
 inline int Export(const std::filesystem::path& directory) {

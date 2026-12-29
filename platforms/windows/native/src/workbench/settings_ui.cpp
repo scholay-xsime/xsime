@@ -758,7 +758,7 @@ void SettingsUiHost::Relayout() {
     draft_.theme_detail = -1;
   RECT client{};
   GetClientRect(hwnd_, &client);
-  dpi_ = GetDpiForWindow(hwnd_);
+  dpi_ = fixed_dpi_ ? fixed_dpi_ : GetDpiForWindow(hwnd_);
   fonts_.Ensure(dpi_);
   const float width = static_cast<float>(client.right) * 96.0f /
                       static_cast<float>(dpi_);
