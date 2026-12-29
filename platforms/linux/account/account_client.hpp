@@ -27,6 +27,10 @@ using namespace std::chrono_literals;
 Reply Call(const std::string& name, const Json& arguments, const std::atomic<bool>& cancelled, const Hooks& hooks = {},
            std::chrono::milliseconds limit = 1h);
 
+// The address the browser came back with. False when no sign-in waits for it; rimes-account is
+// then not started either.
+bool Answer(const std::string& address);
+
 // The account now and after every change, until `cancelled` or rimes-account ends. The first
 // message carries the "words" of the page as well. False when it could not be started.
 bool Watch(const std::atomic<bool>& cancelled, const std::function<void(const Json& message)>& receive);

@@ -16,5 +16,5 @@ struct ServerParts {
     std::chrono::milliseconds quiet = std::chrono::minutes(45);
 };
 // Runs until it has been quiet, or its program was replaced by an update.
-void Serve(Handle listener, ServerParts parts);
+void Serve(Listener& listener, ServerParts parts);
 } // namespace rimes::account

@@ -1937,11 +1937,8 @@ int main(int argc, char **argv) {
       std::cerr << "渲染请指定独立的 RIMES_USER_DIR 测试目录。\n";
       return 2;
     }
-    if (answer) {
-      const std::atomic<bool> cancelled{false};
-      (void)rimes::account::Call("answer", {{"address", argv[2]}}, cancelled, {}, std::chrono::seconds(10));
-      argc = 1;
-    }
+    const bool taken = answer && rimes::account::Answer(argv[2]);
+    if (answer) argc = 1;
     if (!gtk_init_check(&argc, &argv)) {
       std::cerr << "XSIME 设置需要图形桌面会话。\n";
       return 1;
@@ -1965,7 +1962,8 @@ int main(int argc, char **argv) {
       }), &session);
       g_action_map_add_action(G_ACTION_MAP(application), G_ACTION(account));
       g_object_unref(account);
-      if (answer && g_application_register(G_APPLICATION(application), nullptr, nullptr))
+      // An address nobody waited for changes no page: somebody may be typing there.
+      if (taken && g_application_register(G_APPLICATION(application), nullptr, nullptr))
         g_action_group_activate_action(G_ACTION_GROUP(application), "account", nullptr);
       g_signal_connect(application, "activate", G_CALLBACK(+[](GtkApplication *application, gpointer data) {
         auto *session = static_cast<Session *>(data);

@@ -2,9 +2,12 @@
 // The private connection between rimes-account, which alone holds the sign-in,
 // and the programs that use it: one JSON object to a line.
 #include <chrono>
+#include <memory>
 #include <mutex>
 #include <nlohmann/json.hpp>
 #include <string>
+
+#include "private_files.hpp"
 
 namespace rimes::account {
 using Json = nlohmann::json;
@@ -22,12 +25,25 @@ private:
     int fd_;
 };
 
-// The name is an abstract one, so nothing is left behind when a process dies, and it can be
-// taken only once: that is what keeps rimes-account single. It follows from the user's data
-// folder. Whoever answers has to be this user: the system says who that is.
-Handle Listen();                     // empty while another one has the name
-Handle Connect();                    // empty when nobody answers
-Handle Accept(const Handle& listener); // empty for a stranger
+// The socket is a file in a folder that only this user can enter, so that nobody else can take
+// its place, and a program in a sandbox or a container does not find it: $XDG_RUNTIME_DIR, or
+// else the user's data folder. The lock beside it keeps rimes-account single; it goes with the
+// process, however that ends, and a socket that a dead one left behind is then replaced.
+class Listener {
+public:
+    ~Listener() { Close(); }
+    // Empty while another one is there. Throws when there is no safe place.
+    static std::unique_ptr<Listener> Open();
+    int get() const { return handle_.get(); }
+    Handle Accept(); // empty for a stranger
+    void Close();    // nobody can come any more; no other one begins before this process ends
+private:
+    explicit Listener(const std::filesystem::path& folder);
+    runtime::PrivateDirectory folder_;
+    Handle place_, handle_;
+    std::optional<runtime::FileLock> lock_;
+};
+Handle Connect(); // empty when nobody answers
 
 class Line {
 public:

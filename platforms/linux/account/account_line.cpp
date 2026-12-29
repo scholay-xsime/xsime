@@ -1,29 +1,44 @@
 #include "account_line.hpp"
-#include "private_files.hpp"
 #include <algorithm>
 #include <array>
 #include <cerrno>
-#include <cstring>
+#include <cstdio>
+#include <cstdlib>
+#include <fcntl.h>
 #include <poll.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/un.h>
+#include <thread>
 #include <unistd.h>
 
 namespace rimes::account {
 namespace {
 constexpr std::size_t kLongest = 4 * 1024 * 1024; // a whole answer, or a question with pictures
 
-struct Address {
-    sockaddr_un value{};
-    socklen_t size = 0;
-};
-Address Name() {
-    const auto name = "org.scholay.rimes.account." + runtime::Sha256(runtime::UserRoot().lexically_normal().string()).substr(0, 32);
-    Address address;
-    address.value.sun_family = AF_UNIX;
-    std::memcpy(address.value.sun_path + 1, name.data(), name.size()); // the zero in front makes it abstract
-    address.size = static_cast<socklen_t>(offsetof(sockaddr_un, sun_path) + 1 + name.size());
+constexpr char kSocket[] = "socket";
+
+// Every program has to come to the same answer, also one that was started without $XDG_RUNTIME_DIR.
+std::filesystem::path Folder() {
+    const auto root = runtime::UserRoot().lexically_normal();
+    const char* given = std::getenv("XDG_RUNTIME_DIR");
+    for (const std::filesystem::path place : {std::string(given ? given : ""), "/run/user/" + std::to_string(geteuid())}) {
+        std::error_code error;
+        const auto real = place.is_absolute() ? std::filesystem::canonical(place, error) : std::filesystem::path();
+        struct stat status {};
+        // Where others can write, they could put a folder of their own in the way.
+        if (real.empty() || error || stat(real.c_str(), &status) != 0 || status.st_uid != geteuid() || (status.st_mode & 022) != 0) continue;
+        return real / ("xsime-account-" + runtime::Sha256(root.string()).substr(0, 16));
+    }
+    return root / "service/run";
+}
+Handle Place(const std::filesystem::path& folder) { return Handle(open(folder.c_str(), O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)); }
+// By the folder that is held open: a path of any length has room in it.
+sockaddr_un Address(const Handle& place) {
+    sockaddr_un address{};
+    address.sun_family = AF_UNIX;
+    std::snprintf(address.sun_path, sizeof address.sun_path, "/proc/self/fd/%d/%s", place.get(), kSocket);
     return address;
 }
 Handle Socket() {
@@ -43,20 +58,44 @@ void Handle::Reset() {
     if (fd_ >= 0) close(std::exchange(fd_, -1));
 }
 
-Handle Listen() {
+Listener::Listener(const std::filesystem::path& folder) : folder_(folder), place_(Place(folder)) {}
+std::unique_ptr<Listener> Listener::Open() {
+    std::unique_ptr<Listener> listener(new Listener(Folder()));
+    const auto& place = listener->place_;
+    for (const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(5);;) {
+        try {
+            listener->lock_.emplace(listener->folder_.Lock(false, "lock"));
+            break;
+        } catch (const runtime::StorageBusy&) {}
+        // With its socket the other one is there to stay. Without, it is about to end.
+        if (faccessat(place.get(), kSocket, F_OK, AT_SYMLINK_NOFOLLOW) == 0 || std::chrono::steady_clock::now() >= end) return nullptr;
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    unlinkat(place.get(), kSocket, 0);
     auto handle = Socket();
-    const auto name = Name();
-    if (!handle || bind(handle.get(), reinterpret_cast<const sockaddr*>(&name.value), name.size) != 0 || listen(handle.get(), 16) != 0) return Handle();
-    return handle;
+    const auto address = Address(place);
+    if (!handle || bind(handle.get(), reinterpret_cast<const sockaddr*>(&address), sizeof address) != 0 || listen(handle.get(), 16) != 0)
+        throw std::runtime_error("The account's socket cannot be made");
+    listener->handle_ = std::move(handle);
+    return listener;
+}
+void Listener::Close() {
+    if (!handle_) return;
+    unlinkat(place_.get(), kSocket, 0);
+    handle_.Reset();
 }
 Handle Connect() {
-    auto handle = Socket();
-    const auto name = Name();
-    if (!handle || connect(handle.get(), reinterpret_cast<const sockaddr*>(&name.value), name.size) != 0 || !IsThisUser(handle.get())) return Handle();
-    return handle;
+    try {
+        const runtime::PrivateDirectory folder(Folder()); // this user's own, or it throws
+        const auto place = Place(folder.Path());
+        const auto address = Address(place);
+        auto handle = Socket();
+        if (handle && connect(handle.get(), reinterpret_cast<const sockaddr*>(&address), sizeof address) == 0 && IsThisUser(handle.get())) return handle;
+    } catch (const std::exception&) {}
+    return Handle();
 }
-Handle Accept(const Handle& listener) {
-    Handle handle(accept4(listener.get(), nullptr, nullptr, SOCK_CLOEXEC));
+Handle Listener::Accept() {
+    Handle handle(accept4(handle_.get(), nullptr, nullptr, SOCK_CLOEXEC));
     const timeval patience{5, 0};
     if (handle) setsockopt(handle.get(), SOL_SOCKET, SO_SNDTIMEO, &patience, sizeof patience);
     return handle && IsThisUser(handle.get()) ? std::move(handle) : Handle();

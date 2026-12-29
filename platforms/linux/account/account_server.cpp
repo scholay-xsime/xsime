@@ -2,6 +2,7 @@
 #include "built_in_ai.hpp"
 #include "codex_channel.hpp"
 #include "service_bridge.hpp"
+#include <algorithm>
 #include <condition_variable>
 #include <gio/gio.h>
 #include <poll.h>
@@ -18,13 +19,16 @@ constexpr char kNoKeyring[] = "这台电脑没有可用的密码库，无法保�
 constexpr char kLockedKeyring[] = "系统的密码库（钥匙环）没有解锁，读不到保存的登录。请解锁后再试。";
 constexpr char kStoreLocked[] = "store_locked";
 constexpr std::size_t kMostConnections = 24;
+// What XSIME's programs ask for, besides "watch". ServiceBridge knows more than that.
+constexpr const char* kCalls[] = {"state", "showAccount", "load", "clearError", "signIn", "cancelSignIn", "answer", "signOut",
+                                  "deleteAccount", "confirmDeletedOnSite", "setImprovement", "forgetConversations", "ask"};
 
 class Server {
 public:
     explicit Server(ServerParts parts)
         : root_(parts.root), has_keyring_(std::move(parts.has_keyring)), quiet_(parts.quiet), settings_(root_ / "configuration"),
           bridge_(std::move(parts.service), [](const std::string& page) { return Connection::current && Connection::current->Open(page); }, [this] { Changed(); }) {}
-    void Run(Handle listener);
+    void Run(Listener& listener);
 
 private:
     // One connection carries one call.
@@ -81,7 +85,7 @@ private:
 };
 thread_local Server::Connection* Server::Connection::current = nullptr;
 
-void Server::Run(Handle listener) {
+void Server::Run(Listener& listener) {
     for (;;) {
         // Only for the session bus: when that goes, so does the session, and GIO ends this process.
         while (g_main_context_iteration(nullptr, FALSE)) {}
@@ -98,7 +102,7 @@ void Server::Run(Handle listener) {
         }
         pollfd one{listener.get(), POLLIN, 0};
         if (poll(&one, 1, 1000) <= 0) continue;
-        auto handle = Accept(listener);
+        auto handle = listener.Accept();
         if (!handle) continue;
         const std::lock_guard<std::mutex> lock(mutex_);
         // After an update the new program answers. The caller was not greeted and starts it.
@@ -115,7 +119,7 @@ void Server::Run(Handle listener) {
             left_.notify_all();
         }).detach();
     }
-    listener.Reset();
+    listener.Close();
     bridge_.Close();
     std::unique_lock<std::mutex> lock(mutex_);
     for (auto* connection : connections_) connection->line.Shutdown();
@@ -208,6 +212,8 @@ void Server::SyncProviders() {
 }
 
 Json Server::Answer(const std::string& name, const Json& arguments, Connection& connection, const CancelToken& cancel) {
+    if (std::none_of(std::begin(kCalls), std::end(kCalls), [&](const char* call) { return name == call; }))
+        return {{"error", {{"kind", "argument"}, {"code", "argument"}, {"message", "no such call"}}}};
     if (name == "state") return {{"result", State()["state"]}};
     if (name != "ask") {
         auto reply = Json::parse(bridge_.Call(name, arguments.dump(), {}, cancel));
@@ -239,8 +245,8 @@ Json Server::Answer(const std::string& name, const Json& arguments, Connection& 
 }
 } // namespace
 
-void Serve(Handle listener, ServerParts parts) {
+void Serve(Listener& listener, ServerParts parts) {
     Server server(std::move(parts));
-    server.Run(std::move(listener));
+    server.Run(listener);
 }
 } // namespace rimes::account

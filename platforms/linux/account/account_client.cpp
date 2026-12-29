@@ -40,7 +40,7 @@ bool Launch() {
     return true;
 }
 // A connection that was greeted: one that ends itself just now does not greet.
-std::unique_ptr<Line> Reach(const std::atomic<bool>& cancelled) {
+std::unique_ptr<Line> Reach(const std::atomic<bool>& cancelled, bool may_launch = true) {
     const auto end = Clock::now() + 10s;
     auto launch_at = Clock::now();
     while (!cancelled.load() && Clock::now() < end) {
@@ -51,6 +51,8 @@ std::unique_ptr<Line> Reach(const std::atomic<bool>& cancelled) {
             do got = line->Next(greeting, kStep);
             while (got == Line::Got::Nothing && !cancelled.load() && Clock::now() < end);
             if (got == Line::Got::Message) return line;
+        } else if (!may_launch) {
+            return nullptr;
         } else if (Clock::now() >= launch_at) {
             if (!Launch()) return nullptr;
             launch_at = Clock::now() + 3s;
@@ -62,11 +64,9 @@ std::unique_ptr<Line> Reach(const std::atomic<bool>& cancelled) {
 Reply Failure(const char* kind, const char* message) { return {false, {}, kind, kind, message}; }
 Reply Cancelled() { return Failure("cancelled", "已取消"); }
 Reply Unavailable() { return Failure("unavailable", "账号服务没有启动，请重新安装犀术IME 后再试。"); }
-} // namespace
-
-Reply Call(const std::string& name, const Json& arguments, const std::atomic<bool>& cancelled, const Hooks& hooks, std::chrono::milliseconds limit) {
+Reply Ask(const std::unique_ptr<Line>& line, const std::string& name, const Json& arguments, const std::atomic<bool>& cancelled, const Hooks& hooks,
+          std::chrono::milliseconds limit) {
     const auto end = Clock::now() + limit;
-    const auto line = Reach(cancelled);
     if (cancelled.load()) return Cancelled();
     if (!line || !line->Send({{"call", name}, {"arguments", arguments}})) return Unavailable();
     for (;;) {
@@ -91,6 +91,19 @@ Reply Call(const std::string& name, const Json& arguments, const std::atomic<boo
             return Unavailable();
         }
     }
+}
+} // namespace
+
+Reply Call(const std::string& name, const Json& arguments, const std::atomic<bool>& cancelled, const Hooks& hooks, std::chrono::milliseconds limit) {
+    return Ask(Reach(cancelled), name, arguments, cancelled, hooks, limit);
+}
+
+bool Answer(const std::string& address) {
+    const std::atomic<bool> cancelled{false};
+    const auto line = Reach(cancelled, false);
+    if (!line) return false;
+    const auto reply = Ask(line, "answer", {{"address", address}}, cancelled, {}, 10s);
+    return reply.ok && reply.result == true;
 }
 
 bool Watch(const std::atomic<bool>& cancelled, const std::function<void(const Json&)>& receive) {

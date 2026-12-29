@@ -88,7 +88,7 @@ int main(int argc, char**) {
     std::signal(SIGPIPE, SIG_IGN);
     umask(077);
     try {
-        auto listener = account::Listen();
+        const auto listener = account::Listener::Open();
         if (!listener) return 0; // another one is there already
         account::ServerParts parts;
         parts.root = runtime::UserRoot().lexically_normal();
@@ -112,7 +112,7 @@ int main(int argc, char**) {
         service::MakePrivateFolder(mine.folder);
         // It ends with the session, when its bus goes away.
         auto* bus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr);
-        account::Serve(std::move(listener), std::move(parts));
+        account::Serve(*listener, std::move(parts));
         if (bus) g_object_unref(bus);
         return 0;
     } catch (const std::exception&) {
