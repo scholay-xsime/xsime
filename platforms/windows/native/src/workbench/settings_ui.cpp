@@ -187,6 +187,7 @@ void SettingsUiHost::AccountChanged() {
     if (changed) Relayout();
   }
   account_->Refresh();
+  // Nothing of this object from here on: see the timer.
 }
 void SettingsUiHost::Open(HWND owner, bool visible) {
   owner_ = owner;
@@ -1237,9 +1238,10 @@ LRESULT CALLBACK SettingsUiHost::Procedure(HWND hwnd, UINT message,
       self->updating_controls_ = true;
       if (self->parity_ && self->parity_->Tick()) self->Relayout();
       self->updating_controls_ = false;
-      if (wparam == 11) self->AccountChanged();
       if (wparam == 11 && self->draft_.page == ui::SettingsPage::kPlugins) self->UpdatePlugins();
       if (wparam == 11 && self->draft_.page == ui::SettingsPage::kCapsule) self->UpdateCloud();
+      // Last: it may ask or tell something, and the program can end meanwhile.
+      if (wparam == 11) self->AccountChanged();
       return 0;
     case WM_APP + 73:
       self->Relayout();

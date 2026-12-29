@@ -390,7 +390,7 @@ struct AccountPage::Impl : std::enable_shared_from_this<AccountPage::Impl> {
 
   void Refresh() {
     const auto deletion = OpenDeletion();
-    if ((!visible && !deletion) || !actions.view) return;
+    if ((!visible && !deletion) || !actions.view || !IsWindow(hwnd)) return;
     const auto keep = shared_from_this();
     const auto view = actions.view();
     if (visible) {
