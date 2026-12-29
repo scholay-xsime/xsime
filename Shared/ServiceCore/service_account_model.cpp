@@ -227,7 +227,11 @@ void ServiceAccountModel::Load(const CancelToken& cancel) {
     }
     Change([&](ServiceAccountState& state) {
         clear(state);
-        if (state.phase != Phase::SignedIn) ForgetTheOffer(state);
+        if (state.phase != Phase::SignedIn || !state.credentials || !state.credentials->IsSameAccount(*stored)) {
+            // Another process has signed in. An answer about the account before is dropped.
+            ++session_;
+            ForgetTheOffer(state);
+        }
         state.credentials = std::move(stored);
         state.phase = Phase::SignedIn;
         state.loaded = true;
@@ -253,6 +257,8 @@ void ServiceAccountModel::Refresh(const CancelToken& cancel) {
         asked = session_;
         refreshing_ = asked;
     }
+    const auto before = account_->Credentials();
+    bool is_another = false;
     std::optional<ServiceError> failure;
     ServiceAiStatus status;
     try {
@@ -284,6 +290,13 @@ void ServiceAccountModel::Refresh(const CancelToken& cancel) {
             return;
         }
         if (stored) state.credentials = stored;
+        if (before && stored && !before->IsSameAccount(*stored)) {
+            // The offer may be the one of the account before.
+            is_another = true;
+            ++session_;
+            ForgetTheOffer(state);
+            return;
+        }
         state.ai = status.offer;
         state.ai_allowance = status.allowance;
         state.ai_model = status.model;
@@ -292,6 +305,7 @@ void ServiceAccountModel::Refresh(const CancelToken& cancel) {
         if (refresh_failure_ && state.error == refresh_failure_) state.error.reset();
         refresh_failure_.reset();
     });
+    if (is_another) Refresh(cancel);
 }
 
 void ServiceAccountModel::SignIn(const ServiceBrowser& browser) {

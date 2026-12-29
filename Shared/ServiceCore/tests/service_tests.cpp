@@ -1377,7 +1377,6 @@ TEST(model, ShowsAMembershipWhileItLasts) {
     CHECK(!model.Membership() && model.state().credentials->membership == kMember);
 }
 
-/// A site that knows nothing of memberships and does not serve `me` is as it was before.
 /// "No 犀术AI" is an answer of the service. Before there is one, the page knows nothing of it.
 TEST(model, NothingIsSaidOfTheAiBeforeTheServiceAnswers) {
     Setting setting;
@@ -1438,6 +1437,89 @@ TEST(model, NothingIsSaidOfTheAiBeforeTheServiceAnswers) {
     CHECK(model.state().ai_checked && model.state().ai && model.state().error->code == "network");
 }
 
+/// Another process of the app signs out, and in with another account.
+TEST(model, AnotherAccountStartsWithAnOfferOfItsOwn) {
+    Setting setting;
+    auto& site = *setting.site;
+    const auto account = setting.Account(), elsewhere = setting.Account();
+    const auto change_account = [&] {
+        elsewhere->SignOut();
+        site.Set([](auto& s) { s.passwordless = !s.passwordless, s.remaining = s.passwordless ? 5 : 298; });
+        setting.SignIn(*elsewhere);
+    };
+    ServiceAccountModel* shown = nullptr;
+    const ServiceAccountModel::Listener listener{[&] {
+                                                     if (!shown) return;
+                                                     const auto state = shown->state();
+                                                     if (state.phase != Phase::SignedIn || !state.ai_checked) return;
+                                                     CHECK_EQ_MSG(state.ai_allowance->remaining, state.credentials->email.empty() ? 5 : 298, "the allowance of the account that is named");
+                                                 },
+                                                 {}};
+    setting.SignIn(*account);
+    auto model = setting.Model(account, listener);
+    shown = &model;
+    model.Load();
+    CHECK(model.state().ai_checked && !model.state().credentials->email.empty());
+
+    // New tokens of the same account change nothing, also without a network.
+    setting.clock.Advance(3590);
+    (void)elsewhere->AccessToken();
+    site.Set([](auto& s) { s.offline = true; });
+    model.Load();
+    CHECK(model.state().ai_checked && model.state().ai_allowance->remaining == 298);
+    CHECK_EQ(model.state().credentials->access_token, site.access());
+    site.Set([](auto& s) { s.offline = false; });
+
+    // The service is not reached: nothing is known of the new account.
+    change_account();
+    site.Set([](auto& s) { s.offline = true; });
+    model.Load();
+    CHECK(model.state().credentials->email.empty() && !model.state().ai_checked && !model.state().ai && !model.state().ai_allowance);
+    site.Set([](auto& s) { s.offline = false; });
+    model.RefreshIfOlderThan(600);
+    CHECK(model.state().ai_checked && model.state().ai_allowance->remaining == 5);
+
+    // An answer for the account before is still on its way when the page is opened.
+    Gate asked, answer;
+    site.Set([&](auto& s) {
+        s.before_me = [&] {
+            asked.Open();
+            answer.Wait();
+        };
+    });
+    auto refresh = InBackground([&] { model.Refresh(); });
+    asked.Wait();
+    site.Set([](auto& s) { s.before_me = nullptr; });
+    change_account();
+    model.Load();
+    CHECK(model.state().ai_checked && model.state().ai_allowance->remaining == 298);
+    answer.Open();
+    refresh.get();
+    CHECK(model.state().ai_checked && model.state().ai_allowance->remaining == 298 && !model.state().credentials->email.empty() && !model.state().error);
+}
+
+/// The same while the service is being asked. Its answer is about the account before.
+TEST(model, AnAnswerForTheAccountBeforeDoesNotNameTheNewOne) {
+    Setting setting;
+    auto& site = *setting.site;
+    const auto account = setting.Account(), elsewhere = setting.Account();
+    setting.SignIn(*account);
+    auto model = setting.Model(account);
+    model.Load();
+    site.Set([&](auto& s) {
+        s.while_me_travels = [&] {
+            site.Set([](auto& now) { now.while_me_travels = nullptr, now.passwordless = true, now.remaining = 5; });
+            elsewhere->SignOut();
+            setting.SignIn(*elsewhere);
+        };
+    });
+    model.Refresh();
+    CHECK_EQ(account->Credentials()->DisplayName(), "LINUX DO · neo");
+    CHECK_EQ(model.state().credentials->DisplayName(), "LINUX DO · neo");
+    CHECK(model.state().ai_checked && model.state().ai_allowance->remaining == 5 && !model.state().error);
+}
+
+/// A site that knows nothing of memberships and does not serve `me` is as it was before.
 TEST(model, AtASiteWithoutMemberships) {
     Setting setting;
     const auto account = setting.Account();
