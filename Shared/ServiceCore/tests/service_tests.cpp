@@ -1332,6 +1332,66 @@ TEST(model, ShowsAMembershipWhileItLasts) {
 }
 
 /// A site that knows nothing of memberships and does not serve `me` is as it was before.
+/// "No 犀术AI" is an answer of the service. Before there is one, the page knows nothing of it.
+TEST(model, NothingIsSaidOfTheAiBeforeTheServiceAnswers) {
+    Setting setting;
+    auto& site = *setting.site;
+    const auto account = setting.Account();
+    ServiceAccountModel* shown = nullptr;
+    int unasked = 0;
+    bool goes_offline = false;
+    const ServiceAccountModel::Listener listener{[&] {
+                                                     if (!shown) return;
+                                                     const auto state = shown->state();
+                                                     if (state.phase != Phase::SignedIn) return;
+                                                     if (state.ai_checked) {
+                                                         CHECK_MSG(state.ai && state.ai_allowance, "there is an AI for this account");
+                                                         return;
+                                                     }
+                                                     CHECK(!state.ai && !state.ai_allowance && !state.ai_model);
+                                                     ++unasked;
+                                                     if (goes_offline) site.Set([](auto& s) { s.offline = true; });
+                                                 },
+                                                 {}};
+    auto model = setting.Model(account, listener);
+    shown = &model;
+    model.Load();
+    CHECK(model.state().phase == Phase::SignedOut && model.state().ai_checked);
+    model.SignIn(setting.Browser());
+    CHECK(unasked > 0 && model.state().ai_checked && model.state().ai);
+
+    // Signed in again over the first sign-in: what was known was of that one.
+    unasked = 0;
+    model.SignIn(setting.Browser());
+    CHECK(unasked > 0 && model.state().ai_checked && model.state().ai);
+
+    // The network goes just after the sign-in: it stays unknown, and the next look asks at once.
+    model.SignOut();
+    CHECK(model.state().phase == Phase::SignedOut && model.state().ai_checked);
+    goes_offline = true;
+    model.SignIn(setting.Browser());
+    CHECK(model.state().phase == Phase::SignedIn && !model.state().ai_checked && model.state().error->code == "network");
+    goes_offline = false;
+    site.Set([](auto& s) { s.offline = false; });
+    model.RefreshIfOlderThan(600);
+    CHECK(model.state().ai_checked && model.state().ai && !model.state().error);
+
+    // The same when this program finds a sign-in that another one of the app has made.
+    model.SignOut();
+    setting.SignIn(*account);
+    unasked = 0;
+    goes_offline = true;
+    model.Load();
+    CHECK(unasked > 0 && model.state().phase == Phase::SignedIn && !model.state().ai_checked);
+    // Known once, it stays while the page is opened again without a network.
+    goes_offline = false;
+    site.Set([](auto& s) { s.offline = false; });
+    model.Load();
+    site.Set([](auto& s) { s.offline = true; });
+    model.Load();
+    CHECK(model.state().ai_checked && model.state().ai && model.state().error->code == "network");
+}
+
 TEST(model, AtASiteWithoutMemberships) {
     Setting setting;
     const auto account = setting.Account();

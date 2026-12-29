@@ -81,7 +81,7 @@ if (user.WasUsed()) user.Start();
 | `SignedIn` | `credentials->DisplayName()`, `MembershipValidity`, `MembershipAiBenefit`, the allowance |
 | `busy` | the buttons disabled |
 | `error` | `service_text::Message`, then `ClearError()` |
-| `ai_checked`, `ai_allowance` | for each window `AllowanceTitle`, `AllowanceCount`, `AllowanceReset`; `AllowanceNote` once; `NoAllowance` when there are none; `ModelNotice(built_in_ai::ModelNotice(ai_model))` |
+| `ai_checked`, `ai_allowance` | nothing until `ai_checked`; then for each window `AllowanceTitle`, `AllowanceCount`, `AllowanceReset`; `AllowanceNote` once; `NoAllowance` when there are none; `ModelNotice(built_in_ai::ModelNotice(ai_model))` |
 | `Improvement()` | the switch `ImproveName` with `ImproveNote`; no value: no switch |
 
 **Signing in.** `page().SignIn([&](const std::string& url) { return sign_in_page.Open(url); })`

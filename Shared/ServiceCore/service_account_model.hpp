@@ -32,7 +32,8 @@ struct ServiceAccountState {
     std::optional<ServiceAiAllowance> ai_allowance = {};
     /// What the service says of the model behind its AI. `built_in_ai::ModelNotice` is what to show.
     std::optional<ServiceAiModelNotice> ai_model = {};
-    /// True once the service has been asked what it offers in this session.
+    /// True once the service has said what it offers in this session, and while nobody is signed
+    /// in. Until then `ai` says nothing: not that there is no AI.
     bool ai_checked = false;
     /// True once the stored session has been read: until then `phase` is a guess.
     bool loaded = false;
@@ -149,6 +150,8 @@ class ServiceAccountModel {
     bool HasEnded(const ServiceError& failure) const;
     /// Call with the lock held.
     void ShowSignedOut(ServiceAccountState& state);
+    /// For a sign-in that is new here: the service has not said yet what it offers this account.
+    void ForgetTheOffer(ServiceAccountState& state);
     void Left() const;
 
     Visits visits_;
