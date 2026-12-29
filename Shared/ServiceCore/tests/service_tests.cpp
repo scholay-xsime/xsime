@@ -1159,11 +1159,11 @@ TEST(model, TheSignInPageWaitsForItsAnswer) {
     // Opened a second time, the first page is given up.
     auto first = InBackground([&] { return CODE(page.Open("https://a.test")); });
     EVENTUALLY(pages == 3);
-    auto second = InBackground([&] { return page.Open("https://b.test"); });
+    auto second = InBackground([&] { return page.Open("https://b.test?state=b"); });
     CHECK_EQ(first.get(), "sign_in_cancelled");
     EVENTUALLY(pages == 4);
-    CHECK(page.Answer("b"));
-    CHECK_EQ(second.get(), "b");
+    CHECK(page.Answer("xsime://sign-in?code=c&state=b"));
+    CHECK_EQ(second.get(), "xsime://sign-in?code=c&state=b");
     CancelSource source;
     auto ending = InBackground([&] { return CODE(page.Open("https://c.test", source.token())); });
     EVENTUALLY(pages == 5);
@@ -1171,6 +1171,52 @@ TEST(model, TheSignInPageWaitsForItsAnswer) {
     CHECK_EQ(ending.get(), "cancelled");
     SignInPage broken([](const std::string&) { return false; });
     CHECK_EQ(CODE(broken.Open("https://a.test")), "sign_in_unavailable");
+}
+
+/// Any web page and any program can open `xsime://sign-in`. That must not end the user's sign-in.
+TEST(model, AForeignAddressDoesNotEndTheSignIn) {
+    Setting setting;
+    const auto account = setting.Account();
+    auto model = setting.Model(account);
+    std::string opened;
+    std::atomic<int> pages{0};
+    SignInPage page([&](const std::string& address) {
+        opened = address;
+        ++pages;
+        return true;
+    });
+    const auto begin = [&](int number) {
+        auto running = InBackground([&] { model.SignIn([&](const std::string& address) { return page.Open(address); }); });
+        EVENTUALLY(pages == number);
+        return running;
+    };
+    const auto state_of = [](const std::string& address) {
+        const auto items = Url::Parse(address)->QueryItems();
+        for (const auto& [name, value] : items)
+            if (name == "state") return value;
+        return std::string();
+    };
+    auto running = begin(1);
+    const std::string mine = state_of(opened);
+    REQUIRE(!mine.empty());
+    for (const auto& foreign : {std::string("xsime://sign-in?x"), std::string("xsime://sign-in"), std::string("xsime://sign-in?code=stolen&state=another"),
+                                std::string("xsime://sign-in?code=stolen"), std::string("xsime://sign-in?error=access_denied"), std::string("xsime://sign-in?error=access_denied&state=another"),
+                                std::string("xsime://sign-in?state=%zz&code=c"), "xsime://sign-in?state=" + mine, "xsime://sign-in?code=&state=" + mine,
+                                "xsime://other?code=c&state=" + mine, "https://sign-in?code=c&state=" + mine, std::string("nonsense"), std::string()})
+        CHECK_MSG(!page.Answer(foreign), foreign);
+    CHECK(model.state().phase == Phase::SigningIn && model.state().busy && !model.state().error);
+    CHECK_MSG(page.Answer(setting.site->Agree(opened)), "the real answer still finds the sign-in");
+    running.get();
+    CHECK(model.state().phase == Phase::SignedIn && !model.state().error);
+
+    // The user declines on the site's page: that is its own answer, and ends the wait.
+    model.SignOut();
+    running = begin(2);
+    CHECK_MSG(!page.Answer("xsime://sign-in?error=access_denied&state=" + mine), "the answer to the sign-in before");
+    // As Windows hands it over.
+    CHECK(page.Answer("xsime://sign-in/?error=access_denied&state=" + state_of(opened)));
+    running.get();
+    CHECK(model.state().phase == Phase::SignedOut && !model.state().error && !model.state().busy);
 }
 
 /// A program that ends, also when the page is only about to be opened.
@@ -1331,7 +1377,6 @@ TEST(model, ShowsAMembershipWhileItLasts) {
     CHECK(!model.Membership() && model.state().credentials->membership == kMember);
 }
 
-/// A site that knows nothing of memberships and does not serve `me` is as it was before.
 /// "No 犀术AI" is an answer of the service. Before there is one, the page knows nothing of it.
 TEST(model, NothingIsSaidOfTheAiBeforeTheServiceAnswers) {
     Setting setting;
@@ -1392,6 +1437,177 @@ TEST(model, NothingIsSaidOfTheAiBeforeTheServiceAnswers) {
     CHECK(model.state().ai_checked && model.state().ai && model.state().error->code == "network");
 }
 
+/// Another process of the app signs out, and in with another account.
+TEST(model, AnotherAccountStartsWithAnOfferOfItsOwn) {
+    Setting setting;
+    auto& site = *setting.site;
+    const auto account = setting.Account(), elsewhere = setting.Account();
+    const auto change_account = [&] {
+        elsewhere->SignOut();
+        site.Set([](auto& s) { s.passwordless = !s.passwordless, s.remaining = s.passwordless ? 5 : 298; });
+        setting.SignIn(*elsewhere);
+    };
+    ServiceAccountModel* shown = nullptr;
+    const ServiceAccountModel::Listener listener{[&] {
+                                                     if (!shown) return;
+                                                     const auto state = shown->state();
+                                                     if (state.phase != Phase::SignedIn || !state.ai_checked) return;
+                                                     CHECK_EQ_MSG(state.ai_allowance->remaining, state.credentials->email.empty() ? 5 : 298, "the allowance of the account that is named");
+                                                 },
+                                                 {}};
+    setting.SignIn(*account);
+    auto model = setting.Model(account, listener);
+    shown = &model;
+    model.Load();
+    CHECK(model.state().ai_checked && !model.state().credentials->email.empty());
+
+    // New tokens of the same account change nothing, also without a network.
+    setting.clock.Advance(3590);
+    (void)elsewhere->AccessToken();
+    site.Set([](auto& s) { s.offline = true; });
+    model.Load();
+    CHECK(model.state().ai_checked && model.state().ai_allowance->remaining == 298);
+    CHECK_EQ(model.state().credentials->access_token, site.access());
+    site.Set([](auto& s) { s.offline = false; });
+
+    // The service is not reached: nothing is known of the new account.
+    change_account();
+    site.Set([](auto& s) { s.offline = true; });
+    model.Load();
+    CHECK(model.state().credentials->email.empty() && !model.state().ai_checked && !model.state().ai && !model.state().ai_allowance);
+    site.Set([](auto& s) { s.offline = false; });
+    model.RefreshIfOlderThan(600);
+    CHECK(model.state().ai_checked && model.state().ai_allowance->remaining == 5);
+
+    // An answer for the account before is still on its way when the page is opened.
+    Gate asked, answer;
+    site.Set([&](auto& s) {
+        s.before_me = [&] {
+            asked.Open();
+            answer.Wait();
+        };
+    });
+    auto refresh = InBackground([&] { model.Refresh(); });
+    asked.Wait();
+    site.Set([](auto& s) { s.before_me = nullptr; });
+    change_account();
+    model.Load();
+    CHECK(model.state().ai_checked && model.state().ai_allowance->remaining == 298);
+    answer.Open();
+    refresh.get();
+    CHECK(model.state().ai_checked && model.state().ai_allowance->remaining == 298 && !model.state().credentials->email.empty() && !model.state().error);
+}
+
+/// The same while the service is being asked. Its answer is about the account before.
+TEST(model, AnAnswerForTheAccountBeforeDoesNotNameTheNewOne) {
+    Setting setting;
+    auto& site = *setting.site;
+    const auto account = setting.Account(), elsewhere = setting.Account();
+    setting.SignIn(*account);
+    auto model = setting.Model(account);
+    model.Load();
+    site.Set([&](auto& s) {
+        s.while_me_travels = [&] {
+            site.Set([](auto& now) { now.while_me_travels = nullptr, now.passwordless = true, now.remaining = 5; });
+            elsewhere->SignOut();
+            setting.SignIn(*elsewhere);
+        };
+    });
+    model.Refresh();
+    REQUIRE(account->Credentials() && model.state().credentials);
+    CHECK_EQ(account->Credentials()->DisplayName(), "LINUX DO · neo");
+    CHECK_EQ(model.state().credentials->DisplayName(), "LINUX DO · neo");
+    CHECK(model.state().ai_checked && model.state().ai_allowance->remaining == 5 && !model.state().error);
+}
+
+/// One of the two questions falls between the sign-out and the next sign-in. Nobody is to read
+/// "signed out" on the page of an account that is signed in.
+TEST(model, ASignInThatChangesWhileItIsLookedAtIsLookedAtAgain) {
+    for (const bool is_another : {true, false}) {
+        Setting setting;
+        auto& site = *setting.site;
+        const auto account = setting.Account(), elsewhere = setting.Account();
+        setting.SignIn(*account);
+        auto model = setting.Model(account);
+        model.Load();
+        Gate gone;
+        site.Set([&](auto& s) {
+            s.before_session = [&] {
+                site.Set([](auto& now) { now.before_session = nullptr; });
+                gone.Wait();
+            };
+            s.while_me_travels = [&] {
+                site.Set([](auto& now) { now.while_me_travels = nullptr; });
+                elsewhere->SignOut();
+                gone.Open();
+                std::this_thread::sleep_for(std::chrono::milliseconds(50)); // the other question fails
+                site.Set([&](auto& now) { now.passwordless = is_another, now.remaining = 5; });
+                setting.SignIn(*elsewhere);
+            };
+        });
+        model.Refresh();
+        const auto state = model.state();
+        CHECK_MSG(!state.error, state.error ? state.error->code : "");
+        CHECK(state.phase == Phase::SignedIn && state.credentials == account->Credentials());
+        CHECK_EQ(state.credentials->email.empty(), is_another);
+        CHECK(state.ai_checked && state.ai_allowance->remaining == 5);
+    }
+}
+
+/// The same while the tokens of the account before are being traded.
+TEST(model, ATradeForTheAccountBeforeLeavesTheNewOneAlone) {
+    Setting setting;
+    auto& site = *setting.site;
+    const auto account = setting.Account(), elsewhere = setting.Account();
+    setting.SignIn(*account);
+    auto model = setting.Model(account);
+    model.Load();
+    Gate gone, trading, is_new;
+    site.Set([&](auto& s) {
+        s.before_session = [&] {
+            site.Set([](auto& now) { now.before_session = nullptr; });
+            gone.Wait();
+        };
+        s.before_refresh = [&] {
+            trading.Open();
+            is_new.Wait();
+        };
+        // The sign-in is still on this device, and the site takes its tokens no more.
+        s.while_revoked_travels = [&] {
+            gone.Open();
+            trading.Wait();
+        };
+        s.while_me_travels = [&] {
+            site.Set([](auto& now) { now.while_me_travels = nullptr; });
+            elsewhere->SignOut();
+            site.Set([](auto& now) { now.passwordless = true, now.remaining = 5; });
+            setting.SignIn(*elsewhere);
+            is_new.Open();
+        };
+    });
+    model.Refresh();
+    const auto state = model.state();
+    CHECK_MSG(!state.error, state.error ? state.error->code : "");
+    REQUIRE(state.phase == Phase::SignedIn && state.credentials);
+    CHECK_EQ(state.credentials->DisplayName(), "LINUX DO · neo");
+    CHECK(state.credentials == account->Credentials() && state.ai_checked && state.ai_allowance->remaining == 5);
+}
+
+/// A service that takes no token at all is asked twice, and then it is said.
+TEST(model, AServiceThatTakesNoTokenIsNotAskedForEver) {
+    Setting setting;
+    const auto account = setting.Account();
+    setting.SignIn(*account);
+    auto model = setting.Model(account);
+    model.Load();
+    setting.site->Set([](auto& s) { s.takes_no_token = true; });
+    const int calls = setting.site->seen().me_calls;
+    model.Refresh();
+    CHECK(model.state().phase == Phase::SignedIn && model.state().error && model.state().error->IsUnauthorized());
+    CHECK(setting.site->seen().me_calls - calls <= 4);
+}
+
+/// A site that knows nothing of memberships and does not serve `me` is as it was before.
 TEST(model, AtASiteWithoutMemberships) {
     Setting setting;
     const auto account = setting.Account();

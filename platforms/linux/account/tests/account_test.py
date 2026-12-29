@@ -229,15 +229,17 @@ class SignedOut(AccountTest):
         self.assertEqual(self.site.paths, [])
 
     def test_a_wrong_answer(self):
+        """Every web page can open such an address: it ends nothing, and the right one still arrives."""
+        browser = self.probe("call", "signIn")
+        page = browser.next(lambda line: "open" in line)["open"]
         for wrong in ("xsime://sign-in?code=x&state=another", "xsime://elsewhere?code=x", "https://sign-in/?code=x", "nonsense"):
-            browser = self.probe("call", "signIn")
-            browser.next(lambda line: "open" in line)
-            self.result("answer", address=wrong)
-            self.assertEqual(browser.rest()[-1]["result"], False)
+            self.assertEqual(self.probe("answer", wrong).rest(), [False], wrong)
             state = self.state()
-            self.assertEqual(state["phase"], "signedOut")
-            self.assertEqual(state["error"]["message"], "登录页返回的内容与这次登录不符，已停止。请重新登录。")
+            self.assertEqual((state["phase"], state["error"]), ("signingIn", None), wrong)
         self.assertEqual(self.site.paths, [])
+        self.assertEqual(self.probe("answer", self.site.agree(page)).rest(), [True])
+        self.assertEqual(browser.rest()[-1]["result"], True)
+        self.assertEqual(self.state()["phase"], "signedIn")
 
     def test_one_process_for_all(self):
         probes = [self.probe("call", "state") for _ in range(8)]
