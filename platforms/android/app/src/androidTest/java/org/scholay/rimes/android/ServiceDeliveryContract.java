@@ -321,7 +321,7 @@ final class ServiceDeliveryContract {
         finally { contract.onMain(instrumentation,() -> made.get().close()); }
     }
     private void builtInAi(Instrumentation instrumentation,PracticeSite site,Fixture fixture) throws Exception {
-        onMain(instrumentation,() -> { check(((OpenAiSettings.Snapshot)get(fixture.service,"cometProfile")).builtIn,"the keyboard follows the account"); run(fixture); });
+        onMain(instrumentation,() -> { check(((OpenAiSettings.Snapshot)get(fixture.service,"cometProfile")).builtIn,"the keyboard follows the account: "+fixture.preferences.getString(BuiltInAi.KEY,"nothing")); run(fixture); });
         waitFor(instrumentation,fixture,PluginSession.Status.READY);
         onMain(instrumentation,() -> {
             check("第一句，第二句。".equals(fixture.plugins.snapshot(fixture.buffer).output) && get(fixture.service,"builtInJob")==null,"the answer is in the Buffer"); check(fixture.connection.attempts==0,"and goes nowhere by itself");

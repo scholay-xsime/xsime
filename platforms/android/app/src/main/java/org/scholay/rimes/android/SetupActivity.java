@@ -76,7 +76,7 @@ public final class SetupActivity extends SettingsActivity {
     @Override protected void onStop() { account.stop(); super.onStop(); }
     /** For the account, which changes while a page is open. */
     String shownPage() { return page; }
-    void redraw() { if(!destroyed && content!=null && content.isAttachedToWindow()) render(); }
+    void redraw() { if(!destroyed && content!=null && content.getRootView()==getWindow().getDecorView()) render(); }
     /** Goes back from this page if it is still the one shown. */
     void leave(String from) { if(page.equals(from)) getWindow().getDecorView().post(() -> { if(!destroyed && page.equals(from)) goBack(); }); }
     @Override protected void onSaveInstanceState(Bundle state) {

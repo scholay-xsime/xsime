@@ -222,7 +222,7 @@ final class UserAccount implements ServiceCore.Host {
     private static JSONObject json(String name,Object value) { JSONObject json=new JSONObject(); put(json,name,value); return json; }
     private static void put(JSONObject json,String name,Object value) { try { json.put(name,value); } catch(JSONException impossible) { throw new IllegalArgumentException(impossible); } }
     /** For a test: ends everything that is under way. */
-    void close() { ServiceCore open; synchronized(this) { closed=true; open=core; core=null; } if(open!=null) { call(open,"cancelSignIn",new JSONObject()); open.close(); } }
+    void close() { ServiceCore open; synchronized(this) { synchronized(reading) { closed=true; } open=core; core=null; } if(open!=null) { call(open,"cancelSignIn",new JSONObject()); open.close(); } }
 
     @Override public boolean openPage(String url) { return browser.open(url); }
     /** On a thread of the library's, or of ours after a call: the last one to read has the newest. */
@@ -239,7 +239,7 @@ final class UserAccount implements ServiceCore.Host {
     private void take(JSONObject json) {
         State next=new State(json);
         synchronized(reading) {
-            if(next.equals(state)) return;
+            if(closed || next.equals(state)) return;
             builtIn.follow(next); state=next;
         }
         main.post(() -> { List<Listener> all; synchronized(listeners) { all=new ArrayList<>(listeners); } for(Listener listener:all) listener.accountChanged(); });
