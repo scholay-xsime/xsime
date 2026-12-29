@@ -108,6 +108,9 @@ also words the refusal of the safety review and names the time a used-up period 
 any failure take what `progress` showed off the screen. The label `AiGenerated` stays beside every
 answer.
 
+意识流输入 sends what the user types by itself. It sets `question.while_typing`, and the service then
+does not keep the text. Nothing else sets it: a question the user asks is no such text.
+
 ## Page 我的设备
 
 `user.ShowDevices()` when it comes into view, then draw from `user.devices().State()`.
@@ -172,7 +175,7 @@ and the activity for `xsime://sign-in` calls `answer`.
 | `cancelSignIn`, `clearError` | | at once |
 | `signOut`, `confirmDeletedOnSite`, `forgetConversations` | | |
 | `deleteAccount` / `setImprovement` | `password` / `on` | whether it was done; if not, see `account.error` |
-| `ask` | `source`, `instruction`, `chat`, `thinking` (`off`, `minimal`, `low`, `medium`, `high`, `auto`) | the answer; takes a `Progress` and a `Cancellation` |
+| `ask` | `source`, `instruction`, `chat`, `thinking` (`off`, `minimal`, `low`, `medium`, `high`, `auto`), `whileTyping` (true or false) | the answer; takes a `Progress` and a `Cancellation` |
 | `wasUsed`, `start`, `stop`, `look`, `refresh` | | |
 | `rename` / `remove` | `name` / `device` | |
 | `showCode`, `allowPairing`, `declinePairing`, `closePairing` | | |

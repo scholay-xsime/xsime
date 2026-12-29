@@ -230,6 +230,7 @@ std::string ServiceBridge::Call(const std::string& name, const std::string& text
                  question.source = Argument(a, "source", "");
                  question.chat = Argument(a, "chat", "");
                  question.thinking = Thinking(Argument(a, "thinking", "minimal"));
+                 question.while_typing = a.contains("whileTyping") && Flag(a, "whileTyping");
                  return Json(service_.account().AskAi(question, progress ? progress : [](const std::string&, const std::string&) {}, cancel));
              }},
             // The devices

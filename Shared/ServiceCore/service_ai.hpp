@@ -22,6 +22,9 @@ struct AiQuestion {
     /// A whole question in the chat format, as JSON, for a caller that has more than one text:
     /// `messages` with several turns or pictures. `instruction` and `source` are not used then.
     std::string chat = {};
+    /// The text was sent by itself while the user types, as 意识流输入 does. The service then keeps
+    /// neither it nor the answer, unless the safety review refuses it. Nothing else says this.
+    bool while_typing = false;
 
     static constexpr std::size_t kMaximumSource = 64 * 1024;
 };
@@ -41,7 +44,8 @@ struct AnswerError : std::runtime_error {
 /// try them in. The last one is always to say nothing.
 std::vector<std::string> AiThinkingSpellings(AiThinking thinking);
 
-/// The body of a request in the messages format. Throws `AnswerError` for a text too long.
+/// The body of a request in the messages format. It says `while_typing` as it stands: whether the
+/// service knows the word is for `ServiceAccount::AskAi` to see. Throws `AnswerError` for a text too long.
 std::string AiRequestBody(const AiQuestion& question, std::string_view spelling);
 /// Turns a chat-format body into the messages format. System messages become `system`,
 /// picture parts become image blocks; fields that format has no place for are left out.

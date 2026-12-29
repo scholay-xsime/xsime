@@ -89,7 +89,9 @@ TEST(bridge, AccountAndAi) {
     const auto answer = Json::parse(page.bridge->Call("ask", Json{{"instruction", "译"}, {"source", "hello"}}.dump(), [&](const std::string& text, const std::string&) { shown = text; }));
     CHECK_EQ(answer["result"], "你好");
     CHECK_EQ(shown, "你好");
-    const auto refused = page.Ask("ask", {{"source", "x"}})["error"];
+    CHECK(!Json::parse(page.site->account.seen().ai_bodies.back()).contains("request_source"));
+    const auto refused = page.Ask("ask", {{"source", "x"}, {"whileTyping", true}})["error"];
+    CHECK(Json::parse(page.site->account.seen().ai_bodies.back()).at("request_source") == "typing");
     CHECK(refused["kind"] == "service" && refused["code"] == "ai_content_refused");
     CHECK_EQ(refused["message"], built_in_ai::Message(ServiceError(403, "ai_content_refused"), std::nullopt, 0, true));
     CancelSource source;

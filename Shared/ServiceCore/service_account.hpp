@@ -187,6 +187,7 @@ class ServiceAccount {
     /// to ask for `question.thinking` when the service does not take one. Throws the service's
     /// refusal as a `ServiceError`, which `Explain` words, and `AnswerError` for an answer that is
     /// not whole. On either, what `progress` showed is to be taken off the screen.
+    /// `question.while_typing` is said only to a service that offers the choice `improvement`.
     std::string AskAi(const AiQuestion& question, const AiProgress& progress, const CancelToken& cancel = {});
     /// Has the service delete the questions and answers it kept of this account to improve the
     /// answers. It asks the model nothing and uses up no request, and it leaves the account's
