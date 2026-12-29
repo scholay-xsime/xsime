@@ -146,6 +146,9 @@ class ServiceAccountModel {
     void Close() { visits_.WaitForOthers(); }
 
   private:
+    /// Asks the service once. True when another process changed the sign-in meanwhile, so that the
+    /// answer says little: then ask again. Never when `is_last`.
+    bool Ask(bool is_last, const CancelToken& cancel);
     void Change(const std::function<void(ServiceAccountState&)>& change);
     /// Runs one user action, recording its error and clearing the session when it has ended.
     void Run(const std::function<void()>& action);

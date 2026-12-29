@@ -1514,9 +1514,97 @@ TEST(model, AnAnswerForTheAccountBeforeDoesNotNameTheNewOne) {
         };
     });
     model.Refresh();
+    REQUIRE(account->Credentials() && model.state().credentials);
     CHECK_EQ(account->Credentials()->DisplayName(), "LINUX DO · neo");
     CHECK_EQ(model.state().credentials->DisplayName(), "LINUX DO · neo");
     CHECK(model.state().ai_checked && model.state().ai_allowance->remaining == 5 && !model.state().error);
+}
+
+/// One of the two questions falls between the sign-out and the next sign-in. Nobody is to read
+/// "signed out" on the page of an account that is signed in.
+TEST(model, ASignInThatChangesWhileItIsLookedAtIsLookedAtAgain) {
+    for (const bool is_another : {true, false}) {
+        Setting setting;
+        auto& site = *setting.site;
+        const auto account = setting.Account(), elsewhere = setting.Account();
+        setting.SignIn(*account);
+        auto model = setting.Model(account);
+        model.Load();
+        Gate gone;
+        site.Set([&](auto& s) {
+            s.before_session = [&] {
+                site.Set([](auto& now) { now.before_session = nullptr; });
+                gone.Wait();
+            };
+            s.while_me_travels = [&] {
+                site.Set([](auto& now) { now.while_me_travels = nullptr; });
+                elsewhere->SignOut();
+                gone.Open();
+                std::this_thread::sleep_for(std::chrono::milliseconds(50)); // the other question fails
+                site.Set([&](auto& now) { now.passwordless = is_another, now.remaining = 5; });
+                setting.SignIn(*elsewhere);
+            };
+        });
+        model.Refresh();
+        const auto state = model.state();
+        CHECK_MSG(!state.error, state.error ? state.error->code : "");
+        CHECK(state.phase == Phase::SignedIn && state.credentials == account->Credentials());
+        CHECK_EQ(state.credentials->email.empty(), is_another);
+        CHECK(state.ai_checked && state.ai_allowance->remaining == 5);
+    }
+}
+
+/// The same while the tokens of the account before are being traded.
+TEST(model, ATradeForTheAccountBeforeLeavesTheNewOneAlone) {
+    Setting setting;
+    auto& site = *setting.site;
+    const auto account = setting.Account(), elsewhere = setting.Account();
+    setting.SignIn(*account);
+    auto model = setting.Model(account);
+    model.Load();
+    Gate gone, trading, is_new;
+    site.Set([&](auto& s) {
+        s.before_session = [&] {
+            site.Set([](auto& now) { now.before_session = nullptr; });
+            gone.Wait();
+        };
+        s.before_refresh = [&] {
+            trading.Open();
+            is_new.Wait();
+        };
+        // The sign-in is still on this device, and the site takes its tokens no more.
+        s.while_revoked_travels = [&] {
+            gone.Open();
+            trading.Wait();
+        };
+        s.while_me_travels = [&] {
+            site.Set([](auto& now) { now.while_me_travels = nullptr; });
+            elsewhere->SignOut();
+            site.Set([](auto& now) { now.passwordless = true, now.remaining = 5; });
+            setting.SignIn(*elsewhere);
+            is_new.Open();
+        };
+    });
+    model.Refresh();
+    const auto state = model.state();
+    CHECK_MSG(!state.error, state.error ? state.error->code : "");
+    REQUIRE(state.phase == Phase::SignedIn && state.credentials);
+    CHECK_EQ(state.credentials->DisplayName(), "LINUX DO · neo");
+    CHECK(state.credentials == account->Credentials() && state.ai_checked && state.ai_allowance->remaining == 5);
+}
+
+/// A service that takes no token at all is asked twice, and then it is said.
+TEST(model, AServiceThatTakesNoTokenIsNotAskedForEver) {
+    Setting setting;
+    const auto account = setting.Account();
+    setting.SignIn(*account);
+    auto model = setting.Model(account);
+    model.Load();
+    setting.site->Set([](auto& s) { s.takes_no_token = true; });
+    const int calls = setting.site->seen().me_calls;
+    model.Refresh();
+    CHECK(model.state().phase == Phase::SignedIn && model.state().error && model.state().error->IsUnauthorized());
+    CHECK(setting.site->seen().me_calls - calls <= 4);
 }
 
 /// A site that knows nothing of memberships and does not serve `me` is as it was before.
