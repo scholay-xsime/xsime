@@ -220,20 +220,22 @@ TEST(account, AnAnswerThatIsNotOursSignsNobodyIn) {
   CHECK_MSG(!program.service->Answer("xsime://sign-in/?code=a&state=b"), "nobody is signing in");
   for (const auto* address : {"xsime://sign-in/?code=stolen&state=somebody", "xsime://other/?code=a", "xsime://sign-in"}) {
     program.AwaitBrowser();
-    program.service->Answer(address);
+    CHECK_MSG(!program.service->Answer(address), address);
     Sleep(0.05);
+    CHECK_MSG(program.service->View().state.phase == Phase::SigningIn, "it goes on waiting");
+    CHECK_MSG(!program.service->View().state.error, address);
     program.service->CancelSignIn();
     program.Settled();
     CHECK_MSG(program.service->View().state.phase == Phase::SignedOut, address);
     CHECK_MSG(program.site->account.seen().device_names.empty(), address);
-    const auto error = program.service->View().state.error;
-    if (error) CHECK_MSG(Has(program.Items(), service_text::Message(*error, true)), address);
+    CHECK_MSG(!program.service->View().state.error, address);
   }
+  // Every web page can open such an address: the user's own answer still counts.
   program.AwaitBrowser();
-  CHECK(program.service->Answer("xsime://sign-in/?code=stolen&state=somebody"));
+  CHECK(!program.service->Answer("xsime://sign-in/?code=stolen&state=somebody"));
+  CHECK(program.service->Answer(program.Agreed()));
   program.Settled();
-  REQUIRE(program.service->View().state.error);
-  CHECK_EQ(program.service->View().state.error->code, "sign_in_mismatch");
+  CHECK(program.service->View().state.phase == Phase::SignedIn);
 }
 
 TEST(account, WithoutABrowserItSaysSo) {

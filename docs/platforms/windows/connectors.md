@@ -37,7 +37,8 @@ The password is typed in the system browser. Its answer comes back on
 `xsime://sign-in`, which the installer registers for the current user as
 `RimesBroker.exe --open-address "%1"`. That process hands the address to the running
 Broker over the authenticated pipe (`sign_in_answer`) and ends. An address nobody
-waits for only opens the settings. It is never logged or repeated in an error. The
+waits for, or one that does not belong to the page that is open, only opens the
+settings; a sign-in under way goes on waiting. It is never logged or repeated in an error. The
 sandboxed `.input` pipe refuses it.
 
 The Broker is a console program for the sake of its diagnostic commands. Its manifest
