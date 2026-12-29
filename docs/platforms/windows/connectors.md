@@ -26,6 +26,25 @@ discovery and route status, with unavailable actions disabled. Switching sidebar
 remembers each subpage for the settings host lifetime. Small windows scroll the detail
 content; disabled gateway configuration is dimmed and cannot be copied.
 
+## Account and 犀术AI
+
+设置 > 账号 stands on `Shared/ServiceCore` (WinHTTP, DPAPI, libsodium). Only the
+interactive Broker has an `AccountService`: it opens `%LOCALAPPDATA%/RIMES/Service`
+lazily, works on its own threads and is the one process that calls `Start`. Nothing
+exists there for a user who never signed in, and no key or candidate path waits for it.
+
+The password is typed in the system browser. Its answer comes back on
+`xsime://sign-in`, which the installer registers for the current user as
+`RimesBroker.exe --open-address "%1"`. That process hands the address to the running
+Broker over the authenticated pipe (`sign_in_answer`) and ends. An address nobody
+waits for only opens the settings. It is never logged or repeated in an error. The
+sandboxed `.input` pipe refuses it.
+
+犀术AI is one more OpenAI-compatible connection, `xsime-ai`, without a key: the
+account answers for it. `SyncServiceAi` adds and removes it with the sign-in and makes
+it the text model only where nobody uses another one; `text_ai_choice` keeps what the
+user chose. An editor cannot change or delete the entry. 意识流输入 does not use it.
+
 The local gateway binds only `127.0.0.1:47700`. `GET /v1/health` is inert;
 `POST /v1/inbound` and `POST /mcp` require a dedicated bearer credential. Host and
 Origin checks, bounded HTTP/JSON parsing, receive deadlines and exclusive binding
