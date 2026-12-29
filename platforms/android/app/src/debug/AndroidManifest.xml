@@ -4,7 +4,7 @@
     <!-- The external CI host must survive replacement of this disposable app.
          Only the debug APK exposes its real updater page; release keeps the
          main manifest's exported=false and all install verification remains. -->
-    <application>
+    <application android:networkSecurityConfig="@xml/network_security_config">
         <activity android:name=".AppUpdateActivity" android:exported="true"
             tools:replace="android:exported" />
     </application>
