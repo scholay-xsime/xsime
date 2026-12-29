@@ -1484,6 +1484,7 @@ LRESULT CALLBACK SettingsUiHost::Procedure(HWND hwnd, UINT message,
                                dpi);
       limits->ptMinTrackSize = {min_client.right - min_client.left,
                                 min_client.bottom - min_client.top};
+      if (self->fixed_dpi_) limits->ptMaxTrackSize = {8192, 8192};
       return 0;
     }
     case WM_SIZE:

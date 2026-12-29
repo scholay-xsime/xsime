@@ -90,6 +90,7 @@ inline void ExportAccount(const std::filesystem::path& directory, IWICImagingFac
   member.uses_service_ai = true;
   auto plain = member;
   plain.membership.reset(); plain.uses_service_ai = false; plain.state.credentials->email.clear();
+  plain.state.credentials->identities = {{"google", "somebody"}};
   plain.state.ai_allowance = service::ServiceAiAllowance(20, 0, std::vector<service::ServiceAiWindow>{{service::ServiceAiPeriod::Month, 20, 0, now + 9 * 86400}});
   const std::pair<const wchar_t*, workbench::AccountView> states[] = {
       {L"signed-out", out}, {L"waiting", waiting}, {L"unreadable", offline}, {L"deleted", deleted}, {L"member", member}, {L"used-up", plain}};
@@ -102,8 +103,8 @@ inline void ExportAccount(const std::filesystem::path& directory, IWICImagingFac
     RECT outer{0, 0, MulDiv(980, dpi, 96), MulDiv(680, dpi, 96)};
     AdjustWindowRectExForDpi(&outer, WS_OVERLAPPEDWINDOW, FALSE, 0, dpi);
     RECT place{0, 0, outer.right - outer.left, outer.bottom - outer.top};
-    SetWindowPos(settings.hwnd(), nullptr, 0, 0, place.right, place.bottom, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     settings.FixScale(dpi);
+    SetWindowPos(settings.hwnd(), nullptr, 0, 0, place.right, place.bottom, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     const auto page = FindWindowExW(settings.hwnd(), nullptr, L"Rimes.AccountPage", nullptr);
     if (!page) throw std::runtime_error("account page missing");
     for (const bool end : {false, true}) {
@@ -132,6 +133,9 @@ inline void ExportAccount(const std::filesystem::path& directory, IWICImagingFac
     box.right = box.left + MulDiv(box.right - box.left, wanted, own);
     box.bottom = box.top + MulDiv(box.bottom - box.top, wanted, own);
     SendMessageW(window, WM_DPICHANGED, MAKEWPARAM(dpi, dpi), reinterpret_cast<LPARAM>(&box));
+    // A new window reaches the desktop's own picture of it a moment later.
+    for (const auto until = GetTickCount64() + 400; GetTickCount64() < until; Sleep(5))
+      for (MSG next{}; PeekMessageW(&next, nullptr, 0, 0, PM_REMOVE);) { TranslateMessage(&next); DispatchMessageW(&next); }
     workbench::SaveWindowPicture(window, directory / (L"account-delete-" + std::wstring(view.state.credentials->HasPassword() ? L"password" : L"on-site") +
                                                       (theme ? L"-day" : L"-night") + (dpi == 96 ? L"-100" : L"-150") + L".png"));
     DestroyWindow(window);
