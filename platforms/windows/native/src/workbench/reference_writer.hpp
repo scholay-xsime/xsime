@@ -20,8 +20,6 @@ std::string LoadReferenceKey();
 bool SaveReferenceKey(const std::string& key, std::string* error);  // empty removes it
 void ShowReferenceKey(HWND owner, ui::ThemeId theme);
 
-using TextGenerator = std::function<bool(const Settings&, const Generation&, const std::function<bool(const std::string&)>&,
-    const std::function<bool()>&, std::string*)>;
 // `job` names the connector; its source is the viewpoint. `status` gets each step in words.
 bool WriteWithReferences(const TextGenerator&, const PaperSearch&, const Settings&, const Generation& job, std::string key,
     const std::function<bool(const std::string&)>& status, const std::function<bool()>& cancelled, std::string* text, std::string* error);

@@ -104,6 +104,12 @@ add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../../Shared/ProductDocuments" 
 add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../../Shared/MailCore" "mail-core")
 # The cloud-folder format and engine all desktops share.
 add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../../Shared/CapsuleSync" "capsule-sync")
+# The account, 犀术AI and the user's own devices, with WinHTTP, DPAPI and a static libsodium.
+# Its own suites run in service-core.yml, for both architectures, so they stay out of this tree.
+block()
+    set(BUILD_TESTING OFF)
+    add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../../Shared/ServiceCore" "service-core")
+endblock()
 
 set(rimes_core_sources
     src/core/broker_protocol.cpp
@@ -159,6 +165,8 @@ add_library(RimesWorkbench STATIC
     src/workbench/metrics.cpp
     src/workbench/metrics_articles.cpp
     src/workbench/metrics_ui.cpp
+    src/workbench/account_service.cpp
+    src/workbench/account_page.cpp
     src/workbench/window.cpp
     src/workbench/local_gateway.cpp
     src/workbench/buffer_anchor.cpp
@@ -179,7 +187,7 @@ add_library(RimesWorkbench STATIC
     src/peripherals/mail_platform.cpp
     src/peripherals/mail_view.cpp
 )
-target_link_libraries(RimesWorkbench PUBLIC RimesMailCore RimesCapsuleSync secur32 dnsapi RimesProductDocuments RimesCore RimesEngine RimesSchemeImport RimesTypingMaterials comdlg32 winhttp ws2_32 bcrypt crypt32 advapi32 user32 d2d1 dwrite shell32 wtsapi32 ole32 oleaut32 uuid comctl32 gdi32 msimg32 dwmapi windowscodecs icu normaliz imm32 mfuuid runtimeobject uxtheme)
+target_link_libraries(RimesWorkbench PUBLIC RimesMailCore RimesCapsuleSync XsimeServicePlatform secur32 dnsapi RimesProductDocuments RimesCore RimesEngine RimesSchemeImport RimesTypingMaterials comdlg32 winhttp ws2_32 bcrypt crypt32 advapi32 user32 d2d1 dwrite shell32 wtsapi32 ole32 oleaut32 uuid comctl32 gdi32 msimg32 dwmapi windowscodecs icu normaliz imm32 mfuuid runtimeobject uxtheme)
 target_include_directories(RimesWorkbench SYSTEM PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/third_party")
 rimes_harden_target(RimesWorkbench)
 
@@ -494,6 +502,16 @@ if(RIMES_BUILD_TESTS)
     rimes_use_utf8_paths(RimesUserLexiconTests)
     add_test(NAME RimesUserLexicon COMMAND RimesUserLexiconTests)
     set_tests_properties(RimesUserLexicon PROPERTIES TIMEOUT 30)
+    # Against ServiceCore's own stand-ins: no network, no browser, no user's data.
+    add_executable(RimesAccountTests
+        src/workbench/account_tests.cpp
+        ../../../Shared/ServiceCore/tests/harness.cpp
+    )
+    target_link_libraries(RimesAccountTests PRIVATE RimesWorkbench ws2_32)
+    rimes_harden_target(RimesAccountTests)
+    rimes_use_utf8_paths(RimesAccountTests)
+    add_test(NAME RimesAccount COMMAND RimesAccountTests)
+    set_tests_properties(RimesAccount PROPERTIES TIMEOUT 180)
     add_executable(RimesLexiconReviewTests src/workbench/lexicon_review_tests.cpp)
     target_link_libraries(RimesLexiconReviewTests PRIVATE RimesWorkbench)
     rimes_harden_target(RimesLexiconReviewTests)
@@ -635,7 +653,7 @@ if(RIMES_BUILD_TESTS)
 
     add_test(NAME RimesBrokerHelp COMMAND RimesBroker --help)
     set_tests_properties(RimesBrokerHelp PROPERTIES
-        TIMEOUT 10 PASS_REGULAR_EXPRESSION "--settings")
+        TIMEOUT 10 PASS_REGULAR_EXPRESSION "--open-address")
 
     # Fail-open contract for a disconnected BrokerClient. Does not launch a
     # Broker or touch Session 1; safe as a default CTest.
@@ -826,7 +844,7 @@ endforeach()
 
 # The same licensed vector glyphs are embedded in production and UI fixtures.
 configure_file(src/fluent_icons.rc.in generated/fluent_icons.rc @ONLY)
-foreach(icon_target RimesBroker RimesVisualPreview RimesSettingsUiTests RimesSurfaceTests RimesE2EBroker RimesMetricsUiTests RimesUiCommandTests RimesPeripheralTests)
+foreach(icon_target RimesBroker RimesVisualPreview RimesSettingsUiTests RimesSurfaceTests RimesE2EBroker RimesMetricsUiTests RimesUiCommandTests RimesPeripheralTests RimesAccountTests)
     if(TARGET ${icon_target})
         target_sources(${icon_target} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated/fluent_icons.rc")
     endif()

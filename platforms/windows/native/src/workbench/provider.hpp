@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 
 #include "model.hpp"
@@ -16,6 +17,9 @@ struct ConnectionProfile {
 struct Settings {
   std::vector<ConnectionProfile> connections;
   std::string active_connection;
+  // Who chose the text AI in use: nobody, the user another one ("own"), or
+  // 犀术AI ("service"), which comes back with the next sign-in.
+  std::string text_ai_choice;
   unsigned buffer_width = 760, send_hold_ms = 600;
   bool follow_system_theme = false;
   bool align_to_input_box = true, reset_on_app_switch = false;
@@ -69,6 +73,14 @@ struct Settings {
 inline constexpr const char* kCodexKind = "codex-cli";
 inline constexpr const char* kClaudeKind = "claude-code-cli";
 inline constexpr const char* kApiKind = "openai-compatible";
+// 犀术AI among the connections. An ordinary one without a key to every reader of
+// the settings, also to an earlier version; the account answers for it. Its
+// identity never changes, so a choice made once finds it again.
+inline constexpr const char* kServiceAiConnection = "xsime-ai";
+inline constexpr const char* kServiceAiName = "犀术AI";
+inline bool AsksServiceAi(const Settings& settings) {
+  return settings.ai_connector == kApiKind && settings.active_connection == kServiceAiConnection;
+}
 inline bool ConnectorKind(const std::string& kind) {
   return kind == kCodexKind || kind == kClaudeKind || kind == kApiKind;
 }
@@ -76,6 +88,14 @@ inline bool ValidStreamChoices(unsigned candidates, const std::string& pace) {
   return candidates >= 1 && candidates <= 5 && (pace == "fast" || pace == "balanced" || pace == "stable");
 }
 void MigrateConnections(Settings* settings);
+// Brings the connections in line with what the account's service offers: an
+// address, or nothing. 犀术AI becomes the text AI in use only where no other one
+// is: `in_use` says that the current one is ready although nobody chose it.
+// True when something changed.
+bool SyncServiceAi(Settings* settings, const std::optional<std::string>& offer, bool in_use);
+// Settings that come back from an editor say nothing about 犀术AI: it stays as it
+// is in `current`, whatever the editor had read before.
+void KeepServiceAi(const Settings& current, Settings* edited);
 bool SelectConnection(Settings* settings, const std::string& id);
 bool ValidConnections(const Settings& settings);
 std::string EffectiveTheme(const Settings& settings);
@@ -105,4 +125,10 @@ bool GenerateAPI(const Settings& config, const Generation& job,
 bool GenerateText(const Settings& config, const Generation& job,
                   const std::function<bool(const std::string&)>& chunk,
                   const std::function<bool()>& cancelled, std::string* error);
+using TextGenerator = std::function<bool(const Settings&, const Generation&, const std::function<bool(const std::string&)>&,
+                                         const std::function<bool()>&, std::string*)>;
+// The same with somebody who asks 犀术AI. Without one it cannot be asked.
+bool GenerateTextWith(const TextGenerator& service_ai, const Settings& config, const Generation& job,
+                      const std::function<bool(const std::string&)>& chunk,
+                      const std::function<bool()>& cancelled, std::string* error);
 }  // namespace rimes::windows::workbench

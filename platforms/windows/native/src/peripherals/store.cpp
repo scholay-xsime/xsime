@@ -1011,7 +1011,8 @@ Json FreezeRoute(const workbench::Settings& s) {
              claude = s.ai_connector == workbench::kClaudeKind;
   return {{"id", s.active_connection},
           {"kind", s.ai_connector},
-          {"url", codex || claude ? "" : s.base_url},
+          // Where 犀术AI is asked is the service's to say, and may change.
+          {"url", codex || claude || workbench::AsksServiceAi(s) ? "" : s.base_url},
           {"model", codex ? s.codex_model : claude ? s.claude_cli_model : s.model},
           {"executable", codex ? s.codex_path : claude ? s.claude_path : ""}};
 }

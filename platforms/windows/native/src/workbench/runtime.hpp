@@ -44,9 +44,10 @@ class Runtime {
   using ReadinessProbe = std::function<Readiness(const Settings&, const std::function<bool()>&)>;
   explicit Runtime(APIGenerator generate = GenerateText, TranslationResources resources = {},
                    std::function<std::uint64_t()> clock = [] { return GetTickCount64(); },
-                   std::function<std::uint32_t()> foreground = [] {
-                     DWORD process = 0; GetWindowThreadProcessId(GetForegroundWindow(), &process); return process;
-                   }, ReadinessProbe readiness = {});
+                   std::function<std::uint32_t()> foreground = ForegroundProcess, ReadinessProbe readiness = {});
+  static std::uint32_t ForegroundProcess() {
+    DWORD process = 0; GetWindowThreadProcessId(GetForegroundWindow(), &process); return process;
+  }
   ~Runtime();
   Target Register(std::uint32_t process, std::uint64_t session,
                   std::uint64_t context);
@@ -70,6 +71,12 @@ class Runtime {
   std::optional<BufferRect> PlacementCaret(Target target);
   void CancelOpeningPlacement();
   Settings Configuration();
+  // What the account's service offers as its AI. Called when that is known; may
+  // take as long as a look at the current connector, so never on the UI thread.
+  void ServiceAiOffered(const std::optional<std::string>& offer);
+  bool UseServiceAi();  // the user's choice; false when it is not offered
+  // What can be asked, for a connector of the user's own.
+  static Readiness ConnectorReadiness(const Settings&, const std::function<bool()>& cancelled);
   std::uint64_t ConfigurationRevision();
   void AppearanceChanged();
   void SetImportedSchema(std::string schema, std::string package = "imported");
@@ -183,6 +190,11 @@ class Runtime {
   struct CachedReadiness { Readiness value; std::uint64_t expires = 0; };
   std::map<std::string, CachedReadiness> readiness_cache_;
   bool EffectiveGenerationSettings(bool translation, Settings* effective);
+  // 犀术AI, offered while nothing may change yet.
+  struct ServiceAiWish { std::optional<std::string> offer; bool in_use = false; };
+  std::optional<ServiceAiWish> service_ai_wish_;
+  void ApplyServiceAiLocked();
+  void AdoptLocked(Settings next);
   Readiness GenerationReadinessLocked(bool translation);
   void RefreshReadinessLocked(bool translation);
   std::uint64_t generation_started_ = 0, generation_elapsed_second_ = 0;

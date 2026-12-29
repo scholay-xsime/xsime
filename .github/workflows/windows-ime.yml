@@ -12,6 +12,7 @@ on:
       - 'Shared/AppUpdate/**'
       - 'Shared/MailCore/**'
       - 'Shared/CapsuleSync/**'
+      - 'Shared/ServiceCore/**'
       - 'scripts/input-schemes/fetch_fixture.py'
       - 'OfficialPlugins'
       - 'plugins.lock.json'
