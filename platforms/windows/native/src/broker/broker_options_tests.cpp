@@ -1,5 +1,9 @@
 #include "broker_options.hpp"
 
+#if defined(_WIN32)
+#include <Windows.h>
+#endif
+
 #include <cstdlib>
 #include <iostream>
 #include <string>
@@ -246,9 +250,28 @@ void TestRestartParentArguments() {
   }
 }
 
+#if defined(_WIN32)
+// What the built Broker tells Windows about itself.
+void TestStartsWithoutAWindow(const wchar_t* broker) {
+  const HMODULE file = LoadLibraryExW(broker, nullptr, LOAD_LIBRARY_AS_DATAFILE);
+  EXPECT(file != nullptr);
+  if (!file) return;
+  const HRSRC found = FindResourceW(file, MAKEINTRESOURCEW(1), MAKEINTRESOURCEW(24));
+  const HGLOBAL loaded = found ? LoadResource(file, found) : nullptr;
+  const auto* bytes = loaded ? static_cast<const char*>(LockResource(loaded)) : nullptr;
+  const std::string manifest = bytes ? std::string(bytes, SizeofResource(file, found)) : std::string{};
+  EXPECT(manifest.find("consoleAllocationPolicy") != std::string::npos && manifest.find(">detached<") != std::string::npos);
+  EXPECT(manifest.find("activeCodePage") != std::string::npos && manifest.find(">UTF-8<") != std::string::npos);
+  FreeLibrary(file);
+}
+#endif
+
 }  // namespace
 
-int RunBrokerOptionsTests() {
+int RunBrokerOptionsTests([[maybe_unused]] const wchar_t* broker) {
+#if defined(_WIN32)
+  if (broker) TestStartsWithoutAWindow(broker);
+#endif
   TestMissingEngineConfigurationUsesDefaults();
   TestDiagnosticsNeedNoEngine();
   TestSignInAddressStandsAlone();
@@ -262,9 +285,10 @@ int RunBrokerOptionsTests() {
 }  // namespace rimes::windows::broker::tests
 
 #if defined(_WIN32)
-int wmain() {
+int wmain(int argc, wchar_t** argv) {
+  return rimes::windows::broker::tests::RunBrokerOptionsTests(argc > 1 && *argv[1] ? argv[1] : nullptr);
 #else
 int main() {
+  return rimes::windows::broker::tests::RunBrokerOptionsTests(nullptr);
 #endif
-  return rimes::windows::broker::tests::RunBrokerOptionsTests();
 }

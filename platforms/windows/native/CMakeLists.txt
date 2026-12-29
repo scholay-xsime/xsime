@@ -216,6 +216,13 @@ target_link_libraries(RimesBroker PRIVATE
 rimes_harden_target(RimesBroker)
 rimes_use_unicode_console_entrypoint(RimesBroker)
 rimes_use_utf8_paths(RimesBroker)
+# The browser starts the Broker for a moment when somebody has signed in, and a
+# console program would open a window for it. From Windows 11 24H2 on it gets a
+# console only where it is started from one; what it prints there or into a
+# file stays the same. Earlier versions do not know the setting.
+if(MSVC)
+    target_sources(RimesBroker PRIVATE src/broker/no_console_window.manifest)
+endif()
 add_custom_command(TARGET RimesBroker POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory
         "${CMAKE_CURRENT_SOURCE_DIR}/../translation" "$<TARGET_FILE_DIR:RimesBroker>/translation"
@@ -774,7 +781,8 @@ if(RIMES_BUILD_TESTS)
     add_test(NAME RimesEngineUnit COMMAND RimesEngineTests)
     add_test(NAME RimesBrokerKeyTranslation
              COMMAND RimesBrokerKeyTranslationTests)
-    add_test(NAME RimesBrokerOptions COMMAND RimesBrokerOptionsTests)
+    add_test(NAME RimesBrokerOptions COMMAND RimesBrokerOptionsTests $<$<BOOL:${MSVC}>:$<TARGET_FILE:RimesBroker>>)
+    add_dependencies(RimesBrokerOptionsTests RimesBroker)
     add_test(NAME RimesCandidateLayout COMMAND RimesCandidateLayoutTests)
     add_test(NAME RimesShiftTap COMMAND RimesShiftTapTests)
     add_test(NAME RimesBrokerClientContract
