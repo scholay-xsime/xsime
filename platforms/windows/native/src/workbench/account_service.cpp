@@ -9,6 +9,7 @@
 #include "../../../../../Shared/ServiceCore/machine_store.hpp"
 #include "../../../../../Shared/ServiceCore/service_ai.hpp"
 #include "../../../../../Shared/ServiceCore/service_text.hpp"
+#include "../../../../../Shared/ServiceCore/text.hpp"
 
 namespace rimes::windows::workbench {
 namespace service = xsime::service;
@@ -333,8 +334,11 @@ bool AccountService::Generate(const Settings&, const Generation& job,
     question.instruction = job.instruction;
     question.source = job.source;
     bool thinking = false;
-    const auto answer = account.AskAi(question, [&](const std::string& text, const std::string& thought) {
-      if (!text.empty()) { if (!publish(text)) stop.Cancel(); return; }
+    const auto answer = account.AskAi(question, [&](const std::string& so_far, const std::string& thought) {
+      // Cut like the whole answer: what has been handed on cannot be taken back. The
+      // beginning of a tag that announces thinking is not a word of the answer either.
+      const auto text = service::Trimmed(so_far);
+      if (!text.empty() && !std::string_view("<think>").starts_with(text)) { if (!publish(text)) stop.Cancel(); return; }
       if (thought.empty() || thinking) return;
       thinking = true;
       if (job.progress && !job.progress(false, "模型正在思考…")) stop.Cancel();
@@ -356,6 +360,9 @@ bool AccountService::Generate(const Settings&, const Generation& job,
 }
 
 void AccountService::Close() {
+  // The window and the program both end it. Whoever comes second waits as well:
+  // until then an observer may still hold what they are about to take away.
+  std::lock_guard ending(ending_);
   std::shared_ptr<service::UserService> user;
   std::list<Worker> workers;
   {

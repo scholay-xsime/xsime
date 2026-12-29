@@ -95,7 +95,8 @@ class AccountService {
                 const std::function<bool(const std::string&)>& chunk,
                 const std::function<bool()>& cancelled, std::string* error);
 
-  // Gives up what is under way and waits for it. Not from a handler.
+  // Gives up what is under way and waits for it, also when another thread does it already.
+  // Not from a handler.
   void Close();
 
  private:
@@ -108,7 +109,7 @@ class AccountService {
 
   const Parts parts_;
   xsime::service::SignInPage sign_in_;
-  std::mutex making_;
+  std::mutex ending_, making_;
   mutable std::mutex mutex_;
   std::shared_ptr<xsime::service::UserService> user_;
   bool failed_ = false, closing_ = false, showing_ = false;
