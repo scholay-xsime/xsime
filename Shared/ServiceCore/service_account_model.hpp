@@ -32,7 +32,8 @@ struct ServiceAccountState {
     std::optional<ServiceAiAllowance> ai_allowance = {};
     /// What the service says of the model behind its AI. `built_in_ai::ModelNotice` is what to show.
     std::optional<ServiceAiModelNotice> ai_model = {};
-    /// True once the service has been asked what it offers in this session.
+    /// True once the service has said what it offers in this session, and while nobody is signed
+    /// in. Until then `ai` says nothing: not that there is no AI.
     bool ai_checked = false;
     /// True once the stored session has been read: until then `phase` is a guess.
     bool loaded = false;
@@ -59,7 +60,9 @@ class SignInPage {
     explicit SignInPage(std::function<bool(const std::string&)> open) : open_(std::move(open)) {}
     /// Blocks until `Answer` or `Cancel`. Throws `CancelledError` when `cancel` is called off.
     std::string Open(const std::string& page, const CancelToken& cancel = {});
-    /// The address the system handed over. True when somebody was waiting for one.
+    /// The address the system handed over. True when it answers the page that is open, by agreeing
+    /// or by declining. Any other is refused and the wait goes on: every web page and program can
+    /// open such an address.
     bool Answer(const std::string& address);
     /// The user no longer wants to sign in: the browser does not say when its page is closed.
     void Cancel();
@@ -71,7 +74,8 @@ class SignInPage {
     std::mutex mutex_;
     std::condition_variable changed_;
     bool is_waiting_ = false, is_over_ = false, is_closed_ = false;
-    std::optional<std::string> answer_;
+    /// The `state` of the page that is open, which its answer carries.
+    std::optional<std::string> page_state_, answer_;
 };
 
 struct ServiceAccountListener {
@@ -149,6 +153,8 @@ class ServiceAccountModel {
     bool HasEnded(const ServiceError& failure) const;
     /// Call with the lock held.
     void ShowSignedOut(ServiceAccountState& state);
+    /// For a sign-in that is new here: the service has not said yet what it offers this account.
+    void ForgetTheOffer(ServiceAccountState& state);
     void Left() const;
 
     Visits visits_;

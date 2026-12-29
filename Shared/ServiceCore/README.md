@@ -81,13 +81,15 @@ if (user.WasUsed()) user.Start();
 | `SignedIn` | `credentials->DisplayName()`, `MembershipValidity`, `MembershipAiBenefit`, the allowance |
 | `busy` | the buttons disabled |
 | `error` | `service_text::Message`, then `ClearError()` |
-| `ai_checked`, `ai_allowance` | for each window `AllowanceTitle`, `AllowanceCount`, `AllowanceReset`; `AllowanceNote` once; `NoAllowance` when there are none; `ModelNotice(built_in_ai::ModelNotice(ai_model))` |
+| `ai_checked`, `ai_allowance` | nothing until `ai_checked`; then for each window `AllowanceTitle`, `AllowanceCount`, `AllowanceReset`; `AllowanceNote` once; `NoAllowance` when there are none; `ModelNotice(built_in_ai::ModelNotice(ai_model))` |
 | `Improvement()` | the switch `ImproveName` with `ImproveNote`; no value: no switch |
 
 **Signing in.** `page().SignIn([&](const std::string& url) { return sign_in_page.Open(url); })`
 opens the system's browser and waits. The site answers on `xsime://sign-in?…`: register the
 scheme for this user, and have the new process pass the address on to the running one, which
-calls `sign_in_page.Answer(address)`. An address that is not this sign-in's own answer is refused.
+calls `sign_in_page.Answer(address)`. Only this sign-in's own answer ends the wait,
+whether the user agreed or declined there. For any other address, which every web page can open,
+`Answer` returns false and the sign-in goes on: show nothing then.
 Windows adds a slash (`xsime://sign-in/?…`), which is accepted.
 
 **Deleting the account.** Ask with `DeleteConsequences`. With `credentials->HasPassword()` ask for the
