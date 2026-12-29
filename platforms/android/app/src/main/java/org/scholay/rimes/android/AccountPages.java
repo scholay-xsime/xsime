@@ -31,7 +31,13 @@ final class AccountPages implements UserAccount.Listener {
     private UserAccount.State drawn;
 
     AccountPages(SetupActivity page) { this.page=page; account=UserAccount.of(page); builtIn=new BuiltInAi(page); }
-    void start() { account.observe(this); account.come(); if(shows(page.shownPage())) account.show(); if(!account.state().equals(drawn)) accountChanged(); }
+    void start() {
+        account.observe(this);
+        // On 注销账号 the user may just have deleted the account in the browser. Asking now would find a
+        // sign-in that is over, before "我已注销" can clear what is left here. That button asks.
+        if(!page.shownPage().equals(DELETE) || !account.state().loaded) { account.come(); if(page.shownPage().equals(ACCOUNT)) account.show(); }
+        if(!account.state().equals(drawn)) accountChanged();
+    }
     void stop() { account.forget(this); account.rest(); }
     private static boolean shows(String name) { return name.equals(ACCOUNT) || name.equals(DELETE); }
     private String t(String chinese,String english) { return page.t(chinese,english); }
@@ -188,7 +194,7 @@ final class AccountPages implements UserAccount.Listener {
         LinearLayout act=page.group(); controls=act;
         if(state.hasPassword) {
             password=page.aiField(act,t("密码","Password"),"","service.delete.password",true);
-            confirm=page.button(page.content,t("永久注销","Delete for good"),"service.delete.confirm",false,() -> { String typed=password.getText().toString(); if(!typed.isEmpty()) account.deleteAccount(typed,done -> { if(password!=null) password.setText(""); }); });
+            confirm=page.button(page.content,t("永久注销","Delete for good"),"service.delete.confirm",false,() -> { String typed=password.getText().toString(); if(!typed.isEmpty()) account.deleteAccount(typed,done -> { if(!page.shownPage().equals(DELETE)) leftDelete(); else if(password!=null) password.setText(""); }); });
             page.watch(password,value -> progress());
         } else {
             password=null; if(state.accountPage!=null) page.row(act,null,t("打开账号页","Open the account page"),null,null,"service.delete.openPage",() -> browse(state.accountPage));
@@ -198,6 +204,8 @@ final class AccountPages implements UserAccount.Listener {
         confirm.setTextColor(red()); confirm.setBackground(page.shape((red()&0x00FFFFFF)|0x1F000000,14));
         trouble=page.text("",14,red(),false); trouble.setTag("service.delete.error"); trouble.setPadding(page.dp(16),page.dp(12),page.dp(16),0); trouble.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); page.content.addView(trouble); progress();
     }
+    /** What went wrong with deleting is said there only. The end of the sign-in is said everywhere. */
+    void leftDelete() { UserAccount.State state=account.state(); if(state.signedIn() && state.error!=null) account.clearError(); }
     private void progress() {
         if(!page.shownPage().equals(DELETE) || trouble==null) return;
         UserAccount.State state=account.state(); trouble.setText(state.error!=null?state.error:stillThere?words().optString("stillThere"):"");

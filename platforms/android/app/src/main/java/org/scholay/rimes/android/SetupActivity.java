@@ -110,6 +110,7 @@ public final class SetupActivity extends SettingsActivity {
     private void show(String destination) {
         getSystemService(InputMethodManager.class).hideSoftInputFromWindow(getWindow().getDecorView().getWindowToken(),0);
         if(currentScroll!=null) scrollPositions.put(page,currentScroll.getScrollY());
+        if(page.equals(AccountPages.DELETE) && !destination.equals(page)) account.leftDelete();
         page=destination; render(); if(destination.equals(AccountPages.ACCOUNT)) UserAccount.of(this).show();
     }
     private boolean root() { return stacks.containsKey(page); }

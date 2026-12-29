@@ -22,33 +22,39 @@ final class PracticeSite implements AutoCloseable {
     final String address="http://127.0.0.1:"+socket.getLocalPort();
     final List<String> requests=new CopyOnWriteArrayList<>();
     final List<JSONObject> questions=new CopyOnWriteArrayList<>();
-    volatile boolean member=true,hasPassword=true,improve=true,ended,failing;
+    /** Every header line that came in. */
+    final List<String> headers=new CopyOnWriteArrayList<>();
+    volatile boolean member=true,hasPassword=true,improve=true,ended,failing,noAllowance;
     /** Answers stop halfway. */
     volatile boolean cut;
     /** What is left of today's 40 questions. */
     volatile int left=40;
     volatile String refusal;
-    volatile CountDownLatch hold;
+    /** Said in the middle of an answer, when the status was good already. */
+    volatile String refusalHalfway;
+    /** Holds everything; only what is asked about the allowance; an answer after its first piece. */
+    volatile CountDownLatch hold,holdAllowance,holdAnswer;
 
     PracticeSite() throws IOException {
         Thread thread=new Thread(() -> {
             while(!socket.isClosed()) try { Socket one=socket.accept(); Thread answer=new Thread(() -> answer(one)); answer.setDaemon(true); answer.start(); } catch(IOException closed) { return; }
         }); thread.setDaemon(true); thread.start();
     }
-    @Override public void close() throws IOException { CountDownLatch held=hold; if(held!=null) held.countDown(); socket.close(); }
+    @Override public void close() throws IOException { for(CountDownLatch held:new CountDownLatch[]{hold,holdAllowance,holdAnswer}) if(held!=null) held.countDown(); socket.close(); }
     int asked(String route) { int count=0; for(String request:requests) if(request.equals(route)) count++; return count; }
 
     private void answer(Socket one) {
         try(Socket client=one; InputStream input=new BufferedInputStream(client.getInputStream()); OutputStream output=client.getOutputStream()) {
             String[] first=line(input).split(" "); int length=0;
-            for(String header=line(input);!header.isEmpty();header=line(input)) if(header.toLowerCase(java.util.Locale.ROOT).startsWith("content-length:")) length=Integer.parseInt(header.substring(15).trim());
+            for(String header=line(input);!header.isEmpty();header=line(input)) { headers.add(header); if(header.toLowerCase(java.util.Locale.ROOT).startsWith("content-length:")) length=Integer.parseInt(header.substring(15).trim()); }
             byte[] body=new byte[length]; for(int at=0;at<length;) { int count=input.read(body,at,length-at); if(count<0) return; at+=count; }
             String route=first[0]+" "+first[1].split("\\?")[0]; requests.add(route);
-            CountDownLatch held=hold; if(held!=null) held.await();
+            await(hold);
             JSONObject json=length==0?new JSONObject():new JSONObject(new String(body,StandardCharsets.UTF_8));
             if(failing) reply(output,500,error("internal_error")); else route(output,route,json);
         } catch(Exception gone) { /* The app hung up, which it may. */ }
     }
+    private static void await(CountDownLatch held) throws InterruptedException { if(held!=null) held.await(); }
     private void route(OutputStream output,String route,JSONObject json) throws Exception {
         boolean over=ended && !route.endsWith("/revoke") && !json.optString("grantType").equals("authorization_code");
         if(over) { reply(output,401,error(route.endsWith("/token")?"account_grant_invalid":"account_token_invalid")); return; }
@@ -58,12 +64,12 @@ final class PracticeSite implements AutoCloseable {
             case "POST /api/account/token/revoke": reply(output,200,new JSONObject()); break;
             case "POST /api/account/improve": improve=json.optBoolean("agree"); reply(output,200,new JSONObject().put("improve",improve)); break;
             case "POST /api/account/delete": if(PASSWORD.equals(json.optString("password"))) reply(output,200,new JSONObject().put("deleted",true)); else reply(output,403,error("account_wrong_password")); break;
-            case "GET /api/ai/session": reply(output,200,session()); break;
+            case "GET /api/ai/session": await(holdAllowance); if(noAllowance) reply(output,500,error("internal_error")); else reply(output,200,session()); break;
             case "POST /api/ai/v1/messages":
                 if(json.optString("conversation_consent").equals("withdrawn")) { reply(output,200,new JSONObject().put("conversations","deleted")); break; }
                 questions.add(json);
                 if(refusal!=null) { reply(output,429,error(refusal)); break; }
-                head(output,200,"text/event-stream"); event(output,"第一句，"); Thread.sleep(150); event(output,"第二句。"); if(cut) break; output.write("event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n".getBytes(StandardCharsets.UTF_8)); output.flush(); break;
+                head(output,200,"text/event-stream"); event(output,"第一句，"); await(holdAnswer); if(refusalHalfway!=null) { output.write(("event: error\ndata: "+error(refusalHalfway).put("type","error")+"\n\n").getBytes(StandardCharsets.UTF_8)); output.flush(); break; } Thread.sleep(150); event(output,"第二句。"); if(cut) break; output.write("event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n".getBytes(StandardCharsets.UTF_8)); output.flush(); break;
             default: reply(output,404,error("not_found"));
         }
     }

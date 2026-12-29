@@ -43,9 +43,9 @@ final class UserAccountContract {
         try {
             contract.reset();
             contract.signedOut(); contract.cancelled(); contract.wrongAddress(); contract.offline(); contract.signedInAndOut(); contract.notMember();
-            contract.usedUp(); contract.sessionEnded(); contract.brokenStore(); contract.ownServiceStays(); contract.improvement(); contract.deletion(); contract.returnFromBrowser();
+            contract.usedUp(); contract.sessionEnded(); contract.brokenStore(); contract.ownServiceStays(); contract.improvement(); contract.deletion(); contract.returnFromBrowser(); contract.askedAgain(); contract.secondTap(); contract.secondLink();
             contract.keyboard();
-            contract.pages();
+            contract.pages(); contract.deletedOnSite();
             return contract.checks;
         } finally {
             UserAccount.replace(before); if(contract.activity!=null) instrumentation.runOnMainSync(contract.activity::finish);
@@ -95,10 +95,12 @@ final class UserAccountContract {
         try(PracticeSite site=new PracticeSite()) {
             UserAccount account=account(site.address,folder()); account.load(); until("loaded",() -> account.state().loaded);
             account.answer("xsime://sign-in?state=unasked&code=unasked"); SystemClock.sleep(200); check(!account.state().signedIn() && account.state().error==null && site.requests.isEmpty(),"an answer nobody waits for does nothing");
-            for(String wrong:new String[]{"xsime://sign-in?state=wrong&code=stolen","xsime://sign-in","xsime://sign-in?code=stolen","xsime://other?state=wrong&code=stolen"}) {
-                account.signIn(page -> { account.answer(wrong); return true; }); until("refused "+wrong,() -> account.state().error!=null && !account.state().signingIn() && !account.state().busy);
-                check(!account.state().signedIn() && site.asked("POST /api/account/token")==0,"a foreign code is never redeemed"); account.clearError(); until("cleared",() -> account.state().error==null);
+            // Every page and program can open such an address. The sign-in goes on, and nothing is said.
+            AtomicReference<String> page=new AtomicReference<>(); AtomicInteger unheard=new AtomicInteger(); account.signIn(url -> { page.set(url); return true; }); until("waiting",() -> page.get()!=null && account.state().signingIn()); SystemClock.sleep(200);
+            for(String wrong:new String[]{"xsime://sign-in?state=wrong&code=stolen","xsime://sign-in","xsime://sign-in?code=stolen","xsime://other?state=wrong&code=stolen","xsime://sign-in?state=wrong&error=access_denied"}) {
+                account.answer(wrong,unheard::incrementAndGet); SystemClock.sleep(200); check(account.state().signingIn() && account.state().error==null && unheard.get()==0,"still waiting after "+wrong); check(site.asked("POST /api/account/token")==0,"a foreign code is never redeemed");
             }
+            account.answer(answer(page.get())); until("its own answer counts",() -> account.state().signedIn() && account.state().aiKnown); reset();
             account.close();
         }
     }
@@ -195,6 +197,34 @@ final class UserAccountContract {
         }
     }
 
+    /** What could not be found out is asked again as soon as the app is back, and only then. */
+    private void askedAgain() throws Exception {
+        try(PracticeSite site=new PracticeSite()) {
+            UserAccount account=account(site.address,folder()); account.load(); until("signed out is known",() -> account.state().loaded); site.noAllowance=true;
+            account.signIn(page -> { account.answer(answer(page)); return true; }); until("signed in without an answer about 犀术AI",() -> account.state().signedIn() && !account.state().busy && account.state().error!=null);
+            site.noAllowance=false; account.come(); until("asked again after signing in",() -> account.state().aiKnown && account.state().aiOffered && note().offered && account.state().error==null);
+            account.load(); until("asked",() -> account.state().error==null && !account.state().busy); site.failing=true; account.load(); until("a later look fails",() -> account.state().error!=null); check(note().offered,"what was known stays"); site.failing=false;
+            account.come(); until("asked again after a failure",() -> account.state().error==null); SystemClock.sleep(300); int asked=site.requests.size(); account.come(); SystemClock.sleep(300); check(site.requests.size()==asked,"what is known is not asked at every turn"); account.close(); reset();
+        }
+    }
+    /** Two taps faster than the page can change: one sign-in, and no false word in between. */
+    private void secondTap() throws Exception {
+        try(PracticeSite site=new PracticeSite()) {
+            UserAccount account=account(site.address,folder()); account.load(); until("signed out is known",() -> account.state().loaded); AtomicInteger opened=new AtomicInteger(); CountDownLatch hold=site.holdAllowance=new CountDownLatch(1);
+            UserAccount.Browser browser=page -> { opened.incrementAndGet(); SystemClock.sleep(200); account.answer(answer(page)); return true; }; account.signIn(browser); account.signIn(browser);
+            until("signed in",() -> account.state().signedIn()); SystemClock.sleep(200); check(!account.state().aiKnown && account.state().none==null,"nothing is said of 犀术AI before the service has answered"); hold.countDown(); until("known",() -> account.state().aiOffered && note().offered); check(opened.get()==1 && site.asked("POST /api/account/token")==1,"one page and one sign-in"); account.close(); reset();
+        }
+    }
+    /** The word that a sign-in did not finish appears only when that is so. */
+    private void secondLink() throws Exception {
+        try(PracticeSite site=new PracticeSite()) {
+            File folder=folder(); UserAccount account=account(site.address,folder); AtomicInteger unheard=new AtomicInteger(); CountDownLatch hold=new CountDownLatch(1);
+            account.signIn(page -> { site.hold=hold; String link=answer(page); account.answer(link,unheard::incrementAndGet); SystemClock.sleep(200); account.answer(link,unheard::incrementAndGet); return true; });
+            SystemClock.sleep(800); check(unheard.get()==0,"the same link twice while the sign-in goes on"); site.hold=null; hold.countDown(); until("signed in",() -> account.state().signedIn() && account.state().aiKnown); account.close();
+            UserAccount fresh=account(site.address,folder); fresh.answer("xsime://sign-in?state=late&code=late",unheard::incrementAndGet); SystemClock.sleep(800); check(unheard.get()==0,"a new process finds out first who is signed in"); fresh.close();
+            UserAccount nobody=account(site.address,folder()); nobody.answer("xsime://sign-in?state=late&code=late",unheard::incrementAndGet); until("nobody is signed in: said",() -> unheard.get()==1); check(!nobody.state().signedIn(),"and nobody is"); nobody.close(); reset();
+        }
+    }
     private static final class Answer { String text; String failure; int updates; }
     private Answer ask(UserAccount account) throws Exception {
         Answer answer=new Answer(); CountDownLatch over=new CountDownLatch(1);
@@ -235,7 +265,7 @@ final class UserAccountContract {
             tap("settings.tab.me"); until("the card in 我的",() -> find("settings.me.account")!=null); picture("03-me-signed-out"); tap("settings.me.account"); until("the button",() -> find("service.signIn")!=null); picture("04-account-signed-out");
             // Waiting for the browser, and back without an answer.
             account.signIn(page -> true); until("the way out",() -> find("service.signIn.cancel")!=null); check(!find("service.signIn").isEnabled(),"no second sign-in while one waits"); picture("05-account-waiting"); tap("service.signIn.cancel"); until("back",() -> find("service.signIn.cancel")==null && find("service.signIn").isEnabled());
-            account.signIn(page -> { account.answer("xsime://sign-in?state=wrong&code=wrong"); return true; }); until("the error",() -> find("service.error")!=null); picture("06-account-wrong-answer");
+            account.signIn(page -> false); until("the error",() -> find("service.error")!=null); picture("06-account-error");
             signIn(account); until("the member's page",() -> find("service.membership")!=null && find("service.ai.use")!=null); check(find("service.error")==null,"the error is gone"); picture("07-account-member");
             check(text().contains(PracticeSite.EMAIL),"who is signed in"); check(((android.widget.CompoundButton)find("service.ai.use")).isChecked(),"犀术AI is in use"); tap("service.ai.use"); check(!service().builtIn,"turned off for the keyboard"); tap("service.ai.use"); check(service().builtIn,"and on");
             tap("service.ai.improve"); until("improving off",() -> !site.improve && Boolean.FALSE.equals(account.state().improvement)); scroll(); picture("08-account-member-bottom");
@@ -246,7 +276,10 @@ final class UserAccountContract {
             tap("settings.tab.me"); tap("settings.me.account"); tap("service.delete"); until("the password",() -> find("service.delete.password")!=null); check(!find("service.delete.confirm").isEnabled(),"not without a password"); EditText password=(EditText)find("service.delete.password");
             instrumentation.runOnMainSync(() -> password.setText("wrong")); account.load(); SystemClock.sleep(300); check(find("service.delete.password")==password && password.getText().toString().equals("wrong"),"typing is not disturbed"); picture("13-delete");
             tap("service.delete.confirm"); until("said",() -> ((TextView)activity.getWindow().getDecorView().findViewWithTag("service.delete.error")).length()>0); check(account.state().signedIn(),"still there"); picture("14-delete-wrong-password");
-            until("ready again",() -> password.isEnabled()); instrumentation.runOnMainSync(() -> password.setText(PracticeSite.PASSWORD)); tap("service.delete.confirm"); until("the account is gone",() -> find("service.deleted")!=null && find("service.signIn")!=null); picture("15-deleted"); account.close();
+            // The trouble with the password belongs to that page, even when it is said after leaving.
+            until("ready again",() -> password.isEnabled()); tap("settings.back"); until("the account's page",() -> find("service.delete")!=null); SystemClock.sleep(500); check(find("service.error")==null && account.state().error==null,"a wrong password is not said on the next page");
+            tap("service.delete"); until("the password again",() -> find("service.delete.password")!=null); CountDownLatch hold=new CountDownLatch(1); instrumentation.runOnMainSync(() -> ((EditText)find0(activity.getWindow().getDecorView(),"service.delete.password")).setText("wrong")); site.hold=hold; tap("service.delete.confirm"); until("asking",() -> account.state().busy); tap("settings.back"); site.hold=null; hold.countDown(); until("answered",() -> !account.state().busy); SystemClock.sleep(500); check(account.state().signedIn() && find("service.error")==null,"nor when the answer comes later");
+            tap("service.delete"); until("the password once more",() -> find("service.delete.password")!=null); instrumentation.runOnMainSync(() -> ((EditText)find0(activity.getWindow().getDecorView(),"service.delete.password")).setText(PracticeSite.PASSWORD)); tap("service.delete.confirm"); until("the account is gone",() -> find("service.deleted")!=null && find("service.signIn")!=null); picture("15-deleted"); account.close();
         }
         try(PracticeSite site=new PracticeSite()) {
             site.member=false; site.hasPassword=false; UserAccount account=account(site.address,folder()); signIn(account); show(account); until("the name",() -> text().contains("practice-user")); check(find("account.member")==null,"no badge"); picture("16-home-not-member"); tap("settings.home.account"); until("no 犀术AI",() -> find("service.ai.none")!=null); check(find("service.membership")==null && find("service.ai.use")==null,"nothing hints at a membership"); picture("17-account-not-member");
@@ -255,6 +288,17 @@ final class UserAccountContract {
         }
         reset();
     }
+    /** Deleted in the browser. Coming back asks nothing: "我已注销" does, and then clears this phone. */
+    private void deletedOnSite() throws Exception {
+        try(PracticeSite site=new PracticeSite()) {
+            site.hasPassword=false; site.noAllowance=true; UserAccount account=account(site.address,folder()); account.signIn(page -> { account.answer(answer(page)); return true; }); until("signed in",() -> account.state().signedIn() && !account.state().busy); show(account);
+            tap("settings.home.account"); tap("service.delete"); until("on the site",() -> find("service.delete.confirmOnSite")!=null); SystemClock.sleep(500);
+            instrumentation.runOnMainSync(() -> instrumentation.callActivityOnStop(activity)); site.noAllowance=false; site.ended=true; int asked=site.requests.size();
+            instrumentation.runOnMainSync(() -> instrumentation.callActivityOnStart(activity)); SystemClock.sleep(800); check(site.requests.size()==asked && account.state().signedIn() && find("service.delete.confirmOnSite")!=null,"coming back from the browser leaves the page as it was");
+            tap("service.delete.confirmOnSite"); until("deleted",() -> account.state().deleted && find("service.deleted")!=null); check(!note().signedIn && account.state().error==null,"and nothing is left here"); account.close(); reset();
+        }
+    }
+    private static View find0(View root,String tag) { return root.findViewWithTag(tag); }
     private void scroll() { scroll(Integer.MAX_VALUE/4); }
     private void top() { scroll(0); }
     private void scroll(int y) { instrumentation.runOnMainSync(() -> { View view=find0(activity.getWindow().getDecorView()); if(view!=null) view.scrollTo(0,y); }); instrumentation.waitForIdleSync(); }

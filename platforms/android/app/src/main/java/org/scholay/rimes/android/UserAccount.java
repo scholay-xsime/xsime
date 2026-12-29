@@ -95,8 +95,6 @@ final class UserAccount implements ServiceCore.Host {
     private volatile ServiceCore core;
     private volatile long askedAt;
     private volatile boolean closed;
-    /** A sign-in is under way: what the library says of 犀术AI is still that of the account before. */
-    private volatile boolean asking;
     private volatile Browser browser=url -> false;
 
     UserAccount(Context context,File folder,String address,HttpClient http,ServiceCore.Secrets secrets) {
@@ -122,8 +120,11 @@ final class UserAccount implements ServiceCore.Host {
 
     // For the pages. Each returns at once; what came of it is in the state.
 
-    /** The app is in front. Without a sign-in this only looks into the phone's own store. */
-    void come() { if(askedAt==0 || SystemClock.elapsedRealtime()-askedAt>STALE_MILLIS) load(); }
+    /**
+     * The app is in front. Without a sign-in this only looks into the phone's own store. What could
+     * not be found out is asked again at once, what is known only when it is old.
+     */
+    void come() { State now=state; if(askedAt==0 || now.error!=null || now.signedIn() && !now.aiKnown || SystemClock.elapsedRealtime()-askedAt>STALE_MILLIS) load(); }
     void load() { askedAt=Math.max(1,SystemClock.elapsedRealtime()); run("load"); }
     /** The page 服务与账号 has come into view. */
     void show() { run("showAccount"); }
@@ -145,18 +146,19 @@ final class UserAccount implements ServiceCore.Host {
         // A second tap while one is under way opens no second page.
         if(state.signingIn()) return;
         this.browser=browser;
-        work.execute(() -> {
-            ServiceCore open=open(); if(open==null) return;
-            asking=true;
-            try { call(open,"signIn",new JSONObject()); } finally { asking=false; changed(); }
-        });
+        run("signIn");
     }
     void cancelSignIn() { run("cancelSignIn"); }
     /** The address the browser came back with. Whoever did not begin a sign-in here gets no answer. */
     void answer(String address) { answer(address,() -> {}); }
     /** @param unheard on the main thread, when no sign-in waited: the app was ended while the browser was open. */
     void answer(String address,Runnable unheard) {
-        work.execute(() -> { ServiceCore open=core; boolean heard=open!=null && call(open,"answer",json("address",address)).optBoolean("result"); if(!heard && !state.signedIn()) main.post(unheard); });
+        work.execute(() -> {
+            ServiceCore waiting=core; if(waiting!=null && call(waiting,"answer",json("address",address)).optBoolean("result")) return;
+            // A browser may bring the same address twice, and a new process does not know yet who is signed in.
+            if(!state.loaded) { ServiceCore open=open(); if(open!=null) call(open,"load",new JSONObject()); }
+            if(!state.signedIn() && !state.signingIn()) main.post(unheard);
+        });
     }
 
     /** A page of the service in the user's own browser, as a tab over the app where the browser can. */
@@ -232,7 +234,6 @@ final class UserAccount implements ServiceCore.Host {
             JSONObject all=call(open,"state",new JSONObject()).optJSONObject("result");
             JSONObject sentences=call(open,"words",new JSONObject()).optJSONObject("result"); if(sentences!=null) words=sentences;
             JSONObject account=all==null?null:all.optJSONObject("account"); if(account==null) return;
-            if(asking) put(account,"ai",JSONObject.NULL);
             take(account);
         }
     }
