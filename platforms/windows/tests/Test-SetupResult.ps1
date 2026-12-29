@@ -18,6 +18,7 @@ function Get-RimesInstallation([string]$root){
 }
 function Assert-InstalledAppRegistration([string]$root,[string]$directory,$manifest){}
 function Assert-SettingsShortcut([string]$root,[string]$directory){}
+function Assert-SignInAddress([string]$root,[string]$directory){}
 function Invoke-Registrar([string]$directory,[string]$architecture,[string]$operation){Write-Output "Verified fixture registration: $architecture"}
 '@ | Set-Content -LiteralPath "$OutputDirectory\Package.Common.ps1" -Encoding UTF8
 $state=[ordered]@{active=[IO.Path]::GetFullPath($OutputDirectory);requiresSignOut=$true;recovered=$false}

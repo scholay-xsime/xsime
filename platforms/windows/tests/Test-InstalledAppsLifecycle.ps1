@@ -11,6 +11,7 @@ $OutputDirectory=[IO.Path]::GetFullPath($OutputDirectory)
 New-Item -ItemType Directory -Path $OutputDirectory | Out-Null
 $global:RimesInstallerTestKey='SOFTWARE\Scholay\RIMES-Installer-Tests\'+[guid]::NewGuid().ToString('N')
 $global:RimesInstallerTestShortcut=Join-Path $OutputDirectory 'Start Menu\RIMES Settings.lnk'
+$global:RimesInstallerTestAddressKey='Software\Scholay\XSIME-Installer-Tests\'+[guid]::NewGuid().ToString('N')
 $global:RimesInstallerTestNative=@{}
 $global:RimesInstallerTestAutostart=$null
 $global:RimesInstallerTestMachinePhase=$false
@@ -31,6 +32,8 @@ function Get-InstalledAppKey {return $global:RimesInstallerTestKey}
 function Get-SettingsShortcutPath {if($global:RimesInstallerTestMachinePhase){throw 'Machine phase accessed administrator Start Menu'};return $global:RimesInstallerTestShortcut}
 function Get-BrokerAutostart {if($global:RimesInstallerTestMachinePhase){throw 'Machine phase read the administrator startup'};return $global:RimesInstallerTestAutostart}
 function Restore-BrokerAutostart($Value){if($global:RimesInstallerTestMachinePhase){throw 'Machine phase changed the administrator startup'};$global:RimesInstallerTestAutostart=$Value}
+function Get-SignInAddressKey {if($global:RimesInstallerTestMachinePhase){throw 'Machine phase accessed the administrator xsime address'};return $global:RimesInstallerTestAddressKey}
+function Test-SignInAddressSupported([string]$Directory){return (Read-VerifiedPackage $Directory).version -ne '1.1.0-test-old'}
 function Get-LegacyViews([string]$InstallRoot=''){return @()}
 function Get-RegisteredRimesViews {
     return @($global:RimesInstallerTestNative.GetEnumerator() | ForEach-Object {[pscustomobject]@{architecture=$_.Key;dll=(Join-Path $_.Value "$($_.Key)\RimesTsf.dll")}})
@@ -135,15 +138,21 @@ try {
     $state=Get-State $root
     Assert-InstalledAppRegistration $root $state.active (Read-VerifiedPackage $state.active)
     Assert-SettingsShortcut $root $state.active
+    Assert-SignInAddress $root $state.active
+    Check 'install registers the xsime address for this user, also without autostart' ((Read-SignInAddress) -eq ('"'+(Join-Path $state.active 'x64\RimesBroker.exe')+'" --open-address "%1"'))
+    $addressKey=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($global:RimesInstallerTestAddressKey)
+    try {Check 'Windows takes the entry for a protocol' ($addressKey.GetValueNames() -contains 'URL Protocol')}finally{$addressKey.Dispose()}
     $entry=Read-InstalledAppRegistration
     Check 'upgrade adds one Installed Apps entry and settings shortcut' ($entry.DisplayVersion.value -eq '1.1.0-test-new')
     $command=Get-UninstallCommand $root $state.active
     Check 'uninstall command quotes paths containing spaces and uses the GUI launcher' ($entry.UninstallString.value -eq $command -and $command.Contains('-STA -WindowStyle Hidden'))
     Restore-InstalledAppRegistration $null
     Remove-OwnedSettingsShortcut $root
+    Remove-OwnedSignInAddress $root
     & "$new\Install.ps1" -InstallRoot $root -NoAutostart | Out-Host
-    Check 'same-version reinstall repairs missing discovery entries' ($null -ne (Read-InstalledAppRegistration) -and (Test-Path -LiteralPath $global:RimesInstallerTestShortcut))
+    Check 'same-version reinstall repairs missing discovery entries' ($null -ne (Read-InstalledAppRegistration) -and (Test-Path -LiteralPath $global:RimesInstallerTestShortcut) -and $null -ne (Read-SignInAddress))
     $before=Read-InstalledAppRegistration
+    $addressBefore=Read-SignInAddress
     $shortcutHash=(Get-FileHash -LiteralPath $global:RimesInstallerTestShortcut -Algorithm SHA256).Hash
     $active=(Get-State $root).active
     $global:RimesInstallerTestFailRegister=$true
@@ -154,13 +163,14 @@ try {
     Check 'discovery-entry failure restores exact entry and shortcut bytes' ((Same-Entry $before (Read-InstalledAppRegistration)) -and (Get-FileHash -LiteralPath $global:RimesInstallerTestShortcut -Algorithm SHA256).Hash -eq $shortcutHash -and (Get-State $root).active -eq $active)
     $global:RimesInstallerTestFailShortcut=$true
     Expect-Failure 'shortcut write failure is reported' {& "$upgrade\Install.ps1" -InstallRoot $root -NoAutostart}
-    Check 'shortcut failure restores exact entry, shortcut and native state' ((Same-Entry $before (Read-InstalledAppRegistration)) -and (Get-FileHash -LiteralPath $global:RimesInstallerTestShortcut -Algorithm SHA256).Hash -eq $shortcutHash -and $global:RimesInstallerTestNative.x64 -eq $active -and $global:RimesInstallerTestNative.x86 -eq $active)
+    Check 'shortcut failure restores exact entry, shortcut and native state' ((Same-Entry $before (Read-InstalledAppRegistration)) -and (Get-FileHash -LiteralPath $global:RimesInstallerTestShortcut -Algorithm SHA256).Hash -eq $shortcutHash -and (Read-SignInAddress) -eq $addressBefore -and $global:RimesInstallerTestNative.x64 -eq $active -and $global:RimesInstallerTestNative.x86 -eq $active)
     & "$active\Rollback.ps1" -InstallRoot $root | Out-Host
     $state=Get-State $root
     $entry=Read-InstalledAppRegistration
     Check 'rollback to a pre-integration package retains a verified working launcher' ($state.active -eq $oldActive -and $entry.DisplayVersion.value -eq '1.1.0-test-old' -and $entry.RIMESUninstallDirectory.value -eq $active)
     Assert-SettingsShortcut $root $oldActive
     Check 'rollback to a Broker without --settings removes the managed shortcut' (-not (Test-Path -LiteralPath $global:RimesInstallerTestShortcut))
+    Check 'rollback to a Broker without sign-in removes the managed xsime address' ($null -eq (Read-SignInAddress))
     $before=Read-InstalledAppRegistration
     $global:RimesInstallerTestFailRemove=$true
     Expect-Failure 'uninstall discovery-entry failure is reported' {& "$active\Uninstall.ps1" -InstallRoot $root}
@@ -346,12 +356,14 @@ try {
     $global:RimesInstallerTestAutostart='"'+(Join-Path $splitState.active 'x64\RimesBroker.exe')+'"'
     $startupBefore=$global:RimesInstallerTestAutostart
     $shortcutBefore=[IO.File]::ReadAllBytes($global:RimesInstallerTestShortcut)
+    $addressBefore=Read-SignInAddress
+    Check 'original-user initialization registers the xsime address' ($null -ne $addressBefore)
     Expect-Failure 'UAC cancellation is reported' {Invoke-UserUninstall $splitRoot $splitState.active {return 1223}}
-    Check 'cancelled uninstall restores original-user startup and exact shortcut bytes' ($global:RimesInstallerTestAutostart -eq $startupBefore -and [Convert]::ToBase64String([IO.File]::ReadAllBytes($global:RimesInstallerTestShortcut)) -eq [Convert]::ToBase64String($shortcutBefore))
+    Check 'cancelled uninstall restores original-user startup and exact shortcut bytes' ($global:RimesInstallerTestAutostart -eq $startupBefore -and [Convert]::ToBase64String([IO.File]::ReadAllBytes($global:RimesInstallerTestShortcut)) -eq [Convert]::ToBase64String($shortcutBefore) -and (Read-SignInAddress) -eq $addressBefore)
     Expect-Failure 'machine uninstall error is reported' {Invoke-UserUninstall $splitRoot $splitState.active {throw 'fixture elevated failure'}}
     Check 'failed uninstall restores user launch entries' ($global:RimesInstallerTestAutostart -eq $startupBefore -and (Test-Path -LiteralPath $global:RimesInstallerTestShortcut))
     $code=Invoke-UserUninstall $splitRoot $splitState.active {return 3010}
-    Check 'successful user uninstall clears owned entries and retains sign-out status' ($code -eq 3010 -and $null -eq $global:RimesInstallerTestAutostart -and -not (Test-Path -LiteralPath $global:RimesInstallerTestShortcut))
+    Check 'successful user uninstall clears owned entries and retains sign-out status' ($code -eq 3010 -and $null -eq (Read-SignInAddress) -and $null -eq $global:RimesInstallerTestAutostart -and -not (Test-Path -LiteralPath $global:RimesInstallerTestShortcut))
     Write-SettingsShortcut $splitRoot $splitState.active
     $global:RimesInstallerTestMachinePhase=$true
     $result=& "$new\Uninstall.ps1" -InstallRoot $splitRoot -MachineOnly -UserSid $callerSid
@@ -393,6 +405,7 @@ finally {
         . "$new\Package.Common.ps1"
         $global:RimesInstallerTestFailRemove=$false
         Restore-InstalledAppRegistration $null
+        Restore-SignInAddress $null
     }
     $report | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath "$OutputDirectory\result.json" -Encoding UTF8
 }

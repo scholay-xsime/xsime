@@ -4,7 +4,7 @@ param([string]$InstallRoot="$env:ProgramFiles\RIMES",[switch]$MachineOnly)
 $state=Get-RimesInstallation $InstallRoot
 $manifest=$state.manifest
 Assert-InstalledAppRegistration $InstallRoot $state.active $manifest
-if(-not $MachineOnly){Assert-SettingsShortcut $InstallRoot $state.active}
+if(-not $MachineOnly){Assert-SettingsShortcut $InstallRoot $state.active;Assert-SignInAddress $InstallRoot $state.active}
 foreach($arch in @('x64','x86')){Invoke-Registrar $state.active $arch 'verify' | Out-Host}
 if(-not $MachineOnly){
     & "$($state.active)\x64\RimesBroker.exe" --print-paths | Out-Host

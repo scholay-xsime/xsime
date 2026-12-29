@@ -19,12 +19,14 @@ foreach($entry in $legacy){if((Get-FileHash -LiteralPath $entry.dll -Algorithm S
 $oldAutostart=Get-BrokerAutostart
 $oldInstalledApp=Read-InstalledAppRegistration
 $oldShortcut=Read-SettingsShortcut
+$oldAddress=Read-SignInAddress
 try{
     foreach($arch in @('x86','x64')){Invoke-Registrar $state.active $arch 'unregister'}
     foreach($entry in $legacy){Invoke-LegacyRegistrar $state.active $entry 'register'}
     Restore-BrokerAutostart $recovery.autostart
     Restore-InstalledAppRegistration $null
     Remove-OwnedSettingsShortcut $InstallRoot
+    Remove-OwnedSignInAddress $InstallRoot
     Move-Item -LiteralPath "$InstallRoot\state.json" -Destination "$InstallRoot\legacy-restored-state.json" -Force
 }catch{
     foreach($entry in $legacy){try{Invoke-LegacyRegistrar $state.active $entry 'unregister'}catch{Write-Warning $_}}
@@ -34,6 +36,7 @@ try{
     try{Restore-BrokerAutostart $oldAutostart}catch{$recoveryFailures+=$_.ToString()}
     try{Restore-InstalledAppRegistration $oldInstalledApp}catch{$recoveryFailures+=$_.ToString()}
     try{Restore-SettingsShortcut $oldShortcut}catch{$recoveryFailures+=$_.ToString()}
+    try{Restore-SignInAddress $oldAddress}catch{$recoveryFailures+=$_.ToString()}
     if($recoveryFailures.Count){throw "Legacy rollback failed: $failure. Recovery is incomplete: $($recoveryFailures -join '; ')"}
     throw "Legacy rollback failed; the managed registration, startup and Installed Apps entry were restored. $failure"
 }
