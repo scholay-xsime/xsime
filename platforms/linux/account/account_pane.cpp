@@ -1,5 +1,4 @@
 #include "account_pane.hpp"
-#include "built_in_ai.hpp"
 #include "desktop.hpp"
 #include <condition_variable>
 #include <thread>
@@ -154,7 +153,7 @@ void AccountPane::Show(const Json& message) {
         if (host_.changed) host_.changed();
     }
     // The Provider list may have changed although the account did not.
-    if (old != std::tie(state_, trouble_, has_provider_problem_) || (host_.uses_built_in && host_.uses_built_in() != was_used_) || rendering_) Redraw();
+    if (old != std::tie(state_, trouble_, has_provider_problem_) || (host_.use && host_.use() != use_) || rendering_) Redraw();
 }
 
 // Whatever does not do what it should says why in `error`. The page is not the place for that:
@@ -303,7 +302,7 @@ void AccountPane::OpenPage(const std::string& page) {
 }
 
 GtkWidget* AccountPane::Action(const std::string& title, std::function<void()> work, bool enabled) {
-    auto* button = Button(title, std::move(work), "connector-action");
+    auto* button = Button(title, std::move(work));
     gtk_widget_set_sensitive(button, enabled && !working_ && !(state_.is_object() && state_.value("busy", false)));
     return button;
 }
@@ -315,7 +314,7 @@ void AccountPane::Redraw() {
 }
 void AccountPane::Draw() {
     will_draw_ = false;
-    was_used_ = host_.uses_built_in && host_.uses_built_in();
+    if (host_.use) use_ = host_.use();
     Clear(box_);
     if (!trouble_.empty()) {
         Add(box_, Card("", trouble_, true, {Action("重试", [this] { Retry(); })}));
@@ -346,7 +345,7 @@ void AccountPane::DrawSignedOut() {
     // It works although the account is busy: a browser does not say when it is closed.
     auto* cancel = Button("取消", [this] {
         std::thread([gone = gone_] { (void)Call("cancelSignIn", Json::object(), *gone); }).detach();
-    }, "connector-action");
+    });
     Add(box_, Card("登录犀术IME 账号", text, false, {waiting, cancel}));
 }
 void AccountPane::DrawSignedIn() {
@@ -371,7 +370,7 @@ void AccountPane::DrawBuiltInAI() {
     Add(box_, Heading(runtime::kBuiltInAIName));
     if (has_provider_problem_) Add(box_, Card("", "没能把犀术AI 加进连接器，请重试。", true, {Action("重试", [this] { Retry(); })}));
     const auto page = String(state_, "privacyPage");
-    auto* notice = page.empty() ? nullptr : Button("《隐私说明》", [this, page] { OpenPage(page); }, "connector-action");
+    auto* notice = page.empty() ? nullptr : Button("《隐私说明》", [this, page] { OpenPage(page); });
     if (ai.at("isOffered") == false) {
         Add(box_, Entry("文本 AI", String(ai, "none"), "", {notice}));
     } else {
@@ -379,9 +378,13 @@ void AccountPane::DrawBuiltInAI() {
             const auto count = String(window, "count"), reset = String(window, "reset");
             Add(box_, Entry(String(window, "title"), count + (count.empty() || reset.empty() ? "" : " · ") + reset, String(ai, "note")));
         }
-        const bool is_used = was_used_;
-        Add(box_, Entry("文本 AI", is_used ? "正在使用" : "", "可以在“连接器”页改用别的 Provider",
-                        {notice, is_used ? nullptr : Action("用作文本 AI", [this] { host_.use_built_in(); Redraw(); })}));
+        using Use = runtime::BuiltInAIUse;
+        // The text plug-ins are downloads: on a new computer there is none.
+        if (use_ == Use::NoPlugin)
+            Add(box_, Entry("文本 AI", "先安装一个 AI 插件，就能在 Buffer 里使用", "", {notice, Action("去安装…", [open = host_.open_plugins] { open(); })}));
+        else
+            Add(box_, Entry("文本 AI", use_ == Use::Used ? "正在使用" : "", "可以在“连接器”页改用别的 Provider",
+                            {notice, use_ == Use::Used ? nullptr : Action("用作文本 AI", [this] { host_.use_built_in(); Redraw(); })}));
     }
     Add(box_, Entry("模型", String(ai, "model"), ""));
     if (!improvement.is_null()) {

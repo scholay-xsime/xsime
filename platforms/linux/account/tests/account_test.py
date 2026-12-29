@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """rimes-account and those who ask it, with a real keyring and a stand-in for the service."""
 import contextlib
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -8,6 +9,7 @@ import queue
 import secrets
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -25,6 +27,9 @@ HELPER, PROBE = (Path(path).resolve() for path in sys.argv[1:3])
 del sys.argv[1:3]
 PRACTICE = os.environ.pop("XSIME_E2E_URL", None)  # its address: Shared/ServiceCore/README.md, Tests
 BUILT_IN = "58494d450a1a4b1d8e00000000000001"
+OWN = "a" * 32
+API = "openai-compatible"
+WRITERS = ("builtin.polisher", "builtin.latex", "builtin.scholay")
 BUS = """<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
  "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
 <busconfig><type>session</type><listen>unix:tmpdir=/tmp</listen>
@@ -170,6 +175,17 @@ class AccountTest(unittest.TestCase):
     def state(self):
         return self.result("state")
 
+    def asks(self, plugin):
+        """The connector of a plug-in and the Provider."""
+        return tuple(self.probe("asks", plugin).rest()[0])
+
+    def place(self):
+        """The folder of the socket."""
+        fixed = Path(f"/run/user/{os.getuid()}")
+        [found] = [socket.parent for folder in (self.root, *([fixed] if fixed.is_dir() else [])) for socket in folder.rglob("socket")
+                   if socket.is_socket() and (folder == self.root or socket.parent.name.endswith(hashlib.sha256(self.env["RIMES_USER_DIR"].encode()).hexdigest()[:16]))]
+        return found
+
     def ask(self, *pieces, status=200, body=None, words=("plain", "你好")):
         self.site.answers = [(status, body if body is not None else list(pieces))]
         return self.probe(*words).rest()
@@ -188,6 +204,8 @@ class SignedOut(AccountTest):
         watch.stop()
 
     def test_an_answer_nobody_waits_for(self):
+        self.assertEqual(self.probe("answer", "xsime://sign-in?code=x&state=y").rest(), [False])
+        self.assertEqual(self.helpers(), [])  # nobody can wait where nothing runs
         self.assertFalse(self.result("answer", address="xsime://sign-in?code=x&state=y"))
         self.assertEqual(self.site.paths, [])
 
@@ -226,6 +244,66 @@ class SignedOut(AccountTest):
         for probe in probes:
             self.assertTrue(probe.rest()[-1]["ok"])
         self.assertEqual(len(self.helpers()), 1)
+
+    def test_its_place_is_the_users_alone(self):
+        self.state()
+        place = self.place()
+        self.assertEqual(place.parent, self.root / "run")
+        self.assertEqual((place.stat().st_uid, place.stat().st_mode & 0o777), (os.getuid(), 0o700))
+        self.assertEqual((place / "socket").stat().st_mode & 0o077, 0)
+        # A name without a file is seen by every program on the same network, also from a sandbox.
+        self.assertEqual([line for line in Path("/proc/net/unix").read_text().splitlines() if "@org.scholay" in line], [])
+
+    def test_a_name_taken_by_somebody_else(self):
+        name = "org.scholay.rimes.account." + hashlib.sha256(self.env["RIMES_USER_DIR"].encode()).hexdigest()[:32]
+        with socket.socket(socket.AF_UNIX) as stranger:
+            stranger.bind("\0" + name)
+            stranger.listen()
+            stranger.settimeout(0)
+            self.assertEqual(self.state()["phase"], "signedOut")
+            self.assertRaises(BlockingIOError, stranger.accept)  # and nothing was told to it
+
+    def test_a_folder_that_others_can_change_is_not_used(self):
+        self.env["RIMES_USER_DIR"] = str(self.root / "data" / ("long" * 30))  # longer than the name of a socket may be
+        for how in ("open to others", "of somebody else", "none"):
+            if how == "none":
+                del self.env["XDG_RUNTIME_DIR"]
+            else:
+                self.env["XDG_RUNTIME_DIR"] = str(self.root / "run") if how == "open to others" else "/"
+                (self.root / "run").chmod(0o777)
+            self.assertEqual(self.state()["phase"], "signedOut")
+            self.assertEqual(list((self.root / "run").glob("xsime*")), [], how)
+            self.assertEqual(self.place().stat().st_mode & 0o777, 0o700, how)
+            self.assertEqual(len(self.helpers()), 1)  # they all come to the same place
+
+    def test_two_at_once(self):
+        for _ in range(3):
+            started = [subprocess.Popen([HELPER], env=self.env) for _ in range(6)]
+            self.assertTrue(self.call("state")["ok"])
+            self.until(lambda: sum(process.poll() is None for process in started) == 1)
+            self.assertEqual({process.poll() for process in started}, {0, None})
+            self.assertEqual(len(self.helpers()), 1)
+            for process in started:
+                process.kill()
+                process.wait()
+
+    def test_killed(self):
+        self.state()
+        left = self.place() / "socket"
+        old = self.helpers()
+        self.end_helper()
+        self.until(lambda: not self.helpers())
+        self.assertTrue(left.is_socket())
+        started = time.monotonic()
+        self.assertEqual(self.state()["phase"], "signedOut")
+        self.assertLess(time.monotonic() - started, 3)
+        self.assertEqual(len(self.helpers()), 1)
+        self.assertNotEqual(self.helpers(), old)
+
+    def test_only_what_our_programs_ask_for(self):
+        for name in ("start", "showDevices", "showCode", "send", "setSync", "words", "nonsense", ""):
+            reply = self.call(name, text="x", device="x", on=True)
+            self.assertEqual((reply["ok"], reply["message"]), (False, "no such call"), name)
 
     def test_it_ends_when_nobody_needs_it(self):
         self.env["RIMES_ACCOUNT_QUIET_MS"] = "300"
@@ -305,10 +383,65 @@ class SignedIn(AccountTest):
         self.probe("own-provider").rest()
         self.sign_in()
         self.until(lambda: BUILT_IN in self.providers())
-        self.assertEqual(self.settings()["activeProvider"], "a" * 32)
+        self.assertEqual(self.settings()["activeProvider"], OWN)
+        self.assertEqual(self.asks("builtin.polisher")[0], "codex-cli")
         self.result("signOut")
-        self.until(lambda: self.providers() == ["a" * 32])
-        self.assertEqual(self.settings()["activeProvider"], "a" * 32)
+        self.until(lambda: self.providers() == [OWN])
+        self.assertEqual(self.settings()["activeProvider"], OWN)
+
+    def test_what_was_in_use_before_comes_back(self):
+        self.probe("own-provider").rest()
+        self.probe("choose", "builtin.latex", "claude-code-cli").rest()
+        self.sign_in()
+        self.until(lambda: BUILT_IN in self.providers())
+        self.probe("use-built-in").rest()
+        self.assertEqual([self.asks(plugin) for plugin in WRITERS], [(API, BUILT_IN)] * 3)
+        for _ in range(2):
+            self.result("signOut")
+            self.until(lambda: self.providers() == [OWN])
+            self.assertEqual(self.settings()["activeProvider"], OWN)
+            self.assertEqual([self.asks(plugin)[0] for plugin in WRITERS], ["codex-cli", "claude-code-cli", "codex-cli"])
+            # The next sign-in finds a Provider of the user's own.
+            self.sign_in()
+            self.until(lambda: BUILT_IN in self.providers())
+            self.assertEqual(self.settings()["activeProvider"], OWN)
+
+    def test_a_new_computer(self):
+        self.assertEqual(self.probe("use").rest(), ["no plug-in"])
+        self.sign_in()
+        self.until(lambda: self.providers() == [BUILT_IN])
+        # Nobody chose ChatGPT, and it cannot answer: every text plug-in asks 犀术AI, once it is there.
+        self.assertEqual([self.asks(plugin) for plugin in WRITERS], [(API, BUILT_IN)] * 3)
+        self.assertEqual(self.settings()["plugins"]["builtin.lexicon-review"]["scoringConnector"], API)
+        self.assertEqual([self.probe("use", *plugins).rest() for plugins in ((), ("builtin.stream-input",), ("builtin.polisher",), ("builtin.openai-compatible",))],
+                         [["no plug-in"], ["no plug-in"], ["used"], ["used"]])
+        self.assertTrue(self.ask(sse(delta('{"blocks":[{"text":"好"}]}'), *END), words=("polish", "原文"))[-1]["success"])
+        self.result("signOut")
+        self.until(lambda: self.providers() == [])
+        self.assertEqual([self.asks(plugin) for plugin in WRITERS], [("codex-cli", "")] * 3)
+        self.assertNotIn("connector", self.settings()["plugins"]["builtin.polisher"])
+
+    def test_whom_the_user_chose_stays(self):
+        self.probe("choose", "builtin.polisher", "claude-code-cli").rest()
+        self.sign_in()
+        self.until(lambda: self.providers() == [BUILT_IN])
+        self.assertEqual([self.asks(plugin)[0] for plugin in WRITERS], ["claude-code-cli", API, API])
+        self.assertEqual(self.probe("use", "builtin.polisher").rest(), ["unused"])
+
+    def test_chatgpt_is_there_or_cannot_be_read(self):
+        folder = self.root / "data/ai/codex-home"
+        folder.mkdir(parents=True)
+        for each in (folder, folder.parent):
+            each.chmod(0o700)
+        file = folder / "auth.json"
+        for text, mode in (('{"auth_mode": "chatgpt", "tokens": {"access_token": "x", "refresh_token": "x"}}', 0o600), ("{}", 0o644), ("half a fi", 0o600)):
+            file.write_text(text)
+            file.chmod(mode)
+            self.sign_in()
+            self.until(lambda: self.providers() == [BUILT_IN])
+            self.assertEqual((self.settings()["activeProvider"], self.asks("builtin.polisher")[0]), ("", "codex-cli"), text)
+            self.result("signOut")
+            self.until(lambda: self.providers() == [])
 
     def test_not_a_member(self):
         self.site.membership, self.site.ai_off = None, True
@@ -323,11 +456,11 @@ class SignedIn(AccountTest):
     def test_the_service_has_not_said_yet_what_it_offers(self):
         self.site.ai_silent = True
         self.sign_in()
-        self.result("refreshAccount")
+        self.result("load")
         state = self.state()
         self.assertEqual((state["phase"], state["ai"], self.providers()), ("signedIn", None, []))
         self.site.ai_silent = False
-        self.result("refreshAccount")
+        self.result("load")
         self.assertTrue(self.state()["ai"]["isOffered"])
         self.until(lambda: self.providers() == [BUILT_IN])
         # Another sign-in it says nothing about does not take 犀术AI away.
@@ -340,7 +473,7 @@ class SignedIn(AccountTest):
         self.sign_in()
         self.until(lambda: self.providers() == [BUILT_IN])
         self.site.close()
-        self.result("refreshAccount")
+        self.result("load")
         state = self.state()
         self.assertEqual((state["phase"], state["error"]["message"]), ("signedIn", "无法连接服务，请检查网络后再试。"))
         self.assertEqual(self.providers(), [BUILT_IN])
@@ -398,8 +531,6 @@ class BuiltInAI(AccountTest):
         super().setUp()
         self.sign_in()
         self.until(lambda: self.providers() == [BUILT_IN])
-        for plugin in ("builtin.polisher", "builtin.stream-input"):
-            self.probe("choose", plugin).rest()
 
     def test_an_answer_that_grows(self):
         lines = self.ask(sse(delta("想", "thinking")), 0.2, sse(delta("第一")), 0.2, sse(delta("第二"), *END))
@@ -417,8 +548,14 @@ class BuiltInAI(AccountTest):
         self.assertIn("正在连接 犀术AI", lines[0]["message"])
 
     def test_what_is_typed_is_not_sent(self):
-        lines = self.probe("stream", "nihao").rest()
-        self.assertEqual([(line["success"], line["message"]) for line in lines], [(False, "意识流输入不能用犀术AI，请在设置里改用别的 AI")])
+        stream = "builtin.stream-input"
+        self.assertEqual(self.asks(stream), (API, ""))  # as with no AI at all: 意识流输入 says so before it asks
+        self.assertEqual([line["success"] for line in self.probe("stream", "nihao").rest()], [False])
+        # With a Provider of the user's own it goes on, whoever answers the text plug-ins.
+        self.probe("own-provider").rest()
+        self.assertEqual(self.asks(stream), (API, OWN))
+        self.probe("use-built-in").rest()
+        self.assertEqual((self.asks("builtin.polisher"), self.asks(stream)), ((API, BUILT_IN), (API, OWN)))
         self.assertEqual(self.site.asked, [])
 
     def test_a_refused_text_is_taken_back(self):
@@ -540,11 +677,11 @@ class Practice(AccountTest):
             last = self.ask(f"你好 {word}")[-1]
             self.assertEqual((last["success"], last["text"], last["message"]), (False, "", refused))
         self.site.call("/local/membership", {"email": self.site.email, "until": "2099-01-01T00:00:00Z"})
-        self.result("refreshAccount")
+        self.result("load")
         self.assertTrue(self.state()["membership"])
         for is_on in (False, True):
             self.assertTrue(self.result("setImprovement", on=is_on))
-            self.result("refreshAccount")
+            self.result("load")
             self.assertEqual(self.state()["improvement"], is_on)
         self.assertTrue(self.result("forgetConversations"))
         self.site.call("/local/settings", {"ai": {"settings": {"dailySignedIn": 1, "dailyMember": 1}}})

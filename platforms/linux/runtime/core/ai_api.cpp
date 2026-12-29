@@ -154,8 +154,8 @@ void RunAIRequest(std::string text, RequestConfiguration configuration,
     } catch (...) { receive({"", true, AIError::Configuration, {}}); return; }
     if (cancelled.load()) { receive({"", true, AIError::Cancelled, {}}); return; }
     if (IsBuiltInAI(configuration.provider)) {
-        // A request with a body of its own is one of 意识流输入.
-        if (raw) { receive({"", true, AIError::Configuration, {}, kNotWhileTyping}); return; }
+        // A request with a body of its own is one of 意识流输入, which is never given 犀术AI.
+        if (raw) { receive({"", true, AIError::Configuration, {}}); return; }
         AskBuiltInAI(body, !prepared_prompt.empty(), cancelled, receive, timeout);
         return;
     }

@@ -121,15 +121,43 @@ def signing_in(account):
     account.come_back(account.site.agree(page))
     desk.shows(APP, "reader@example.test")
     desk.shows(APP, "犀术AI")
-    desk.shows(APP, "正在使用")
     require(len(desk.windows(WINDOW)) == 1, "there are two windows")
     desk.wait(lambda: len(desk.pids(APP)) == 1, "the program that brought the answer stays")
     require(len(desk.pids("rimes-account")) == 1, "more than one process holds the account")
     require((account.saved()["activeConnector"], account.saved()["activeProvider"]) == ("openai-compatible", BUILT_IN), "犀术AI is not chosen")
     require(not desk.unnamed(APP), f"buttons without a name: {desk.unnamed(APP)}")
-    account.picture("signed-in")
+    require("账号 · 账号" not in desk.texts(APP), "the name of the page is there twice")
     everything = " ".join(desk.texts(APP))
     require(not any(word in everything for word in ("购买", "开通", "升级", "续费", "订阅", "兑换")), "a word as of a shop")
+
+
+def a_new_computer(account):
+    """No text plug-in is there yet: the page says so and leads to them, and 犀术AI is in use as soon as one is."""
+    desk = account.desk
+    desk.shows(APP, "先安装一个 AI 插件，就能在 Buffer 里使用")
+    require("正在使用" not in desk.texts(APP), "it is said to be in use, and nothing asks it")
+    account.picture("signed-in-new-computer")
+    desk.click(APP, "去安装…")
+    desk.widget(APP, "安装Polisher", "push button")
+    account.picture("plugins")
+    desk.plugin("builtin.polisher")
+    account.open()
+    desk.shows(APP, "正在使用")
+    require(account.saved()["plugins"]["builtin.polisher"]["connector"] == "openai-compatible", "the plug-in asks another one")
+    account.picture("signed-in")
+
+
+def a_foreign_address(account):
+    """An address that nobody waits for brings the window to the front and leaves its page alone."""
+    desk = account.desk
+    desk.click(APP, "外观", "push button")
+    desk.shows(APP, "主题")
+    account.come_back("xsime://sign-in?code=x&state=y")
+    desk.wait(lambda: desk.processes["browser"].poll() is not None, "gio does not end")
+    desk.never(lambda: "reader@example.test" in desk.texts(APP), 3, "the page was changed")
+    require("主题" in desk.texts(APP) and len(desk.windows(WINDOW)) == 1, "the page was changed")
+    account.open()
+    desk.shows(APP, "reader@example.test")
 
 
 def the_connector(account):
@@ -208,7 +236,7 @@ def main():
         try:
             desk.window_manager()
             account = Account(desk)
-            for part in (without_a_keyring, cancelled, signing_in, the_connector, the_switch, the_conversations, signing_out, deleting):
+            for part in (without_a_keyring, cancelled, signing_in, a_new_computer, a_foreign_address, the_connector, the_switch, the_conversations, signing_out, deleting):
                 started = time.monotonic()
                 try:
                     part(account)

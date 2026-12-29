@@ -328,7 +328,7 @@ struct Settings {
       Add(segments, b);
     }
     std::string breadcrumb = r.at("title");
-    for (const auto& page : r.at("subpages")) if (page[0] == subpage) breadcrumb += " · " + page[1].get<std::string>();
+    for (const auto& page : r.at("subpages")) if (page[0] == subpage && page[1] != r.at("title")) breadcrumb += " · " + page[1].get<std::string>();
     feedback = Label(message.empty() ? breadcrumb : message, "tiny");
     gtk_label_set_xalign(GTK_LABEL(feedback), 1);
     // A long validation message must not change the native window geometry.
@@ -372,8 +372,9 @@ struct Settings {
       Add(body, lexicon_pane->Widget());
     } else if (route == "core.account") {
       account_pane = std::make_unique<rimes::account::AccountPane>(GTK_WINDOW(window), rimes::account::AccountPane::Host{
-          [this] { return saved.at("activeConnector") == "openai-compatible" && AsksBuiltInAI(saved); },
+          [this] { return UseOfBuiltInAI(saved, [this](const std::string& id) { return packages.Inspect(id).enabled; }); },
           [this] { Try([&] { auto next = saved; UseBuiltInAI(next); Save(next); }); },
+          [this] { Select("core.plugins", "buffer-plugins"); },
           [this] { FollowProviders(); }}, rendering);
       Add(body, account_pane->Widget());
     } else if (route == "core.plugins")

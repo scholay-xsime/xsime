@@ -192,6 +192,18 @@ int main() {
             "plug-in key missing or in the preferences");
       Check(own.Freeze("builtin.polisher").connector == "codex-cli" && own.Freeze("builtin.polisher").secrets.empty(),
             "another plug-in sees the key");
+      // Saving another field of a plug-in is not a choice of whom it asks.
+      next = own.Load();
+      next["plugins"]["builtin.polisher"] = own.Plugin("builtin.polisher");
+      own.Save(next, next.at("revision"));
+      next = own.Load();
+      Check(!next.at("plugins").at("builtin.polisher").contains("connector"), "a default is saved as a choice");
+      next["plugins"]["builtin.polisher"]["connector"] = "claude-code-cli";
+      own.Save(next, next.at("revision"));
+      next = own.Load();
+      next["plugins"]["builtin.polisher"]["connector"] = "codex-cli";
+      own.Save(next, next.at("revision"));
+      Check(own.Load().at("plugins").at("builtin.polisher").at("connector") == "codex-cli", "a choice is lost");
       own.SavePluginSecret("builtin.scholay", "minicodAPIKey", "");
       Check(own.Freeze("builtin.scholay").secrets.at("minicodAPIKey").empty(), "removed key is back");
       Reject([&] { own.SavePluginSecret("builtin.scholay", "connector", "x"); });

@@ -1,3 +1,4 @@
+#include "built_in_ai.hpp"
 #include "lexicon_pane.hpp"
 #include "lexicon_review.hpp"
 #include "mailbox_store.hpp"
@@ -326,6 +327,14 @@ void Desktop() {
     host.enabled = [](const std::string&) { return true; };
     const auto connector = host.connector();
     CHECK(connector.unavailable.empty() && connector.model == "sample" && connector.service.route == "直接发送给 示例服务（api.example.com）");
+    // 犀术AI needs no plug-in, and its model has no name for the user.
+    rimes::runtime::SyncBuiltInAI(store, "https://example.com/v1", false);
+    config = store.Load();
+    rimes::runtime::UseBuiltInAI(config);
+    store.Save(config, config.at("revision"));
+    host.enabled = [](const std::string& id) { return id != "builtin.openai-compatible"; };
+    const auto built_in = host.connector();
+    CHECK(built_in.unavailable.empty() && built_in.service.name == "犀术AI" && built_in.model == "犀术AI");
     host.notify(lx::text::kScoringNoticeTitle, "正文");
     const auto mail = rimes::mailbox::Store(f.root / "mailbox").Read().document;
     CHECK(mail.at("threads").size() == 1 && mail.at("threads")[0].at("source").at("identifier") == lx::kPluginID);

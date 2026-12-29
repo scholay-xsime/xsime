@@ -3,6 +3,7 @@
 #include "account_client.hpp"
 #include "ai_plugins.hpp"
 #include "built_in_ai.hpp"
+#include <algorithm>
 #include <iostream>
 #include <poll.h>
 #include <unistd.h>
@@ -34,11 +35,30 @@ int main(int count, char** words) {
         return 0;
     }
     runtime::ConfigurationStore store(runtime::UserRoot() / "configuration");
+    if (what == "answer") { Say(account::Answer(arguments.at(1))); return 0; } // the browser came back
     if (what == "choose") { // whom a plug-in asks
         auto next = store.Load();
-        next["plugins"][arguments.at(1)] = runtime::ConfigurationStore::NormalizePlugin(arguments[1], {{"connector", "openai-compatible"}});
+        next["plugins"][arguments.at(1)]["connector"] = arguments.at(2);
         store.Save(next, next.at("revision"));
         Say(true);
+        return 0;
+    }
+    if (what == "use-built-in") { // the button on the account page
+        auto next = store.Load();
+        runtime::UseBuiltInAI(next);
+        store.Save(next, next.at("revision"));
+        Say(true);
+        return 0;
+    }
+    if (what == "asks") { // whom a plug-in asks now
+        const auto now = store.Freeze(arguments.at(1));
+        Say({now.connector, now.provider.value("id", "")});
+        return 0;
+    }
+    if (what == "use") { // with these plug-ins, and no other
+        const auto use = runtime::UseOfBuiltInAI(store.Load(), [&](const std::string& id) {
+            return std::find(arguments.begin() + 1, arguments.end(), id) != arguments.end(); });
+        Say(use == runtime::BuiltInAIUse::NoPlugin ? "no plug-in" : use == runtime::BuiltInAIUse::Used ? "used" : "unused");
         return 0;
     }
     if (what == "own-provider") {

@@ -204,7 +204,9 @@ void Server::SyncProviders() {
     const auto state = bridge_.service().page().state();
     if (!state.loaded || !state.ai_checked) return; // not known while offline: the list stays as it is
     try {
-        runtime::SyncBuiltInAI(settings_, state.ai, runtime::HasCodexCredential(root_));
+        // ChatGPT is what the plug-ins ask on a new computer. Only when it surely cannot answer
+        // does 犀术AI take its place: a file that cannot be read says nothing.
+        runtime::SyncBuiltInAI(settings_, state.ai, runtime::CodexCredential(root_).value_or(true));
         has_provider_problem_ = false;
     } catch (const std::exception&) {
         has_provider_problem_ = true;

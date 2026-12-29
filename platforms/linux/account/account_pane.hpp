@@ -2,14 +2,15 @@
 // 设置 → 账号, as on the Mac (AccountPageContent and MacAccountActions). It draws what
 // rimes-account says and asks it for everything else; no call is made on the drawing thread.
 #include "account_client.hpp"
+#include "built_in_ai.hpp"
 #include <gtk/gtk.h>
 
 namespace rimes::account {
 class AccountPane {
 public:
     struct Host {
-        std::function<bool()> uses_built_in; // whether text features ask 犀术AI now
-        std::function<void()> use_built_in;
+        std::function<runtime::BuiltInAIUse()> use; // what the Buffer does with 犀术AI now
+        std::function<void()> use_built_in, open_plugins;
         std::function<void()> changed;       // the Provider list may be another one now
     };
     // With `rendering` nothing is asked for: Show is given what there is to draw.
@@ -45,7 +46,8 @@ private:
     Json state_, words_, wanted_improvement_;
     std::string trouble_; // rimes-account itself could not be reached
     int working_ = 0;
-    bool has_provider_problem_ = false, was_used_ = false, will_draw_ = false;
+    bool has_provider_problem_ = false, will_draw_ = false;
+    runtime::BuiltInAIUse use_ = runtime::BuiltInAIUse::NoPlugin; // as drawn
     std::shared_ptr<std::atomic<bool>> gone_ = std::make_shared<std::atomic<bool>>(false);
 };
 } // namespace rimes::account

@@ -47,10 +47,45 @@ def signing_in(desk, account):
     account.show()
     page = account.begin()
     account.come_back(account.site.agree(page))
-    desk.shows(APP, "正在使用")
+    desk.shows(APP, "去安装…")
     desk.stop("settings")
     desk.activate(desk.host_window)
     typed(desk)
+
+
+def a_plugin(desk, account):
+    """A plug-in that is installed now asks 犀术AI without any further setting."""
+    desk.plugin("builtin.polisher")
+    account.site.answers.append((200, [sse(delta('{"blocks":[{"text":"润色好的话"}]}'), *END)]))
+    desk.open()
+    desk.clipboard("要润色的话")
+    desk.click(UI, PASTE)
+    desk.choose("Polisher")
+    desk.resume()
+    desk.picture("buffer-new-computer")
+    desk.click(UI, GENERATE)
+    desk.shows(UI, "润色好的话")
+    require(LABEL in desk.texts(UI), "the label for AI text is missing")
+    desk.picture("buffer-polisher")
+    desk.choose("Default")
+    desk.key("Escape")
+    desk.gone()
+    desk.plugin(AI)
+
+
+def as_it_is_typed(desk, account):
+    """意识流输入 is not connected with 犀术AI: it says at once that it has no AI, and sends nothing."""
+    asked = len(account.site.asked)
+    desk.open()
+    desk.choose("意识流输入")
+    desk.resume()
+    desk.word()
+    desk.wait(lambda: any("请先在设置中配置 AI API" in text for text in desk.texts(UI)), lambda: f"nothing is said: {desk.texts(UI)}")
+    desk.picture("buffer-stream-input")
+    desk.never(lambda: len(account.site.asked) > asked, 2, "what is typed was sent")
+    desk.choose("Default")
+    desk.key("Escape")
+    desk.gone()
 
 
 def generation(desk, account):
@@ -148,9 +183,8 @@ def main():
             desk.saver = ScreenSaver(os.environ["DBUS_SESSION_BUS_ADDRESS"])
             account = Account(desk)
             desk.fcitx(Path(sys.argv[2]).resolve())
-            desk.plugin(AI)
             desk.host()
-            for part in (signed_out, signing_in, generation, refusals, helper_gone, offline, ended):
+            for part in (signed_out, signing_in, a_plugin, as_it_is_typed, generation, refusals, helper_gone, offline, ended):
                 started = time.monotonic()
                 try:
                     part(desk, account)

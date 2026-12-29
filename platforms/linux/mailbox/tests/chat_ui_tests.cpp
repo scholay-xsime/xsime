@@ -1,4 +1,5 @@
-#include "configuration.hpp"
+#include "built_in_ai.hpp"
+#include "capsule_hash.hpp"
 #include "mailbox_workspace.hpp"
 #include "official_catalog.hpp"
 #include <iostream>
@@ -181,6 +182,17 @@ int main(int argc, char** argv) {
             Check(Text(input) == "公开未连接草稿" &&
                       store.Read().document.at("threads").size() == count,
                   "failed admission consumed draft");
+            stage = "a conversation with 犀术AI";
+            const auto route = ProviderRoute({{"id", kBuiltInAI}, {"revision", 1}});
+            const auto generation = rimes::capsule::NewUuidV4();
+            const auto other = store.BeginGeneration({{"kind", "openAICompatible"}, {"displayName", kBuiltInAIName}, {"model", "xsime-ai"},
+                                                      {"providerRoute", route}, {"replyCapability", "aiContinuation"}}, "", "公开", generation, "chat");
+            store.CompleteGeneration(other.at("id"), generation, "公开回答");
+            host.Refresh();
+            Wait([&] { return host.Inspect().at("busy") == false && host.Inspect().at("revision") == store.Read().revision; });
+            Check(host.Open("chat", other.at("id")), "the conversation did not open");
+            const std::string source = gtk_label_get_text(GTK_LABEL(Find(host.Content(), "mailbox-source")));
+            Check(source.rfind(kBuiltInAIName, 0) == 0 && source.find("xsime") == source.npos, "the header names an internal model");
         }
         std::filesystem::remove_all(root);
         std::cout << "Mailbox chat widgets: model selection, live preview, draft preservation, "

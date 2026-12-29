@@ -197,18 +197,20 @@ LexiconConnector LexiconHost::Connector() const {
         if (!enabled("builtin.claude-code-cli")) result.unavailable = "请先在连接器中启用 Claude";
     } else {
         result.service.name = "AI API";
+        bool is_built_in = false; // it needs no plug-in
         try {
             const auto provider = runtime::ConfigurationStore(root / "configuration").Freeze("builtin.openai-compatible").provider;
             if (!provider.empty()) {
                 const std::string url = provider.at("baseURL");
                 const auto start = url.find("://") == url.npos ? 0 : url.find("://") + 3;
-                result.model = provider.at("model");
+                is_built_in = runtime::IsBuiltInAI(provider);
+                result.model = provider.at(is_built_in ? "name" : "model");
                 result.service.name = provider.at("name");
                 result.service.route = "直接发送给 " + result.service.name +
-                    (runtime::IsBuiltInAI(provider) ? "" : "（" + url.substr(start, url.find('/', start) - start) + "）");
+                    (is_built_in ? "" : "（" + url.substr(start, url.find('/', start) - start) + "）");
             }
         } catch (const std::exception&) { result.model.clear(); }
-        if (!enabled("builtin.openai-compatible")) result.unavailable = "请先在连接器中启用 AI API";
+        if (!is_built_in && !enabled("builtin.openai-compatible")) result.unavailable = "请先在连接器中启用 AI API";
         else if (result.model.empty()) result.unavailable = runtime::AIErrorMessage(runtime::AIError::Configuration);
     }
     return result;
