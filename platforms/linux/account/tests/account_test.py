@@ -345,6 +345,41 @@ class SignedOut(AccountTest):
 
 
 class SignedIn(AccountTest):
+    def test_the_last_word_is_the_newest(self):
+        """A page that is opened while something changes is not left with what was before."""
+        self.sign_in()
+        path = str(self.place() / "socket")
+
+        def last(line, wanted):
+            """The last word, which is waited for if it is not the wanted one."""
+            got, end = line.recv(1 << 20), time.monotonic() + 3
+            while True:
+                words = [json.loads(word) for word in got.splitlines(keepends=True) if word.endswith(b"\n")]
+                # The greeting, and a new watcher is told twice.
+                if (len(words) > 2 and words[-1]["state"] == wanted) or time.monotonic() > end:
+                    return words[-1]["state"]
+                with contextlib.suppress(TimeoutError):
+                    got += line.recv(65536)
+
+        for turn in range(15):
+            lines = [socket.socket(socket.AF_UNIX) for _ in range(20)]
+            for line in lines:
+                line.connect(path)
+                line.settimeout(0.05)
+            lines[0].settimeout(15)
+            for step, line in enumerate(lines[1:]):
+                if step == turn:
+                    lines[0].sendall(json.dumps({"call": "setImprovement", "arguments": {"on": turn % 2 == 1}}).encode() + b"\n")
+                line.sendall(b'{"call": "watch"}\n')
+                time.sleep(0.0003)
+            self.until(lambda: b"result" in lines[0].recv(65536))
+            now = self.state()
+            time.sleep(0.2)  # whatever is still on its way
+            states = [last(line, now) for line in lines[1:]]
+            for line in lines:
+                line.close()
+            self.assertEqual([state for state in states if state != now], [], turn)
+
     def test_signing_in_and_out(self):
         watch = self.probe("watch")
         self.sign_in()

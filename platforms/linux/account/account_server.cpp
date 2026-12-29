@@ -75,6 +75,7 @@ private:
     runtime::ConfigurationStore settings_;
     std::atomic<bool> has_provider_problem_{false};
 
+    std::mutex telling_; // from reading the state until it is sent: the last word is the newest
     std::mutex mutex_;
     std::condition_variable left_;
     std::set<Connection*> connections_, watchers_;
@@ -177,8 +178,11 @@ void Server::Watch(Connection& connection) {
     }
     if (connection.line.Send(first)) {
         Json ignored;
-        // Once more: something may have changed before it was among them.
-        connection.line.Send(State());
+        {
+            // Once more: something may have changed before it was among them.
+            const std::lock_guard<std::mutex> lock(telling_);
+            connection.line.Send(State());
+        }
         while (connection.line.Next(ignored, 1h) != Line::Got::Closed) {}
     }
     const std::lock_guard<std::mutex> lock(mutex_);
@@ -194,6 +198,7 @@ Json Server::State() {
 // On the bridge's own thread, one after the other.
 void Server::Changed() {
     SyncProviders();
+    const std::lock_guard<std::mutex> telling(telling_);
     const auto state = State();
     const std::lock_guard<std::mutex> lock(mutex_);
     // One that takes nothing for a while is shut down by its line.
