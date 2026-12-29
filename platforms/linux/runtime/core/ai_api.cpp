@@ -89,14 +89,14 @@ std::string Preview(const std::string& text, const char* separator) {
     } catch (const std::exception&) { return {}; } // the end decides
 }
 // 犀术AI: rimes-account holds the sign-in and asks the service. `body` is in the chat format.
-void AskBuiltInAI(const std::string& body, bool raw, bool conversation, std::atomic<bool>& cancelled,
+void AskBuiltInAI(const std::string& body, bool conversation, std::atomic<bool>& cancelled,
                   const AIReceive& receive, std::chrono::milliseconds timeout) {
     receive({"", false, AIError::None, {}, "正在连接犀术AI"});
     std::string previous;
     account::Hooks hooks;
     hooks.progress = [&](const std::string& answer, bool thinking) {
         if (thinking) { receive({"", false, AIError::None, {}, "模型正在思考"}); return; }
-        auto preview = raw ? answer : Preview(answer, conversation ? "\n\n" : "");
+        auto preview = Preview(answer, conversation ? "\n\n" : "");
         if (preview.empty() || preview == previous) return;
         previous = preview;
         receive({std::move(preview), false, AIError::None, {}});
@@ -112,9 +112,8 @@ void AskBuiltInAI(const std::string& body, bool raw, bool conversation, std::ato
     }
     if (!reply.ok || !reply.result.is_string()) { receive({"", true, AIError::Network, {}, reply.message}); return; }
     try {
-        auto text = reply.result.get<std::string>();
-        auto blocks = openai::LogicalBlocks(text);
-        receive({raw ? std::move(text) : openai::Joined(blocks), true, AIError::None, std::move(blocks)});
+        auto blocks = openai::LogicalBlocks(reply.result.get<std::string>());
+        receive({openai::Joined(blocks), true, AIError::None, std::move(blocks)});
     } catch (const openai::Failure& failure) {
         receive({"", true, DecodeError(failure.code), {}, "犀术AI 的回答格式无效，请重试"});
     }
@@ -155,7 +154,9 @@ void RunAIRequest(std::string text, RequestConfiguration configuration,
     } catch (...) { receive({"", true, AIError::Configuration, {}}); return; }
     if (cancelled.load()) { receive({"", true, AIError::Cancelled, {}}); return; }
     if (IsBuiltInAI(configuration.provider)) {
-        AskBuiltInAI(body, raw, !prepared_prompt.empty(), cancelled, receive, timeout);
+        // A request with a body of its own is one of 意识流输入.
+        if (raw) { receive({"", true, AIError::Configuration, {}, kNotWhileTyping}); return; }
+        AskBuiltInAI(body, !prepared_prompt.empty(), cancelled, receive, timeout);
         return;
     }
     static const auto initialized = curl_global_init(CURL_GLOBAL_DEFAULT);

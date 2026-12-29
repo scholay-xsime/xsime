@@ -1,6 +1,5 @@
 #include "session/protected_input.hpp"
 #include "buffer_service.hpp"
-#include "built_in_ai.hpp"
 #include <algorithm>
 namespace fcitx {
 namespace {
@@ -74,8 +73,6 @@ void BufferService::SynchronizeStream() {
         settings.engine_name = rimes::runtime::ConnectorName(configuration.connector);
         if (configuration.connector == "openai-compatible" && configuration.provider.value("model", "").empty())
             settings.ai_unavailable = "请先在设置中配置 AI API";
-        if (configuration.connector == "openai-compatible" && rimes::runtime::IsBuiltInAI(configuration.provider))
-            settings.ai_unavailable = rimes::runtime::kNotWhileTyping;
         stream_->lease = lease;
         stream_->configuration = std::move(configuration);
     } catch (const std::exception&) {
