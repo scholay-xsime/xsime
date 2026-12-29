@@ -440,8 +440,11 @@ the controlled old-version fixture. The script refuses an already installed
    input and optional Firefox DOM values, including Buffer and password-field
    checks; see [desktop acceptance](../../../docs/platforms/linux/acceptance.md#desktop).
 
-GitHub Actions workflow `.github/workflows/linux-ime.yml` runs the same
-sequence on `ubuntu-latest`. It is **not** a macOS merge/release gate.
+GitHub Actions workflow `.github/workflows/linux-ime.yml` builds once on
+Ubuntu 24.04 and hands the built tree to four jobs that run at the same time:
+unit tests, headless typing, engines and pages, desktop hosts. The last job
+offers the addon for download when all of them passed. It is **not** a macOS
+merge/release gate.
 
 ## IBus follow-up
 
