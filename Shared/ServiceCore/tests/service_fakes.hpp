@@ -133,6 +133,14 @@ class FakeSite final : public Transport {
         std::function<void()> before_me;
         /// Runs once `me` has been answered, before the answer arrives.
         std::function<void()> while_me_travels;
+        /// A site in disorder: it renews tokens and takes none of them.
+        bool takes_no_token = false;
+        /// Runs before tokens are traded.
+        std::function<void()> before_refresh;
+        /// Runs once a sign-in has been revoked, before the answer arrives.
+        std::function<void()> while_revoked_travels;
+        /// Runs before the site is asked what its AI allows.
+        std::function<void()> before_session;
     };
     struct Seen {
         int refresh_calls = 0, me_started = 0, me_calls = 0, forgotten = 0;
@@ -216,8 +224,11 @@ class FakeSite final : public Transport {
         if (is_refresh && settings.refresh_delay > 0 && !cancel.Sleep(settings.refresh_delay)) throw CancelledError();
         if (is_me && settings.me_delay > 0 && !cancel.Sleep(settings.me_delay)) throw CancelledError();
         if (is_me && settings.before_me) settings.before_me();
+        if (is_refresh && settings.before_refresh) settings.before_refresh();
+        if (path == "/api/ai/session" && settings.before_session) settings.before_session();
         const auto answer = Handle(request, path, body);
         if (is_me && settings.while_me_travels) settings.while_me_travels();
+        if (path == "/api/account/token/revoke" && settings.while_revoked_travels) settings.while_revoked_travels();
         if (path == "/api/account/improve" && settings.loses_improve_answer) throw NetworkError("lost");
         if (is_refresh && settings.while_answering) settings.while_answering(seen().refresh_calls, cancel);
         cancel.ThrowIfCancelled();
@@ -236,7 +247,7 @@ class FakeSite final : public Transport {
     }
     /// The first call with the newest pair uses up the refresh token it was given for.
     bool IsSignedIn(const std::string& bearer) {
-        if (!is_live_ || bearer != "rssd_at_" + std::to_string(generation_)) return false;
+        if (settings_.takes_no_token || !is_live_ || bearer != "rssd_at_" + std::to_string(generation_)) return false;
         traded_.clear();
         return true;
     }
@@ -283,7 +294,10 @@ class FakeSite final : public Transport {
                 if (body.contains("deviceName")) seen_.device_names.push_back(text("deviceName"));
                 traded_.clear();
                 end_reason_.clear();
-                return Issue();
+                const auto reply = Issue();
+                // A replay ends the sign-in it belongs to, and no other.
+                spent_.clear();
+                return reply;
             }
             if (text("grantType") != "refresh_token" || text("clientId") != "xsime") return Refuse(400, "account_invalid_request");
             const std::string token = text("refreshToken");

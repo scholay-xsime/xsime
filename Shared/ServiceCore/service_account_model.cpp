@@ -250,15 +250,19 @@ void ServiceAccountModel::RefreshIfOlderThan(double seconds, const CancelToken& 
 
 void ServiceAccountModel::Refresh(const CancelToken& cancel) {
     const Visits::Visit visit(visits_);
+    if (Ask(false, cancel)) (void)Ask(true, cancel);
+}
+
+bool ServiceAccountModel::Ask(bool is_last, const CancelToken& cancel) {
     int asked = 0;
     {
         const std::lock_guard<std::mutex> lock(mutex_);
-        if (refreshing_ == session_ || state_.busy) return;
+        if (refreshing_ == session_ || state_.busy) return false;
         asked = session_;
         refreshing_ = asked;
     }
     const auto before = account_->Credentials();
-    bool is_another = false;
+    bool asks_again = false;
     std::optional<ServiceError> failure;
     ServiceAiStatus status;
     try {
@@ -276,27 +280,35 @@ void ServiceAccountModel::Refresh(const CancelToken& cancel) {
     } catch (...) {
         failure = Failure(std::current_exception());
     }
-    const bool has_ended = failure && HasEnded(*failure);
+    const bool was_gone = failure && HasEnded(*failure);
     const auto stored = account_->Credentials();
+    const bool has_ended = was_gone && !stored;
     Change([&](ServiceAccountState& state) {
         if (refreshing_ == asked) refreshing_.reset();
         if (asked != session_) return;
+        const auto known = before ? before : state.credentials;
+        if (known && stored && !known->IsSameAccount(*stored)) {
+            // What came may be about the account before, and a failure may come from the change.
+            ++session_;
+            state.credentials = stored;
+            ForgetTheOffer(state);
+            asks_again = !is_last;
+            if (asks_again || !failure) return;
+        }
         if (failure) {
             // Whoever asked did not wait for the answer: a page was closed, or the program ends. Nothing has failed.
             if (!has_ended && (cancel.IsCancelled() || failure->code == "cancelled")) return;
+            if (!is_last && failure->IsUnauthorized() && known && stored && known->refresh_token != stored->refresh_token) {
+                // The same account was signed out and in again just now.
+                asks_again = true;
+                return;
+            }
             state.error = failure;
             refresh_failure_ = failure;
             if (has_ended) ShowSignedOut(state);
             return;
         }
         if (stored) state.credentials = stored;
-        if (before && stored && !before->IsSameAccount(*stored)) {
-            // The offer may be the one of the account before.
-            is_another = true;
-            ++session_;
-            ForgetTheOffer(state);
-            return;
-        }
         state.ai = status.offer;
         state.ai_allowance = status.allowance;
         state.ai_model = status.model;
@@ -305,7 +317,7 @@ void ServiceAccountModel::Refresh(const CancelToken& cancel) {
         if (refresh_failure_ && state.error == refresh_failure_) state.error.reset();
         refresh_failure_.reset();
     });
-    if (is_another) Refresh(cancel);
+    return asks_again;
 }
 
 void ServiceAccountModel::SignIn(const ServiceBrowser& browser) {
