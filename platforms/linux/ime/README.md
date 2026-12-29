@@ -89,6 +89,10 @@ The bundled typing-speed extension provides **打字测速 → 文章练习 / �
 
 实时翻译, ChatGPT and 意识流输入 come with the package. AI API, Claude, 润色 (Polisher), LaTeX, 文献 (Reference) and 摩斯电码 are optional downloads in **设置 → 插件**; so is 电音演奏, which opens a window of its own. 实时翻译 (once its model is there), 摩斯电码 and 电音演奏 need no connection. See the [Buffer specification](../../../docs/platforms/linux/buffer-spec.md) and [电音演奏](../music/README.md).
 
+### Account and 犀术AI
+
+**设置 → 账号** signs in through the browser. After that 犀术AI answers in the Buffer plug-ins and in Mailbox without a key; an AI service that was set up before stays the chosen one. The sign-in is kept in the desktop's keyring (Secret Service) only. Typing needs neither account, keyring nor network. See [account](../account/README.md).
+
 ### Learned words
 
 The bundled lexicon-review extension provides **扩展 → 词库学习**: learned words by day, deletion with undo, import, export and optional scoring by an AI connector. The daily record and scoring are off until a person turns them on. See [learned words](../lexicon/README.md).
@@ -367,7 +371,8 @@ pinned official plugins, private Rime/Lua and reviewed dictionaries, and the dru
 The release package targets Ubuntu 24.04 / 26.04 amd64; install with `sudo apt install ./fcitx5-rimes_<version>_amd64.deb`. The package manager removes application files while user dictionaries remain in the user data directory.
 The package recommends `libgtk-layer-shell0`, `wl-clipboard` and the Inter/Noto
 fonts (including emoji). GStreamer base/good/PipeWire plugins and
-`xdg-desktop-portal` are runtime dependencies for capture. Install the portal
+`xdg-desktop-portal` are runtime dependencies for capture; `desktop-file-utils`
+registers the `xsime://` address with which the browser ends a sign-in. Install the portal
 backend appropriate to the desktop; GTK alone does not provide screen recording.
 A wlroots session can use `xdg-desktop-portal-wlr`. See
 [Capsule usage](../capsule/README.md) and the [desktop checklist](../../../docs/platforms/linux/acceptance.md#capsule) for capture behavior and checks.
