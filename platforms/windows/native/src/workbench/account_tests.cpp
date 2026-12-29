@@ -260,6 +260,28 @@ TEST(account, OfflineEverythingStaysAndSaysWhy) {
   CHECK_MSG(withdrawn == 0, "what is set up stays while nothing is known");
 }
 
+TEST(account, NothingIsSaidOfTheAiBeforeTheServiceHasAnswered) {
+  std::atomic_int withdrawn = 0;
+  Program program;
+  program.SignIn();
+  EVENTUALLY(program.service->View().state.ai.has_value());
+  program.site->account.Set([](auto& s) { s.offline = true; });
+  program.Open();
+  program.service->ObserveOffer([&](const auto& offer) { if (!offer) ++withdrawn; });
+  program.service->Resume();
+  EVENTUALLY(program.service->View().state.phase == Phase::SignedIn);
+  Sleep(0.2);
+  auto view = program.service->View();
+  CHECK(!view.state.ai_checked);
+  CHECK_MSG(withdrawn == 0, "what is set up stays");
+  CHECK(program.service->Unavailable().empty());
+  // Whatever else is known meanwhile.
+  view.state.ai_allowance = ServiceAiAllowance(20, 0);
+  const auto items = wb::AccountItems(view, Now());
+  CHECK(Find(items, "退出登录") && !Find(items, "文本 AI") && !Find(items, "模型"));
+  CHECK(!Has(items, service_text::NoAllowance(true, true)) && !Has(items, service_text::NoAllowance(false, true)));
+}
+
 TEST(account, AnEndedSignInTakesTheAiWithIt) {
   std::atomic_int offered = 0, withdrawn = 0;
   Program program;

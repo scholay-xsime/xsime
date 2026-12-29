@@ -30,8 +30,7 @@ std::string PluginConnector(const Settings& settings, const std::string& plugin)
   return official::Academic(plugin) && !chosen.empty() ? chosen : settings.ai_connector;
 }
 // The connection for a kind of connector: the one in use, or the first that is
-// set up. 意识流输入 asks by itself while the user types, and 犀术AI has to be told
-// so; until it can be, that plug-in uses the user's own service.
+// set up. 意识流输入 never uses 犀术AI and takes the first, as it always has.
 const ConnectionProfile* PickConnection(const Settings& settings, const std::string& kind, const std::string& plugin) {
   const auto usable = [&](const ConnectionProfile& p) {
     return p.kind == kind && (plugin != official::kStream || p.id != kServiceAiConnection);
@@ -41,7 +40,7 @@ const ConnectionProfile* PickConnection(const Settings& settings, const std::str
     if (!usable(profile)) continue;
     if (settings.ai_connector == kind && profile.id == settings.active_connection) return &profile;
     if (!first) first = &profile;
-    if (!ready && (kind != kApiKind || (!profile.base_url.empty() && !profile.model.empty()))) ready = &profile;
+    if (!ready && plugin != official::kStream && (kind != kApiKind || (!profile.base_url.empty() && !profile.model.empty()))) ready = &profile;
   }
   return ready ? ready : first;
 }

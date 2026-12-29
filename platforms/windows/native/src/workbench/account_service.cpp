@@ -182,16 +182,15 @@ void AccountService::Changed() {
   if (tell && !Work([this] { Tell(); })) { std::lock_guard lock(mutex_); telling_ = false; }
 }
 
-// Offline nothing is known, and what is set up stays. Signed out there is nothing to ask.
+// Until the service has answered nothing is known, and what is set up stays.
 void AccountService::Tell() {
   for (;;) {
     const auto user = Existing();
     const auto state = user ? user->page().state() : service::ServiceAccountState{};
-    const bool known = state.loaded && (state.ai_checked || state.phase == Phase::SignedOut);
     std::function<void(const std::optional<std::string>&)> handler;
     {
       std::lock_guard lock(mutex_);
-      if (closing_ || !known || (offer_known_ && offer_ == state.ai)) { telling_ = false; return; }
+      if (closing_ || !state.loaded || !state.ai_checked || (offer_known_ && offer_ == state.ai)) { telling_ = false; return; }
       offer_known_ = true; offer_ = state.ai;
       handler = offer_handler_;
     }

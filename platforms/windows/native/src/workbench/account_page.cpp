@@ -38,7 +38,7 @@ void ServiceAiItems(const AccountView& view, bool working, service::WallTime now
                               {{AccountCommand::kImprove, text::ImproveName(true), !working}}, on};
   }
   // Unknown until the service has said it, and from one that has no AI.
-  if (!state.ai_allowance) {
+  if (!state.ai_checked || !state.ai_allowance) {
     if (improvement) { items->push_back(Heading(kServiceAiName)); items->push_back(*improvement); }
     return;
   }
