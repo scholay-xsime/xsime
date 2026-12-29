@@ -1,4 +1,5 @@
 #include "service_account_model.hpp"
+#include "url.hpp"
 #include <future>
 
 namespace xsime::service {
@@ -6,8 +7,26 @@ using Phase = ServiceAccountState::Phase;
 
 // The browser
 
+namespace {
+/// Whether the address answers the page with this `state`, by a code or by a refusal.
+bool Answers(const std::string& address, const std::string& state) {
+    ServiceSignInRequest request;
+    request.state = state;
+    try {
+        (void)ServiceClient::CodeFrom(address, request);
+        return true;
+    } catch (const ServiceError& refusal) {
+        return refusal == ServiceError::SignInCancelled();
+    }
+}
+} // namespace
+
 std::string SignInPage::Open(const std::string& page, const CancelToken& cancel) {
     const auto registration = cancel.OnCancel([this] { Cancel(); });
+    std::optional<std::string> asked;
+    if (const auto url = Url::Parse(page))
+        for (const auto& [name, value] : url->QueryItems())
+            if (name == "state") asked = value;
     {
         std::unique_lock<std::mutex> lock(mutex_);
         // The user started again: whoever waited for the page before has been given up.
@@ -18,6 +37,7 @@ std::string SignInPage::Open(const std::string& page, const CancelToken& cancel)
         is_waiting_ = true;
         is_over_ = cancel.IsCancelled();
         answer_.reset();
+        page_state_ = asked;
     }
     bool could_open = false;
     std::exception_ptr failure;
@@ -40,7 +60,7 @@ std::string SignInPage::Open(const std::string& page, const CancelToken& cancel)
 
 bool SignInPage::Answer(const std::string& address) {
     const std::lock_guard<std::mutex> lock(mutex_);
-    if (!is_waiting_ || is_over_) return false;
+    if (!is_waiting_ || is_over_ || !page_state_ || !Answers(address, *page_state_)) return false;
     answer_ = address;
     is_over_ = true;
     changed_.notify_all();
@@ -144,6 +164,14 @@ void ServiceAccountModel::ShowSignedOut(ServiceAccountState& state) {
     state = std::move(next);
 }
 
+void ServiceAccountModel::ForgetTheOffer(ServiceAccountState& state) {
+    checked_at_.reset();
+    state.ai.reset();
+    state.ai_allowance.reset();
+    state.ai_model.reset();
+    state.ai_checked = false;
+}
+
 void ServiceAccountModel::Run(const std::function<void()>& action) {
     bool is_mine = false;
     Change([&](ServiceAccountState& state) {
@@ -199,6 +227,11 @@ void ServiceAccountModel::Load(const CancelToken& cancel) {
     }
     Change([&](ServiceAccountState& state) {
         clear(state);
+        if (state.phase != Phase::SignedIn || !state.credentials || !state.credentials->IsSameAccount(*stored)) {
+            // Another process has signed in. An answer about the account before is dropped.
+            ++session_;
+            ForgetTheOffer(state);
+        }
         state.credentials = std::move(stored);
         state.phase = Phase::SignedIn;
         state.loaded = true;
@@ -217,13 +250,19 @@ void ServiceAccountModel::RefreshIfOlderThan(double seconds, const CancelToken& 
 
 void ServiceAccountModel::Refresh(const CancelToken& cancel) {
     const Visits::Visit visit(visits_);
+    if (Ask(false, cancel)) (void)Ask(true, cancel);
+}
+
+bool ServiceAccountModel::Ask(bool is_last, const CancelToken& cancel) {
     int asked = 0;
     {
         const std::lock_guard<std::mutex> lock(mutex_);
-        if (refreshing_ == session_ || state_.busy) return;
+        if (refreshing_ == session_ || state_.busy) return false;
         asked = session_;
         refreshing_ = asked;
     }
+    const auto before = account_->Credentials();
+    bool asks_again = false;
     std::optional<ServiceError> failure;
     ServiceAiStatus status;
     try {
@@ -241,14 +280,29 @@ void ServiceAccountModel::Refresh(const CancelToken& cancel) {
     } catch (...) {
         failure = Failure(std::current_exception());
     }
-    const bool has_ended = failure && HasEnded(*failure);
+    const bool was_gone = failure && HasEnded(*failure);
     const auto stored = account_->Credentials();
+    const bool has_ended = was_gone && !stored;
     Change([&](ServiceAccountState& state) {
         if (refreshing_ == asked) refreshing_.reset();
         if (asked != session_) return;
+        const auto known = before ? before : state.credentials;
+        if (known && stored && !known->IsSameAccount(*stored)) {
+            // What came may be about the account before, and a failure may come from the change.
+            ++session_;
+            state.credentials = stored;
+            ForgetTheOffer(state);
+            asks_again = !is_last;
+            if (asks_again || !failure) return;
+        }
         if (failure) {
             // Whoever asked did not wait for the answer: a page was closed, or the program ends. Nothing has failed.
             if (!has_ended && (cancel.IsCancelled() || failure->code == "cancelled")) return;
+            if (!is_last && failure->IsUnauthorized() && known && stored && known->refresh_token != stored->refresh_token) {
+                // The same account was signed out and in again just now.
+                asks_again = true;
+                return;
+            }
             state.error = failure;
             refresh_failure_ = failure;
             if (has_ended) ShowSignedOut(state);
@@ -263,6 +317,7 @@ void ServiceAccountModel::Refresh(const CancelToken& cancel) {
         if (refresh_failure_ && state.error == refresh_failure_) state.error.reset();
         refresh_failure_.reset();
     });
+    return asks_again;
 }
 
 void ServiceAccountModel::SignIn(const ServiceBrowser& browser) {
@@ -282,6 +337,7 @@ void ServiceAccountModel::SignIn(const ServiceBrowser& browser) {
         }
         Change([&](ServiceAccountState& state) {
             state.credentials = std::move(credentials);
+            ForgetTheOffer(state);
             ++session_;
             ++state.sign_ins;
             state.account_deleted = false;

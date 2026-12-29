@@ -48,6 +48,11 @@ struct ServiceCredentials {
     /// An account without an address has no password either: its owner signs in through a
     /// platform, and the service deletes it only from its own page.
     bool HasPassword() const { return !email.empty(); }
+    /// Whether both name the same account, whatever their tokens are. One whose address or platforms
+    /// have changed at the service counts as another.
+    bool IsSameAccount(const ServiceCredentials& other) const {
+        return address == other.address && email == other.email && (HasPassword() || identities == other.identities);
+    }
     /// What to call the account on screen: its address, or who it is on its platform.
     std::string DisplayName() const;
 
