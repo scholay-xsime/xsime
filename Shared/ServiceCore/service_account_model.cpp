@@ -144,6 +144,14 @@ void ServiceAccountModel::ShowSignedOut(ServiceAccountState& state) {
     state = std::move(next);
 }
 
+void ServiceAccountModel::ForgetTheOffer(ServiceAccountState& state) {
+    checked_at_.reset();
+    state.ai.reset();
+    state.ai_allowance.reset();
+    state.ai_model.reset();
+    state.ai_checked = false;
+}
+
 void ServiceAccountModel::Run(const std::function<void()>& action) {
     bool is_mine = false;
     Change([&](ServiceAccountState& state) {
@@ -199,6 +207,7 @@ void ServiceAccountModel::Load(const CancelToken& cancel) {
     }
     Change([&](ServiceAccountState& state) {
         clear(state);
+        if (state.phase != Phase::SignedIn) ForgetTheOffer(state);
         state.credentials = std::move(stored);
         state.phase = Phase::SignedIn;
         state.loaded = true;
@@ -282,6 +291,7 @@ void ServiceAccountModel::SignIn(const ServiceBrowser& browser) {
         }
         Change([&](ServiceAccountState& state) {
             state.credentials = std::move(credentials);
+            ForgetTheOffer(state);
             ++session_;
             ++state.sign_ins;
             state.account_deleted = false;
