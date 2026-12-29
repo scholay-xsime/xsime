@@ -167,12 +167,16 @@ void TestStartupRetry() {
 }
 void TestInputOnlyConnectionCannotReachWorkbench() {
   workbench::Runtime runtime;
-  int requests = 0;
+  int requests = 0, answers = 0;
   const auto before = runtime.Snapshot();
   for (const auto* op : {"open_settings", "sign_in_answer", "snapshot", "focus", "wait", "ack",
                          "toggle", "bind", "send", "generate", "buffer_transition", "focus_ready", "delivery_guard", "unknown"}) {
+    // Complete, so that nothing but the endpoint itself can be the reason.
+    core::Json command = {{"op", op}};
+    if (std::string(op) == "sign_in_answer") command["address"] = "xsime://sign-in/?code=a&state=b";
     broker::BrokerConnection connection(42, nullptr, &runtime,
-                                        [&] { ++requests; return true; }, true);
+                                        [&] { ++requests; return true; }, true,
+                                        [&](const std::string&) { ++answers; });
     core::Frame response;
     Check(connection.Handle(Hello(100), 100, &response) ==
               broker::ClientAction::kContinue, "input-only hello succeeds");
@@ -180,12 +184,12 @@ void TestInputOnlyConnectionCannotReachWorkbench() {
     Check(core::DecodeBrokerHello(response.payload, &hello) &&
               (hello.capabilities & 1ULL) == 0,
           "input-only endpoint never advertises workbench capability");
-    Check(connection.Handle(Command({{"op", op}}), 100, &response) ==
+    Check(connection.Handle(Command(command), 100, &response) ==
               broker::ClientAction::kCloseAfterResponse &&
               response.header.message_type == core::MessageType::kError,
           "input-only endpoint rejects every non-input control");
   }
-  Check(requests == 0 && runtime.Snapshot() == before,
+  Check(requests == 0 && answers == 0 && runtime.Snapshot() == before,
         "restricted commands cannot open UI or mutate workbench state");
   broker::BrokerConnection connection(42, nullptr, &runtime, {}, true);
   core::Frame response;
