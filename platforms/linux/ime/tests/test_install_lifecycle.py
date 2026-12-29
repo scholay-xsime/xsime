@@ -54,6 +54,7 @@ install(PROGRAMS program DESTINATION libexec/rimes RENAME rimes-deploy)
 install(PROGRAMS program DESTINATION libexec/rimes RENAME rimes-capsule-preview)
 install(PROGRAMS program DESTINATION libexec/rimes RENAME rimes-capsule-capture)
 install(PROGRAMS program DESTINATION libexec/rimes RENAME rimes-capsule-sync)
+install(PROGRAMS program DESTINATION libexec/rimes RENAME rimes-account)
 install(PROGRAMS program DESTINATION libexec/rimes RENAME rimes-mailbox-file)
 install(PROGRAMS program DESTINATION libexec/rimes RENAME rimes-lexicon-worker)
 install(PROGRAMS program DESTINATION lib/x86_64-linux-gnu/fcitx5 RENAME rimes.so)
@@ -64,6 +65,7 @@ install(FILES program DESTINATION share/icons/hicolor/48x48/apps RENAME rimes.pn
 install(FILES program DESTINATION share/licenses/rimes RENAME LICENSE.txt)
 install(FILES program DESTINATION share/applications RENAME org.scholay.rimes.schemes.desktop)
 install(FILES program DESTINATION share/applications RENAME org.scholay.rimes.settings.desktop)
+install(FILES program DESTINATION share/applications RENAME org.scholay.rimes.sign-in.desktop)
 install(FILES program DESTINATION share/applications RENAME org.scholay.rimes.buffer.desktop)
 install(FILES program DESTINATION share/applications RENAME org.scholay.rimes.capsule.desktop)
 install(FILES program DESTINATION share/applications RENAME org.scholay.rimes.mailbox.desktop)
@@ -113,7 +115,7 @@ install(FILES program DESTINATION share/applications RENAME org.scholay.rimes.ma
             "share/rimes/capsule/master-key", "share/rimes/capsule/reveal-credential-v1",
             "share/rimes/capsule/passwords/fixture.md",
             "share/rimes/configuration/preferences.json", "share/rimes/configuration/credentials/provider.fixture",
-            "share/rimes/gateway/token", "share/rimes/gateway/status.json",
+            "share/rimes/service/device-link.json", "share/rimes/gateway/token", "share/rimes/gateway/status.json",
             "share/rimes/ai/codex-home/auth.json", "share/rimes/ai/codex-home/generated_images/fixture.png",
             "share/rimes/mailbox/generations/fixture/.lock",
             "share/rimes/mailbox/mailbox.json", "share/rimes/mailbox/images/fixture.png", "share/rimes/mailbox/window.json",
@@ -140,6 +142,8 @@ install(FILES program DESTINATION share/applications RENAME org.scholay.rimes.ma
         self.assertIn("libexec/rimes/rimes-deploy", installed)
         self.assertIn("libexec/rimes/rimes-capsule-preview", installed)
         self.assertIn("libexec/rimes/rimes-capsule-sync", installed)
+        self.assertIn("libexec/rimes/rimes-account", installed)
+        self.assertIn("share/applications/org.scholay.rimes.sign-in.desktop", installed)
         self.assertIn("libexec/rimes/rimes-capsule-capture", installed)
         self.assertIn("libexec/rimes/rimes-mailbox-file", installed)
         self.assertIn("libexec/rimes/rimes-lexicon-worker", installed)

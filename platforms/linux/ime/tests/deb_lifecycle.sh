@@ -88,6 +88,8 @@ printf '%s\n' 'keep independent physical key history' > "$DATA/stats/key_frequen
 printf '%s\n' 'keep daily character totals, active seconds and sessions' > "$DATA/stats/typing_speed.json"
 printf '%s\n' 'keep article practice aggregate scores and comparison identities' > "$DATA/stats/typing_tests.json"
 printf '%s\n' 'keep explicit corrupt statistics backup' > "$DATA/stats/corrupt-statistics-backup.json"
+mkdir -p "$DATA/service"
+printf '%s\n' 'keep which devices belong to the signed-in account' > "$DATA/service/devices.json"
 find "$DATA" "$CLI_HOME" -type d -exec chmod 700 {} +
 find "$DATA" "$CLI_HOME" -type f -exec chmod 600 {} +
 # A user-chosen non-secret permission must also remain unchanged.
@@ -176,7 +178,7 @@ for name, digest in lock['files'].items():
     assert hashlib.sha256((data / name).read_bytes()).hexdigest() == digest, name
 PY
 [[ -f /usr/share/rimes/data/default.yaml ]]
-for program in /usr/bin/rimes-gateway /usr/bin/rimes-mailbox /usr/bin/rimes-music /usr/bin/rimes-mail-probe /usr/bin/rimes-schemes /usr/bin/rimes-buffer /usr/bin/rimes-capsule /usr/bin/rimes-settings /usr/bin/rimes-plugins /usr/bin/rimes-translation /usr/libexec/rimes/rimes-capsule-preview /usr/libexec/rimes/rimes-capsule-capture /usr/libexec/rimes/rimes-capsule-sync /usr/libexec/rimes/rimes-mailbox-file /usr/libexec/rimes/rimes-lexicon-worker; do
+for program in /usr/bin/rimes-gateway /usr/bin/rimes-mailbox /usr/bin/rimes-music /usr/bin/rimes-mail-probe /usr/bin/rimes-schemes /usr/bin/rimes-buffer /usr/bin/rimes-capsule /usr/bin/rimes-settings /usr/bin/rimes-plugins /usr/bin/rimes-translation /usr/libexec/rimes/rimes-capsule-preview /usr/libexec/rimes/rimes-capsule-capture /usr/libexec/rimes/rimes-capsule-sync /usr/libexec/rimes/rimes-account /usr/libexec/rimes/rimes-mailbox-file /usr/libexec/rimes/rimes-lexicon-worker; do
     ldd "$program" > "$WORK/ldd.txt"
     if grep -q 'not found' "$WORK/ldd.txt"; then
         cat "$WORK/ldd.txt" >&2
@@ -185,6 +187,10 @@ for program in /usr/bin/rimes-gateway /usr/bin/rimes-mailbox /usr/bin/rimes-musi
 done
 # Exercise the installed ELF and its resolved shared libraries, not only a build-tree binary.
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+# The browser hands the end of a sign-in to this installation. The installed account service
+# starts, answers and says that nobody is signed in, or why it cannot know.
+grep '^x-scheme-handler/xsime=.*org.scholay.rimes.sign-in.desktop' /usr/share/applications/mimeinfo.cache
+python3 "$SCRIPT_DIR/../../account/tests/installed_account.py" /usr/libexec/rimes/rimes-account
 # The headless renderer has no accessibility bus; real desktop accessibility is
 # covered separately. Retain fatal GTK/VTE warnings for the installed-binary check.
 NO_AT_BRIDGE=1 G_DEBUG=fatal-warnings TZ=Asia/Tokyo xvfb-run -a /usr/bin/rimes-mailbox \

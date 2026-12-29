@@ -80,6 +80,10 @@ mkdir -p "$DATA_DEST"
 cp -a "$STAGE_DIR"/. "$DATA_DEST/"
 python3 "$SCRIPT_DIR/install_state.py" install --prefix "$PREFIX" \
     --stage "$WORK_DIR/root" --build-dir "$BUILD_DIR"
+# The browser finds the way back from the sign-in page (xsime://) in this list.
+if [[ -z "${DESTDIR:-}" ]] && command -v update-desktop-database >/dev/null; then
+    update-desktop-database -q "$PREFIX/share/applications" || true
+fi
 
 cat <<EOF
 Installed the XSIME (犀术IME) Fcitx5 addon, Buffer, Capsule and Mailbox workspaces.
