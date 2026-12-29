@@ -45,12 +45,6 @@ final class OfficialPluginStore {
         try { base=base.getCanonicalFile(); } catch(IOException ignored) { /* Path checks below fail closed. */ }
         root=new File(base,"official-plugins-v1");
         preferences=this.context.getSharedPreferences(PREFERENCES,Context.MODE_PRIVATE);
-        synchronized(OfficialPluginStore.class) {
-            if(!preferences.contains("migration")) {
-                boolean legacy=!this.context.getSharedPreferences(KeyboardSettings.PREFERENCES_NAME,Context.MODE_PRIVATE).getAll().isEmpty();
-                preferences.edit().putBoolean("legacy",legacy).putBoolean("migration",true).commit();
-            }
-        }
         try(InputStream input=this.context.getAssets().open("official-plugins/catalog.json")) {
             JSONObject catalog=new JSONObject(new String(read(input,1024*1024),StandardCharsets.UTF_8));
             if(catalog.getInt("schemaVersion")!=1) throw new IOException("Invalid catalog");
@@ -63,7 +57,9 @@ final class OfficialPluginStore {
     State state(Entry entry) {
         if(entry==null) return new State("unavailable",false,false,false);
         String raw=preferences.getString("state."+entry.id,null);
-        if(raw==null) { boolean available=entry.bundled || preferences.getBoolean("legacy",false); return new State("bundled-"+entry.hash,available,available,true); }
+        // Every package is in the app, and there from the start: after signing in 犀术AI has to work
+        // with nothing else to set up. What the user turned off or removed has a state and stays so.
+        if(raw==null) return new State("bundled-"+entry.hash,true,true,true);
         try {
             JSONObject value=new JSONObject(raw);
             String grant=value.getString("grant"),hash=value.getString("sha256");

@@ -29,8 +29,8 @@ final class OfficialPluginContract {
         OfficialPluginStore store=new OfficialPluginStore(context);
         check(store.entries().size()==6,"Android has six actual adapters");
         OfficialPluginStore.Entry polish=store.entry("polish"),chord=store.entry("chord");
-        check(!store.state(polish).installed && !store.enabled("polish"),"fresh optional plugin is absent");
-        check(store.enabled("chord") && store.enabled("translate"),"bundled features available");
+        for(OfficialPluginStore.Entry entry:store.entries()) check(store.enabled(entry.legacyID),"there from the start: "+entry.legacyID);
+        store.uninstall(polish);check(!store.state(polish).installed && !store.enabled("polish"),"a removed plugin is absent");
         File source=new File(context.getFilesDir(),"keep-user-draft.txt");Files.write(source.toPath(),"Keep me".getBytes(StandardCharsets.UTF_8));
         byte[] data=asset(context,polish);String old=store.state(polish).grant;
         store.installData(polish,data,old);
@@ -69,8 +69,9 @@ final class OfficialPluginContract {
         store.install(chord);check(!store.enabled("chord"),"bundled reinstall still requires enable");
         store.setEnabled(chord,true);check(store.enabled("chord"),"bundled restore executes validated content");
         check(source.exists(),"plugin lifecycle retains user data");
-        context.getSharedPreferences(KeyboardSettings.PREFERENCES_NAME,0).edit().putString("schema","rimes_pinyin").commit();
-        check(!new OfficialPluginStore(context).state(store.entry("ask")).installed,"later settings save does not turn a fresh install into legacy");
+        // Up to 1.2.2 a new installation recorded that these had to be downloaded first.
+        saved.edit().putBoolean("migration",true).putBoolean("legacy",false).commit();
+        check(new OfficialPluginStore(context).enabled("ask") && !new OfficialPluginStore(context).state(polish).installed,"that record holds nothing back, and a removed plugin stays removed");
     }
     /** As it was written before an update of the app, by a version that knew these capabilities. */
     private static void older(SharedPreferences saved,String key,JSONArray capabilities) throws Exception {
