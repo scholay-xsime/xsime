@@ -320,6 +320,22 @@ class SignedIn(AccountTest):
             self.assertNotIn(word, json.dumps(state, ensure_ascii=False))
         self.assertEqual(self.providers(), [])
 
+    def test_the_service_has_not_said_yet_what_it_offers(self):
+        self.site.ai_silent = True
+        self.sign_in()
+        self.result("refreshAccount")
+        state = self.state()
+        self.assertEqual((state["phase"], state["ai"], self.providers()), ("signedIn", None, []))
+        self.site.ai_silent = False
+        self.result("refreshAccount")
+        self.assertTrue(self.state()["ai"]["isOffered"])
+        self.until(lambda: self.providers() == [BUILT_IN])
+        # Another sign-in it says nothing about does not take 犀术AI away.
+        self.site.end_sign_ins()
+        self.site.ai_silent = True
+        self.sign_in()
+        self.assertEqual((self.state()["ai"], self.providers()), (None, [BUILT_IN]))
+
     def test_offline(self):
         self.sign_in()
         self.until(lambda: self.providers() == [BUILT_IN])

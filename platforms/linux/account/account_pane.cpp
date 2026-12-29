@@ -365,27 +365,25 @@ void AccountPane::DrawSignedIn() {
     Add(box_, Entry("注销账号", "", "永久删除这个账号", {Action("注销账号…", [this] { DeleteAccount(); })}));
 }
 void AccountPane::DrawBuiltInAI() {
-    const auto& ai = state_.at("ai"); // null while it is not known, and from a service that has none
+    const auto& ai = state_.at("ai"); // null until the service has said what it offers
     const auto& improvement = state_.at("improvement");
-    if (ai.is_null() && improvement.is_null()) return;
+    if (ai.is_null()) return;
     Add(box_, Heading(runtime::kBuiltInAIName));
-    if (!ai.is_null()) {
-        if (has_provider_problem_) Add(box_, Card("", "没能把犀术AI 加进连接器，请重试。", true, {Action("重试", [this] { Retry(); })}));
-        const auto page = String(state_, "privacyPage");
-        auto* notice = page.empty() ? nullptr : Button("《隐私说明》", [this, page] { OpenPage(page); }, "connector-action");
-        if (ai.at("isOffered") == false) {
-            Add(box_, Entry("文本 AI", String(ai, "none"), "", {notice}));
-        } else {
-            for (const auto& window : ai.at("allowance")) {
-                const auto count = String(window, "count"), reset = String(window, "reset");
-                Add(box_, Entry(String(window, "title"), count + (count.empty() || reset.empty() ? "" : " · ") + reset, String(ai, "note")));
-            }
-            const bool is_used = was_used_;
-            Add(box_, Entry("文本 AI", is_used ? "正在使用" : "", "可以在“连接器”页改用别的 Provider",
-                            {notice, is_used ? nullptr : Action("用作文本 AI", [this] { host_.use_built_in(); Redraw(); })}));
+    if (has_provider_problem_) Add(box_, Card("", "没能把犀术AI 加进连接器，请重试。", true, {Action("重试", [this] { Retry(); })}));
+    const auto page = String(state_, "privacyPage");
+    auto* notice = page.empty() ? nullptr : Button("《隐私说明》", [this, page] { OpenPage(page); }, "connector-action");
+    if (ai.at("isOffered") == false) {
+        Add(box_, Entry("文本 AI", String(ai, "none"), "", {notice}));
+    } else {
+        for (const auto& window : ai.at("allowance")) {
+            const auto count = String(window, "count"), reset = String(window, "reset");
+            Add(box_, Entry(String(window, "title"), count + (count.empty() || reset.empty() ? "" : " · ") + reset, String(ai, "note")));
         }
-        Add(box_, Entry("模型", String(ai, "model"), ""));
+        const bool is_used = was_used_;
+        Add(box_, Entry("文本 AI", is_used ? "正在使用" : "", "可以在“连接器”页改用别的 Provider",
+                        {notice, is_used ? nullptr : Action("用作文本 AI", [this] { host_.use_built_in(); Redraw(); })}));
     }
+    Add(box_, Entry("模型", String(ai, "model"), ""));
     if (!improvement.is_null()) {
         // It stays where the user put it until the service has answered.
         const bool is_on = wanted_improvement_.is_boolean() ? wanted_improvement_ == true : improvement == true;
@@ -399,7 +397,6 @@ void AccountPane::DrawBuiltInAI() {
         gtk_widget_set_sensitive(toggle, !working_ && state_.at("busy") == false);
         Add(box_, Entry(name, String(words_, "improveNote"), "", {toggle}));
     }
-    if (ai.is_null()) return;
     Add(box_, Entry(String(words_, "deleteConversations"), "", "", {Action("删除…", [this] { ForgetConversations(); })}));
     Add(box_, Entry("举报犀术AI 的回答", "", "", {Action("写邮件…", [this] { ReportAnswer(); })}));
 }

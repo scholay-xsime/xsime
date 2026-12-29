@@ -31,7 +31,7 @@ class Site:
     def __init__(self):
         self.lock = threading.RLock()
         self.membership, self.improve, self.windows = MEMBER, True, None
-        self.remaining, self.ai_off = 298, False
+        self.remaining, self.ai_off, self.ai_silent = 298, False, False
         self.has_password = True
         self.codes, self.tokens = {}, {}  # code: challenge; access and refresh token: sign-in
         self.paths, self.asked, self.lost, self.forgotten, self.deleted = [], [], 0, 0, False
@@ -152,6 +152,8 @@ class Site:
             self.deleted = True
             return 201, {"deleted": True, "signedIn": False, "account": None}
         if route == "GET /api/ai/session":
+            if self.ai_silent:
+                return refuse(503, "upstream")
             if self.ai_off:
                 return refuse(403, "service_unavailable")
             session = {"signedIn": True, "limit": 300, "remaining": self.remaining, "models": ["fast"], "defaultModel": "fast"}
