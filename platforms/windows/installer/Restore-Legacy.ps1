@@ -19,7 +19,7 @@ foreach($entry in $legacy){if((Get-FileHash -LiteralPath $entry.dll -Algorithm S
 $oldAutostart=Get-BrokerAutostart
 $oldInstalledApp=Read-InstalledAppRegistration
 $oldShortcut=Read-SettingsShortcut
-$oldAddress=Read-SignInAddress
+$oldAddress=Read-SignInAddressState
 try{
     foreach($arch in @('x86','x64')){Invoke-Registrar $state.active $arch 'unregister'}
     foreach($entry in $legacy){Invoke-LegacyRegistrar $state.active $entry 'register'}

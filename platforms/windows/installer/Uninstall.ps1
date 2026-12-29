@@ -24,7 +24,7 @@ $oldInstalledApp=Read-InstalledAppRegistration
 if(-not $MachineOnly){Assert-OwnedBrokerAutostart $state.active}
 if($oldInstalledApp -and (-not $oldInstalledApp.ContainsKey('RIMESInstallRoot') -or $oldInstalledApp.RIMESInstallRoot.value -ne $InstallRoot)){throw 'Installed Apps entry belongs to another managed installation. No registration was changed.'}
 $oldShortcut=if(-not $MachineOnly){Read-SettingsShortcut}else{$null}
-$oldAddress=if(-not $MachineOnly){Read-SignInAddress}else{$null}
+$oldAddress=if(-not $MachineOnly){Read-SignInAddressState}else{$null}
 try {
     foreach($arch in @('x86','x64')){Invoke-RecoveryRegistrar $PSScriptRoot $state.active $arch 'unregister'}
     if(-not $MachineOnly){Remove-OwnedBrokerAutostart $state.active}

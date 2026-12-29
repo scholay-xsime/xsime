@@ -28,7 +28,7 @@ if($MachineOnly -and $UserAutostartSnapshot){
 }
 $oldInstalledApp=Read-InstalledAppRegistration
 $oldShortcut=if(-not $MachineOnly){Read-SettingsShortcut}else{$null}
-$oldAddress=if(-not $MachineOnly){Read-SignInAddress}else{$null}
+$oldAddress=if(-not $MachineOnly){Read-SignInAddressState}else{$null}
 if (Test-Path -LiteralPath "$InstallRoot\state.json") {
     try {$previous=Get-Content -LiteralPath "$InstallRoot\state.json" -Raw | ConvertFrom-Json;Assert-OwnedVersion $InstallRoot $previous.active | Out-Null}
     catch {$previous=$null}

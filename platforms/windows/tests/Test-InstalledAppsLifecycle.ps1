@@ -33,6 +33,7 @@ function Get-SettingsShortcutPath {if($global:RimesInstallerTestMachinePhase){th
 function Get-BrokerAutostart {if($global:RimesInstallerTestMachinePhase){throw 'Machine phase read the administrator startup'};return $global:RimesInstallerTestAutostart}
 function Restore-BrokerAutostart($Value){if($global:RimesInstallerTestMachinePhase){throw 'Machine phase changed the administrator startup'};$global:RimesInstallerTestAutostart=$Value}
 function Get-SignInAddressKey {if($global:RimesInstallerTestMachinePhase){throw 'Machine phase accessed the administrator xsime address'};return $global:RimesInstallerTestAddressKey}
+function Get-KeptSignInAddressKey {if($global:RimesInstallerTestMachinePhase){throw 'Machine phase accessed the administrator xsime address'};return $global:RimesInstallerTestAddressKey+'-kept'}
 function Test-SignInAddressSupported([string]$Directory){return (Read-VerifiedPackage $Directory).version -ne '1.1.0-test-old'}
 function Get-LegacyViews([string]$InstallRoot=''){return @()}
 function Get-RegisteredRimesViews {
@@ -116,6 +117,35 @@ function Same-Entry($A,$B){
     foreach($name in $A.Keys){if(-not $B.ContainsKey($name) -or $A[$name].kind -ne $B[$name].kind -or $A[$name].value -ne $B[$name].value){return $false}}
     return $true
 }
+# Another program answers on xsime:// already, with more than one value of its own.
+function Write-ForeignAddress([string]$Path){
+    $entries=@(
+        @('','','URL:Somebody else','String'),@('','URL Protocol','','String'),@('','EditFlags',2,'DWord'),@('','Size',[long]5000000000,'QWord'),
+        @('','Raw',[byte[]]@(0,1,254),'Binary'),@('','Names',[string[]]@('one','two'),'MultiString'),
+        @('\DefaultIcon','','%SystemRoot%\somebody.exe,1','ExpandString'),@('\shell','','other','String'),
+        @('\shell\open\command','','"%ProgramFiles%\Somebody\else.exe" "%1"','ExpandString'),@('\shell\open\command','DelegateExecute','{00000000-0000-0000-0000-000000000001}','String'),
+        @('\shell\open\ddeexec','','[open("%1")]','String'),@('\shell\open\ddeexec\Application','','Somebody','String'),
+        @('\shell\other\command','','"C:\Somebody\other.exe"','String'))
+    foreach($entry in $entries){
+        $key=[Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($Path+$entry[0])
+        try {$key.SetValue($entry[1],$entry[2],[Microsoft.Win32.RegistryValueKind]$entry[3])} finally {$key.Dispose()}
+    }
+    [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($Path+'\Empty').Dispose()
+}
+function Get-RegistryText([string]$Path){
+    $key=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($Path)
+    if($null -eq $key){return ''}
+    try {
+        $lines=@('[]')
+        foreach($name in @($key.GetValueNames() | Sort-Object)){
+            $value=$key.GetValue($name,$null,[Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+            $lines+=$name+'='+$key.GetValueKind($name)+':'+(@($value) -join '|')
+        }
+        foreach($name in @($key.GetSubKeyNames() | Sort-Object)){$lines+=@((Get-RegistryText ($Path+'\'+$name)).Split("`n") | ForEach-Object {$name+'\'+$_})}
+        return $lines -join "`n"
+    } finally {$key.Dispose()}
+}
+function Get-AddressText {return Get-RegistryText $global:RimesInstallerTestAddressKey}
 $root=Join-Path $OutputDirectory 'Installed Product'
 $new=$null
 try {
@@ -134,6 +164,11 @@ try {
     $retained=Join-Path $OutputDirectory 'retained-user-data.txt'
     'synthetic-user-data' | Set-Content -LiteralPath $retained -Encoding UTF8
     $retainedHash=(Get-FileHash -LiteralPath $retained -Algorithm SHA256).Hash
+    Write-ForeignAddress $global:RimesInstallerTestAddressKey
+    $foreignAddress=Get-AddressText
+    $global:RimesInstallerTestFailEntry=$true
+    Expect-Failure 'first installation failure is reported' {& "$new\Install.ps1" -InstallRoot $root -NoAutostart}
+    Check 'a failed installation leaves the xsime address of another program exactly as it was' ((Get-AddressText) -ceq $foreignAddress)
     & "$new\Install.ps1" -InstallRoot $root -NoAutostart | Out-Host
     $state=Get-State $root
     Assert-InstalledAppRegistration $root $state.active (Read-VerifiedPackage $state.active)
@@ -142,6 +177,8 @@ try {
     Check 'install registers the xsime address for this user, also without autostart' ((Read-SignInAddress) -eq ('"'+(Join-Path $state.active 'x64\RimesBroker.exe')+'" --open-address "%1"'))
     $addressKey=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($global:RimesInstallerTestAddressKey)
     try {Check 'Windows takes the entry for a protocol' ($addressKey.GetValueNames() -contains 'URL Protocol')}finally{$addressKey.Dispose()}
+    $addressText=Get-AddressText
+    Check 'nothing of the program before stands in the way of the command' ($addressText -notmatch 'DelegateExecute|ddeexec|omebody')
     $entry=Read-InstalledAppRegistration
     Check 'upgrade adds one Installed Apps entry and settings shortcut' ($entry.DisplayVersion.value -eq '1.1.0-test-new')
     $command=Get-UninstallCommand $root $state.active
@@ -170,7 +207,7 @@ try {
     Check 'rollback to a pre-integration package retains a verified working launcher' ($state.active -eq $oldActive -and $entry.DisplayVersion.value -eq '1.1.0-test-old' -and $entry.RIMESUninstallDirectory.value -eq $active)
     Assert-SettingsShortcut $root $oldActive
     Check 'rollback to a Broker without --settings removes the managed shortcut' (-not (Test-Path -LiteralPath $global:RimesInstallerTestShortcut))
-    Check 'rollback to a Broker without sign-in removes the managed xsime address' ($null -eq (Read-SignInAddress))
+    Check 'rollback to a Broker without sign-in gives the xsime address back to the program before' ((Get-AddressText) -ceq $foreignAddress)
     $before=Read-InstalledAppRegistration
     $global:RimesInstallerTestFailRemove=$true
     Expect-Failure 'uninstall discovery-entry failure is reported' {& "$active\Uninstall.ps1" -InstallRoot $root}
@@ -358,12 +395,16 @@ try {
     $shortcutBefore=[IO.File]::ReadAllBytes($global:RimesInstallerTestShortcut)
     $addressBefore=Read-SignInAddress
     Check 'original-user initialization registers the xsime address' ($null -ne $addressBefore)
+    $addressText=(Get-AddressText)+(Get-RegistryText (Get-KeptSignInAddressKey))
     Expect-Failure 'UAC cancellation is reported' {Invoke-UserUninstall $splitRoot $splitState.active {return 1223}}
+    Check 'cancelled uninstall keeps the xsime address and what was there before it' (((Get-AddressText)+(Get-RegistryText (Get-KeptSignInAddressKey))) -ceq $addressText)
     Check 'cancelled uninstall restores original-user startup and exact shortcut bytes' ($global:RimesInstallerTestAutostart -eq $startupBefore -and [Convert]::ToBase64String([IO.File]::ReadAllBytes($global:RimesInstallerTestShortcut)) -eq [Convert]::ToBase64String($shortcutBefore) -and (Read-SignInAddress) -eq $addressBefore)
     Expect-Failure 'machine uninstall error is reported' {Invoke-UserUninstall $splitRoot $splitState.active {throw 'fixture elevated failure'}}
     Check 'failed uninstall restores user launch entries' ($global:RimesInstallerTestAutostart -eq $startupBefore -and (Test-Path -LiteralPath $global:RimesInstallerTestShortcut))
     $code=Invoke-UserUninstall $splitRoot $splitState.active {return 3010}
-    Check 'successful user uninstall clears owned entries and retains sign-out status' ($code -eq 3010 -and $null -eq (Read-SignInAddress) -and $null -eq $global:RimesInstallerTestAutostart -and -not (Test-Path -LiteralPath $global:RimesInstallerTestShortcut))
+    Check 'successful user uninstall clears owned entries and retains sign-out status' ($code -eq 3010 -and $null -eq $global:RimesInstallerTestAutostart -and -not (Test-Path -LiteralPath $global:RimesInstallerTestShortcut))
+    Check 'uninstalling gives the xsime address back to the program before, with every name, value and kind' ((Get-AddressText) -ceq $foreignAddress)
+    Check 'and keeps no copy of it' ('' -eq (Get-RegistryText (Get-KeptSignInAddressKey)))
     Write-SettingsShortcut $splitRoot $splitState.active
     $global:RimesInstallerTestMachinePhase=$true
     $result=& "$new\Uninstall.ps1" -InstallRoot $splitRoot -MachineOnly -UserSid $callerSid

@@ -93,7 +93,7 @@ function Read-VerifiedPackage([string]$Directory) {return [pscustomobject]@{vers
 function Assert-InstalledAppRegistration([string]$Root,[string]$Directory,$Manifest) {Test-CompletionLock 'registration-read'}
 function Get-BrokerAutostart {Test-CompletionLock 'startup-read';return 'retained-startup'}
 function Read-SettingsShortcut {return $null}
-function Read-SignInAddress {return $null}
+function Read-SignInAddressState {return $null}
 function Invoke-UserDictionaryDeployment([string]$Directory) {Test-CompletionLock 'deployment'}
 function Restore-BrokerAutostart($Value) {Test-CompletionLock 'startup-write'}
 function Restore-SettingsShortcut($Value) {Test-CompletionLock 'shortcut-recovery'}

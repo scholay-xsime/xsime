@@ -14,7 +14,7 @@ if((Get-FileHash -LiteralPath "$ExpectedPackageDirectory\PACKAGE.json" -Algorith
 Assert-InstalledAppRegistration $InstallRoot $state.active $state.manifest
 $oldAutostart=Get-BrokerAutostart
 $oldShortcut=Read-SettingsShortcut
-$oldAddress=Read-SignInAddress
+$oldAddress=Read-SignInAddressState
 try {
     # Never deploy dictionaries or start a user-data-aware Broker as the UAC
     # administrator. These operations inherit the original user's token.
