@@ -1020,7 +1020,8 @@ workbench::Settings ResolveRoute(const Json& route,
                                  const workbench::Settings& current) {
   auto s = current;
   if (!workbench::SelectConnection(&s, route.at("id")))
-    throw std::runtime_error("此对话的连接器已移除，请恢复连接器或新建对话。");
+    throw std::runtime_error(route.at("id") == workbench::kServiceAiConnection
+        ? "请先在设置 > 账号中登录。" : "此对话的连接器已移除，请恢复连接器或新建对话。");
   if (FreezeRoute(s) != route)
     throw std::runtime_error(
         "此对话的连接器或模型已变化，请恢复原配置或新建对话。");

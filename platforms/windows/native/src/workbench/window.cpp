@@ -192,7 +192,7 @@ struct Window {
   void OpenSettings();
   void OpenPeripheral(bool mailbox, bool toggle = false) {
     try {
-      if (!peripherals) peripherals = std::make_unique<peripherals::Windows>(runtime);
+      if (!peripherals) peripherals = std::make_unique<peripherals::Windows>(runtime, peripherals::DefaultRoot(), runtime.Generator());
       if (toggle) peripherals->Toggle(mailbox);
       else peripherals->Open(mailbox);
       UpdateBufferZOrder();
@@ -410,7 +410,7 @@ void Window::EnsureSettings() {
   };
   cb.save_clipboard_recording = [this](bool enabled, std::string* error) {
     try {
-      if (!peripherals) peripherals = std::make_unique<peripherals::Windows>(runtime);
+      if (!peripherals) peripherals = std::make_unique<peripherals::Windows>(runtime, peripherals::DefaultRoot(), runtime.Generator());
       peripherals->SetCollectClipboard(enabled);
       return true;
     } catch (const std::exception& failure) { if (error) *error = failure.what(); return false; }
@@ -1760,7 +1760,7 @@ void RunWindow(Runtime& runtime, const std::function<void()>& stop,
     }
   }
   RegisterHotKey(window, 22, MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, 'M');
-  try { ui.peripherals = std::make_unique<peripherals::Windows>(runtime); AddClipboardFormatListener(window); } catch (...) {}
+  try { ui.peripherals = std::make_unique<peripherals::Windows>(runtime, peripherals::DefaultRoot(), runtime.Generator()); AddClipboardFormatListener(window); } catch (...) {}
   ui.product_icon = ui::CreateTrayIcon(GetSystemMetrics(SM_CXSMICON));
   ui.tray.cbSize = sizeof(ui.tray);
   ui.tray.hWnd = window;

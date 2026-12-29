@@ -36,6 +36,8 @@ class Runtime {
   bool PluginEnabled(const std::string& id) { return !plugins_.Grant(id).empty(); }
   using APIGenerator = std::function<bool(const Settings&, const Generation&,
       const std::function<bool(const std::string&)>&, const std::function<bool()>&, std::string*)>;
+  // What the plug-ins ask, for the others that ask a text AI.
+  const APIGenerator& Generator() const { return generate_; }
   struct TranslationResources {
     std::function<bool()> ready;
     std::function<bool(const std::function<bool()>&, std::string*)> prepare;
