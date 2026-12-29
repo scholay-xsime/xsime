@@ -1,4 +1,5 @@
 #include "lexicon_host.hpp"
+#include "built_in_ai.hpp"
 #include "lexicon_protocol.hpp"
 #include "mailbox_store.hpp"
 #include <cerrno>
@@ -203,7 +204,8 @@ LexiconConnector LexiconHost::Connector() const {
                 const auto start = url.find("://") == url.npos ? 0 : url.find("://") + 3;
                 result.model = provider.at("model");
                 result.service.name = provider.at("name");
-                result.service.route = "直接发送给 " + result.service.name + "（" + url.substr(start, url.find('/', start) - start) + "）";
+                result.service.route = "直接发送给 " + result.service.name +
+                    (runtime::IsBuiltInAI(provider) ? "" : "（" + url.substr(start, url.find('/', start) - start) + "）");
             }
         } catch (const std::exception&) { result.model.clear(); }
         if (!enabled("builtin.openai-compatible")) result.unavailable = "请先在连接器中启用 AI API";
@@ -244,7 +246,7 @@ void LexiconHost::Ask(const LexiconConnector& connector, std::string prompt, std
         const auto refused = [receive] { receive("", runtime::AIErrorMessage(runtime::AIError::Cancelled)); };
         if (!api_.Run(cancelled, [=] {
                 runtime::RunAIRequest("学习词评分", configuration, *cancelled, [&](runtime::AIUpdate update) {
-                    if (update.finished) receive(joined(update.blocks), runtime::AIErrorMessage(update.error));
+                    if (update.finished) receive(joined(update.blocks), runtime::AIMessage(update));
                 }, std::chrono::minutes(2), prompt);
             }, refused)) receive("", runtime::AIErrorMessage(runtime::AIError::Busy));
     }

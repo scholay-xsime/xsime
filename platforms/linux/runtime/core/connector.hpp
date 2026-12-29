@@ -20,6 +20,8 @@ struct ConnectorUpdate {
 };
 using ConnectorReceive = std::function<void(ConnectorUpdate)>;
 const char* ConnectorName(const std::string& connector);
+// The same, with 犀术AI in place of "AI API" where that is who answers.
+const char* ConnectorName(const RequestConfiguration& configuration);
 // Off the Fcitx event loop. Exactly one finished update.
 void RunConnector(ConnectorRequest request, std::atomic<bool>& cancelled, const ConnectorReceive& receive);
 } // namespace rimes::runtime

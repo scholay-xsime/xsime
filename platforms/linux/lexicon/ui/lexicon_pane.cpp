@@ -1,4 +1,5 @@
 #include "lexicon_pane.hpp"
+#include "built_in_ai.hpp"
 
 namespace rimes::desktop {
 struct LexiconPane::Impl {
@@ -172,9 +173,9 @@ struct LexiconPane::Impl {
         }), control, +[](gpointer data, GClosure*) { delete static_cast<Control*>(data); }, GConnectFlags(0));
         return box;
     }
-    static std::vector<std::pair<Json, std::string>> FieldChoices(const char* id) {
+    std::vector<std::pair<Json, std::string>> FieldChoices(const char* id) {
         std::vector<std::pair<Json, std::string>> result;
-        for (const auto& field : runtime::PluginFields(lx::kPluginID))
+        for (const auto& field : runtime::PluginFields(lx::kPluginID, runtime::ConfigurationStore(host.root / "configuration").Load()))
             if (field.id == id) for (const auto& [value, title] : field.choices) result.emplace_back(value, title);
         return result;
     }

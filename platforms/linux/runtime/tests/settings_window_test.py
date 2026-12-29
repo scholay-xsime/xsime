@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests/helpers"))
 from real_desktop import BUTTONS, Desktop, Failure  # noqa: E402
 
 APP, WINDOW = "rimes-settings", "^XSIME 设置$"
-PAGES = ("输入法", "外观", "Buffer", "Mailbox", "Capsule", "连接器", "插件", "维护", "并击", "统计", "打字测速", "词库学习", "XSIME")
+PAGES = ("输入法", "外观", "Buffer", "Mailbox", "Capsule", "连接器", "插件", "维护", "并击", "统计", "打字测速", "词库学习", "账号", "XSIME")
 PLUGIN = "builtin.stream-input"
 
 

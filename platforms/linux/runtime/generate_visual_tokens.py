@@ -45,12 +45,12 @@ def extract():
     plugin_titles = dict(re.findall(r'case \.(\w+): return "([^"]+)"', plugin_section))
     routes = []
     for name, identity in ids:
-        # Signing in, devices and settings sync are on macOS and iOS only.
-        if name == "account": continue
         block = re.search(r"case \." + name + r":(.*?)(?=\n        case |\n        \})", subpages, re.S).group(1)
         pages = re.findall(r'\("([^"]+)", "([^"]+)"\)', block)
         if name == "rimes" and not any(p[0] == "about" for p in pages): pages.insert(0, ("about", "XSIME"))
         if name == "plugins": pages = [(key, plugin_titles[field]) for field, key in plugin_ids]
+        # Its pages are listed in AccountPageContent.swift. Linux has the first of them.
+        if name == "account": pages = [("account", titles[name])]
         if not pages: raise ValueError(f"Missing native subpages: {name}")
         routes.append({"id": identity, "title": titles.get(name, "XSIME"), "icon": symbols[name], "subpages": pages})
     def number(pattern, source=settings):

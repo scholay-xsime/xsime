@@ -224,7 +224,7 @@ GtkWidget *Button(const std::string &title, std::function<void()> clicked,
 GtkWidget *Column(int spacing) {
   return gtk_box_new(GTK_ORIENTATION_VERTICAL, spacing);
 }
-GtkWidget *CompactSwitch(const std::string &label, std::function<void()> clicked) {
+GtkWidget *CompactSwitch(const std::string &label, std::function<void()> clicked, bool on) {
   auto *button = Class(gtk_toggle_button_new(), "compact-switch");
   gtk_widget_set_can_focus(button, FALSE);
   gtk_widget_set_valign(button, GTK_ALIGN_CENTER);
@@ -262,9 +262,12 @@ GtkWidget *CompactSwitch(const std::string &label, std::function<void()> clicked
     cairo_set_source_rgba(cr, 1, 1, 1, enabled ? 1 : 0.70); cairo_fill(cr);
     return FALSE;
   })), button);
+  // Before anybody listens: GTK reports this as a click.
+  gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(button), on);
   auto *action = new std::function<void()>(std::move(clicked));
   g_signal_connect_data(button, "clicked", G_CALLBACK(+[](GtkButton *, gpointer data) {
-    (*static_cast<std::function<void()> *>(data))();
+    const auto work = *static_cast<std::function<void()> *>(data); // it may destroy the button
+    work();
   }), action, +[](gpointer data, GClosure *) { delete static_cast<std::function<void()> *>(data); }, GConnectFlags(0));
   return button;
 }
@@ -377,6 +380,10 @@ GtkWidget *Icon(const std::string &name, int size) {
         } else if (icon == "terminal") {
           cairo_rectangle(cr, 3, 4, 18, 15);
           line(6, 8, 9, 11); cairo_line_to(cr, 6, 14); line(12, 14, 17, 14);
+        } else if (icon == "person.crop.circle") {
+          cairo_arc(cr, 12, 12, 9, 0, 2 * M_PI); cairo_new_sub_path(cr);
+          cairo_arc(cr, 12, 9.6, 3.1, 0, 2 * M_PI); cairo_new_sub_path(cr);
+          cairo_arc(cr, 12, 19.6, 5.8, M_PI * 1.12, M_PI * 1.88);
         } else if (icon == "envelope") {
           cairo_rectangle(cr, 3, 5, 18, 14);
           line(3, 6, 12, 13); cairo_line_to(cr, 21, 6);

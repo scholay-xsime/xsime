@@ -1,4 +1,6 @@
 #include "ai_api.hpp"
+#include "account_client.hpp"
+#include "built_in_ai.hpp"
 #include "chat_codec.hpp"
 #include "native_ai_contract.hpp"
 #include <algorithm>
@@ -77,7 +79,48 @@ std::string Endpoint(std::string url) {
     if (!ValidEndpoint(url)) throw std::runtime_error("Invalid endpoint");
     return url;
 }
+std::string Preview(const std::string& text, const char* separator) {
+    // As if it had come from a Provider: the decoder knows what can be shown of half an answer.
+    openai::Decoder decoder;
+    try {
+        const Json choice{{"index", 0}, {"delta", {{"content", text}}}};
+        decoder.Feed("data: " + Json{{"choices", Json::array({choice})}}.dump() + "\n\n");
+        return decoder.Preview(separator);
+    } catch (const std::exception&) { return {}; } // the end decides
 }
+// 犀术AI: rimes-account holds the sign-in and asks the service. `body` is in the chat format.
+void AskBuiltInAI(const std::string& body, bool raw, bool conversation, std::atomic<bool>& cancelled,
+                  const AIReceive& receive, std::chrono::milliseconds timeout) {
+    receive({"", false, AIError::None, {}, "正在连接犀术AI"});
+    std::string previous;
+    account::Hooks hooks;
+    hooks.progress = [&](const std::string& answer, bool thinking) {
+        if (thinking) { receive({"", false, AIError::None, {}, "模型正在思考"}); return; }
+        auto preview = raw ? answer : Preview(answer, conversation ? "\n\n" : "");
+        if (preview.empty() || preview == previous) return;
+        previous = preview;
+        receive({std::move(preview), false, AIError::None, {}});
+    };
+    const auto reply = account::Call("ask", {{"chat", body}}, cancelled, hooks, timeout);
+    if (cancelled.load() || reply.kind == "cancelled") { receive({"", true, AIError::Cancelled, {}}); return; }
+    if (reply.kind == "timeout") { receive({"", true, AIError::Timeout, {}, reply.message}); return; }
+    if (reply.kind == "answer") {
+        const bool is_long = reply.code == "too_large";
+        receive({"", true, is_long ? AIError::TooLarge : AIError::Incomplete, {},
+                 is_long ? "犀术AI 的回答过长，请缩短内容后重试" : "犀术AI 的回答没有完整结束，请重试"});
+        return;
+    }
+    if (!reply.ok || !reply.result.is_string()) { receive({"", true, AIError::Network, {}, reply.message}); return; }
+    try {
+        auto text = reply.result.get<std::string>();
+        auto blocks = openai::LogicalBlocks(text);
+        receive({raw ? std::move(text) : openai::Joined(blocks), true, AIError::None, std::move(blocks)});
+    } catch (const openai::Failure& failure) {
+        receive({"", true, DecodeError(failure.code), {}, "犀术AI 的回答格式无效，请重试"});
+    }
+}
+}
+std::string AIMessage(const AIUpdate& update) { return update.message.empty() ? AIErrorMessage(update.error) : update.message; }
 const char* AIErrorMessage(AIError code) {
     switch (code) {
         case AIError::None: return "";
@@ -111,6 +154,10 @@ void RunAIRequest(std::string text, RequestConfiguration configuration,
             [](unsigned char c) { return c <= 32 || c >= 127; })) throw std::runtime_error("Invalid credential");
     } catch (...) { receive({"", true, AIError::Configuration, {}}); return; }
     if (cancelled.load()) { receive({"", true, AIError::Cancelled, {}}); return; }
+    if (IsBuiltInAI(configuration.provider)) {
+        AskBuiltInAI(body, raw, !prepared_prompt.empty(), cancelled, receive, timeout);
+        return;
+    }
     static const auto initialized = curl_global_init(CURL_GLOBAL_DEFAULT);
     std::unique_ptr<CURL, CurlClose> curl(initialized == CURLE_OK ? curl_easy_init() : nullptr);
     if (!curl) { receive({"", true, AIError::Network, {}}); return; }

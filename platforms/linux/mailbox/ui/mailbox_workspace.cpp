@@ -1,5 +1,6 @@
 #include "../../product_brand.hpp"
 #include "background_jobs.hpp"
+#include "built_in_ai.hpp"
 #include "capsule_text.hpp"
 #include "chat_jobs.hpp"
 #include "clipboard_desktop.hpp"
@@ -1598,7 +1599,7 @@ struct Workspace::Impl {
             const std::string model = provider.at("model"), name = provider.at("name");
             options.push_back(
                 {{"id", reference.dump()},
-                 {"title", name + " · " + model},
+                 {"title", runtime::IsBuiltInAI(provider) ? name : name + " · " + model},
                  {"preferred", provider.at("id") == configuration.at("activeProvider")},
                  {"source",
                   {{"kind", "openAICompatible"},

@@ -1,4 +1,5 @@
 #include "ai_plugins.hpp"
+#include "built_in_ai.hpp"
 #include <curl/curl.h>
 #include <memory>
 namespace rimes::runtime {
@@ -28,7 +29,7 @@ void RunWriter(latex::Kind kind, std::string text, RequestConfiguration configur
     latex::Input input;
     input.kind = kind; input.text = text;
     if (!latex::CanGenerate(input)) { receive({"", true, false, latex::Status(input)}); return; }
-    receive({"", false, true, latex::text::Connecting(ConnectorName(configuration.connector))});
+    receive({"", false, true, latex::text::Connecting(ConnectorName(configuration))});
     auto outcome = Ask(configuration, latex::Prompt(latex::Instruction(kind, latex::Mode::NaturalLanguage), text),
                        cancelled, receive, ask);
     if (!outcome.success) { receive({"", true, false, std::move(outcome.message)}); return; }
@@ -62,6 +63,7 @@ void RunStreamInput(std::string prompt, std::size_t maximum, RequestConfiguratio
                     const StreamReceive& receive, const AskConnector& ask) {
     ConnectorRequest request;
     const bool api = configuration.connector == "openai-compatible";
+    if (api && IsBuiltInAI(configuration.provider)) { receive({{}, true, false, kNotWhileTyping}); return; }
     try {
         if (api) request.body = stream::RequestBody(configuration.provider.at("model").get<std::string>(), prompt, maximum);
     } catch (const std::exception&) { receive({{}, true, false, AIErrorMessage(AIError::Configuration)}); return; }

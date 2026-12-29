@@ -6,6 +6,8 @@
 #include "reference_core.hpp"
 #include "shortcuts.hpp"
 #include "cloud_settings.hpp"
+#include "account_pane.hpp"
+#include "built_in_ai.hpp"
 #include "launcher_client.hpp"
 #include "gateway_access.hpp"
 #include "codex_channel.hpp"
@@ -86,6 +88,7 @@ struct Settings {
   uint64_t page_revision = 0;
   guint shortcut_poll = 0;
   std::unique_ptr<rimes::capsule::cloud::SettingsSection> capsule_sync;
+  std::unique_ptr<rimes::account::AccountPane> account_pane;
   bool rendering = false, busy = false;
   bool application_window = false;
   GSubprocess *operation = nullptr;
@@ -95,6 +98,7 @@ struct Settings {
   ~Settings() {
     alive->store(false);
     capsule_sync.reset();
+    account_pane.reset();
     chord_pane.reset();
     statistics_pane.reset();
     practice_pane.reset();
@@ -179,6 +183,7 @@ struct Settings {
                        auto *self = static_cast<Settings *>(p);
                        self->alive->store(false);
                        self->capsule_sync.reset();
+                       self->account_pane.reset();
                        self->chord_pane.reset();
                        self->statistics_pane.reset();
                        self->practice_pane.reset();
@@ -255,8 +260,24 @@ struct Settings {
       auto* self = static_cast<Settings*>(data);
       if (self->alive->load() && self->route == "core.buffer") self->ShortcutStatus();
       if (self->alive->load() && self->capsule_sync) self->capsule_sync->Refresh();
+      if (self->alive->load()) self->FollowProviders();
       return G_SOURCE_CONTINUE;
     }, this);
+  }
+  // Signing in and out changes the Provider list, whichever page is open.
+  void FollowProviders() {
+    try {
+      auto now = config.Load();
+      if (now.at("revision") == saved.at("revision")) return;
+      const auto is_there = [](const Json &value) {
+        const auto &list = value.at("providers");
+        return std::any_of(list.begin(), list.end(), IsBuiltInAI);
+      };
+      const bool is_shown = route == "core.connectors" && subpage == "ai-model" && is_there(now) != is_there(saved);
+      saved = std::move(now);
+      if (is_shown) Select(route, subpage);
+    } catch (const std::exception &) {
+    } // the next look may see it
   }
   const Json &Route() const {
     for (const auto &r : routes)
@@ -271,6 +292,7 @@ struct Settings {
     statistics_pane.reset();
     practice_pane.reset();
     capsule_sync.reset();
+    account_pane.reset();
     lexicon_pane.reset();
     if (lexicon_review && !packages.Inspect(rimes::lexicon::kPluginID).enabled) lexicon_review.reset();
     StopShortcutRecording();
@@ -348,6 +370,12 @@ struct Settings {
         lexicon_review->Show(dictionary);
       }, [this](const std::string& text) { Message(text); });
       Add(body, lexicon_pane->Widget());
+    } else if (route == "core.account") {
+      account_pane = std::make_unique<rimes::account::AccountPane>(GTK_WINDOW(window), rimes::account::AccountPane::Host{
+          [this] { return saved.at("activeConnector") == "openai-compatible" && AsksBuiltInAI(saved); },
+          [this] { Try([&] { auto next = saved; UseBuiltInAI(next); Save(next); }); },
+          [this] { FollowProviders(); }}, rendering);
+      Add(body, account_pane->Widget());
     } else if (route == "core.plugins")
       Plugins(body);
     else if (route == "core.connectors" && subpage == "ai-model")
@@ -598,7 +626,7 @@ struct Settings {
           "插件设置", GTK_WINDOW(window), GTK_DIALOG_MODAL, "恢复默认", 1,
           "取消", GTK_RESPONSE_CANCEL, "保存", GTK_RESPONSE_ACCEPT, nullptr);
       gtk_window_set_default_size(GTK_WINDOW(dialog), 610, 240);
-      Form form(PluginFields(id), config.Plugin(id));
+      Form form(PluginFields(id, saved), config.Plugin(id));
       gtk_widget_set_margin_start(form.Widget(), 18);
       gtk_widget_set_margin_end(form.Widget(), 18);
       gtk_widget_set_margin_top(form.Widget(), 18);
@@ -847,7 +875,8 @@ struct Settings {
             Select(route, subpage);
           });
         }));
-    Add(row, Button("移除", [this] {
+    const bool built_in = AsksBuiltInAI(saved);
+    auto *remove = Button("移除", [this] {
           Try([&] {
             if (!Confirm(GTK_WINDOW(window), "移除此 Provider？",
                          "此 Provider 的已保存密钥也会删除。"))
@@ -864,7 +893,9 @@ struct Settings {
             Save(next);
             Select(route, subpage);
           });
-        }));
+        });
+    gtk_widget_set_sensitive(remove, !built_in); // it is there for as long as the user is signed in
+    Add(row, remove);
     Add(panel, row);
     g_signal_connect(choice, "changed",
                      G_CALLBACK(+[](GtkComboBox *combo, gpointer p) {
@@ -886,6 +917,13 @@ struct Settings {
     if (found == saved.at("providers").end()) {
       Add(panel,
           Label("添加 Provider 后配置 API 地址、模型和密钥。", "caption"));
+      return;
+    }
+    if (built_in) {
+      Add(panel, Label("使用登录的账号，不用填 API Key。", "caption"));
+      auto *actions = Row(8);
+      Add(actions, Button("账号…", [this] { Select("core.account"); }));
+      Add(panel, actions);
       return;
     }
     const auto id = found->at("id").get<std::string>();
@@ -1877,7 +1915,7 @@ int SettingsSmoke() {
 int main(int argc, char **argv) {
     ConfigurePracticeInput();
   if (argc == 2 && std::string_view(argv[1]) == "--help") {
-    std::cout << "Usage: rimes-settings [--render DIRECTORY | --render-gateway DIRECTORY | --render-codex DIRECTORY | --render-claude DIRECTORY | --render-capsule-sync DIRECTORY | --smoke]\n";
+    std::cout << "Usage: rimes-settings [--render DIRECTORY | --render-gateway DIRECTORY | --render-codex DIRECTORY | --render-claude DIRECTORY | --render-capsule-sync DIRECTORY | --smoke | --answer ADDRESS]\n";
     return 0;
   }
   try {
@@ -1888,13 +1926,21 @@ int main(int argc, char **argv) {
     const bool claude_render = argc == 3 && std::string_view(argv[1]) == "--render-claude";
     const bool codex_render = argc == 3 && std::string_view(argv[1]) == "--render-codex";
     const bool sync_render = argc == 3 && std::string_view(argv[1]) == "--render-capsule-sync";
+    // The browser came back from the sign-in page. The address goes to rimes-account and is
+    // written nowhere: it is good for signing in.
+    const bool answer = argc == 3 && std::string_view(argv[1]) == "--answer";
     const bool render = sync_render || gateway_render || codex_render || claude_render || (argc == 3 && std::string_view(argv[1]) == "--render");
-    if (argc != 1 && !render && !smoke && !codex_smoke && !claude_smoke)
+    if (argc != 1 && !render && !smoke && !codex_smoke && !claude_smoke && !answer)
       return 2;
     const std::filesystem::path output = render ? argv[2] : "";
     if (render && !std::getenv("RIMES_USER_DIR")) {
       std::cerr << "渲染请指定独立的 RIMES_USER_DIR 测试目录。\n";
       return 2;
+    }
+    if (answer) {
+      const std::atomic<bool> cancelled{false};
+      (void)rimes::account::Call("answer", {{"address", argv[2]}}, cancelled, {}, std::chrono::seconds(10));
+      argc = 1;
     }
     if (!gtk_init_check(&argc, &argv)) {
       std::cerr << "XSIME 设置需要图形桌面会话。\n";
@@ -1907,11 +1953,20 @@ int main(int argc, char **argv) {
     if (codex_smoke)
       return CodexSettingsSmoke(argv[2]);
     if (!render) {
-      struct Session { std::unique_ptr<Settings> settings; bool failed = false; } session;
+      struct Session { std::unique_ptr<Settings> settings; bool failed = false; std::string page; } session;
       // Isolate test/user roots; normal launches in the same desktop session
       // share one settings window, including activations from the IME.
       const auto identity = "org.scholay.rimes.settings.u" + Sha256(UserRoot().string()).substr(0, 16);
       auto *application = gtk_application_new(identity.c_str(), static_cast<GApplicationFlags>(0));
+      // From the browser back to the account page, also of a window that is open already.
+      auto *account = g_simple_action_new("account", nullptr);
+      g_signal_connect(account, "activate", G_CALLBACK(+[](GSimpleAction *, GVariant *, gpointer data) {
+        static_cast<Session *>(data)->page = "core.account";
+      }), &session);
+      g_action_map_add_action(G_ACTION_MAP(application), G_ACTION(account));
+      g_object_unref(account);
+      if (answer && g_application_register(G_APPLICATION(application), nullptr, nullptr))
+        g_action_group_activate_action(G_ACTION_GROUP(application), "account", nullptr);
       g_signal_connect(application, "activate", G_CALLBACK(+[](GtkApplication *application, gpointer data) {
         auto *session = static_cast<Session *>(data);
         try {
@@ -1919,6 +1974,7 @@ int main(int argc, char **argv) {
             session->settings = std::make_unique<Settings>();
             session->settings->Build(false, application);
           }
+          if (const auto page = std::exchange(session->page, ""); !page.empty() && session->settings->route != page) session->settings->Select(page);
           gtk_widget_show_all(session->settings->window);
           gtk_window_present(GTK_WINDOW(session->settings->window));
         } catch (const std::exception &) {

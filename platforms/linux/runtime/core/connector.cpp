@@ -1,4 +1,5 @@
 #include "connector.hpp"
+#include "built_in_ai.hpp"
 #include "claude_channel.hpp"
 #include "codex_channel.hpp"
 namespace rimes::runtime {
@@ -8,6 +9,9 @@ constexpr char kPrepared[] = "prepared";
 }
 const char* ConnectorName(const std::string& connector) {
     return connector == "codex-cli" ? "ChatGPT" : connector == "claude-code-cli" ? "Claude" : "AI API";
+}
+const char* ConnectorName(const RequestConfiguration& configuration) {
+    return configuration.connector == "openai-compatible" && IsBuiltInAI(configuration.provider) ? kBuiltInAIName : ConnectorName(configuration.connector);
 }
 void RunConnector(ConnectorRequest request, std::atomic<bool>& cancelled, const ConnectorReceive& receive) {
     auto& configuration = request.configuration;
@@ -36,8 +40,8 @@ void RunConnector(ConnectorRequest request, std::atomic<bool>& cancelled, const 
         });
     } else {
         RunAIRequest({}, std::move(configuration), cancelled, [&](AIUpdate update) {
-            receive({std::move(update.text), update.finished, update.error == AIError::None,
-                     AIErrorMessage(update.error), std::move(update.blocks)});
+            auto message = AIMessage(update);
+            receive({std::move(update.text), update.finished, update.error == AIError::None, std::move(message), std::move(update.blocks)});
         }, request.timeout, std::move(request.prompt), std::move(request.body));
     }
 }

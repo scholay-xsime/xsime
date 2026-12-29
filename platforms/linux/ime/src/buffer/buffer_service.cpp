@@ -1,5 +1,6 @@
 #include "session/protected_input.hpp"
 #include "native_buffer_metrics.hpp"
+#include "built_in_ai.hpp"
 #include "buffer_service.hpp"
 #include "buffer_application.hpp"
 
@@ -588,7 +589,7 @@ void BufferService::ConfigurePluginOptions(const rimes::runtime::Json& configura
     for (const auto* id : {"builtin.codex-cli", "builtin.claude-code-cli", "builtin.polisher", "builtin.latex", "builtin.scholay", "builtin.morse"}) {
         const auto settings = rimes::runtime::ConfigurationStore::NormalizePlugin(id,
             configuration.at("plugins").value(id, rimes::runtime::Json::object()));
-        for (const auto& field : rimes::runtime::PluginFields(id)) {
+        for (const auto& field : rimes::runtime::PluginFields(id, configuration)) {
             if (field.kind != rimes::runtime::FieldKind::Choice) continue;
             rimes::buffer::PluginOption option{field.id, field.title, settings.at(field.id), {}};
             for (const auto& [value, name] : field.choices) option.choices.push_back({value, name});
