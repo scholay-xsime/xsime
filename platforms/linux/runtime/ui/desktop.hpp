@@ -14,7 +14,7 @@ GtkWidget *Button(const std::string &title, std::function<void()> clicked,
 GtkWidget *Icon(const std::string &name, int size = 20);
 GtkWidget *IconButton(const std::string &icon, const std::string &label,
                       std::function<void()> clicked);
-GtkWidget *CompactSwitch(const std::string &label, std::function<void()> clicked);
+GtkWidget *CompactSwitch(const std::string &label, std::function<void()> clicked, bool on = false);
 GtkWidget *ThemeCard(const std::string &theme, const std::string &title,
                      bool selected, std::function<void()> clicked);
 GtkWidget *Column(int spacing = 8);

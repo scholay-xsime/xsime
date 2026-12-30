@@ -9,7 +9,10 @@
 namespace rimes::runtime {
 enum class AIError { None, Configuration, Cancelled, Authentication, RateLimited, Timeout, Network, Protocol, TooLarge, Incomplete, Busy };
 const char* AIErrorMessage(AIError code);
-struct AIUpdate { std::string text; bool finished = false; AIError error = AIError::None; std::vector<std::string> blocks; };
+struct AIUpdate { std::string text; bool finished = false; AIError error = AIError::None; std::vector<std::string> blocks;
+    // 犀术AI: what it does now, or in the service's own words why there is no answer.
+    std::string message = {}; };
+std::string AIMessage(const AIUpdate& update);
 using AIReceive = std::function<void(AIUpdate)>;
 // Called off the Fcitx event loop. No URL, request, credential or server error
 // body is written to logs. Completion messages come from the fixed enum above.

@@ -25,6 +25,8 @@ target_compile_options(RimesRuntimeStorage PRIVATE -Wall -Wextra -Wpedantic -Wer
 
 # Settings and the Fcitx host both show the Capsule cloud-folder sync.
 add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../capsule/sync" "capsule-sync")
+# The settings, the Fcitx host and Mailbox all ask the one account service.
+add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../account" "account")
 
 add_library(RimesProcess STATIC core/process.cpp core/background_jobs.cpp core/cli_session.cpp)
 target_compile_features(RimesProcess PUBLIC cxx_std_17)
@@ -76,7 +78,7 @@ execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../
 if(NOT RIMES_GATEWAY_IMPORT_RESULT EQUAL 0)
     message(FATAL_ERROR "Regenerate the actual native gateway and settings contracts")
 endif()
-add_library(RimesPluginCore STATIC core/plugin_registry.cpp core/plugin_store.cpp core/package_binding.cpp core/official_catalog.cpp core/http_download.cpp core/configuration.cpp core/shortcuts.cpp core/gateway_access.cpp)
+add_library(RimesPluginCore STATIC core/plugin_registry.cpp core/plugin_store.cpp core/package_binding.cpp core/official_catalog.cpp core/http_download.cpp core/configuration.cpp core/built_in_ai.cpp core/shortcuts.cpp core/gateway_access.cpp)
 target_compile_features(RimesPluginCore PUBLIC cxx_std_17)
 target_include_directories(RimesPluginCore PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/core" "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_include_directories(RimesPluginCore PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/generated")
@@ -216,7 +218,7 @@ endif()
 add_library(RimesAI STATIC core/ai_api.cpp ../ai/chat_codec.cpp)
 target_compile_features(RimesAI PUBLIC cxx_std_17)
 target_include_directories(RimesAI PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/../ai")
-target_link_libraries(RimesAI PUBLIC RimesPluginCore RimesProcess PRIVATE PkgConfig::RuntimeCurl)
+target_link_libraries(RimesAI PUBLIC RimesPluginCore RimesProcess PRIVATE RimesAccountClient PkgConfig::RuntimeCurl)
 target_compile_options(RimesAI PRIVATE -Wall -Wextra -Wpedantic -Werror)
 set_target_properties(RimesAI PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
@@ -370,13 +372,13 @@ target_include_directories(RimesPracticeUI PUBLIC ../typing-practice/ui PRIVATE 
 target_link_libraries(RimesPracticeUI PUBLIC RimesStatisticsUI RimesPracticeCore RimesTypingMaterials)
 target_compile_options(RimesPracticeUI PRIVATE -Wall -Wextra -Wpedantic -Werror)
 add_subdirectory(../lexicon "${CMAKE_CURRENT_BINARY_DIR}/lexicon")
-add_executable(rimes-settings ui/settings.cpp ui/application_update.cpp)
-target_link_libraries(rimes-settings PRIVATE RimesProductDocuments PkgConfig::RuntimeCurl RimesDesktopUI RimesSharedPlugins RimesCodex RimesClaude RimesChordUI RimesStatisticsUI RimesPracticeUI RimesLexiconUI RimesSchemeImport yaml-cpp::yaml-cpp)
+add_executable(rimes-settings ui/settings.cpp ui/application_update.cpp ../account/account_pane.cpp)
+target_link_libraries(rimes-settings PRIVATE RimesAccountClient RimesProductDocuments PkgConfig::RuntimeCurl RimesDesktopUI RimesSharedPlugins RimesCodex RimesClaude RimesChordUI RimesStatisticsUI RimesPracticeUI RimesLexiconUI RimesSchemeImport yaml-cpp::yaml-cpp)
 target_compile_definitions(rimes-settings PRIVATE RIMES_PRODUCT_VERSION="${RIMES_PRODUCT_VERSION}")
 add_dependencies(rimes-settings rimes-translation)
 target_compile_options(rimes-settings PRIVATE -Wall -Wextra -Wpedantic -Werror)
 install(TARGETS rimes-settings DESTINATION "${CMAKE_INSTALL_BINDIR}")
-install(FILES ui/org.scholay.rimes.settings.desktop DESTINATION "${CMAKE_INSTALL_DATADIR}/applications")
+install(FILES ui/org.scholay.rimes.settings.desktop ui/org.scholay.rimes.sign-in.desktop DESTINATION "${CMAKE_INSTALL_DATADIR}/applications")
 add_executable(rimes-launch ctl/launch_ctl.cpp)
 target_link_libraries(rimes-launch PRIVATE RimesDesktopUI)
 target_compile_options(rimes-launch PRIVATE -Wall -Wextra -Wpedantic -Werror)

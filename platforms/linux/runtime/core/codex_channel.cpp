@@ -108,7 +108,7 @@ std::filesystem::path LocateCodex() {
     }
     return {};
 }
-bool HasCodexCredential(const std::filesystem::path& root) {
+std::optional<bool> CodexCredential(const std::filesystem::path& root) {
     try {
         const auto raw = PrivateDirectory(root / "ai/codex-home").Read("auth.json", 65536);
         if (!raw)
@@ -119,7 +119,7 @@ bool HasCodexCredential(const std::filesystem::path& root) {
                !value.at("tokens").value("access_token", "").empty() &&
                !value.at("tokens").value("refresh_token", "").empty();
     } catch (...) {
-        return false;
+        return std::nullopt;
     }
 }
 std::vector<std::string> CodexArguments(const std::filesystem::path& workspace, bool image) {

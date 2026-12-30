@@ -1,4 +1,5 @@
 #include "configuration.hpp"
+#include "built_in_ai.hpp"
 #include "native_buffer_metrics.hpp"
 #include "shortcuts.hpp"
 #include <algorithm>
@@ -9,6 +10,7 @@
 
 namespace rimes::runtime {
 namespace {
+constexpr char kBeforeBuiltInAI[] = "before-built-in-ai.json";
 bool Identity(const std::string &id) {
   return id.size() == 32 &&
          id.find_first_not_of("0123456789abcdef") == std::string::npos;
@@ -444,8 +446,18 @@ bool ConfigurationStore::Save(
       provider["revision"] = old_revision;
   }
   for (auto it = next.at("plugins").begin(); it != next.at("plugins").end();
-       ++it)
+       ++it) {
+    // The other fields of a plug-in are saved with their defaults. Whom it asks
+    // is not: a choice nobody made is not to look like one.
+    const auto *asked = ConnectorField(it.key());
+    const bool is_left = asked && !it.value().contains(asked);
     it.value() = NormalizePlugin(it.key(), it.value());
+    if (!asked)
+      continue;
+    const auto was = current.at("plugins").value(it.key(), Json::object());
+    if (is_left || (!was.contains(asked) && it.value().at(asked) == FieldDefaults(PluginFields(it.key())).at(asked)))
+      it.value().erase(asked);
+  }
   Validate(next);
   for (const auto &[id, secret] : changes) {
     Require(Plain(secret, 8192));
@@ -471,8 +483,13 @@ bool ConfigurationStore::Save(
           provider["revision"] = revision + 1;
       }
   }
+  const auto before = BeforeBuiltInAI(), now = runtime::BeforeBuiltInAI(current, next, before);
+  if (!now.is_null() && now != before)
+    files_.Write(kBeforeBuiltInAI, now.dump());
   next["revision"] = RandomID();
   files_.Write("preferences.json", next.dump());
+  if (now.is_null() && !before.is_null())
+    files_.Remove(kBeforeBuiltInAI);
   // Retired credentials are removed only after the new references commit.
   // An interrupted save can leave an unreachable private blob, never cause
   // a published preference to point at a deleted or partially written key.
@@ -496,6 +513,11 @@ bool ConfigurationStore::Save(
     }
   }
   return cleaned;
+}
+Json ConfigurationStore::BeforeBuiltInAI() const {
+  const auto bytes = files_.Read(kBeforeBuiltInAI, 65536);
+  auto value = bytes ? Json::parse(*bytes, nullptr, false) : Json();
+  return value.is_object() ? value : Json();
 }
 Json ConfigurationStore::Plugin(std::string_view id) const {
   const auto value = Load();
@@ -522,9 +544,13 @@ RequestConfiguration ConfigurationStore::Freeze(std::string_view id) const {
   }
   const bool needs_api = id == "builtin.openai-compatible" ||
                          result.connector == "openai-compatible";
+  // What 意识流输入 sends goes out while it is typed, and that is not for 犀术AI.
+  const auto asked = id == "builtin.stream-input" && AsksBuiltInAI(value)
+                         ? OwnProvider(value, BeforeBuiltInAI())
+                         : value.at("activeProvider").get<std::string>();
   if (needs_api)
     for (const auto &provider : value.at("providers"))
-      if (provider.at("id") == value.at("activeProvider")) {
+      if (provider.at("id") == asked) {
         result.provider = provider;
         if (provider.contains("credential")) {
           const auto bytes = credentials_.Read(

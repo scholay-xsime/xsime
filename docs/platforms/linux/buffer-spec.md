@@ -139,7 +139,7 @@ payload validation happen before output publication. Source and result budgets
 are each 256 KiB so the version-1 snapshot stays below the 1 MiB frame bound.
 
 润色, LaTeX and 文献 are explicit generators. Text written by an AI carries the
-label “AI 生成” next to it in the workbench; it is not added to delivered text.
+label “内容由 AI 生成” next to it in the workbench; it is not added to delivered text.
 
 意识流输入 asks by itself after a pause. Its letters are kept apart from the
 person's own blocks, which come back when another function is chosen. Only the

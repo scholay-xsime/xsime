@@ -45,4 +45,8 @@ while (($# > 0)); do
     esac
 done
 
-exec python3 "$SCRIPT_DIR/install_state.py" "${ARGS[@]}" --prefix "$PREFIX"
+python3 "$SCRIPT_DIR/install_state.py" "${ARGS[@]}" --prefix "$PREFIX"
+if [[ -z "${DESTDIR:-}" && " ${ARGS[*]} " != *" --dry-run "* && -f "$PREFIX/share/applications/mimeinfo.cache" ]] &&
+    command -v update-desktop-database >/dev/null; then
+    update-desktop-database -q "$PREFIX/share/applications" || true
+fi

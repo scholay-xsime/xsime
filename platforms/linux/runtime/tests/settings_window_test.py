@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests/helpers"))
 from real_desktop import BUTTONS, Desktop, Failure  # noqa: E402
 
 APP, WINDOW = "rimes-settings", "^XSIME 设置$"
-PAGES = ("输入法", "外观", "Buffer", "Mailbox", "Capsule", "连接器", "插件", "维护", "并击", "统计", "打字测速", "词库学习", "XSIME")
+PAGES = ("输入法", "外观", "Buffer", "Mailbox", "Capsule", "连接器", "插件", "维护", "并击", "统计", "打字测速", "词库学习", "账号", "XSIME")
 PLUGIN = "builtin.stream-input"
 
 
@@ -37,13 +37,21 @@ def readable(desk, name, role):
     require(light - dark > 90, f"{name} cannot be read: shades {dark} to {light}")
 
 
+def place(desk):
+    """The page and its sub-page, as the head of the window says at the right."""
+    head = desk.widget(APP, "关闭设置").box
+    labels = [node for node in desk.widgets(APP) if node.role == "label" and 0 < node.box[1] - head[1] < 60]
+    return max(labels, key=lambda node: node.box[0] + node.box[2]).name if labels else ""
+
+
 def names(desk):
     """Every button of every page has a name for a screen reader."""
     nameless = {}
     for title in PAGES:
         page(desk, title)
-        # Behind the page's title stands its sub-page.
-        desk.wait(lambda: any(text.startswith(f"{title} · ") for text in desk.texts(APP)), f"{title} was not opened")
+        desk.wait(lambda: place(desk).split(" · ")[0] == title, f"{title} was not opened")
+        parts = place(desk).split(" · ")
+        require(len(parts) == len(set(parts)), f"a name is there twice: {parts}")
         buttons = [node for node in desk.widgets(APP, hidden=True) if node.role in BUTTONS]
         require(len(buttons) > len(PAGES), f"{title} shows no buttons")
         silent = [(node.role, node.box) for node in buttons if not node.name.strip()]

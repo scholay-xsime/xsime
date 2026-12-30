@@ -316,7 +316,7 @@ bool ChatJobs::Start(ChatRequest request, Commit authorize, ChatReceive receive)
                                 finished = true;
                                 succeeded = value.error == runtime::AIError::None;
                                 blocks = std::move(value.blocks);
-                                error = runtime::AIErrorMessage(value.error);
+                                error = runtime::AIMessage(value);
                             }
                         },
                         request.timeout, prompt);

@@ -28,7 +28,7 @@ void RunWriter(latex::Kind kind, std::string text, RequestConfiguration configur
     latex::Input input;
     input.kind = kind; input.text = text;
     if (!latex::CanGenerate(input)) { receive({"", true, false, latex::Status(input)}); return; }
-    receive({"", false, true, latex::text::Connecting(ConnectorName(configuration.connector))});
+    receive({"", false, true, latex::text::Connecting(ConnectorName(configuration))});
     auto outcome = Ask(configuration, latex::Prompt(latex::Instruction(kind, latex::Mode::NaturalLanguage), text),
                        cancelled, receive, ask);
     if (!outcome.success) { receive({"", true, false, std::move(outcome.message)}); return; }

@@ -43,6 +43,8 @@ public:
             const std::map<std::string, std::string> &credential_changes = {});
   RequestConfiguration Freeze(std::string_view plugin_id) const;
   Json Plugin(std::string_view plugin_id) const;
+  // What was in use before 犀术AI, kept for as long as that is in use; else null.
+  Json BeforeBuiltInAI() const;
   RequestConfiguration FreezeProvider(const Json& route) const;
   // A plug-in's own key, kept beside the provider keys and never in the
   // preferences. An empty value removes it. Save() afterwards tells the hosts.

@@ -1,5 +1,6 @@
 #include "../../product_brand.hpp"
 #include "background_jobs.hpp"
+#include "built_in_ai.hpp"
 #include "capsule_text.hpp"
 #include "chat_jobs.hpp"
 #include "clipboard_desktop.hpp"
@@ -583,7 +584,7 @@ struct Workspace::Impl {
         auto* top = Row(12);
         auto* titles = Column(4);
         heading = Named(LineLabel("", "mailbox-heading", 19), "mailbox-heading");
-        source = LineLabel("", "mailbox-source", 13);
+        source = Named(LineLabel("", "mailbox-source", 13), "mailbox-source");
         Add(titles, heading);
         Add(titles, source);
         Add(top, titles, true);
@@ -1002,7 +1003,8 @@ struct Workspace::Impl {
             gtk_widget_set_tooltip_text(heading, Title(*thread).c_str());
             std::string detail = thread->at("source").at("displayName");
             if (thread->at("source").contains("model") &&
-                !thread->at("source").at("model").is_null())
+                !thread->at("source").at("model").is_null() &&
+                !runtime::IsBuiltInAIRoute(thread->at("source").value("providerRoute", runtime::Json())))
                 detail += " · " + thread->at("source").at("model").get<std::string>();
             detail += " · " + Status(*thread);
             gtk_label_set_text(GTK_LABEL(source), detail.c_str());
@@ -1598,7 +1600,7 @@ struct Workspace::Impl {
             const std::string model = provider.at("model"), name = provider.at("name");
             options.push_back(
                 {{"id", reference.dump()},
-                 {"title", name + " · " + model},
+                 {"title", runtime::IsBuiltInAI(provider) ? name : name + " · " + model},
                  {"preferred", provider.at("id") == configuration.at("activeProvider")},
                  {"source",
                   {{"kind", "openAICompatible"},

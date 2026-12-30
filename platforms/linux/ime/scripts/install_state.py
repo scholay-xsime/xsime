@@ -29,7 +29,7 @@ def managed_path(raw):
     allowed = (
         (path.parent == PurePosixPath("bin") and path.name in PROGRAMS)
         or (path.parent == PurePosixPath("libexec/rimes")
-            and path.name in {"rimes-buffer", "rimes-capsule", "rimes-deploy", "rimes-capsule-preview", "rimes-capsule-capture", "rimes-capsule-sync", "rimes-mailbox-file",
+            and path.name in {"rimes-buffer", "rimes-capsule", "rimes-deploy", "rimes-capsule-preview", "rimes-capsule-capture", "rimes-capsule-sync", "rimes-account", "rimes-mailbox-file",
                               "rimes-lexicon-worker"})
         or (path.parent == PurePosixPath("libexec/rimes/translation")
             and path.name in {"runtime.py", "translation_core.py", "resources.lock.json", "NOTICE.md"})
@@ -38,6 +38,7 @@ def managed_path(raw):
                    "share/metainfo/org.fcitx.Fcitx5.Addon.Rimes.metainfo.xml",
                    "share/applications/org.scholay.rimes.schemes.desktop",
                    "share/applications/org.scholay.rimes.settings.desktop",
+                   "share/applications/org.scholay.rimes.sign-in.desktop",
                    "share/applications/org.scholay.rimes.mailbox.desktop",
                    "share/applications/org.scholay.rimes.music.desktop",
                    "share/applications/org.scholay.rimes.buffer.desktop",

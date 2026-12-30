@@ -236,8 +236,9 @@ RimesIme::RimesIme(Instance* instance)
         [this](auto request, auto configuration, auto cancelled, auto receive) {
             ai_worker_.Run(std::move(request.text), std::move(configuration), std::move(cancelled),
                 [receive = std::move(receive)](rimes::runtime::AIUpdate update) {
+                    auto message = rimes::runtime::AIMessage(update);
                     receive({0, std::move(update.text), update.finished, update.error == rimes::runtime::AIError::None,
-                             rimes::runtime::AIErrorMessage(update.error), std::move(update.blocks)});
+                             std::move(message), std::move(update.blocks)});
                 });
         });
 
