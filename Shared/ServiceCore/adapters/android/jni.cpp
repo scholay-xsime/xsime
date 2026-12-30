@@ -96,7 +96,8 @@ jlong Open(JNIEnv* java, jclass, jbyteArray folder, jbyteArray name, jbyteArray 
         parts.inbox = std::make_shared<JavaInbox>(app);
         parts.settings = std::make_shared<JavaSettings>(app);
         // A practice service, for a debug build: it plays the official one.
-        if (address != nullptr) parts.official = *(parts.address = Visit::Take(java, address));
+        // Only that: the address the user has set is still read from the folder.
+        if (address != nullptr) parts.official = Visit::Take(java, address);
         const auto open_page = [app](const std::string& url) {
             const Visit visit;
             const jboolean is_open = visit.java->CallStaticBooleanMethod(methods.core, methods.open_page, app->get(), visit.Give(url));

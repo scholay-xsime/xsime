@@ -26,6 +26,38 @@ public final class UrlHttpClient implements HttpClient {
         return new Request(method, url, headers, body, idleMillis, totalMillis);
     }
 
+    /**
+     * Whether plain HTTP may go to this host: this device and the user's own network, as
+     * docs/protocols/service-address.md has it. Android can only allow plain HTTP for the whole
+     * app, so the app does, and this is what keeps it to those. The same as
+     * {@code service_address::IsOnOwnNetwork}; the core never asks for anything else.
+     */
+    public static boolean isOnOwnNetwork(String host) {
+        if (host == null || host.isEmpty()) return false;
+        String name = host.toLowerCase(java.util.Locale.ROOT);
+        if (name.startsWith("[")) {
+            if (!name.endsWith("]")) return false;
+            String inside = name.substring(1, name.length() - 1);
+            if (inside.equals("::1")) return true;
+            int colon = inside.indexOf(':');
+            String first = colon < 0 ? inside : inside.substring(0, colon);
+            if (!first.matches("[0-9a-f]{1,4}")) return false;
+            int value = Integer.parseInt(first, 16);
+            return (value & 0xfe00) == 0xfc00 || (value & 0xffc0) == 0xfe80;
+        }
+        if (name.equals("localhost") || name.length() > 6 && name.endsWith(".local")) return true;
+        String[] parts = name.split("\\.", -1);
+        if (parts.length != 4) return false;
+        int[] numbers = new int[4];
+        for (int index = 0; index < 4; index++) {
+            if (!parts[index].matches("0|[1-9][0-9]{0,2}")) return false;
+            numbers[index] = Integer.parseInt(parts[index]);
+            if (numbers[index] > 255) return false;
+        }
+        int a = numbers[0], b = numbers[1];
+        return a == 127 || a == 10 || a == 192 && b == 168 || a == 169 && b == 254 || a == 172 && b >= 16 && b <= 31 || a == 100 && b >= 64 && b <= 127;
+    }
+
     private static final class Request implements Exchange {
         private final String method, url;
         private final String[] headers;
@@ -52,7 +84,10 @@ public final class UrlHttpClient implements HttpClient {
         }
 
         @Override public void run(Answer answer) throws IOException {
-            java.net.URLConnection opened = new URL(url).openConnection();
+            URL asked = new URL(url);
+            if (!"https".equals(asked.getProtocol()) && !("http".equals(asked.getProtocol()) && isOnOwnNetwork(asked.getHost())))
+                throw new IOException("HTTPS alone, but for this device and the user's own network");
+            java.net.URLConnection opened = asked.openConnection();
             if (!(opened instanceof HttpURLConnection)) throw new IOException("HTTP alone");
             HttpURLConnection made = (HttpURLConnection) opened;
             ScheduledFuture<?> limit = null;

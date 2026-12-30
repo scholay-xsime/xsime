@@ -42,7 +42,7 @@ class UserAccountContract {
         String note=contract.preferences.getString(BuiltInAi.KEY,null),own=contract.preferences.getString(OpenAiSettings.KEY,null); UserAccount before=UserAccount.replace(null);
         try {
             contract.reset();
-            contract.signedOut(); contract.cancelled(); contract.wrongAddress(); contract.offline(); contract.signedInAndOut(); contract.notMember();
+            contract.signedOut(); contract.cancelled(); contract.wrongAddress(); contract.offline(); contract.signedInAndOut(); contract.ownServer(); contract.notMember();
             contract.usedUp(); contract.sessionEnded(); contract.brokenStore(); contract.ownServiceStays(); contract.improvement(); contract.deletion(); contract.returnFromBrowser(); contract.askedAgain(); contract.secondTap(); contract.secondLink();
             contract.keyboard();
             contract.pages(); contract.deletedOnSite();
@@ -127,6 +127,33 @@ class UserAccountContract {
             // Another start of the app.
             account.close(); UserAccount again=account(site.address,folder); again.load(); until("still signed in",() -> again.state().signedIn() && again.state().aiKnown);
             again.signOut(); until("signed out",() -> again.state().loaded && !again.state().signedIn() && !again.state().busy); check(!note().signedIn && !note().offered && !service().enabled,"signing out takes 犀术AI away"); until("the service was told",() -> site.asked("POST /api/account/token/revoke")==1); again.close(); reset();
+        }
+    }
+    /** 服务器地址: a server of the user's own. Nobody is called a member there, and there is no 犀术AI. */
+    private void ownServer() throws Exception {
+        // Android allows plain HTTP for the whole app or not at all, so the client keeps it to this phone and the user's own network.
+        for(String host:new String[]{"localhost","printer.local","127.0.0.1","10.0.0.2","172.16.0.1","172.31.255.255","192.168.1.20","169.254.1.1","100.64.0.1","[::1]","[fd00::1]","[fe80::1]"}) check(UrlHttpClient.isOnOwnNetwork(host),"plain HTTP may go to "+host);
+        for(String host:new String[]{"example.org","xsime.com","8.8.8.8","172.32.0.1","192.169.1.1","100.128.0.1","010.0.0.1","10.0.0","local","evil.localhost","[2001:db8::1]","[::]",""}) check(!UrlHttpClient.isOnOwnNetwork(host),"plain HTTP never goes to "+host);
+        boolean refused=false; try { http().exchange("GET","http://example.org/",new String[0],new byte[0],1000,1000).run(null); } catch(java.io.IOException no) { refused="HTTPS alone, but for this device and the user's own network".equals(no.getMessage()); } check(refused,"the client itself refuses plain HTTP to the world");
+        try(PracticeSite official=new PracticeSite(); PracticeSite own=new PracticeSite()) {
+            File folder=folder(); UserAccount account=account(official.address,folder); signIn(account); check(account.state().official && account.state().member,"the official service is the start");
+            // An address that cannot be used changes nothing, and says why.
+            AtomicReference<Boolean> done=new AtomicReference<>(); account.useServer("http://example.org",done::set); until("refused",() -> done.get()!=null && !account.state().busy);
+            check(!done.get() && account.state().signedIn() && account.state().official && account.state().error!=null && account.state().error.contains("https://"),"an address that cannot be used changes nothing"); check(!new File(folder,"server-address").exists(),"and nothing is kept");
+            account.clearError(); until("forgotten",() -> account.state().error==null);
+            // Changing it signs out where the account was.
+            done.set(null); account.useServer(" "+own.address+"/ ",done::set); until("changed",() -> done.get()!=null && !account.state().signedIn() && !account.state().busy);
+            check(done.get() && !account.state().official && account.state().serverAddress.equals(own.address) && account.state().error==null,"the server is the user's own"); check(account.state().signedOutNote.contains(own.address.substring(7)),"the page says where a sign-in goes");
+            until("the service that was left was told",() -> official.asked("POST /api/account/token/revoke")==1); check(!note().signedIn && !service().enabled,"犀术AI went with the sign-in"); int heard=official.requests.size();
+            // Another start of the app goes there too.
+            account.close(); UserAccount again=account(official.address,folder); again.load(); until("kept",() -> again.state().loaded && !again.state().official && again.state().serverAddress.equals(own.address));
+            AtomicReference<String> page=new AtomicReference<>(); again.signIn(url -> { page.set(url); again.answer(answer(url)); return true; }); until("signed in there",() -> again.state().signedIn() && !again.state().busy);
+            check(page.get().startsWith(own.address+"/account/authorize/?"),"the sign-in page is the server's"); again.load(); until("asked again",() -> !again.state().busy && own.asked("GET /api/account/me")>=1); SystemClock.sleep(300);
+            UserAccount.State state=again.state(); check(state.signedIn() && !state.member && state.membership==null && state.benefit==null,"nobody is called a member there"); check(!state.aiKnown && !state.aiOffered && state.none==null && state.improvement==null && state.allowance.isEmpty(),"and there is no 犀术AI");
+            check(note().signedIn && !note().offered && !service().enabled,"the keyboard is offered none"); for(String request:own.requests) check(!request.contains("/api/ai/"),"the server is not asked for 犀术AI: "+request); check(official.requests.size()==heard,"the official service hears nothing of it");
+            // Nothing typed is the official service again.
+            done.set(null); again.useServer(" ",done::set); until("back",() -> done.get()!=null && again.state().official && !again.state().signedIn() && !again.state().busy); until("the server was told",() -> own.asked("POST /api/account/token/revoke")==1);
+            check(done.get() && !new File(folder,"server-address").exists(),"nothing is kept for the official service"); again.close(); reset();
         }
     }
     private void notMember() throws Exception {
@@ -270,6 +297,7 @@ class UserAccountContract {
             UserAccount account=account(site.address,folder()); show(account); until("the row on 首页",() -> find("settings.home.account")!=null); picture("01-home-signed-out");
             tap("settings.tab.hub"); until("the short way to an AI service",() -> find("ai.entry.signIn")!=null); picture("02-hub-signed-out");
             tap("settings.tab.me"); until("the card in 我的",() -> find("settings.me.account")!=null); picture("03-me-signed-out"); tap("settings.me.account"); until("the button",() -> find("service.signIn")!=null); picture("04-account-signed-out");
+            server(account);
             // Waiting for the browser, and back without an answer.
             account.signIn(page -> true); until("the way out",() -> find("service.signIn.cancel")!=null); check(!find("service.signIn").isEnabled(),"no second sign-in while one waits"); picture("05-account-waiting"); tap("service.signIn.cancel"); until("back",() -> find("service.signIn.cancel")==null && find("service.signIn").isEnabled());
             account.signIn(page -> false); until("the error",() -> find("service.error")!=null); picture("06-account-error");
@@ -294,6 +322,22 @@ class UserAccountContract {
             tap("settings.back"); site.ended=true; account.load(); until("the end of the session is said",() -> find("service.error")!=null && find("service.signIn")!=null); picture("19-session-ended"); account.close();
         }
         reset();
+    }
+    /** 服务器地址 on the page: to a server of the user's own, a sign-in there, and back. */
+    private void server(UserAccount account) throws Exception {
+        java.lang.reflect.Field field=SetupActivity.class.getDeclaredField("account"); field.setAccessible(true); AccountPages pages=(AccountPages)field.get(activity);
+        try(PracticeSite own=new PracticeSite()) {
+            String host=own.address.substring(7),title=account.words().optString("serverTitle"); check(!title.isEmpty() && text().contains(title),"the row is there before signing in");
+            tap("service.server"); until("the question",() -> pages.serverQuestion!=null && pages.serverQuestion.isShowing()); check(pages.serverField.length()==0,"nothing stands for the official service"); picture("04a-server-question");
+            instrumentation.runOnMainSync(() -> { pages.serverField.setText(own.address); pages.serverQuestion.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick(); });
+            until("the user's own server",() -> !account.state().official && !account.state().busy && find("service.pitch")!=null && text().contains(account.words().optString("ownServerPitch")) && text().contains(host)); check(!text().contains("API Key"),"nothing of 犀术AI before signing in there"); picture("04b-own-server-signed-out");
+            account.signIn(page -> { account.answer(answer(page)); return true; }); until("signed in there",() -> account.state().signedIn() && !account.state().busy && text().contains(PracticeSite.EMAIL) && find("service.server")!=null && find("service.signOut")!=null);
+            check(find("service.membership")==null && find("account.member")==null,"no member on a server of the user's own"); check(find("service.ai.use")==null && find("service.ai.none")==null && find("service.ai.improve")==null && find("service.ai.notice")==null && find("service.ai.forget")==null,"and nothing of 犀术AI"); picture("04c-own-server-signed-in");
+            // The field holds the address in use; emptied, it is the official service again.
+            tap("service.server"); until("the question again",() -> pages.serverQuestion!=null && pages.serverQuestion.isShowing()); check(pages.serverField.getText().toString().equals(own.address),"the address in use stands in the field"); picture("04d-server-question-signed-in");
+            instrumentation.runOnMainSync(() -> { pages.serverField.setText(""); pages.serverQuestion.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick(); });
+            until("the official service again",() -> account.state().official && !account.state().signedIn() && !account.state().busy && find("service.signIn")!=null && find("service.signIn").isEnabled() && text().contains("API Key")); until("the server was told",() -> own.asked("POST /api/account/token/revoke")==1);
+        }
     }
     /** Deleted in the browser. Coming back asks nothing: "我已注销" does, and then clears this phone. */
     private void deletedOnSite() throws Exception {

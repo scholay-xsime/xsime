@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A server of the user's own may be on this phone or on their own network, and may speak plain
+     HTTP there (docs/protocols/service-address.md). Android can name hosts here but no address
+     ranges, so plain HTTP is allowed for the app as a whole and each of its clients refuses what
+     it must not use: UrlHttpClient takes plain HTTP for this device and the user's own network
+     only, and the clients for plug-ins, updates and the user's own AI service take HTTPS alone. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

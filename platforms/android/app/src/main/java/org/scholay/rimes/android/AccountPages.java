@@ -3,11 +3,13 @@ package org.scholay.rimes.android;
 import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.net.Uri;
+import android.text.InputType;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
@@ -29,6 +31,8 @@ final class AccountPages implements UserAccount.Listener {
     // On the page 注销账号, which is not drawn anew while a password is typed.
     private TextView trouble,confirm; private EditText password; private View controls;
     private UserAccount.State drawn;
+    /** The question for the server's address while it is open, and its field. */
+    android.app.AlertDialog serverQuestion; EditText serverField;
 
     AccountPages(SetupActivity page) { this.page=page; account=UserAccount.of(page); builtIn=new BuiltInAi(page); }
     void start() {
@@ -74,7 +78,7 @@ final class AccountPages implements UserAccount.Listener {
         LinearLayout row=new LinearLayout(page); row.setGravity(Gravity.CENTER_VERTICAL); row.setPadding(page.dp(16),page.dp(16),page.dp(16),page.dp(16)); row.setTag("settings.me.account");
         View symbol=page.icon(KeyboardIcon.PERSON,page.accent,40); ((LinearLayout.LayoutParams)symbol.getLayoutParams()).setMarginEnd(page.dp(16)); row.addView(symbol);
         String title=!state.signedIn()?t("登录或注册","Sign in or register"):state.name.isEmpty()?t("已登录","Signed in"):state.name;
-        String detail=!state.signedIn()?t("登录后直接使用犀术AI","Sign in to use XSIME AI"):state.member?state.membership:t("服务与账号","Service & account");
+        String detail=!state.signedIn()?state.official?t("登录后直接使用犀术AI","Sign in to use XSIME AI"):t("服务与账号","Service & account"):state.member?state.membership:t("服务与账号","Service & account");
         LinearLayout labels=page.column(); labels.addView(name(title,17,true)); LinearLayout below=new LinearLayout(page); below.setGravity(Gravity.CENTER_VERTICAL); below.setPadding(0,page.dp(6),0,0);
         if(state.member) { LinearLayout.LayoutParams frame=new LinearLayout.LayoutParams(-2,-2); frame.setMarginEnd(page.dp(8)); below.addView(badge(),frame); }
         below.addView(page.text(detail,13,page.secondary,false),new LinearLayout.LayoutParams(0,-2,1)); labels.addView(below); row.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
@@ -92,12 +96,15 @@ final class AccountPages implements UserAccount.Listener {
     void aiEntry() {
         UserAccount.State state=account.state(); BuiltInAi.Note note=builtIn.note();
         if(new OpenAiSettings(page).snapshot().enabled) return;
+        // 犀术AI is the official service's: a server of the user's own has none to sign in for.
+        if(!state.official) { if(!unknown(state)) page.row(page.group(),KeyboardIcon.MAGIC_WAND,t("还没有 AI 服务","No AI service yet"),t("先添加一个，AI 功能才能使用","Add one to use the AI features"),null,"ai.entry.add",() -> page.navigate("ai")); return; }
         if(!note.signedIn && !unknown(state)) page.row(page.group(),KeyboardIcon.PERSON,t("登录后使用犀术AI","Sign in to use XSIME AI"),t("不用填 API Key","No API key needed"),null,"ai.entry.signIn",() -> page.navigate(ACCOUNT));
         else if(note.signedIn) page.row(page.group(),KeyboardIcon.MAGIC_WAND,t("还没有 AI 服务","No AI service yet"),t("先添加一个，AI 功能才能使用","Add one to use the AI features"),null,"ai.entry.add",() -> page.navigate("ai"));
     }
     /** On the page AI 服务: 犀术AI, and beside it the user's own when there is one. */
     void aiServices() {
         BuiltInAi.Note note=builtIn.note(); OpenAiSettings.Snapshot own=new OpenAiSettings(page).own();
+        if(!account.state().official) return;
         if(!note.signedIn) { page.row(page.group(),KeyboardIcon.PERSON,t("犀术AI","XSIME AI"),t("登录后直接使用，不用填 API Key","Sign in to use it. No API key needed"),null,"ai.entry.signIn",() -> page.navigate(ACCOUNT)); return; }
         if(!note.offered) return;
         LinearLayout services=page.group(t("正在使用的服务","Service in use")); boolean inUse=note.inUse(own.enabled);
@@ -125,14 +132,39 @@ final class AccountPages implements UserAccount.Listener {
     private void signedOut(UserAccount.State state) {
         if(state.deleted) { LinearLayout group=page.group(); page.paragraph(group,t("账号已注销。本机数据没有变化。","The account was deleted. Data on this device is unchanged.")); group.setTag("service.deleted"); }
         LinearLayout group=page.group(); LinearLayout inside=page.column(); inside.setPadding(page.dp(16),page.dp(16),page.dp(16),page.dp(16)); group.addView(inside);
-        LinearLayout top=new LinearLayout(page); top.setGravity(Gravity.CENTER_VERTICAL); View symbol=page.icon(KeyboardIcon.MAGIC_WAND,page.accent,24); ((LinearLayout.LayoutParams)symbol.getLayoutParams()).setMarginEnd(page.dp(16)); top.addView(symbol);
-        LinearLayout labels=page.column(); labels.addView(page.text(t("犀术AI","XSIME AI"),17,page.ink,true)); TextView detail=page.text(t("登录后，键盘里直接能用，不用填 API Key。","Once signed in, it works in the keyboard. No API key needed."),14,page.secondary,false); detail.setPadding(0,page.dp(4),0,0); labels.addView(detail);
+        LinearLayout top=new LinearLayout(page); top.setGravity(Gravity.CENTER_VERTICAL); View symbol=page.icon(state.official?KeyboardIcon.MAGIC_WAND:KeyboardIcon.PERSON,page.accent,24); ((LinearLayout.LayoutParams)symbol.getLayoutParams()).setMarginEnd(page.dp(16)); top.addView(symbol);
+        // A server of the user's own has neither 犀术AI nor members.
+        LinearLayout labels=page.column(); labels.addView(page.text(state.official?t("犀术AI","XSIME AI"):t("犀术IME 账号","XSIME account"),17,page.ink,true)); TextView detail=page.text(state.official?t("登录后，键盘里直接能用，不用填 API Key。","Once signed in, it works in the keyboard. No API key needed."):words().optString("ownServerPitch"),14,page.secondary,false); detail.setTag("service.pitch"); detail.setPadding(0,page.dp(4),0,0); labels.addView(detail);
         top.addView(labels,new LinearLayout.LayoutParams(0,-2,1)); inside.addView(top); inside.addView(page.space(6));
         TextView button=page.button(inside,state.signingIn()?t("正在等待登录…","Waiting for sign-in…"):t("登录或注册","Sign in or register"),"service.signIn",true,() -> account.signIn(page));
         if(state.signingIn() || state.busy) { button.setEnabled(false); button.setAlpha(0.5f); }
         // A browser does not say when it is closed.
         if(state.signingIn()) page.button(inside,t("取消","Cancel"),"service.signIn.cancel",false,account::cancelSignIn);
-        page.note(words().optString("signedOutNote"));
+        page.note(state.signedOutNote!=null?state.signedOutNote:words().optString("signedOutNote"));
+        server(state);
+    }
+    /** 服务器地址: the official service, or a server of the user's own. */
+    private void server(UserAccount.State state) {
+        if(state.serverValue.isEmpty() || words().optString("serverTitle").isEmpty()) return;
+        page.row(page.group(t("服务器","Server")),null,words().optString("serverTitle"),null,state.serverValue,"service.server",() -> changeServer(account.state()));
+    }
+    private void changeServer(UserAccount.State state) {
+        if(serverQuestion!=null && serverQuestion.isShowing()) return;
+        org.json.JSONObject words=words(); String title=words.optString("serverTitle");
+        EditText field=new EditText(page); field.setSingleLine(true); field.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI); field.setHint(words.optString("serverPlaceholder")); field.setContentDescription(title); field.setTag("service.server.field");
+        // The address in use, for a change of one digit. Nothing for the official service: that is what an empty field means.
+        if(!state.official) { field.setText(state.serverAddress); field.setSelection(field.length()); }
+        FrameLayout frame=new FrameLayout(page); frame.setPadding(page.dp(20),0,page.dp(20),0); frame.addView(field);
+        // Whoever is signed in is told first what a change does.
+        String message=words.optString("serverNote")+(state.signedIn()?"\n\n"+words.optString("serverChangeWarning"):"");
+        serverField=field; serverQuestion=new android.app.AlertDialog.Builder(page).setTitle(title).setMessage(message).setView(frame).setNegativeButton(t("取消","Cancel"),null)
+                .setPositiveButton(words.optString("serverSave"),(dialog,which) -> account.useServer(field.getText().toString(),done -> { if(done) page.redraw(); else notChanged(); }))
+                .setOnDismissListener(dialog -> { serverQuestion=null; serverField=null; }).show();
+    }
+    /** Why the address stays as it was. Said on its own and then forgotten: nothing has gone wrong with the account. */
+    private void notChanged() {
+        UserAccount.State state=account.state(); if(state.error==null) { page.redraw(); return; }
+        say(t("没有更改","Not changed"),state.error); account.clearError();
     }
     private void signedIn(UserAccount.State state) {
         LinearLayout who=page.group(); String host=state.accountPage==null?null:Uri.parse(state.accountPage).getHost();
@@ -146,12 +178,16 @@ final class AccountPages implements UserAccount.Listener {
             if(state.allowance.isEmpty() && state.none!=null) page.paragraph(ai,state.none); if(state.allowanceNote!=null) page.note(state.allowanceNote);
             page.paragraph(page.group(t("犀术AI 使用的模型","The model behind XSIME AI")),state.model);
             page.toggle(page.group(),t("用作键盘的 AI 服务","Use as the keyboard's AI service"),"service.ai.use",new OpenAiSettings(page).snapshot().builtIn,builtIn::choose);
-        } else if(state.aiKnown && state.none!=null) { LinearLayout ai=page.group(t("犀术AI","XSIME AI")); page.paragraph(ai,state.none); ai.setTag("service.ai.none"); }
+        } else if(state.official && state.aiKnown && state.none!=null) { LinearLayout ai=page.group(t("犀术AI","XSIME AI")); page.paragraph(ai,state.none); ai.setTag("service.ai.none"); }
         if(state.improvement!=null) { page.toggle(page.group(),words().optString("improveName"),"service.ai.improve",wanted==null?state.improvement:wanted,this::improve); page.note(words().optString("improveNote")); }
-        LinearLayout conversations=page.group();
-        page.row(conversations,null,t("《隐私说明》","Privacy notice"),null,null,"service.ai.notice",() -> browse(state.privacyPage==null?PRIVACY:state.privacyPage));
-        page.row(conversations,null,t("举报犀术AI 的回答","Report an XSIME AI answer"),null,null,"service.ai.report",this::report);
-        page.row(conversations,null,words().optString("deleteConversations"),null,null,"service.ai.forget",this::forget);
+        // What belongs to 犀术AI is the official service's alone.
+        if(state.official) {
+            LinearLayout conversations=page.group();
+            page.row(conversations,null,t("《隐私说明》","Privacy notice"),null,null,"service.ai.notice",() -> browse(state.privacyPage==null?PRIVACY:state.privacyPage));
+            page.row(conversations,null,t("举报犀术AI 的回答","Report an XSIME AI answer"),null,null,"service.ai.report",this::report);
+            page.row(conversations,null,words().optString("deleteConversations"),null,null,"service.ai.forget",this::forget);
+        }
+        server(state);
         page.row(page.group(),null,t("退出登录","Sign out"),null,null,"service.signOut",() -> page.confirm(t("退出登录？","Sign out?"),t("退出后会解除配对，还没收到的文字会丢失。词库和设置不受影响。","This unpairs the phone, and text not yet received is lost. Dictionaries and settings stay."),t("退出登录","Sign out"),account::signOut));
         page.row(page.group(),null,t("注销账号…","Delete account…"),null,null,"service.delete",() -> { stillThere=false; account.clearError(); page.navigate(DELETE); });
         page.note(t("永久删除这个账号。","Deletes this account for good."));
