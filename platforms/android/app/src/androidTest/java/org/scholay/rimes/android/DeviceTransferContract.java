@@ -36,13 +36,18 @@ final class DeviceTransferContract extends DevicesContract {
     @Override HttpClient http() {
         HttpClient real=super.http();
         return (method,url,headers,body,idle,total) -> {
-            boolean receipt=url.endsWith("/api/relay/ack"); HttpClient.Exchange exchange=real.exchange(method,url,headers,body,idle,total); if(!receipt) return exchange;
+            boolean receipt=url.endsWith("/api/relay/ack"); HttpClient.Exchange exchange=real.exchange(method,url,headers,body,idle,total);
             return new HttpClient.Exchange() {
-                @Override public void run(HttpClient.Answer answer) throws java.io.IOException { if(losesReceipts) { lost.incrementAndGet(); throw new java.io.IOException("lost"); } exchange.run(answer); receipts.incrementAndGet(); }
+                @Override public void run(HttpClient.Answer answer) throws java.io.IOException {
+                    // The practice service is reached past the phone's own network. Without one, no service can be.
+                    if(noNetwork()) throw new java.io.IOException("no network");
+                    if(receipt && losesReceipts) { lost.incrementAndGet(); throw new java.io.IOException("lost"); } exchange.run(answer); if(receipt) receipts.incrementAndGet();
+                }
                 @Override public void cancel() { exchange.cancel(); }
             };
         };
     }
+    private boolean noNetwork() { return context.getSystemService(android.net.ConnectivityManager.class).getActiveNetwork()==null; }
     static int run(Instrumentation instrumentation,String pictures,String service,int port,boolean slow) throws Exception {
         DeviceTransferContract contract=new DeviceTransferContract(instrumentation,pictures,service,port); contract.slow=slow;
         try { return contract.guarded(contract::all); } catch(Throwable failed) { if(contract.activity!=null) contract.picture("failed"); throw failed; } finally { contract.socket.close(); }
@@ -74,7 +79,7 @@ final class DeviceTransferContract extends DevicesContract {
     private void all() throws Exception {
         allowCamera(); home=folder(); phone=account(service,home); show(phone); phoneSignsIn(); check(!phone.devices().canSend,"an ordinary account cannot send");
         ask(new JSONObject().put("what","computer").put("name",COMPUTER)); member(true); computer("account"); phone.load(); until("a member",() -> phone.devices().canSend); eventually("the computer too",() -> now().getJSONObject("may").getBoolean("send"));
-        codes(); pair("20-pairing"); devicesPage(); texts(); keyboardSends(); offline(); settingsBothWays(); removedWhileSending(); goodbye();
+        codes(); pair("20-pairing"); devicesPage(); texts(); keyboardSends(); offline(); networkReturns(); settingsBothWays(); removedWhileSending(); goodbye();
     }
     private void codes() throws Exception {
         // The computer has closed it. Nobody answers, and after five minutes the phone says why.
@@ -105,6 +110,15 @@ final class DeviceTransferContract extends DevicesContract {
         ask(new JSONObject().put("what","stop").put("name",COMPUTER)); String[] said={""}; check(send("它不在的时候",said)==UserAccount.Outcome.SENT,"a computer that is off: "+said[0]); check(phone.devices().transfers.get(0).state.equals("sent"),"sent, not delivered"); ask(new JSONObject().put("what","start").put("name",COMPUTER)); eventually("it gets it later",() -> computerTexts().contains("它不在的时候")); until("and then the phone knows",() -> phone.devices().transfers.get(0).state.equals("delivered"));
         // The other way round: this app is not running.
         int had=phone.inbox().items().size(); instrumentation.runOnMainSync(activity::finish); instrumentation.waitForIdleSync(); phone.close(); UserAccount.replace(null); computer("send 手机不在的时候"); phone=account(service,home); show(phone); until("what was sent meanwhile",() -> phoneHas("手机不在的时候")==1 && phone.inbox().items().size()==had+1);
+    }
+    /** This phone has no network, and the app is not in front, as when one writes with the keyboard in another app. */
+    private void networkReturns() throws Exception {
+        java.lang.reflect.Field listener=UserAccount.class.getDeclaredField("network"); listener.setAccessible(true); String[] said={""}; phone.rest(); SystemClock.sleep(500); check(listener.get(phone)==null,"nothing listens while nothing waits");
+        try {
+            shell("cmd connectivity airplane-mode enable"); until("no network",this::noNetwork); check(send("没有网的时候",said)==UserAccount.Outcome.WAITING,"it waits: "+said[0]); until("the phone listens for the network",() -> { try { return listener.get(phone)!=null; } catch(IllegalAccessException impossible) { throw new AssertionError(impossible); } }); SystemClock.sleep(1500); check(!computerTexts().contains("没有网的时候") && phone.devices().transfers.get(0).isWaiting(),"and has not left");
+        } finally { shell("cmd connectivity airplane-mode disable"); }
+        long end=SystemClock.elapsedRealtime()+90_000; while(noNetwork() && SystemClock.elapsedRealtime()<end) SystemClock.sleep(100); check(!noNetwork(),"the network is back");
+        eventually("it goes out by itself",() -> computerTexts().contains("没有网的时候")); until("and nothing listens any more",() -> { try { return listener.get(phone)==null; } catch(IllegalAccessException impossible) { throw new AssertionError(impossible); } }); int count=0; for(String text:computerTexts()) if(text.equals("没有网的时候")) count++; check(count==1,"once"); phone.arrive();
     }
     private void settingsBothWays() throws Exception {
         SyncedSettings here=new SyncedSettings(preferences); computer("set "+WIDTH+" on"); computer("sync on"); tap("settings.tab.settings"); tap("settings.open.sync"); until("the switch",() -> find("sync.switch")!=null && switchOf("sync.switch").isEnabled()); tap("sync.switch"); until("up to date",() -> phone.devices().sync.equals("upToDate")); eventually("the computer's setting is here",() -> here.read().optBoolean(WIDTH)); picture("31-sync-on");

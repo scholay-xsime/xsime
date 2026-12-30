@@ -35,6 +35,9 @@ final class PracticeSite implements AutoCloseable {
     /** Holds everything; only what is asked about the allowance; an answer after its first piece. */
     volatile CountDownLatch hold,holdAllowance,holdAnswer;
 
+    /** How many connections are open on which the service tells of news. */
+    final java.util.concurrent.atomic.AtomicInteger listening=new java.util.concurrent.atomic.AtomicInteger();
+
     /** What this phone said of itself. There is never another device here: that takes two programs. */
     volatile String record;
 
@@ -80,7 +83,7 @@ final class PracticeSite implements AutoCloseable {
             case "GET /api/storage/changes": reply(output,200,new JSONObject().put("epoch",1).put("changes",new JSONArray()).put("cursor","0").put("more",false)); break;
             case "GET /api/account/events":
                 head(output,200,"text/event-stream"); output.write("event: ready\ndata: {}\n\n".getBytes(StandardCharsets.UTF_8)); output.flush();
-                while(!socket.isClosed()) { Thread.sleep(500); output.write(": still here\n\n".getBytes(StandardCharsets.UTF_8)); output.flush(); } break;
+                listening.incrementAndGet(); try { while(!socket.isClosed()) { Thread.sleep(200); output.write(": still here\n\n".getBytes(StandardCharsets.UTF_8)); output.flush(); } } finally { listening.decrementAndGet(); } break;
             default: reply(output,404,error("not_found"));
         }
     }

@@ -16,6 +16,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import org.json.JSONObject;
+import org.scholay.rimes.core.BufferSession;
 import org.scholay.xsime.service.ServiceCore;
 
 /**
@@ -33,7 +34,7 @@ class DevicesContract extends UserAccountContract {
     interface Work { void run() throws Exception; }
     static int run(Instrumentation instrumentation,String pictures) throws Exception {
         DevicesContract contract=new DevicesContract(instrumentation,pictures);
-        return contract.guarded(() -> { contract.codes(); contract.inboxStore(); contract.settings(); contract.signedOut(); contract.notMember(); contract.unpaired(); contract.offline(); contract.brokenStore(); contract.keyboard(); });
+        return contract.guarded(() -> { contract.codes(); contract.inboxStore(); contract.settings(); contract.signedOut(); contract.notMember(); contract.unpaired(); contract.offline(); contract.brokenStore(); contract.restoredText(); contract.leftWhileAsking(); contract.keyboard(); contract.writtenOn(); contract.refusedAfterLeaving(); });
     }
     /** Leaves the app's own settings and keyboard as they were. */
     int guarded(Work work) throws Exception {
@@ -143,6 +144,27 @@ class DevicesContract extends UserAccountContract {
         UserAccount account=account("http://127.0.0.1:9",folder); show(account); tap("settings.tab.me"); tap("me.devices"); account.refreshDevices(); account.lookAtInbox(); SystemClock.sleep(500); KeyboardDevices keyboard=new KeyboardDevices(context); check(keyboard.sending().kind==KeyboardDevices.Sending.Kind.HIDDEN && !keyboard.offersInbox(),"a store that cannot be opened leaves the keyboard as it was");
         AtomicReference<UserAccount.Outcome> outcome=new AtomicReference<>(); account.send("一句话","","nobody",(result,message) -> outcome.set(result)); until("and refuses to send",() -> outcome.get()==UserAccount.Outcome.REFUSED); finish(account); folder.delete();
     }
+    /** The system ended the process while a text was open. The page is back before the inbox has been read. */
+    private void restoredText() throws Exception {
+        File folder=folder(); UserAccount account=account("http://127.0.0.1:9",folder); account.receive(letter("r","读到一半的一段话","")); show(account); inboxPage(); tap("inbox.item"); until("the text",() -> find("inbox.text")!=null);
+        for(boolean there:new boolean[]{true,false}) {
+            if(!there) { DeviceInbox store=new DeviceInbox(new File(folder.getParentFile(),folder.getName()+"-inbox"),() -> {}); store.reload(); check(store.remove(store.items()),"deleted meanwhile"); }
+            UserAccount before=UserAccount.of(context),after=account("http://127.0.0.1:9",folder); check(!after.inbox().isRead(),"nothing is read yet"); UserAccount.replace(after); before.close();
+            Instrumentation.ActivityMonitor monitor=instrumentation.addMonitor(SetupActivity.class.getName(),null,false); instrumentation.runOnMainSync(activity::recreate); activity=(SetupActivity)monitor.waitForActivityWithTimeout(10_000); instrumentation.removeMonitor(monitor); check(activity!=null,"the app is back"); instrumentation.waitForIdleSync();
+            until("the inbox is read",() -> after.inbox().isRead()); instrumentation.waitForIdleSync(); SystemClock.sleep(500);
+            check((activity.shownPage().equals(DevicePages.TEXT) && find("inbox.text")!=null && text().contains("读到一半的一段话"))==there,there?"the text is still open":"one that is gone closes itself"); check(there || activity.shownPage().equals("hub"),"and the list is shown");
+        }
+        finish(UserAccount.of(context));
+    }
+    /** The app is left while the service has not answered the page yet: no connection may stay behind. */
+    private void leftWhileAsking() throws Exception {
+        try(PracticeSite site=new PracticeSite()) {
+            File folder=folder(); UserAccount first=account(site.address,folder); signIn(first); until("one of the account's devices",() -> site.record!=null && first.devices().canSync); first.sync(true,() -> {}); until("something to be connected for",() -> !first.devices().sync.equals("off")); first.close();
+            UserAccount account=account(site.address,folder); CountDownLatch hold=new CountDownLatch(1); site.holdAllowance=hold; int asked=site.asked("GET /api/ai/session"); account.arrive(); until("connected while the app is in front",() -> site.listening.get()==1); account.showDevices(); until("the page waits for the service",() -> site.asked("GET /api/ai/session")>asked);
+            account.rest(); until("nothing is connected",() -> site.listening.get()==0); SystemClock.sleep(500); int listed=site.asked("GET /api/account/devices"); site.holdAllowance=null; hold.countDown(); until("the page goes on",() -> site.asked("GET /api/account/devices")>listed); SystemClock.sleep(1500);
+            until("nothing is connected once it is done",() -> site.listening.get()==0); int since=site.asked("GET /api/account/events"); SystemClock.sleep(2500); check(site.listening.get()==0 && site.asked("GET /api/account/events")==since,"and nothing connects again"); account.close(); clear();
+        }
+    }
 
     // The real keyboard
 
@@ -151,11 +173,64 @@ class DevicesContract extends UserAccountContract {
     void keyboardUp() throws Exception {
         String own=context.getPackageName()+IME; if(keyboardBefore==null) { keyboardBefore=shell("settings get secure default_input_method"); shell("ime enable "+own); } shell("settings put secure show_ime_with_hard_keyboard 1");
         // A keyboard of its own for this account: the running one may have been made with another.
-        shell("ime set com.android.inputmethod.latin/.LatinIME"); shell("ime set "+own);
+        shell("ime disable "+own); SystemClock.sleep(500); shell("ime enable "+own); shell("ime set "+own);
         instrumentation.runOnMainSync(() -> { editor=new EditText(activity); editor.setGravity(android.view.Gravity.TOP); editor.setPadding(40,200,40,40); editor.setHint("这里是别的 App 的输入框"); activity.setContentView(editor); editor.requestFocus(); });
         long end=SystemClock.elapsedRealtime()+40000;
         while(key("keyboard.pet.candidate")==null && key("keyboard.pet.buffer")==null) { if(SystemClock.elapsedRealtime()>end) throw new AssertionError("the keyboard never came up"); instrumentation.runOnMainSync(() -> context.getSystemService(InputMethodManager.class).showSoftInput(editor,0)); SystemClock.sleep(500); }
         checks++; instrumentation.waitForIdleSync();
+    }
+    /** Brings the keyboard up over another empty field. */
+    void field(RimesInputMethodService service,int type) {
+        instrumentation.runOnMainSync(() -> { editor=new EditText(activity); editor.setGravity(android.view.Gravity.TOP); editor.setPadding(40,200,40,40); editor.setInputType(type); activity.setContentView(editor); editor.requestFocus(); });
+        until("the keyboard over another field",() -> { AtomicReference<Boolean> up=new AtomicReference<>(); instrumentation.runOnMainSync(() -> { android.view.inputmethod.EditorInfo info=service.getCurrentInputEditorInfo(); up.set(service.isInputViewShown() && service.getCurrentInputStarted() && info!=null && info.inputType==type && context.getSystemService(InputMethodManager.class).isActive(editor)); if(!up.get()) context.getSystemService(InputMethodManager.class).showSoftInput(editor,0); }); if(!up.get()) SystemClock.sleep(200); return up.get(); });
+        instrumentation.waitForIdleSync(); SystemClock.sleep(300);
+    }
+    /** The keyboard with a computer to send to that answers when the test says so. */
+    final class PracticeComputer extends KeyboardDevices {
+        final java.util.List<String> texts=new java.util.ArrayList<>(); final RimesInputMethodService service; UserAccount.Sent waiting; private final java.util.List<DeviceState.Device> computers;
+        PracticeComputer() throws Exception {
+            super(context); View view=key("keyboard.pet.candidate")!=null?key("keyboard.pet.candidate"):key("keyboard.pet.buffer"); Context owner=view.getContext(); while(!(owner instanceof RimesInputMethodService)) owner=((android.content.ContextWrapper)owner).getBaseContext(); service=(RimesInputMethodService)owner;
+            computers=new DeviceState(new JSONObject("{\"recipients\":[\"c\"],\"devices\":[{\"id\":\"c\",\"name\":\"书房的电脑\",\"isComputer\":true}]}")).computers; java.lang.reflect.Field devices=RimesInputMethodService.class.getDeclaredField("devices"); devices.setAccessible(true); instrumentation.runOnMainSync(() -> { try { devices.set(service,this); } catch(IllegalAccessException impossible) { throw new AssertionError(impossible); } });
+        }
+        @Override Sending sending() { return new Sending(Sending.Kind.READY,computers,computers.get(0),"",""); }
+        @Override void send(String text,String title,String computer,UserAccount.Sent sent) { texts.add(text); waiting=sent; }
+        void answer(UserAccount.Outcome outcome) { instrumentation.runOnMainSync(() -> { UserAccount.Sent sent=waiting; waiting=null; sent.done(outcome,"练习"); }); instrumentation.waitForIdleSync(); }
+        BufferSession buffer() { try { java.lang.reflect.Field field=RimesInputMethodService.class.getDeclaredField("buffer"); field.setAccessible(true); return (BufferSession)field.get(service); } catch(ReflectiveOperationException impossible) { throw new AssertionError(impossible); } }
+        String buffered() { AtomicReference<String> text=new AtomicReference<>(); instrumentation.runOnMainSync(() -> text.set(buffer().text())); return text.get(); }
+        void delete() { instrumentation.runOnMainSync(() -> { try { java.lang.reflect.Method delete=RimesInputMethodService.class.getDeclaredMethod("delete"); delete.setAccessible(true); delete.invoke(service); } catch(ReflectiveOperationException impossible) { throw new AssertionError(impossible); } }); instrumentation.waitForIdleSync(); }
+        private int letters;
+        /** Puts a text into the Buffer the way a user can: from 信箱. */
+        void write(String text) throws Exception { account().receive(letter("w"+System.nanoTime()+letters++,text,"")); press("keyboard.inbox"); until("the text in the list",() -> keyText("keyboard.devices").contains(text)); press("keyboard.devices.text"); until("in the Buffer",() -> buffered().endsWith(text)); }
+        void plane() { press("发送到“书房的电脑”"); }
+    }
+    private PracticeComputer sender(PracticeSite site) throws Exception { UserAccount account=fresh(site); signIn(account); until("a device",() -> site.record!=null && account.devices().loaded && account.devices().signedIn); show(account); keyboardUp(); SystemClock.sleep(1000); return new PracticeComputer(); }
+    /** The user goes on writing while a text is on its way. */
+    private void writtenOn() throws Exception {
+        if(!hasKeyboardTests()) return;
+        try(PracticeSite site=new PracticeSite()) {
+            PracticeComputer computer=sender(site);
+            for(UserAccount.Outcome outcome:new UserAccount.Outcome[]{UserAccount.Outcome.SENT,UserAccount.Outcome.WAITING}) {
+                computer.texts.clear(); computer.write("第一句。"); computer.plane(); computer.write("第二句。"); computer.answer(outcome); check(computer.buffered().equals("第二句。"),"only what was sent is gone after "+outcome+": "+computer.buffered());
+                computer.plane(); computer.answer(UserAccount.Outcome.SENT); check(computer.texts.equals(java.util.Arrays.asList("第一句。","第二句。")) && computer.buffered().isEmpty(),"each sentence goes out once: "+computer.texts);
+            }
+            computer.write("第三句。"); computer.plane(); computer.delete(); computer.write("改过的第三句。"); computer.answer(UserAccount.Outcome.SENT); check(computer.buffered().equals("改过的第三句。"),"what was edited stays as it is"); check(written().isEmpty(),"nothing went into the app");
+        } catch(AssertionError failed) { picture("failed"); throw failed; } finally { finish(UserAccount.of(context)); }
+    }
+    /** The user has left the field before the text is refused. */
+    private void refusedAfterLeaving() throws Exception {
+        if(!hasKeyboardTests()) return; int plain=android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE,secret=android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD;
+        try(PracticeSite site=new PracticeSite()) {
+            PracticeComputer computer=sender(site); String text="还没送到的一段话"; computer.write(text); computer.plane();
+            shell("input keyevent KEYCODE_HOME"); until("the keyboard is gone",() -> !computer.service.isInputViewShown() && computer.buffered().isEmpty()); computer.answer(UserAccount.Outcome.REFUSED); check(computer.buffered().isEmpty(),"nothing comes back without a field");
+            shell("am start -n "+context.getPackageName()+"/org.scholay.rimes.android.SetupActivity -f 0x20020000"); until("the app is in front",() -> activity.hasWindowFocus());
+            field(computer.service,secret); check(computer.buffered().isEmpty() && written().isEmpty(),"never in a private field");
+            field(computer.service,plain); check(computer.buffered().equals(text),"it is back in the Buffer: "+computer.buffered()); check(written().isEmpty(),"and not in the app"); picture("34-keyboard-text-back");
+            // Neither looked at nor used: it stays. Sent again and refused at once, it stays where it is.
+            field(computer.service,plain); check(computer.buffered().equals(text),"it waits for the user"); computer.plane(); check(computer.texts.equals(java.util.Arrays.asList(text,text)),"it can be sent again"); computer.answer(UserAccount.Outcome.REFUSED); check(computer.buffered().equals(text),"a refusal in the same field leaves it");
+            // The other field is there before the answer.
+            computer.plane(); field(computer.service,plain); check(computer.buffered().isEmpty(),"on its way"); computer.answer(UserAccount.Outcome.REFUSED); check(computer.buffered().equals(text) && written().isEmpty(),"back at once"); computer.plane(); field(computer.service,plain); computer.answer(UserAccount.Outcome.SENT); check(computer.buffered().isEmpty(),"what arrived does not come back");
+            computer.write(text); computer.plane(); field(computer.service,plain); computer.answer(UserAccount.Outcome.REFUSED); computer.delete(); check(computer.buffered().isEmpty(),"deleted by the user"); field(computer.service,plain); check(computer.buffered().isEmpty() && written().isEmpty(),"and gone for good");
+        } catch(AssertionError failed) { picture("failed"); throw failed; } finally { finish(UserAccount.of(context)); }
     }
     /** A shown view of the keyboard's window, by its tag or by what it is called. */
     View key(String name) {
