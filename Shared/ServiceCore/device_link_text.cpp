@@ -34,8 +34,8 @@ std::string Removal(const std::string& name, bool chinese) { return Pick(chinese
                 "“" + name + "” can no longer exchange text with your devices or get settings synced from now on, and its sign-in ends. What it has already received stays on it. To use it again, sign in and pair once more."); }
 
 std::string PairingSteps(bool chinese) { return Pick(chinese,
-                "在 iPhone 上打开犀术IME，登录同一个账号，在“我的设备”里扫描这个二维码。二维码 5 分钟内有效，只能用一次。",
-                "On your iPhone, open XSIME, sign in to the same account and scan this code under My devices. The code is good for five minutes and works once."); }
+                "在手机上打开犀术IME，登录同一个账号，在“我的设备”里扫描这个二维码。二维码 5 分钟内有效，只能用一次。",
+                "On your phone, open XSIME, sign in to the same account and scan this code under My devices. The code is good for five minutes and works once."); }
 std::string PairingQuestion(const std::string& name, Platform platform, bool chinese) { return Pick(chinese, "允许“" + name + "”（" + PlatformName(platform) + "）和这台电脑配对？", "Pair “" + name + "” (" + PlatformName(platform) + ") with this computer?"); }
 std::string PairingConsequences(bool chinese) { return Pick(chinese,
                 "只在你自己正拿着手机扫这个二维码时才点“允许”。配对后，两台设备可以互相发文字；打开设置同步时，也共用同步的设置。收到的文字都要你确认后才会使用。",

@@ -101,8 +101,8 @@ public enum DeviceLinkText {
     // MARK: Pairing
 
     public static func pairingSteps(chinese: Bool) -> String {
-        pick(chinese, "在 iPhone 上打开犀术IME，登录同一个账号，在“我的设备”里扫描这个二维码。二维码 5 分钟内有效，只能用一次。",
-             "On your iPhone, open XSIME, sign in to the same account and scan this code under My devices. The code is good for five minutes and works once.")
+        pick(chinese, "在手机上打开犀术IME，登录同一个账号，在“我的设备”里扫描这个二维码。二维码 5 分钟内有效，只能用一次。",
+             "On your phone, open XSIME, sign in to the same account and scan this code under My devices. The code is good for five minutes and works once.")
     }
 
     /// Asked on the computer once a phone has scanned the code.
