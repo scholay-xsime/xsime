@@ -14,8 +14,10 @@
 #include "mailbox_workspace.hpp"
 #include "native_mail_contract.hpp"
 #include "official_catalog.hpp"
+#include "phone_sending.hpp"
 #include <algorithm>
 #include <atomic>
+#include <cstring>
 #include <ctime>
 #include <deque>
 #include <map>
@@ -357,6 +359,7 @@ struct Workspace::Impl {
         *send, *feedback, *scrim, *placeholder;
     GtkWidget *badge = nullptr, *mail_badge = nullptr;
     std::unique_ptr<CompletionToast> toast;
+    std::unique_ptr<account::PhoneSending> phones;
     std::unique_ptr<TerminalWorkspace> terminal;
     std::unique_ptr<MailWorkspace> mail;
     std::map<std::string, std::string> notified;
@@ -484,6 +487,11 @@ struct Workspace::Impl {
             clipboard = std::make_unique<capsule::DesktopClipboard>(
                 capsule::DesktopClipboard::Capture{}, [](std::string) {});
             clipboard->Configure(false, true);
+            phones = std::make_unique<account::PhoneSending>([this] {
+                rendered_revision.clear();
+                if (ready) RenderDetail();
+            });
+            g_signal_connect(window, "map", G_CALLBACK((+[](GtkWidget*, gpointer p) { static_cast<Impl*>(p)->phones->Look(); })), this);
             Watch(root);
             Watch(runtime::UserRoot() / "plugins");
             Watch(runtime::UserRoot() / "configuration");
@@ -1069,6 +1077,7 @@ struct Workspace::Impl {
                         Add(actions, MessageAction(
                                          "text.badge.plus", "加入 Buffer", id, "buffer",
                                          [this, id] { JoinBuffer(id); }, !review || pending));
+                        AddPhone(actions, *thread, message);
                     }
                     Add(actions,
                         MessageAction("archivebox", "存入 Capsule", id, "capsule", [this, id] {
@@ -1169,6 +1178,22 @@ struct Workspace::Impl {
                       (note || (module == "chat" && (thread || !chat_model.empty()))) &&
                       !capsule::TrimText(Text(composer)).empty());
         atk_object_set_name(gtk_widget_get_accessible(composer), note ? "本地备注" : "消息输入框");
+    }
+    // 发送到手机, while a phone is paired. Not to the phone that the text came from.
+    void AddPhone(GtkWidget* actions, const Json& thread, const Json& message) {
+        if (!phones) return;
+        const auto from = FromDevice(thread.at("source")) ? thread["source"]["identifier"].get<std::string>().substr(std::strlen("device:")) : "";
+        if (phones->Phones(from).empty()) return;
+        std::string subject = thread.at("title");
+        if (WrittenByAI(thread, message)) subject = std::string(branding::kAIGenerated) + (subject.empty() ? "" : " · " + subject);
+        const auto holder = std::make_shared<GtkWidget*>(nullptr);
+        const account::PhoneSending::Text text{message.at("body"), subject};
+        *holder = MessageAction("iphone", phones->Title().c_str(), message.at("id"), "phone", [this, holder, from, text] {
+            phones->SendFrom(*holder, from, [this, text](const auto& give) { give(Allowed() ? std::optional(text) : std::nullopt); },
+                             [this](const std::string& said, bool) { Notice(said); });
+        }, phones->IsAllowed());
+        gtk_widget_set_tooltip_text(*holder, phones->Help(from).c_str());
+        Add(actions, *holder);
     }
     GtkWidget* MessageAction(const char* icon, const char* title, const std::string& id,
                              const char* action, std::function<void()> run, bool enabled = true) {
@@ -2135,6 +2160,7 @@ bool Workspace::NotifyCompleted(const std::string& id) {
         const auto& source = row.at("source");
         const auto kind = source.value("kind", "");
         std::string label = count > 1 ? "Mailbox 有 " + std::to_string(count) + " 条新消息 · 点击查看" :
+            FromDevice(source) ? "收到来自“" + source.value("displayName", "") + "”的文字 · 点击查看" :
             source.value("displayName", "Mailbox") +
             (kind == "codexCLI" || kind == "claudeCodeCLI" || kind == "openAICompatible" ? " 已回复 · 点击查看" : " 发来新消息 · 点击查看");
         if (!host.toast) host.toast = std::make_unique<CompletionToast>([this](const auto& target) { Open("", target); });

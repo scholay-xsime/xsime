@@ -6,6 +6,7 @@
 #include "panel_window.hpp"
 #include "launcher_client.hpp"
 #include "native_buffer_metrics.hpp"
+#include "phone_sending.hpp"
 #include <filesystem>
 #include <fstream>
 #include <cmath>
@@ -103,6 +104,11 @@ struct App {
     bool render = false;
     int height = kWindowHeight;
     std::string pending_copy;
+    std::unique_ptr<rimes::account::PhoneSending> phones;
+    GtkWidget* to_phone = nullptr;
+    // A result for the phone: the whole of it is with the input method.
+    std::string pending_send;
+    rimes::account::PhoneSending::Give give;
     std::string theme;
     GtkWidget* placeholder = nullptr;
     GtkWidget* preedit = nullptr;
@@ -158,6 +164,29 @@ bool SendCommand(App* app, const std::string& json) {
     }
     return send(app->socket_fd, frame.data(), frame.size(), MSG_NOSIGNAL) ==
            static_cast<ssize_t>(frame.size());
+}
+
+// What a phone would get: the finished result that is shown, or else what is staged.
+const rimes::buffer::DerivedResult* ResultForPhone(const rimes::buffer::Snapshot& s) {
+    const auto result = std::find_if(s.results.begin(), s.results.end(), [&](const auto& one) { return one.id == s.selected_result && one.ready; });
+    return result == s.results.end() ? nullptr : &*result;
+}
+bool HasTextForPhone(const rimes::buffer::Snapshot& s) {
+    if (ResultForPhone(s)) return true;
+    for (const char* at = s.staged_text.c_str(); *at; at = g_utf8_next_char(at))
+        if (!g_unichar_isspace(g_utf8_get_char(at))) return true;
+    return false;
+}
+std::string SubjectForPhone(const rimes::buffer::Snapshot& s) { return s.ai_text ? rimes::branding::kAIGenerated : ""; }
+void TextForPhone(App* app, rimes::account::PhoneSending::Give give) {
+    const auto& s = app->snapshot;
+    app->pending_send.clear();
+    if (s.secure || !HasTextForPhone(s)) return give(std::nullopt);
+    const auto* result = ResultForPhone(s);
+    if (!result) return give(rimes::account::PhoneSending::Text{s.staged_text, SubjectForPhone(s)});
+    app->pending_send = result->id;
+    app->give = std::move(give);
+    SendCommand(app, rimes::runtime::Json{{"v",1},{"op","copy_result"},{"id",result->id}}.dump());
 }
 
 void PlacePanel(App* app, bool opening) {
@@ -341,7 +370,12 @@ void Refresh(App* app) {
     }
     RebuildChips(app);
     RefreshMorse(app);
-    if (s.secure) app->pending_copy.clear();
+    if (s.secure) { app->pending_copy.clear(); app->pending_send.clear(); }
+    if (s.visible && app->phones) app->phones->Look();
+    const bool has_phones = app->phones && !app->phones->Phones().empty();
+    gtk_widget_set_visible(app->to_phone, has_phones);
+    gtk_widget_set_sensitive(app->to_phone, has_phones && app->phones->IsAllowed() && !s.secure && HasTextForPhone(s));
+    if (has_phones) gtk_widget_set_tooltip_text(app->to_phone, app->phones->Help().c_str());
     gtk_widget_set_sensitive(app->source_actions, !s.secure);
     gtk_widget_set_sensitive(app->result_actions, !s.secure);
     gtk_widget_set_visible(app->caret, s.capturing && !s.secure && !s.morse.shown);
@@ -475,6 +509,11 @@ void ApplySnapshotJson(App* app, const std::string& json) {
             const auto text = message.at("text").get<std::string>();
             gtk_clipboard_set_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD), text.c_str(), text.size());
             app->pending_copy.clear();
+        }
+        else if (message.value("type", "") == "copy_result" && !app->pending_send.empty() &&
+                 message.value("id", "") == app->pending_send && !app->snapshot.secure) {
+            app->pending_send.clear();
+            std::exchange(app->give, {})(rimes::account::PhoneSending::Text{message.at("text"), SubjectForPhone(app->snapshot)});
         }
     } catch (const std::exception&) { /* Ignore unknown or incomplete messages. */ }
 }
@@ -932,8 +971,16 @@ void BuildUi(App* app) {
     app->ai_label = Label(rimes::branding::kAIGenerated);
     gtk_widget_set_name(app->ai_label, "rimes-ai-label");
     Add(tools, app->ai_label);
+    // It stays open and keeps its content: this is a copy for the phone.
+    app->to_phone = Action("iphone", "发送到手机", [app] {
+        app->phones->SendFrom(app->to_phone, "", [app](auto give) { TextForPhone(app, std::move(give)); },
+                              [app](const std::string& text, bool) { Notice(app, text); },
+                              [app](GtkWidget* menu, GtkWidget* button) { Popup(app, menu, button); });
+    });
+    if (!app->render) app->phones = std::make_unique<rimes::account::PhoneSending>([app] { Refresh(app); });
     app->edit = Action("arrow.uturn.backward", "返回编辑", [app] { SendCommand(app, R"({"v":1,"op":"return_to_edit"})"); });
     Add(tools, app->edit);
+    Add(tools, app->to_phone);
     app->auto_send = Button("N", [app] { SendCommand(app, R"({"v":1,"op":"cycle_auto_send"})"); }, "rimes-action");
     gtk_widget_set_can_focus(app->auto_send, FALSE);
     gtk_widget_set_size_request(app->auto_send, rimes::native::controlSize, rimes::native::controlSize);

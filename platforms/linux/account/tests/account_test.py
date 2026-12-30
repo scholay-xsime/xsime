@@ -152,10 +152,10 @@ class AccountTest(unittest.TestCase):
         self.addCleanup(probe.process.kill)
         return probe
 
-    def call(self, name, **arguments):
+    def call(self, name, /, **arguments):
         return self.probe("call", name, json.dumps(arguments)).rest()[-1]
 
-    def result(self, name, **arguments):
+    def result(self, name, /, **arguments):
         reply = self.call(name, **arguments)
         self.assertTrue(reply["ok"], reply)
         return reply["result"]
@@ -303,9 +303,13 @@ class SignedOut(AccountTest):
         self.assertNotEqual(self.helpers(), old)
 
     def test_only_what_our_programs_ask_for(self):
-        for name in ("start", "showDevices", "showCode", "send", "setSync", "words", "nonsense", ""):
+        for name in ("start", "stop", "refresh", "scan", "inboxHasRoom", "settingsChanged", "words", "nonsense", ""):
             reply = self.call(name, text="x", device="x", on=True)
             self.assertEqual((reply["ok"], reply["message"]), (False, "no such call"), name)
+
+    def test_only_what_can_be_watched(self):
+        watch = self.probe("watch", "nonsense")
+        self.assertEqual(watch.rest(), [{"ended": True}])
 
     def test_it_ends_when_nobody_needs_it(self):
         self.env["RIMES_ACCOUNT_QUIET_MS"] = "300"
@@ -326,12 +330,11 @@ class SignedOut(AccountTest):
         shutil.copy(HELPER, program)
         self.env["RIMES_ACCOUNT"] = str(program)
         self.state()
-        old = self.helpers()
         program.unlink()  # as dpkg does
         shutil.copy(HELPER, program)
         self.state()
-        self.assertEqual(len(self.helpers()), 1)
-        self.assertNotEqual(self.helpers(), old)
+        [now] = self.helpers()
+        self.assertEqual(os.readlink(f"/proc/{now}/exe"), str(program))
 
     def test_a_stranger_address_is_refused(self):
         self.env["RIMES_ACCOUNT_ADDRESS"] = "http://example.test:80"
@@ -357,8 +360,8 @@ class SignedIn(AccountTest):
             got, end = line.recv(1 << 20), time.monotonic() + 3
             while True:
                 words = [json.loads(word) for word in got.splitlines(keepends=True) if word.endswith(b"\n")]
-                # The greeting, and a new watcher is told twice.
-                if (len(words) > 2 and words[-1]["state"] == wanted) or time.monotonic() > end:
+                # The greeting is the first. Nothing is told twice.
+                if (len(words) > 1 and words[-1]["state"] == wanted) or time.monotonic() > end:
                     return words[-1]["state"]
                 with contextlib.suppress(TimeoutError):
                     got += line.recv(65536)

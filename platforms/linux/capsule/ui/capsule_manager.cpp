@@ -50,6 +50,7 @@ struct ManagerWindow::Impl {
     CopyFile copy_file;
     CopyText copy_text;
     std::function<void()> open_capture;
+    CardItem card_item;
     GtkWidget *capture_form=nullptr,*capture_title=nullptr,*capture_meta=nullptr,*capture_picture=nullptr,*capture_collect=nullptr,*capture_remove=nullptr;
     std::shared_ptr<GdkPixbuf> capture_image;
     std::unique_ptr<ResourceEditor> resource_editor;
@@ -743,6 +744,8 @@ struct ManagerWindow::Impl {
             gtk_widget_destroy(menu);
             return;
         }
+        if (auto* item = card_item ? card_item(*found, [this](const std::string& said) { gtk_label_set_text(GTK_LABEL(clipboard_status), said.c_str()); }) : nullptr)
+            gtk_menu_shell_append(GTK_MENU_SHELL(menu), item);
         for (const auto& action : std::vector<std::pair<const char*, std::string>>{
                  {found->favorite ? "取消收藏" : "收藏", "favorite"}, {"删除", "remove"}}) {
             auto* item = gtk_menu_item_new_with_label(action.first);
@@ -1121,6 +1124,7 @@ struct ManagerWindow::Impl {
 ManagerWindow::ManagerWindow(Send send,bool preview,CopyFile file,CopyText text,std::function<void()> capture):impl_(std::make_unique<Impl>(std::move(send),preview,std::move(file),std::move(text),std::move(capture))){}
 ManagerWindow::~ManagerWindow()=default;
 void ManagerWindow::Apply(const Snapshot& snapshot){impl_->Apply(snapshot);}
+void ManagerWindow::OfferForCards(CardItem item) { impl_->card_item = std::move(item); }
 void ManagerWindow::ClipboardStatus(const std::string& status) {
     if (impl_->state.module == "temporary" && !impl_->state.password_field)
         gtk_label_set_text(GTK_LABEL(impl_->clipboard_status), status.c_str());

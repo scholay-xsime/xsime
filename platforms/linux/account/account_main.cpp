@@ -47,6 +47,42 @@ bool HasKeyring() {
     return has;
 }
 
+// Whether reading a secret would make the system ask for the keyring's password.
+bool IsKeyringLocked() {
+    auto* bus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr);
+    if (!bus) return false;
+    const auto call = [&](const char* path, const char* interface, const char* method, GVariant* arguments, const char* type) {
+        return g_dbus_connection_call_sync(bus, "org.freedesktop.secrets", path, interface, method, arguments, G_VARIANT_TYPE(type), G_DBUS_CALL_FLAGS_NONE, 5000, nullptr, nullptr);
+    };
+    bool is_locked = false;
+    if (auto* alias = call("/org/freedesktop/secrets", "org.freedesktop.Secret.Service", "ReadAlias", g_variant_new("(s)", "default"), "(o)")) {
+        const char* path = nullptr;
+        g_variant_get(alias, "(&o)", &path);
+        if (std::string_view(path) != "/")
+            if (auto* reply = call(path, "org.freedesktop.DBus.Properties", "Get", g_variant_new("(ss)", "org.freedesktop.Secret.Collection", "Locked"), "(v)")) {
+                GVariant* value = nullptr;
+                g_variant_get(reply, "(v)", &value);
+                is_locked = g_variant_is_of_type(value, G_VARIANT_TYPE_BOOLEAN) && g_variant_get_boolean(value);
+                g_variant_unref(value);
+                g_variant_unref(reply);
+            }
+        g_variant_unref(alias);
+    }
+    g_object_unref(bus);
+    return is_locked;
+}
+
+// Mailbox tells the user what came, as it does for everything that comes to it.
+mode_t usual_mask = 022;
+void Tell(const std::string& thread) {
+    if (!g_getenv("DISPLAY") && !g_getenv("WAYLAND_DISPLAY")) return;
+    const char* chosen = g_getenv("RIMES_MAILBOX");
+    const char* program = chosen && *chosen ? chosen : access(RIMES_INSTALLED_MAILBOX, X_OK) == 0 ? RIMES_INSTALLED_MAILBOX : RIMES_BUILD_MAILBOX;
+    gchar* arguments[] = {const_cast<gchar*>(program), const_cast<gchar*>("--notify-thread"), const_cast<gchar*>(thread.c_str()), nullptr};
+    // Mailbox may stay, and its terminal makes files with this mask.
+    g_spawn_async(nullptr, arguments, nullptr, G_SPAWN_DEFAULT, +[](gpointer) { umask(usual_mask); }, nullptr, nullptr, nullptr);
+}
+
 // The name other devices will show for this one.
 std::string ComputerName() {
     std::string name;
@@ -80,19 +116,21 @@ std::string PracticeAddress() {
 }
 } // namespace
 
-int main(int argc, char**) {
+int main(int argc, char** arguments) {
     if (argc != 1) {
         g_printerr("rimes-account is started by XSIME.\n");
         return 2;
     }
     std::signal(SIGPIPE, SIG_IGN);
-    umask(077);
+    usual_mask = umask(077);
     try {
-        const auto listener = account::Listener::Open();
+        auto listener = account::Listener::Open();
         if (!listener) return 0; // another one is there already
         account::ServerParts parts;
         parts.root = runtime::UserRoot().lexically_normal();
         parts.has_keyring = HasKeyring;
+        parts.is_keyring_locked = IsKeyringLocked;
+        parts.received = Tell;
         if (const char* quiet = std::getenv("RIMES_ACCOUNT_QUIET_MS")) parts.quiet = std::chrono::milliseconds(std::max(100, std::atoi(quiet)));
         const auto practice = PracticeAddress();
         const auto usual = std::filesystem::path(g_get_home_dir()) / ".local/share/rimes";
@@ -112,8 +150,16 @@ int main(int argc, char**) {
         service::MakePrivateFolder(mine.folder);
         // It ends with the session, when its bus goes away.
         auto* bus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr);
-        account::Serve(*listener, std::move(parts));
+        const auto ended = account::Serve(*listener, std::move(parts));
         if (bus) g_object_unref(bus);
+        listener.reset();
+        if (ended == account::Ended::Replaced) {
+            std::error_code ignored;
+            auto program = std::filesystem::read_symlink("/proc/self/exe", ignored).string();
+            program = program.substr(0, program.rfind(" (deleted)"));
+            umask(usual_mask);
+            execv(program.c_str(), arguments); // not there any more: XSIME was removed
+        }
         return 0;
     } catch (const std::exception&) {
         g_printerr("rimes-account could not start.\n");

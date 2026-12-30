@@ -15,6 +15,10 @@ execute_process(COMMAND "${Python3_EXECUTABLE}" "${RIMES_REPOSITORY_ROOT}/script
 if(NOT RIMES_PLUGIN_IMPORT_RESULT EQUAL 0)
     message(FATAL_ERROR "Initialize the pinned OfficialPlugins dependency and resolve import errors before building")
 endif()
+if(NOT DEFINED RIMES_PRODUCT_VERSION)
+    file(READ "${RIMES_REPOSITORY_ROOT}/VERSION" RIMES_PRODUCT_VERSION)
+    string(STRIP "${RIMES_PRODUCT_VERSION}" RIMES_PRODUCT_VERSION)
+endif()
 add_subdirectory("${RIMES_REPOSITORY_ROOT}/Shared/ProductDocuments" "product-documents")
 add_library(RimesRuntimeStorage STATIC core/private_files.cpp)
 target_compile_features(RimesRuntimeStorage PUBLIC cxx_std_17)
@@ -174,10 +178,6 @@ if(RIMES_BUILD_TESTS)
     add_test(NAME metrics-private-storage COMMAND rimes-metrics-storage-tests)
 endif()
 
-if(NOT DEFINED RIMES_PRODUCT_VERSION)
-    file(READ "${RIMES_REPOSITORY_ROOT}/VERSION" RIMES_PRODUCT_VERSION)
-    string(STRIP "${RIMES_PRODUCT_VERSION}" RIMES_PRODUCT_VERSION)
-endif()
 add_executable(rimes-plugins ctl/plugin_ctl.cpp)
 target_link_libraries(rimes-plugins PRIVATE RimesPluginCore)
 target_compile_definitions(rimes-plugins PRIVATE RIMES_PRODUCT_VERSION="${RIMES_PRODUCT_VERSION}")
@@ -334,6 +334,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${RIMES_REPOSITORY_ROOT}/Sources/RimeBuffer/BufferInlineView.swift"
     "${RIMES_REPOSITORY_ROOT}/Sources/RimeBuffer/RimeFixedAccentSwitch.swift"
     "${RIMES_REPOSITORY_ROOT}/Sources/RimeBuffer/ShortcutPreferences.swift"
+    "${RIMES_REPOSITORY_ROOT}/Sources/RimeBuffer/Account/AccountPageContent.swift"
     "${RIMES_REPOSITORY_ROOT}/Catalog/buffer-plugins.json"
     "${RIMES_REPOSITORY_ROOT}/Sources/RimeBuffer/Resources/PluginIcons/chatgpt.png"
     "${RIMES_REPOSITORY_ROOT}/Sources/RimeBuffer/Resources/PluginIcons/claude.png"
@@ -372,8 +373,13 @@ target_include_directories(RimesPracticeUI PUBLIC ../typing-practice/ui PRIVATE 
 target_link_libraries(RimesPracticeUI PUBLIC RimesStatisticsUI RimesPracticeCore RimesTypingMaterials)
 target_compile_options(RimesPracticeUI PRIVATE -Wall -Wextra -Wpedantic -Werror)
 add_subdirectory(../lexicon "${CMAKE_CURRENT_BINARY_DIR}/lexicon")
-add_executable(rimes-settings ui/settings.cpp ui/application_update.cpp ../account/account_pane.cpp)
-target_link_libraries(rimes-settings PRIVATE RimesAccountClient RimesProductDocuments PkgConfig::RuntimeCurl RimesDesktopUI RimesSharedPlugins RimesCodex RimesClaude RimesChordUI RimesStatisticsUI RimesPracticeUI RimesLexiconUI RimesSchemeImport yaml-cpp::yaml-cpp)
+# 发送到手机 in the Buffer, Mailbox and Capsule, and what the pages of the account are made of.
+add_library(RimesAccountUI STATIC ../account/account_widgets.cpp ../account/phone_sending.cpp)
+target_link_libraries(RimesAccountUI PUBLIC RimesAccountClient RimesDesktopUI)
+target_compile_options(RimesAccountUI PRIVATE -Wall -Wextra -Wpedantic -Werror)
+add_executable(rimes-settings ui/settings.cpp ui/application_update.cpp
+    ../account/account_pane.cpp ../account/device_pages.cpp ../account/qr_code.cpp)
+target_link_libraries(rimes-settings PRIVATE RimesAccountUI RimesProductDocuments PkgConfig::RuntimeCurl RimesDesktopUI RimesSharedPlugins RimesCodex RimesClaude RimesChordUI RimesStatisticsUI RimesPracticeUI RimesLexiconUI RimesSchemeImport yaml-cpp::yaml-cpp)
 target_compile_definitions(rimes-settings PRIVATE RIMES_PRODUCT_VERSION="${RIMES_PRODUCT_VERSION}")
 add_dependencies(rimes-settings rimes-translation)
 target_compile_options(rimes-settings PRIVATE -Wall -Wextra -Wpedantic -Werror)

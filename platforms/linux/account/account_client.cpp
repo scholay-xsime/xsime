@@ -106,15 +106,26 @@ bool Answer(const std::string& address) {
     return reply.ok && reply.result == true;
 }
 
-bool Watch(const std::atomic<bool>& cancelled, const std::function<void(const Json&)>& receive) {
+bool Watch(const std::atomic<bool>& cancelled, const std::function<void(const Json&)>& receive, const std::string& what) {
     const auto line = Reach(cancelled);
-    if (!line || !line->Send({{"call", "watch"}})) return false;
+    if (!line || !line->Send({{"call", "watch"}, {"arguments", {{"for", what}}}})) return false;
     while (!cancelled.load()) {
         Json message;
         const auto got = line->Next(message, kStep);
         if (got == Line::Got::Closed) break;
-        if (got == Line::Got::Message && message.contains("state")) receive(message);
+        if (got == Line::Got::Message && (message.contains("state") || message.contains("phones"))) receive(message);
     }
     return true;
+}
+
+bool AreDevicesUsed() {
+    try {
+        return std::filesystem::exists(runtime::UserRoot() / "service/devices");
+    } catch (const std::exception&) {
+        return false; // no folder of the user's, or none that can be read
+    }
+}
+void KeepDevices() {
+    if (AreDevicesUsed()) Launch(); // one that is there already is not disturbed
 }
 } // namespace rimes::account

@@ -371,7 +371,7 @@ struct Settings {
       }, [this](const std::string& text) { Message(text); });
       Add(body, lexicon_pane->Widget());
     } else if (route == "core.account") {
-      account_pane = std::make_unique<rimes::account::AccountPane>(GTK_WINDOW(window), rimes::account::AccountPane::Host{
+      account_pane = std::make_unique<rimes::account::AccountPane>(GTK_WINDOW(window), rimes::account::AccountPane::PageNamed(subpage), rimes::account::AccountPane::Host{
           [this] { return UseOfBuiltInAI(saved, [this](const std::string& id) { return packages.Inspect(id).enabled; }); },
           [this] { Try([&] { auto next = saved; UseBuiltInAI(next); Save(next); }); },
           [this] { Select("core.plugins", "buffer-plugins"); },

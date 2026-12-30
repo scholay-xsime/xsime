@@ -4,6 +4,7 @@
 #include "typing-practice/practice_service.hpp"
 #include "lexicon/lexicon_service.hpp"
 #include "capsule_text.hpp"
+#include "account_client.hpp"
 #include "rimes_ime.hpp"
 #include <glib.h>
 
@@ -187,6 +188,7 @@ RimesIme::RimesIme(Instance* instance)
     // set_module retains the available fallback when Notes is disabled.
     capsule_->model().set_module(rimes::capsule::Module::Notes);
     WatchConfiguration();
+    rimes::account::KeepDevices();
     if (chord_ && engine_.IsHealthy() && !engine_.IsDeploying()) chord_->EngineReady();
     capsule_->BindModuleValidation([this](auto module) {
         const auto lease = plugins_.Authorize(rimes::capsule::ModulePlugin(module), "capsule.navigate");

@@ -12,6 +12,7 @@ SOURCES = ["Sources/RimeBuffer/RimeUI.swift", "Sources/RimeBuffer/SettingsWindow
            "Sources/RimeBuffer/SettingsRouting.swift", "Sources/RimeBuffer/BufferWindowController.swift",
            "Sources/RimeBuffer/BufferInlineView.swift", "Sources/RimeBuffer/ShortcutPreferences.swift",
            "Sources/RimeBuffer/RimeFixedAccentSwitch.swift"]
+ACCOUNT_PAGES = "Sources/RimeBuffer/Account/AccountPageContent.swift"
 CATALOG = "Catalog/buffer-plugins.json"
 
 
@@ -43,14 +44,17 @@ def extract():
     plugin_section = routing.split("enum PluginManagementSubpage:")[1].split("enum CoreSettingsSubpages")[0]
     plugin_ids = re.findall(r'case (\w+) = "([^"]+)"', plugin_section)
     plugin_titles = dict(re.findall(r'case \.(\w+): return "([^"]+)"', plugin_section))
+    account = (ROOT / ACCOUNT_PAGES).read_text().split("enum AccountPage:")[1].split("enum AccountAction")[0]
+    account_titles = dict(re.findall(r'case \.(\w+): return "([^"]+)"', account))
+    account_pages = [(page, account_titles[page]) for page in re.search(r"case (\w+(?:, \w+)*)\n", account).group(1).split(", ")]
+    if [page for page, _ in account_pages] != ["account", "devices", "sync"]: raise ValueError("Review the native account pages")
     routes = []
     for name, identity in ids:
         block = re.search(r"case \." + name + r":(.*?)(?=\n        case |\n        \})", subpages, re.S).group(1)
         pages = re.findall(r'\("([^"]+)", "([^"]+)"\)', block)
         if name == "rimes" and not any(p[0] == "about" for p in pages): pages.insert(0, ("about", "XSIME"))
         if name == "plugins": pages = [(key, plugin_titles[field]) for field, key in plugin_ids]
-        # Its pages are listed in AccountPageContent.swift. Linux has the first of them.
-        if name == "account": pages = [("account", titles[name])]
+        if name == "account": pages = account_pages
         if not pages: raise ValueError(f"Missing native subpages: {name}")
         routes.append({"id": identity, "title": titles.get(name, "XSIME"), "icon": symbols[name], "subpages": pages})
     def number(pattern, source=settings):

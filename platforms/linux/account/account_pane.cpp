@@ -1,5 +1,5 @@
 #include "account_pane.hpp"
-#include "desktop.hpp"
+#include "account_widgets.hpp"
 #include <condition_variable>
 #include <thread>
 
@@ -8,152 +8,59 @@ using namespace desktop;
 namespace {
 constexpr char kContact[] = "pm@scholay.com"; // the project's public address, as on the page about XSIME
 
-void Later(std::function<void()> work) {
-    g_idle_add_full(G_PRIORITY_DEFAULT, +[](gpointer data) -> gboolean {
-        (*static_cast<std::function<void()>*>(data))();
-        return G_SOURCE_REMOVE;
-    }, new std::function<void()>(std::move(work)), +[](gpointer data) { delete static_cast<std::function<void()>*>(data); });
-}
-GtkWidget* Text(const std::string& text, const char* style = nullptr) {
-    auto* label = Label(text, style);
-    gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_NONE);
-    gtk_label_set_line_wrap(GTK_LABEL(label), TRUE);
-    gtk_label_set_line_wrap_mode(GTK_LABEL(label), PANGO_WRAP_WORD_CHAR);
-    gtk_label_set_max_width_chars(GTK_LABEL(label), 1);
-    gtk_widget_set_hexpand(label, TRUE);
-    return label;
-}
-std::string String(const Json& object, const char* name) {
-    const auto found = object.find(name);
-    return found != object.end() && found->is_string() ? found->get<std::string>() : "";
+std::string SignOutConsequences() {
+    return std::string(AreDevicesUsed() ? "退出后会解除配对，还没收到的文字会丢失。" : "") + "词库和设置不受影响。";
 }
 std::string HostOf(const std::string& page) {
     const auto start = page.find("://") == page.npos ? 0 : page.find("://") + 3;
     return page.substr(start, page.find_first_of("/?#", start) - start);
 }
-void Margins(GtkWidget* widget, int sides, int ends) {
-    gtk_widget_set_margin_start(widget, sides);
-    gtk_widget_set_margin_end(widget, sides);
-    gtk_widget_set_margin_top(widget, ends);
-    gtk_widget_set_margin_bottom(widget, ends);
-}
-// A title, what there is to say about it, and on the right what can be done.
-GtkWidget* Entry(const std::string& title, const std::string& value, const std::string& detail, std::initializer_list<GtkWidget*> controls = {}) {
-    auto* card = Class(Column(0), "shortcut-row");
-    gtk_widget_set_size_request(card, 650, -1);
-    auto* row = Row(8);
-    Margins(row, 12, 9);
-    auto* words = Column(3);
-    gtk_widget_set_valign(words, GTK_ALIGN_CENTER);
-    Add(words, Label(title, "name"));
-    if (!value.empty()) Add(words, Text(value, "gateway-detail"));
-    if (!detail.empty()) Add(words, Text(detail, "caption"));
-    Add(row, words, true);
-    for (auto* control : controls) {
-        if (!control) continue;
-        gtk_widget_set_valign(control, GTK_ALIGN_CENTER);
-        Add(row, control);
-    }
-    Add(card, row);
-    return card;
-}
-GtkWidget* Card(const std::string& title, const std::string& text, bool is_problem, std::initializer_list<GtkWidget*> buttons = {}) {
-    auto* card = Class(Column(10), "panel");
-    gtk_widget_set_size_request(card, 650, -1);
-    if (!title.empty()) Add(card, Label(title, "name"));
-    if (!text.empty()) Add(card, Text(text, is_problem ? "error" : "gateway-detail"));
-    if (buttons.size()) {
-        auto* row = Row(8);
-        for (auto* button : buttons) Add(row, button);
-        Add(card, row);
-    }
-    return card;
-}
-GtkWidget* Heading(const std::string& title) {
-    auto* label = Label(title, "section");
-    gtk_widget_set_margin_top(label, 6);
-    return label;
-}
-GtkWidget* Question(GtkWindow* parent, const std::string& title, const std::string& text) {
-    auto* dialog = gtk_message_dialog_new(parent, GtkDialogFlags(GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT), GTK_MESSAGE_OTHER, GTK_BUTTONS_NONE, "%s", title.c_str());
-    gtk_window_set_title(GTK_WINDOW(dialog), "XSIME 设置");
-    if (!text.empty()) gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(dialog), "%s", text.c_str());
-    return dialog;
-}
-void Answer(GtkWidget* dialog, std::function<void(int)> answered) {
-    g_signal_connect_data(dialog, "response", G_CALLBACK((+[](GtkDialog*, int response, gpointer data) {
-        const auto work = *static_cast<std::function<void(int)>*>(data); // it may close the dialog
-        work(response);
-    })), new std::function<void(int)>(std::move(answered)), +[](gpointer data, GClosure*) { delete static_cast<std::function<void(int)>*>(data); }, GConnectFlags(0));
-    gtk_widget_show(dialog); // not all of it: a place for a picture stays empty
-}
-void Tell(GtkWindow* parent, const std::string& title, const std::string& text) {
-    auto* dialog = Question(parent, title, text);
-    gtk_dialog_add_button(GTK_DIALOG(dialog), "好", GTK_RESPONSE_CLOSE);
-    Answer(dialog, [dialog](int) { gtk_widget_destroy(dialog); });
-}
-void Confirm(GtkWindow* parent, const std::string& title, const std::string& text, const char* action, std::function<void()> agreed) {
-    auto* dialog = Question(parent, title, text);
-    gtk_dialog_add_buttons(GTK_DIALOG(dialog), "取消", GTK_RESPONSE_CANCEL, action, GTK_RESPONSE_ACCEPT, nullptr);
-    Answer(dialog, [dialog, agreed = std::move(agreed)](int response) {
-        gtk_widget_destroy(dialog);
-        if (response == GTK_RESPONSE_ACCEPT) agreed();
-    });
-}
-// A widget that may be destroyed while an answer is on its way.
-class Weak {
-public:
-    explicit Weak(GtkWidget* widget) { g_weak_ref_init(&reference_, widget); }
-    ~Weak() { g_weak_ref_clear(&reference_); }
-    Weak(const Weak&) = delete;
-    Weak& operator=(const Weak&) = delete;
-    // On the drawing thread, where nothing else can destroy it meanwhile.
-    GtkWidget* Get() {
-        auto* object = g_weak_ref_get(&reference_);
-        if (object) g_object_unref(object);
-        return static_cast<GtkWidget*>(object);
-    }
-private:
-    GWeakRef reference_;
-};
 } // namespace
 
-AccountPane::AccountPane(GtkWindow* window, Host host, bool rendering)
-    : window_(window), host_(std::move(host)), rendering_(rendering), box_(Column(8)) {
+AccountPane::AccountPane(GtkWindow* window, Page page, Host host, bool rendering)
+    : window_(window), page_(page), host_(std::move(host)), rendering_(rendering), box_(Column(8)) {
     if (rendering_) return;
     Follow();
-    Ask("showAccount", Json::object());
+    Refresh();
 }
 AccountPane::~AccountPane() { gone_->store(true); }
 
+AccountPane::Page AccountPane::PageNamed(const std::string& name) { return name == "devices" ? Page::Devices : name == "sync" ? Page::Sync : Page::Account; }
+void AccountPane::Refresh() {
+    Ask("showAccount", Json::object());
+    if (page_ != Page::Account) Ask("showDevices", Json::object());
+}
+
 // Goes on when rimes-account ends, as it does after an update.
 void AccountPane::Follow() {
-    std::thread([this, gone = gone_] {
+    std::thread([this, gone = gone_, is_account = page_ == Page::Account] {
         const auto post = [&](Json message) {
             Later([this, gone, message = std::move(message)] { if (!gone->load()) Show(message); });
         };
         while (!gone->load()) {
-            const bool is_there = Watch(*gone, post);
+            const bool is_there = Watch(*gone, post, is_account ? "account" : "devices");
             if (gone->load()) return;
             if (!is_there) return post(nullptr);
             for (int step = 0; step < 20 && !gone->load(); ++step) std::this_thread::sleep_for(50ms);
+            // The next process knows nothing before it is asked.
+            Later([this, gone] { if (!gone->load()) Refresh(); });
         }
     }).detach();
 }
 void AccountPane::Show(const Json& message) {
-    const auto before = std::tie(state_, trouble_, has_provider_problem_);
-    const std::tuple<Json, std::string, bool> old(before);
+    const std::tuple<Json, Json, std::string, bool> old(state_, devices_, trouble_, has_provider_problem_);
     if (message.is_null()) {
         trouble_ = "账号服务没有启动，请重新安装犀术IME 后再试。";
     } else {
         trouble_.clear();
         state_ = message.at("state");
+        devices_ = message.value("devices", Json());
         has_provider_problem_ = message.value("providerProblem", false);
         if (message.contains("words")) words_ = message["words"];
         if (host_.changed) host_.changed();
     }
     // The Provider list may have changed although the account did not.
-    if (old != std::tie(state_, trouble_, has_provider_problem_) || (host_.use && host_.use() != use_) || rendering_) Redraw();
+    if (old != std::tie(state_, devices_, trouble_, has_provider_problem_) || (host_.use && host_.use() != use_) || rendering_) Redraw();
 }
 
 // Whatever does not do what it should says why in `error`. The page is not the place for that:
@@ -174,7 +81,7 @@ void AccountPane::Ask(const std::string& name, Json arguments, Done done) {
         Later([this, gone, reply = std::move(reply), error = std::move(error), done] {
             if (gone->load()) return;
             --working_;
-            wanted_improvement_ = nullptr;
+            wanted_improvement_ = wanted_sync_ = nullptr;
             Redraw();
             if (done) done(reply, error);
         });
@@ -186,7 +93,7 @@ void AccountPane::Retry() {
         Follow();
     }
     // By the user's own hand, the keyring may ask for its password again.
-    Ask("load", Json::object(), [this](const Reply&, const std::string&) { Ask("showAccount", Json::object()); });
+    Ask("load", Json::object(), [this](const Reply&, const std::string&) { Refresh(); });
 }
 void AccountPane::SignIn() {
     std::thread([this, gone = gone_] {
@@ -211,7 +118,7 @@ void AccountPane::SignIn() {
     }).detach();
 }
 void AccountPane::SignOut() {
-    Confirm(window_, "退出登录？", "词库和设置不受影响。", "退出登录", [this, gone = gone_] {
+    Confirm(window_, "退出登录？", SignOutConsequences(), "退出登录", [this, gone = gone_] {
         if (!gone->load()) Ask("signOut", Json::object());
     });
 }
@@ -336,7 +243,7 @@ void AccountPane::DrawSignedOut() {
     if (state_.at("deleted") == true) Add(box_, Card("账号已注销", "本机的词库和设置没有变化。", false));
     if (state_.at("error").is_object()) Add(box_, Card("", String(state_["error"], "message"), true));
     const bool is_waiting = state_.at("phase") == "signingIn";
-    const auto text = "登录后直接能用犀术AI，不用填 API Key。\n\n" + String(words_, "signedOutNote");
+    const auto text = "登录后直接能用犀术AI，不用填 API Key。会员还可以在自己的手机和电脑之间传文字、同步设置。\n\n" + String(words_, "signedOutNote");
     if (!is_waiting) {
         Add(box_, Card("登录犀术IME 账号", text, false, {Action("登录或注册…", [this] { SignIn(); })}));
         return;
@@ -350,6 +257,13 @@ void AccountPane::DrawSignedOut() {
 }
 void AccountPane::DrawSignedIn() {
     if (state_.at("error").is_object()) Add(box_, Card("", String(state_["error"], "message"), true, {Action("重试", [this] { Retry(); })}));
+    // Without them it is on its way.
+    if (page_ != Page::Account && (!devices_.is_object() || devices_.at("loaded") == false || !words_.is_object())) return;
+    if (page_ == Page::Devices) return DrawDevices();
+    if (page_ == Page::Sync) return DrawSync();
+    DrawAccount();
+}
+void AccountPane::DrawAccount() {
     const bool has_password = state_.at("hasPassword") == true;
     const auto page = String(state_, "accountPage");
     Add(box_, Heading("账号"));
@@ -360,7 +274,7 @@ void AccountPane::DrawSignedIn() {
     if (const auto membership = String(state_, "membership"); !membership.empty()) Add(box_, Entry("会员", membership, String(state_, "aiBenefit")));
     DrawBuiltInAI();
     Add(box_, Heading("退出与注销"));
-    Add(box_, Entry("退出登录", "", "词库和设置不受影响。", {Action("退出登录…", [this] { SignOut(); })}));
+    Add(box_, Entry("退出登录", "", SignOutConsequences(), {Action("退出登录…", [this] { SignOut(); })}));
     Add(box_, Entry("注销账号", "", "永久删除这个账号", {Action("注销账号…", [this] { DeleteAccount(); })}));
 }
 void AccountPane::DrawBuiltInAI() {
