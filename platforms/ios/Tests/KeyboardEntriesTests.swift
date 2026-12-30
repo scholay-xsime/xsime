@@ -308,12 +308,13 @@ import XCTest
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let clipboard = TextClipboardStore(root: root.appendingPathComponent("clipboard")); try clipboard.clear()
         for text in ["上海市徐汇区示例路 100 号 3 楼", "周五下午三点，会议室 B", "https://example.com/docs/keyboard"] { _ = try clipboard.collect(text) }
-        let inbox = DeviceInboxStore(root: root.appendingPathComponent("inbox"))
-        let demo = DeviceLinkDemo(phoneInbox: inbox), devices = KeyboardDevices(inbox: inbox, defaults: defaults) { _ in demo.phone.link }
-        await demo.pair()
-        let phone = await demo.computer.link.currentState.phones.first?.id
-        for text in ["会议纪要第一段：下周一前把初稿发给大家。", "明天见。\n记得带伞"] { _ = try await demo.computer.link.send(text, title: "", to: try XCTUnwrap(phone)) }
         for (name, width, style) in [("light", CGFloat(393), UIUserInterfaceStyle.light), ("dark", 393, .dark), ("landscape", 852, .light)] {
+            // Each set starts with its own two unread texts: opening 信箱 in one set marks them read, and must not for the next.
+            let inbox = DeviceInboxStore(root: root.appendingPathComponent("inbox-\(name)"))
+            let demo = DeviceLinkDemo(phoneInbox: inbox), devices = KeyboardDevices(inbox: inbox, defaults: defaults) { _ in demo.phone.link }
+            await demo.pair()
+            let phone = await demo.computer.link.currentState.phones.first?.id
+            for text in ["会议纪要第一段：下周一前把初稿发给大家。", "明天见。\n记得带伞"] { _ = try await demo.computer.link.send(text, title: "", to: try XCTUnwrap(phone)) }
             let (window, controller) = host(width: width, height: width > 600 ? 393 : 874); defer { window.isHidden = true }
             window.overrideUserInterfaceStyle = style
             window.rootViewController?.view.backgroundColor = style == .dark ? UIColor(white: 0.17, alpha: 1) : UIColor(red: 0.82, green: 0.83, blue: 0.85, alpha: 1)
