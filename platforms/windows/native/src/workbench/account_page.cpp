@@ -770,9 +770,9 @@ struct AccountPage::Impl : std::enable_shared_from_this<AccountPage::Impl> {
         // What the window says depends on whether somebody is signed in: one from before is not kept.
         const bool signed_in = view.state.phase == Phase::SignedIn;
         if (!OpenServer()) {
-          const int height = signed_in ? ServerWindow::kHeightSignedIn : ServerWindow::kHeight;
+          const int tall = signed_in ? ServerWindow::kHeightSignedIn : ServerWindow::kHeight;
           std::make_shared<ServerWindow>(view.state.is_official ? std::string() : view.state.address, signed_in, actions.use_server)
-              ->Open(Owner(), ServerWindow::kName, L"服务器地址", {480, height, 480, height}, theme);
+              ->Open(Owner(), ServerWindow::kName, L"服务器地址", {480, tall, 480, tall}, theme);
         }
         if (const auto window = OpenServer()) window->Show(theme);
         break;
