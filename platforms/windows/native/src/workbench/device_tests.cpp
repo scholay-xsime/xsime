@@ -557,6 +557,8 @@ TEST(device_inbox, ATextWaitsUntilItCanBeKept) {
   CHECK(inbox.Receive(Text("m1", "你好")) == DeviceInboxAnswer::Later);
   CHECK(!inbox.HasRoomAgain() && !inbox.TakeArrival());
   library.Enable(store::Module::Inbox, true);
+  CHECK_MSG(!inbox.HasRoomAgain(), "it is asked all the time and looks only now and then");
+  now += std::chrono::seconds(11);
   CHECK(inbox.HasRoomAgain() && !inbox.HasRoomAgain());
   CHECK(inbox.Receive(Text("m1", "你好")) == DeviceInboxAnswer::Accepted);
   CHECK_MSG(inbox.Receive(Text("m2", std::string(256 * 1024 + 1, 'x'))) == DeviceInboxAnswer::TooLarge, "no record holds that");

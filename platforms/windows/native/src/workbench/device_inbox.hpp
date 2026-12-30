@@ -27,13 +27,12 @@ class DeviceInbox final : public xsime::service::DeviceTextInbox {
   static std::string RecordId(const std::string& message);
 
  private:
-  enum class Left { kNothing, kSwitchedOff, kFailed };
   const std::filesystem::path root_;
   const Clock clock_;
   std::mutex mutex_;
   std::optional<std::string> arrival_;
-  std::chrono::steady_clock::time_point left_at_{};
-  std::atomic<Left> left_{Left::kNothing};
+  std::chrono::steady_clock::time_point look_at_{};
+  std::atomic_bool turned_away_{false};
 };
 // What a record of the inbox says about where it came from. Empty for one that is not from a device.
 std::string RecordDevice(const std::string& source);

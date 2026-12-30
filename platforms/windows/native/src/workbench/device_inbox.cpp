@@ -9,7 +9,8 @@ namespace service = xsime::service;
 using Answer = service::DeviceInboxAnswer;
 constexpr char kSource[] = "device:";
 constexpr std::size_t kLargest = 256 * 1024;  // what one record of the library holds
-constexpr auto kTryAgain = std::chrono::minutes(1);
+constexpr auto kTryAgain = std::chrono::minutes(1);  // after writing failed
+constexpr auto kLookAgain = std::chrono::seconds(10);  // whether 收件 is on again
 
 // The first line, for a text that has no title of its own.
 std::string TitleOf(const std::string& text) {
@@ -42,7 +43,11 @@ Answer DeviceInbox::Receive(const service::ReceivedDeviceText& text) {
   try {
     peripherals::Store store(root_);
     if (!store.Enabled(peripherals::Module::Inbox)) {
-      left_ = Left::kSwitchedOff;
+      {
+        std::lock_guard lock(mutex_);
+        look_at_ = clock_() + kLookAgain;
+      }
+      turned_away_ = true;
       return Answer::Later;
     }
     const auto id = RecordId(text.id);
@@ -58,9 +63,9 @@ Answer DeviceInbox::Receive(const service::ReceivedDeviceText& text) {
   } catch (...) {
     {
       std::lock_guard lock(mutex_);
-      left_at_ = clock_();
+      look_at_ = clock_() + kTryAgain;
     }
-    left_ = Left::kFailed;
+    turned_away_ = true;
     return Answer::Later;
   }
 }
@@ -71,16 +76,17 @@ std::optional<std::string> DeviceInbox::TakeArrival() {
 }
 
 bool DeviceInbox::HasRoomAgain() {
-  const auto left = left_.load();
-  if (left == Left::kNothing) return false;
+  if (!turned_away_) return false;
+  {
+    // This is asked several times a second, on the window's thread.
+    std::lock_guard lock(mutex_);
+    if (clock_() < look_at_) return false;
+    look_at_ = clock_() + kLookAgain;
+  }
   try {
     if (!peripherals::Store(root_).Enabled(peripherals::Module::Inbox)) return false;
   } catch (...) { return false; }
-  if (left == Left::kFailed) {
-    std::lock_guard lock(mutex_);
-    if (clock_() - left_at_ < kTryAgain) return false;
-  }
-  left_ = Left::kNothing;
+  turned_away_ = false;
   return true;
 }
 
