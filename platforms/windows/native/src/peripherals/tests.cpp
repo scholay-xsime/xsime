@@ -17,8 +17,10 @@
 #include <atomic>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <map>
+#include <set>
 #include <thread>
 #include <tuple>
 
@@ -1772,6 +1774,161 @@ void MailboxReopening(const std::filesystem::path& root) {
   }
   runtime.Stop();
 }
+// Runs once from inside a question or a menu, on the same thread.
+std::function<void()> while_open;
+void CALLBACK WhileOpen(HWND, UINT, UINT_PTR timer, DWORD) {
+  KillTimer(nullptr, timer);
+  if (while_open) std::exchange(while_open, {})();
+}
+void WhenOpen(std::function<void()> action) {
+  while_open = std::move(action);
+  SetTimer(nullptr, 0, 250, WhileOpen);
+}
+// What is on the screen is what every button is about, whatever arrives.
+void Selection(const std::filesystem::path& root) {
+  workbench::Runtime runtime;
+  DWORD sequence = 1;
+  ClipboardContent content;
+  const ClipboardSource clipboard{[&] { return sequence; }, [] { return true; },
+                                  [&](HWND) { return content; }};
+  Store store(root);
+  peripherals::Windows windows(runtime, root, workbench::GenerateText, clipboard);
+  const auto arrive = [&](const char* title) {
+    const auto record = store.Save({{"module", "inbox"}, {"title", title}, {"body", std::string("The text of ") + title},
+        {"format", "plain"}, {"kind", "text"}, {"source_name", "Phone"}, {"unread", true}, {"review", "pending"}});
+    windows.InboxChanged();
+    return record.at("id").get<std::string>();
+  };
+  const auto there = [&](const std::string& id) { try { (void)store.Get(id); return true; } catch (...) { return false; } };
+  const auto text = [](HWND control) {
+    wchar_t value[256]{};
+    GetWindowTextW(control, value, 256);
+    return std::wstring(value);
+  };
+  windows.Open(Module::Inbox);
+  const auto mail = windows.Handle(true);
+  const auto press = [&](int id) { SendMessageW(mail, WM_COMMAND, MAKEWPARAM(id, BN_CLICKED), 0); };
+  const auto message = [&](MessageAction action) {
+    const int id = 100 + static_cast<int>(action);
+    for (HWND panel = GetWindow(GetDlgItem(mail, 237), GW_CHILD); panel; panel = GetWindow(panel, GW_HWNDNEXT))
+      if (GetDlgItem(panel, id)) { SendMessageW(panel, WM_COMMAND, MAKEWPARAM(id, BN_CLICKED), 0); return; }
+    Check(false, "the message has this button");
+  };
+  const auto shown = [&] { return text(GetDlgItem(mail, 230)); };
+  const auto note = [&](const char* value) {
+    SetWindowTextW(GetDlgItem(mail, 106), workbench::Wide(value).c_str());
+    press(207);
+  };
+  const auto notes = [&](const std::string& id) { return store.Get(id).value("messages", Json::array()).size(); };
+
+  // Into an empty Mailbox: nothing is on the screen, so nothing is chosen and nothing is read.
+  const auto first = arrive("First");
+  Check(shown() == L"收件箱" && store.Get(first).value("unread", false), "what arrives is not opened by itself");
+  WhenOpen([] {
+    if (const auto question = FindWindowW(L"#32770", L"Capsule")) EndDialog(question, IDYES);
+  });
+  press(202);
+  if (while_open) std::exchange(while_open, {});
+  Check(there(first), "a button does nothing to a text nobody has seen");
+
+  const auto open = [&](const char* title) {
+    const auto list = GetDlgItem(mail, 102);
+    const auto index = SendMessageW(list, LB_FINDSTRING, static_cast<WPARAM>(-1),
+        reinterpret_cast<LPARAM>(workbench::Wide(std::string("● ") + title).c_str()));
+    Check(index != LB_ERR, "it is in the list, unread");
+    SendMessageW(list, LB_SETCURSEL, index, 0);
+    SendMessageW(mail, WM_COMMAND, MAKEWPARAM(102, LBN_SELCHANGE), 0);
+    Check(shown() == workbench::Wide(title), "the chosen text is on the screen");
+  };
+  press(241);  // 未读
+  open("First");
+  const auto second = arrive("Second");
+  Check(shown() == L"First" && store.Get(second).value("unread", false), "the text on the screen stays, the new one stays unread");
+  note("About the first");
+  Check(notes(first) == 1 && notes(second) == 0, "a note goes to the text on the screen");
+  message(MessageAction::Ignore);
+  Check(store.Get(first).value("review", "") == "ignored" && store.Get(second).value("review", "") == "pending",
+        "so does ignoring it");
+  Check(shown() == L"First" && store.Get(second).value("unread", false), "and it still stays");
+
+  // The same with a search, and with the user's own change of the filter.
+  press(240);
+  SetWindowTextW(GetDlgItem(mail, 100), L"Second");
+  Check(shown() == L"First", "a search changes the list only");
+  note("Still about the first");
+  Check(notes(first) == 2 && notes(second) == 0, "a note while searching");
+  SetWindowTextW(GetDlgItem(mail, 100), L"");
+
+  // Something arrives while a question is open.
+  std::string third;
+  press(241);
+  WhenOpen([&] {
+    third = arrive("Third");
+    if (const auto question = FindWindowW(L"#32770", L"Capsule")) EndDialog(question, IDYES);
+  });
+  press(202);
+  Check(!there(first) && there(second) && !third.empty() && there(third), "what was asked about is deleted, and nothing else");
+
+  // What the menu for several phones sends is what was on the screen when it opened.
+  {
+    const std::string body(6000, 'x');
+    const auto long_one = store.Save({{"module", "inbox"}, {"title", "Long"}, {"body", body}, {"format", "plain"},
+        {"kind", "text"}, {"unread", true}, {"review", "pending"}});
+    windows.InboxChanged();
+    std::string sent, sent_title, sent_to;
+    workbench::PhoneSending phones;
+    phones.offer = [](const std::string&) { workbench::PhoneOffer offer; offer.phones = {{"1", "One"}, {"2", "Two"}}; offer.title = L"发到手机"; offer.allowed = true; return offer; };
+    phones.send = [&](HWND, std::string value, std::string title, const workbench::Phone& phone) { sent = value; sent_title = title; sent_to = phone.name; };
+    windows.SetPhoneSending(phones);
+    open("Long");
+    WhenOpen([&] {
+      auto other = phones;
+      other.offer = [](const std::string&) { workbench::PhoneOffer offer; offer.phones = {{"3", "Three"}}; offer.title = L"发到别的手机"; offer.allowed = true; return offer; };
+      windows.SetPhoneSending(other);
+      // Another text opens as well, and what the first one was kept in is used for something else.
+      open("Second");
+      const std::vector<std::string> elsewhere(256, std::string(body.size(), 'y'));
+      PostMessageW(mail, WM_KEYDOWN, VK_DOWN, 0);
+      PostMessageW(mail, WM_KEYDOWN, VK_DOWN, 0);
+      PostMessageW(mail, WM_KEYDOWN, VK_RETURN, 0);
+    });
+    message(MessageAction::Phone);
+    Check(shown() == L"Second", "another text was opened behind the menu");
+    Check(sent == body && sent_title == "Long" && sent_to == "Two", "the chosen phone gets the whole text");
+  }
+
+  // Deleted elsewhere, it is not on the screen either.
+  store.Erase(second, store.Get(second).at("revision"));
+  windows.InboxChanged();
+  Check(shown() == L"收件箱", "what is gone is not shown");
+  note("To nobody");
+  Check(notes(third) == 0, "and nothing takes its place");
+
+  // In the Capsule the marked card and its text belong together.
+  store.Save({{"module", "notes"}, {"kind", "bullet"}, {"title", "Apples"}, {"body", "red"}});
+  store.Save({{"module", "notes"}, {"kind", "bullet"}, {"title", "Pears"}, {"body", "green"}});
+  windows.Open(Module::Notes);
+  const auto capsule = windows.Handle(false);
+  const auto body = GetDlgItem(capsule, 105);
+  for (const auto& [query, value] : {std::pair{L"Apples", L"red"}, std::pair{L"Pears", L"green"}}) {
+    SetWindowTextW(GetDlgItem(capsule, 100), query);
+    Check(text(body) == value, "the text follows the card a search has marked");
+  }
+  SetWindowTextW(GetDlgItem(capsule, 100), L"");
+  // A new entry is being written when something is copied elsewhere.
+  windows.Open(Module::Temporary);
+  SendMessageW(capsule, WM_COMMAND, MAKEWPARAM(200, BN_CLICKED), 0);
+  SetWindowTextW(body, L"Being written");
+  content.opened = true;
+  content.text = "Copied elsewhere";
+  ++sequence;
+  windows.ClipboardChanged();
+  SendMessageW(capsule, WM_COMMAND, MAKEWPARAM(201, BN_CLICKED), 0);
+  std::set<std::string> bodies;
+  for (const auto& record : store.List(Module::Temporary)) bodies.insert(record.value("body", ""));
+  Check(bodies == std::set<std::string>{"Being written", "Copied elsewhere"}, "neither replaces the other");
+  runtime.Stop();
+}
 void CardHover(const std::filesystem::path& root,
                const std::filesystem::path& output) {
   Store store(root);
@@ -3007,6 +3164,13 @@ int wmain(int argc, wchar_t** argv) {
                       std::wstring(argv[1]) == L"--capsule-navigation-native")) {
       CapsuleNavigation(root / L"capsule-navigation", std::wstring(argv[1]) == L"--capsule-navigation-native");
       std::cout << "PASS: Capsule mouse navigation in detached and borrowed modes" << std::endl;
+      std::filesystem::remove_all(root);
+      CoUninitialize();
+      return 0;
+    }
+    if (argc == 2 && std::wstring(argv[1]) == L"--selection") {
+      Selection(root / L"selection");
+      std::cout << "PASS: every button is about what is on the screen" << std::endl;
       std::filesystem::remove_all(root);
       CoUninitialize();
       return 0;

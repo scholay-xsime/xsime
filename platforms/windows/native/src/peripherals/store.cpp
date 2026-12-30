@@ -194,6 +194,11 @@ std::filesystem::path Store::RecordPath(const std::string& id) const {
   CheckPath(path);
   return path;
 }
+bool Store::Contains(const std::string& id) const {
+  // What cannot be looked up right now is not taken for gone.
+  std::error_code error;
+  return std::filesystem::exists(RecordPath(id), error) || error;
+}
 Json Store::Get(const std::string& id) const {
   auto value = Json::parse(ReadFile(RecordPath(id), 2 * 1024 * 1024));
   if (value.at("version") != 1 || value.at("id") != id)

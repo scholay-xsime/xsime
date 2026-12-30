@@ -300,7 +300,8 @@ struct Windows::Impl {
   unsigned long long gateway_revision = 0;
   workbench::PhoneSending phones;
   // Which of them, where there are several.
-  void SendToPhone(HWND from, const std::string& text, const std::string& title, const std::string& except);
+  // By value: what the caller took it from can be gone when the menu closes.
+  void SendToPhone(HWND from, std::string text, std::string title, std::string except);
   Impl(workbench::Runtime& r, std::filesystem::path root,
        workbench::Runtime::APIGenerator g, ClipboardSource source, ClipboardActions writes)
       : runtime(r), generate(std::move(g)), store(std::move(root)),
@@ -417,7 +418,7 @@ struct Windows::Impl::Pane {
   void BorrowedInput();
   void CardImages();
   void RenderTranscript(const std::string& preview = "");
-  void MessageAct(const MessageItem&, MessageAction);
+  void MessageAct(MessageItem, MessageAction);
   void ItemMenu();
   void SetFilter(std::size_t);
   void RefreshInspector();
@@ -425,7 +426,10 @@ struct Windows::Impl::Pane {
   std::vector<std::wstring> DetailLines(bool copy = false);
   void Theme();
   void Open(Module, std::optional<int> mode = {});
-  void Refresh();
+  // What is on the screen stays selected, also when it is not in the list any more. `choose`: nothing
+  // is on the screen, so the first of the list takes its place, and the caller loads it.
+  void Refresh(bool choose = false);
+  void Review(const std::string& id, const char* answer);
   void Select(int index);
   void Load();
   void SaveRecord();
@@ -1643,9 +1647,11 @@ void Windows::Impl::Pane::RenderTranscript(const std::string& preview) {
   message_view->Update(selected.value("id", "empty"), std::move(items), theme,
                        dpi);
 }
-void Windows::Impl::Pane::MessageAct(const MessageItem& item,
+// By value: the messages can be drawn anew while a question or a menu is open.
+void Windows::Impl::Pane::MessageAct(MessageItem item,
                                      MessageAction action) {
   if (!host.store.Enabled(module) || selected.empty() || item.streaming) return;
+  const auto id = selected.value("id", "");
   switch (action) {
     case MessageAction::Copy:
       if (!WriteClipboard(hwnd, item.body, false))
@@ -1662,10 +1668,7 @@ void Windows::Impl::Pane::MessageAct(const MessageItem& item,
         return;
       if (!host.runtime.StageExternal(item.body, module == Module::Chat && item.role == "assistant"))
         throw std::runtime_error("Buffer 正在投递或容量不足，内容未改变。");
-      if (module == Module::Inbox) {
-        selected["review"] = "accepted";
-        selected = host.store.Save(selected, selected.at("revision"));
-      }
+      if (module == Module::Inbox) Review(id, "accepted");
       StatusText("已加入 Buffer；在目标输入框重新绑定后发送。");
       break;
     case MessageAction::Phone:
@@ -1704,13 +1707,18 @@ void Windows::Impl::Pane::MessageAct(const MessageItem& item,
     }
     case MessageAction::Ignore:
       if (module == Module::Inbox) {
-        selected["review"] = "ignored";
-        selected = host.store.Save(selected, selected.at("revision"));
+        Review(id, "ignored");
         Refresh();
         Load();
       }
       break;
   }
+}
+void Windows::Impl::Pane::Review(const std::string& id, const char* answer) {
+  auto record = host.store.Get(id);
+  record["review"] = answer;
+  record = host.store.Save(record, record.at("revision"));
+  if (selected.value("id", "") == id) selected = std::move(record);
 }
 bool Windows::Impl::Pane::Leave() {
   if (!dirty || mail) {
@@ -1816,7 +1824,7 @@ void Windows::Impl::Pane::Open(Module m, std::optional<int> mode) {
     if (filter == kinds[i].first) SendMessageW(C(Filter), CB_SETCURSEL, i, 0);
   SendMessageW(C(Kind), CB_SETCURSEL, 0, 0);
   loading = false;
-  Refresh();
+  Refresh(true);
   Load();
   Theme();
   Layout();
@@ -1834,7 +1842,7 @@ void Windows::Impl::Pane::Open(Module m, std::optional<int> mode) {
   if (!mail) host.store.RememberCapsuleSelection(m);
   else host.store.RememberMailboxSelection(m);
 }
-void Windows::Impl::Pane::Refresh() {
+void Windows::Impl::Pane::Refresh(bool choose) {
   if (mail) unread_count = host.store.List(Module::Inbox, "", "unread").size();
   const auto old = selected.value("id", "");
   rows = Json::array();
@@ -1864,10 +1872,23 @@ void Windows::Impl::Pane::Refresh() {
       selected = rows[i];
       SendMessageW(C(List), LB_SETCURSEL, i, 0);
     }
-  if (!found && module != Module::Terminal) selected = Json::object();
-  if (!found && !rows.empty()) {
-    selected = rows.front();
-    SendMessageW(C(List), LB_SETCURSEL, 0, 0);
+  // In the rail the marked card is what the keys act on, so there always is one.
+  const bool rail = !mail && capsule_mode != 2;
+  if (!found && module != Module::Terminal && (choose || (rail && !dirty))) {
+    selected = rows.empty() ? Json::object() : rows.front();
+    if (!rows.empty()) SendMessageW(C(List), LB_SETCURSEL, 0, 0);
+    if (!choose) {
+      reveal_until = 0;
+      Load();
+    }
+  } else if (!found && module != Module::Terminal && !old.empty()) {
+    if (host.store.Contains(old)) {
+      if (mail) selected = host.store.Get(old);
+    } else if (!dirty) {  // It is gone, and so is what the window shows of it.
+      selected = Json::object();
+      reveal_until = 0;
+      Load();
+    }
   }
   InvalidateRect(hwnd, nullptr, FALSE);
   InvalidateRect(C(Cards), nullptr, TRUE);
@@ -2342,12 +2363,21 @@ void Windows::Impl::Pane::Act(int id) {
       if (selected.empty()) break;
       if (module == Module::Passwords && !gate.Authorized())
         throw std::runtime_error("删除密码前须验证查看口令。");
-      if (MessageBoxW(hwnd, L"删除此条目？原始文件会保留。", L"Capsule",
-                      MB_YESNO | MB_ICONQUESTION) == IDYES) {
-        host.store.Erase(selected.at("id"), selected.at("revision"));
+      {
+        // What the question is about, whatever arrives while it is open.
+        const std::string about = selected.at("id");
+        const std::uint64_t revision = selected.at("revision");
+        if (MessageBoxW(hwnd, L"删除此条目？原始文件会保留。", L"Capsule",
+                        MB_YESNO | MB_ICONQUESTION) != IDYES)
+          break;
+        host.store.Erase(about, revision);
+        if (selected.value("id", "") != about) {
+          Refresh();
+          break;
+        }
         Lock();
         selected = Json::object();
-        Refresh();
+        Refresh(true);
         Load();
       }
       break;
@@ -2357,6 +2387,7 @@ void Windows::Impl::Pane::Act(int id) {
     }
     case Stage: {
       if (module == Module::Passwords || module == Module::Resources) break;
+      const auto about = selected.value("id", "");
       bool by_ai = false;
       auto text = CopyText(&by_ai);
       if (text.empty()) throw std::runtime_error("没有可暂存的文本。");
@@ -2373,10 +2404,7 @@ void Windows::Impl::Pane::Act(int id) {
         host.runtime.ReleasePeripheral();
         borrowed = false;
       }
-      if (module == Module::Inbox && !selected.empty()) {
-        selected["review"] = "accepted";
-        selected = host.store.Save(selected, selected.at("revision"));
-      }
+      if (module == Module::Inbox && !about.empty()) Review(about, "accepted");
       ShowWindow(hwnd, SW_HIDE);
       break;
     }
@@ -2460,7 +2488,7 @@ void Windows::Impl::Pane::Act(int id) {
       selected["archived"] = !selected.value("archived", false);
       selected = host.store.Save(selected, selected.at("revision"));
       selected = Json::object();
-      Refresh();
+      Refresh(true);
       Load();
       break;
     case Send:
@@ -3781,9 +3809,10 @@ void Windows::Impl::Generate(Pane& pane) {
     job.done = true;
   });
 }
-void Windows::Impl::SendToPhone(HWND from, const std::string& text, const std::string& title, const std::string& except) {
+void Windows::Impl::SendToPhone(HWND from, std::string text, std::string title, std::string except) {
   const auto offer = phones.Offer(except);
-  if (offer.phones.empty() || !offer.allowed || !phones.send) return;
+  const auto send = phones.send;
+  if (offer.phones.empty() || !offer.allowed || !send) return;
   std::size_t chosen = 0;
   if (offer.phones.size() > 1) {
     const auto menu = CreatePopupMenu();
@@ -3795,7 +3824,7 @@ void Windows::Impl::SendToPhone(HWND from, const std::string& text, const std::s
     if (command < 1) return;
     chosen = static_cast<std::size_t>(command - 1);
   }
-  phones.send(from, text, title, offer.phones[chosen]);
+  send(from, std::move(text), std::move(title), offer.phones[chosen]);
 }
 void Windows::Impl::Tick() {
   if (!protected_session && GetTickCount64() >= cleanup_due) Cleanup();
