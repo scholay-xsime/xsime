@@ -8,7 +8,7 @@ RUN go mod download
 COPY . .
 ARG VERSION=dev
 RUN CGO_ENABLED=0 go build -trimpath \
-    -ldflags "-s -w -X github.com/scholay-xsime/xsime/server/internal/server.Version=${VERSION}" \
+    -ldflags "-s -w -X github.com/scholay-xsime/xsime/server/internal/site.Version=${VERSION}" \
     -o /out/xsime-server ./cmd/xsime-server
 
 FROM alpine:3.22

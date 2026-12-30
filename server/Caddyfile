@@ -1,3 +1,6 @@
 {$XSIME_DOMAIN} {
-	reverse_proxy xsime:8080
+	# The notification stream is written as it happens and stays open.
+	reverse_proxy xsime:8080 {
+		flush_interval -1
+	}
 }

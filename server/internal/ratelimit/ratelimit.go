@@ -46,3 +46,10 @@ func (l *Limiter) Allow(key string, limit int, period time.Duration) bool {
 	w.count++
 	return true
 }
+
+// Reset forgets every count.
+func (l *Limiter) Reset() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.m = map[string]*window{}
+}

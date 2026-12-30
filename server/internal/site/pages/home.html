@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>犀术IME 自建服务器</title>
+<link rel="stylesheet" href="/assets/site.css">
+</head>
+<body data-page="home">
+<main>
+<p class="brand">犀术IME <span data-zh="自建服务器" data-en="· a server of one's own">自建服务器</span></p>
+<div id="content" hidden>
+<h1 data-zh="这台服务器在运行" data-en="This server is running">这台服务器在运行</h1>
+<p data-zh="在犀术IME 的“设置 → 账号 → 服务器地址”里填下面的地址，然后登录。" data-en="In XSIME, open Settings → Account → Server address, enter the address below and sign in.">在犀术IME 的“设置 → 账号 → 服务器地址”里填下面的地址，然后登录。</p>
+<p><code id="origin"></code></p>
+<p data-zh="同一个账号下的设备可以互相传文字、同步设置。文字和设置在设备上加密，这台服务器读不到内容。" data-en="Devices of one account send text to each other and keep settings in step. Both are encrypted on the devices; this server cannot read them.">同一个账号下的设备可以互相传文字、同步设置。文字和设置在设备上加密，这台服务器读不到内容。</p>
+<p><a href="/account/" data-zh="管理账号" data-en="Manage the account">管理账号</a></p>
+</div>
+<p id="error" class="error" role="alert" hidden></p>
+<noscript><p class="error">这个页面需要 JavaScript。</p></noscript>
+</main>
+<script src="/assets/site.js"></script>
+</body>
+</html>

@@ -282,6 +282,8 @@ of its own (`XSIME_TEST_SECRET_SERVICE=1` inside `dbus-run-session`, see
 `.github/workflows/service-core.yml`), `center` a practice service: the Center's
 `node rssd/local-site/serve.cjs --client xsime=xsime://sign-in --port 18850`, with
 `XSIME_E2E_URL=http://127.0.0.1:18850`. A slow machine takes `XSIME_TEST_PATIENCE=4`.
+The same suite holds a server of the user's own to the rules: `server/` of this repository,
+started with `XSIME_PRACTICE=on`, and `XSIME_E2E_OWN=1` beside the address (see `server/README.md`).
 `tests/android/device.sh` packs the suites into an app and runs them on an Android device.
 
 `xsime-service-device` is one device on the command line, for a practice service on the same

@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>这台服务器保存什么 · 犀术IME 自建服务器</title>
+<link rel="stylesheet" href="/assets/site.css">
+</head>
+<body data-page="privacy">
+<main>
+<p class="brand">犀术IME <span data-zh="自建服务器" data-en="· a server of one's own">自建服务器</span></p>
+<div id="content" hidden>
+<h1 data-zh="这台服务器保存什么" data-en="What this server keeps">这台服务器保存什么</h1>
+<p data-zh="这台服务器由搭建它的人管理，不是犀术IME 的官方服务。有疑问请找搭建它的人。" data-en="This server is run by whoever set it up. It is not the official XSIME service; ask that person if in doubt.">这台服务器由搭建它的人管理，不是犀术IME 的官方服务。有疑问请找搭建它的人。</p>
+<ul>
+<li data-zh="账号的邮箱和密码的摘要（不保存密码本身）。" data-en="The account’s e-mail address and a hash of its password, never the password.">账号的邮箱和密码的摘要（不保存密码本身）。</li>
+<li data-zh="每台设备的名称、系统和公钥。" data-en="Each device’s name, platform and public keys.">每台设备的名称、系统和公钥。</li>
+<li data-zh="设备之间传的文字：加密后暂存，对方收到就删除，最多保存 7 天。服务器读不到内容。" data-en="Text sent between devices: kept encrypted until the other device has fetched it, for 7 days at most. The server cannot read it.">设备之间传的文字：加密后暂存，对方收到就删除，最多保存 7 天。服务器读不到内容。</li>
+<li data-zh="同步的设置：加密后保存。服务器读不到内容。" data-en="Settings kept in step: stored encrypted. The server cannot read them.">同步的设置：加密后保存。服务器读不到内容。</li>
+<li data-zh="日志只记录请求的路径、结果和耗时，不记录内容和来源地址。" data-en="The log has each request’s path, result and duration, never its content or where it came from.">日志只记录请求的路径、结果和耗时，不记录内容和来源地址。</li>
+</ul>
+<p data-zh="这里没有犀术AI。要用 AI，请在犀术IME 里填自己的模型服务。" data-en="There is no 犀术AI here. For AI, enter a model service of your own in XSIME.">这里没有犀术AI。要用 AI，请在犀术IME 里填自己的模型服务。</p>
+</div>
+<p id="error" class="error" role="alert" hidden></p>
+<noscript><p class="error">这个页面需要 JavaScript。</p></noscript>
+</main>
+<script src="/assets/site.js"></script>
+</body>
+</html>

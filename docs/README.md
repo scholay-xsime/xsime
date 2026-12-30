@@ -8,6 +8,7 @@
 | --- | --- |
 | 安装与了解产品 | [项目 README](../README.md) |
 | 接手开发 | [系统架构](architecture/system.md) · [维护规则](development/maintenance.md) |
+| 自己搭服务器 | [自建服务器指南](self-hosting.md) |
 | 导入方案或修复词库 | [方案导入](portable-scheme-import.md) · [用户词库恢复](user-dictionary-recovery.md) · [五笔输入](wubi.md) |
 | 发布与更新 | [发布流程](release/README.md) · [实现参考](release/reference.md) |
 | 查看已发布变化 | [更新日志](../CHANGELOG.md) · [1.2.0 发布记录](releases/1.2.0.md) |

@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>账号 · 犀术IME 自建服务器</title>
+<link rel="stylesheet" href="/assets/site.css">
+</head>
+<body data-page="account">
+<main>
+<p class="brand">犀术IME <span data-zh="自建服务器" data-en="· a server of one's own">自建服务器</span></p>
+<div id="content" hidden>
+<form id="enter">
+<h1 id="enter-title"></h1>
+<p id="enter-note" class="note"></p>
+<label><span data-zh="邮箱" data-en="E-mail">邮箱</span><input id="email" type="email" autocomplete="username" required></label>
+<label><span data-zh="密码" data-en="Password">密码</span><input id="password" type="password" autocomplete="current-password" required minlength="8"></label>
+<label id="code-row" hidden><span data-zh="注册码" data-en="Registration code">注册码</span><input id="code" type="text" autocomplete="off" autocapitalize="characters"></label>
+<p id="code-note" class="note" hidden data-zh="注册码在服务器的启动日志里，也可以问搭这台服务器的人。" data-en="The code is in the server’s start-up log. Ask whoever runs this server.">注册码在服务器的启动日志里，也可以问搭这台服务器的人。</p>
+<button id="submit" type="submit"></button>
+<p><button id="switch" type="button" class="link"></button></p>
+</form>
+<section id="signed-in" hidden>
+<h1 data-zh="账号" data-en="Account">账号</h1>
+<p id="who" class="who"></p>
+<form id="change">
+<h2 data-zh="修改密码" data-en="Change the password">修改密码</h2>
+<p class="note" data-zh="修改后，这个账号下所有设备都要重新登录。" data-en="Every device of this account will have to sign in again.">修改后，这个账号下所有设备都要重新登录。</p>
+<label><span data-zh="现在的密码" data-en="Current password">现在的密码</span><input id="current" type="password" autocomplete="current-password" required></label>
+<label><span data-zh="新密码（至少 8 位）" data-en="New password (8 characters or more)">新密码（至少 8 位）</span><input id="new" type="password" autocomplete="new-password" required minlength="8"></label>
+<button type="submit" data-zh="修改密码" data-en="Change the password">修改密码</button>
+<p id="changed" class="note" hidden data-zh="密码已修改。" data-en="The password was changed.">密码已修改。</p>
+</form>
+<p><button id="leave" type="button" data-zh="在这个浏览器里退出" data-en="Sign out of this browser">在这个浏览器里退出</button></p>
+<form id="delete">
+<h2 data-zh="注销账号" data-en="Delete the account">注销账号</h2>
+<p class="note" data-zh="账号、它的设备和这台服务器上为它保存的东西都会删除，不能恢复。设备上的词库和设置不受影响。" data-en="The account, its devices and everything this server keeps for it are deleted for good. Dictionaries and settings on the devices stay.">账号、它的设备和这台服务器上为它保存的东西都会删除，不能恢复。设备上的词库和设置不受影响。</p>
+<label><span data-zh="密码" data-en="Password">密码</span><input id="confirm" type="password" autocomplete="current-password" required></label>
+<button type="submit" class="danger" data-zh="注销账号" data-en="Delete the account">注销账号</button>
+</form>
+</section>
+<section id="deleted" hidden>
+<h1 data-zh="账号已注销" data-en="The account was deleted">账号已注销</h1>
+</section>
+</div>
+<p id="error" class="error" role="alert" hidden></p>
+<noscript><p class="error">这个页面需要 JavaScript。</p></noscript>
+</main>
+<script src="/assets/site.js"></script>
+</body>
+</html>

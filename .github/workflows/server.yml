@@ -1,0 +1,62 @@
+name: Server
+
+on:
+  pull_request:
+    branches: [main]
+    paths: ['server/**', 'Shared/ServiceCore/**', 'docs/protocols/**', '.github/workflows/server.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: server-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  server:
+    name: Server and the apps' tests against it
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The server's own tests
+        working-directory: server
+        run: |
+          go version
+          test -z "$(gofmt -l .)"
+          go vet ./...
+          go test -race ./...
+          go build -o "$RUNNER_TEMP/xsime-server" ./cmd/xsime-server
+      - name: Build the apps' service core
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake g++ libcurl4-openssl-dev libsecret-1-dev libssl-dev ninja-build pkg-config
+          cmake -S Shared/ServiceCore -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --target xsime-service-core-tests
+      # The suite that holds the official service's practice site to the rules, with this server in its place.
+      - name: The apps' tests against the server
+        env:
+          XSIME_PRACTICE: 'on'
+          XSIME_REGISTRATION: open
+          XSIME_LISTEN: 127.0.0.1:18861
+          XSIME_ORIGIN: http://127.0.0.1:18861
+          XSIME_E2E_URL: http://127.0.0.1:18861
+          XSIME_E2E_OWN: '1'
+          XSIME_TEST_PATIENCE: '3'
+        run: |
+          XSIME_DATA_DIR="$RUNNER_TEMP/data" "$RUNNER_TEMP/xsime-server" > "$RUNNER_TEMP/server.log" 2>&1 &
+          for attempt in 1 2 3 4 5 6 7 8 9 10; do curl -fs http://127.0.0.1:18861/healthz && break; sleep 1; done
+          ./build/xsime-service-core-tests center | tee "$RUNNER_TEMP/center.log"
+          grep -q '^13 tests, 0 failed, 0 skipped' "$RUNNER_TEMP/center.log"
+          ! grep -q 'status=500' "$RUNNER_TEMP/server.log"
+      - name: Build the image and start it
+        run: |
+          docker build -t xsime-server:ci server
+          docker run -d --name xsime -p 127.0.0.1:18862:8080 -e XSIME_ORIGIN=http://127.0.0.1:18862 xsime-server:ci
+          for attempt in 1 2 3 4 5 6 7 8 9 10; do curl -fs http://127.0.0.1:18862/healthz && break; sleep 1; done
+          curl -fs http://127.0.0.1:18862/ | grep -q 犀术IME
+          docker exec xsime xsime-server code | grep -Eq '^[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$'
+          docker logs xsime 2>&1 | tail -5
