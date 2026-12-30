@@ -23,6 +23,9 @@ struct ServiceAccountView: View {
     /// What the switch to help improve 犀术AI was just set to, until the service has answered.
     @State private var wanted: Bool?
     @State private var outcome: Outcome?
+    @State private var changingServer = false
+    /// What is in the field for the server's address.
+    @State private var typedServer = ""
     @State private var browser = ServiceSignInBrowser {
         UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first ?? ASPresentationAnchor()
     }
@@ -55,6 +58,29 @@ struct ServiceAccountView: View {
         guard model.phase == .signedIn, let error = model.error else { return }
         outcome = Outcome(title: title, text: ServiceText.message(for: error, chinese: zh))
         model.clearError()
+    }
+
+    /// The service in use: the official one, or a server of the user's own. Changing it signs out first.
+    private var server: some View {
+        Section(L("服务器", "Server")) {
+            Button {
+                typedServer = model.isOfficial ? "" : model.credentials?.address ?? model.address
+                changingServer = true
+            } label: {
+                LabeledContent(ServiceText.serverTitle(chinese: zh), value: ServiceText.serverValue(model.shownAddress, chinese: zh))
+            }
+            .tint(.primary)
+            .accessibilityIdentifier("service.server")
+        }
+    }
+
+    private func changeServer() {
+        Task {
+            guard await !model.useServer(typedServer), let error = model.error else { return }
+            // Said where it was asked: the address in the field was not taken, and nothing changed.
+            outcome = Outcome(title: L("没有更改", "Not changed"), text: ServiceText.message(for: error, chinese: zh))
+            model.clearError()
+        }
     }
 
     private func updateSettings(_ change: (inout AppConfiguration) -> Void) {
@@ -94,6 +120,15 @@ struct ServiceAccountView: View {
         .alert(outcome?.title ?? "", isPresented: Binding(get: { outcome != nil }, set: { if !$0 { outcome = nil } }), presenting: outcome) { _ in
             Button(L("好", "OK"), role: .cancel) { }
         } message: { Text($0.text) }
+        .alert(ServiceText.serverTitle(chinese: zh), isPresented: $changingServer) {
+            TextField(ServiceText.serverPlaceholder(), text: $typedServer)
+                .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                .accessibilityIdentifier("service.server.field")
+            Button(ServiceText.serverSave(chinese: zh)) { changeServer() }
+            Button(L("取消", "Cancel"), role: .cancel) { }
+        } message: {
+            Text(ServiceText.serverNote(chinese: zh) + (model.phase == .signedIn ? "\n\n" + ServiceText.serverChangeWarning(chinese: zh) : ""))
+        }
         .sheet(isPresented: $deleting) { ServiceAccountDeleteView(model: model, isPresented: $deleting) }
         .alert(L("退出登录？", "Sign out?"), isPresented: $confirmingSignOut) {
             Button(L("退出登录", "Sign out"), role: .destructive) { Task { await model.signOut() } }
@@ -114,11 +149,21 @@ struct ServiceAccountView: View {
         }
         Section {
             VStack(alignment: .leading, spacing: 16) {
-                BesideIcon(symbol: "sparkles") {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(L("犀术AI", "XSIME AI")).font(.headline)
-                        Text(L("登录后，键盘里直接能用，不用填 API Key。", "Once signed in, it works in the keyboard. No API key needed.")).font(.subheadline).foregroundStyle(.secondary)
+                if model.isOfficial {
+                    BesideIcon(symbol: "sparkles") {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(L("犀术AI", "XSIME AI")).font(.headline)
+                            Text(L("登录后，键盘里直接能用，不用填 API Key。", "Once signed in, it works in the keyboard. No API key needed.")).font(.subheadline).foregroundStyle(.secondary)
+                        }
                     }
+                } else {
+                    // A server of the user's own has neither 犀术AI nor members.
+                    BesideIcon(symbol: "server.rack") {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(ServiceText.serverValue(model.shownAddress, chinese: zh)).font(.headline)
+                            Text(ServiceText.ownServerPitch(chinese: zh)).font(.subheadline).foregroundStyle(.secondary)
+                        }
+                    }.accessibilityIdentifier("service.ownServer")
                 }
                 Button {
                     Task { await model.signIn { page, scheme in try await browser.open(page, scheme: scheme) } }
@@ -128,7 +173,8 @@ struct ServiceAccountView: View {
                 .buttonStyle(.borderedProminent).controlSize(.large)
                 .accessibilityIdentifier("service.signIn")
             }.padding(.vertical, 8)
-        } footer: { Text(ServiceText.signedOutNote(chinese: zh)) }
+        } footer: { Text(ServiceText.signedOutNote(chinese: zh, address: model.shownAddress)) }
+        server
     }
 
     @ViewBuilder private var signedIn: some View {
@@ -195,6 +241,7 @@ struct ServiceAccountView: View {
         }
         // What was kept while there were requests is still there to delete.
         if hasAI || model.aiAllowance?.limit == 0 { ConversationsSection(privacyPage: model.privacyPage) { confirmingForget = true } }
+        server
         Section {
             Button(L("退出登录", "Sign out"), role: .destructive) { confirmingSignOut = true }
                 .accessibilityIdentifier("service.signOut")

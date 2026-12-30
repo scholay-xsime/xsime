@@ -64,7 +64,8 @@ struct AIServiceEntry<Row: View>: View {
 
     var body: some View {
         if settings.value.provider == nil {
-            if ServiceFeature.isEnabled(), account.loaded, account.phase != .signedIn {
+            // On a server of the user's own signing in brings no AI: an own provider is the only way.
+            if ServiceFeature.isEnabled(), account.loaded, account.phase != .signedIn, account.isOfficial {
                 NavigationLink { ServiceAccountView() } label: {
                     row(L("登录后使用犀术AI", "Sign in to use XSIME AI"), L("不用填 API Key", "No API key needed"), "person.crop.circle.badge.plus")
                 }.accessibilityIdentifier("ai.entry.signIn")
