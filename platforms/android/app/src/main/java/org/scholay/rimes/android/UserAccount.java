@@ -162,7 +162,9 @@ final class UserAccount implements ServiceCore.Host {
     }
     void load() { askedAt=Math.max(1,SystemClock.elapsedRealtime()); run("load"); }
     /** The page 服务与账号 has come into view. */
-    void show() { run("showAccount"); }
+    void show() { visit("showAccount"); }
+    /** Both visits connect this phone, and may do so only after the user has left the app. */
+    private void visit(String name) { work.execute(() -> { ServiceCore open=open(); if(open!=null) call(open,name,new JSONObject()); if(!front) attend(); }); }
     /** The app is out of sight: nothing has to be connected for it. */
     void rest() { front=false; attend(); }
     /** Connects this phone to the user's others while the app is in front, if it ever was one of them. */
@@ -214,7 +216,7 @@ final class UserAccount implements ServiceCore.Host {
     // This phone and the user's others.
 
     /** 我的设备, 信箱 or 设置同步 has come into view. */
-    void showDevices() { run("showDevices"); }
+    void showDevices() { visit("showDevices"); }
     void rename(String name) { run("rename",json("name",name)); }
     void remove(String device) { run("remove",json("device",device)); }
     /** What the camera read: a key that works once. It goes to the core and nowhere else. */
@@ -227,7 +229,9 @@ final class UserAccount implements ServiceCore.Host {
         work.execute(() -> { ServiceCore open=open(); JSONObject failure=open==null?new JSONObject():call(open,"clearSync",new JSONObject()).optJSONObject("error"); String message=failure==null?null:failure.optString("message"); main.post(() -> done.accept(message)); });
     }
     /** Reads which texts there are, without asking the service. */
-    void lookAtInbox() { work.execute(inbox::reload); }
+    void lookAtInbox() { work.execute(this::readInbox); }
+    /** That there is nothing is news too, the first time. */
+    private void readInbox() { boolean first=!inbox.isRead(); inbox.reload(); if(first && inbox.items().isEmpty()) tell(Listener::inboxChanged); }
     void markSeen(List<DeviceInbox.Item> items) { List<DeviceInbox.Item> shown=new ArrayList<>(items); work.execute(() -> inbox.markSeen(shown)); }
     /** @param done false when something is still there. */
     void delete(List<DeviceInbox.Item> items,Consumer<Boolean> done) {
@@ -251,7 +255,7 @@ final class UserAccount implements ServiceCore.Host {
 
     private static final String COULD_SEND="devices_could_send_v1",LAST_COMPUTER="devices_last_computer_v1";
     /** One round with the service: takes in what waits there and sends what could not be sent before. */
-    void refreshDevices() { work.execute(() -> { inbox.reload(); ServiceCore open=open(); if(open!=null) call(open,"refresh",new JSONObject()); watchNetwork(); }); }
+    void refreshDevices() { work.execute(() -> { readInbox(); ServiceCore open=open(); if(open!=null) call(open,"refresh",new JSONObject()); watchNetwork(); }); }
     /**
      * Listens for the network while a text waits for it, and only then. Without the app in front the core
      * does nothing by itself. Once this process is gone, the keyboard sends the text when it next appears.

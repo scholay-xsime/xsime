@@ -49,10 +49,12 @@ final class DevicePages implements UserAccount.Listener {
     private int rows=ROWS;
     private boolean offered;
     private boolean visible,asking,refused,clearing;
+    /** The page of a text is open, and which texts there are has not been read yet. */
+    private boolean awaited;
     private Boolean wanted;
 
     DevicePages(SetupActivity page) { this.page=page; account=UserAccount.of(page); inbox=account.inbox(); }
-    void start() { visible=true; account.observe(this); String shown=page.shownPage(); opened(shown); if(!account.devices().equals(drawn)) devicesChanged(); if(!inbox.items().equals(listed)) inboxChanged(); else if(page.showsInbox()) see(); }
+    void start() { visible=true; account.observe(this); String shown=page.shownPage(); opened(shown); if(!account.devices().equals(drawn)) devicesChanged(); if(!inbox.items().equals(listed) || awaited) inboxChanged(); else if(page.showsInbox()) see(); }
     void stop() { visible=false; account.forget(this); }
     static boolean shows(String name) { return name.equals(DEVICES) || name.equals(DEVICE) || name.equals(PAIR) || name.equals(PROTECTION) || name.equals(TEXT) || name.equals(SYNC) || name.equals(EXPLANATION); }
     /** A page has come into view. The owner may have made the user a member since the service was last asked. */
@@ -75,6 +77,7 @@ final class DevicePages implements UserAccount.Listener {
     }
     @Override public void inboxChanged() {
         String shown=page.shownPage(); listed=inbox.items();
+        if(shown.equals(TEXT) && awaited) page.redraw();
         if(shown.equals(PAIR) || shown.equals(TEXT)) return;
         // The number on the tab 插件 is on every page, but none is drawn anew while the user may be typing in it.
         if(page.showsInbox() || shown.equals("hub") && offered!=(account.state().signedIn() || !listed.isEmpty())) page.redraw(); else page.countUnread();
@@ -248,7 +251,7 @@ final class DevicePages implements UserAccount.Listener {
     private void copy(String value) { page.getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("",value)); }
     /** One received text in full. */
     void text() {
-        DeviceInbox.Item item=text==null?null:inbox.find(text); if(item==null) { page.leave(TEXT); return; }
+        DeviceInbox.Item item=text==null?null:inbox.find(text); awaited=item==null && text!=null && !inbox.isRead(); if(item==null) { if(!awaited) page.leave(TEXT); return; }
         DeviceInbox.Preview preview=preview(item); String value=inbox.text(item);
         if(preview!=null) {
             if(!preview.title.isEmpty()) { TextView title=page.text(preview.title,17,page.ink,true); title.setPadding(page.dp(16),page.dp(8),page.dp(16),0); page.content.addView(title); }

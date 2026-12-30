@@ -65,6 +65,7 @@ final class DeviceInbox {
     private final int maxItems;
     private final Runnable changed;
     private volatile List<Item> known=Collections.emptyList();
+    private volatile boolean read;
 
     /** @param changed called on the thread that changed something, once it is in {@link #items()}. */
     DeviceInbox(File folder,Runnable changed) { this(folder,MAX_ITEMS,changed); }
@@ -74,6 +75,8 @@ final class DeviceInbox {
 
     /** Every text there is, the last received first, as far as {@link #reload} has read them. */
     List<Item> items() { return known; }
+    /** Whether {@link #items()} is what there is, and not only what is known before the first look. */
+    boolean isRead() { return read; }
     int unread() { int count=0; for(Item item:known) if(item.fresh) count++; return count; }
     /** No further text is taken in until some are deleted. What is sent meanwhile waits at the service. */
     boolean isFull() { return full(known); }
@@ -83,8 +86,8 @@ final class DeviceInbox {
     /** Reads the names of the files. Not for the main thread. */
     synchronized void reload() { refresh(); }
     private void refresh() {
-        List<Item> next=list(); if(next.equals(known)) return;
-        known=next; changed.run();
+        List<Item> next=list(); boolean same=next.equals(known);
+        known=next; read=true; if(!same) changed.run();
     }
     private List<Item> list() {
         String[] names=own()?folder.list():null; if(names==null) return Collections.emptyList();
