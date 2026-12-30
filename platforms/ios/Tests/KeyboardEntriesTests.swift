@@ -276,11 +276,13 @@ import XCTest
         for (width, chord) in [(CGFloat(852), false), (393, true), (852, true)] {
             let (window, controller) = host(width: width); defer { window.isHidden = true }
             if chord { controller.developmentChoose(.chord); window.layoutIfNeeded() }
-            let keys = controller.layoutViews.keys.convert(controller.layoutViews.keys.bounds, to: controller.view)
             for entry in [KeyboardEntry.keyboard, .capsule, .mailbox] {
                 controller.developmentEntries.button(entry).sendActions(for: .touchUpInside); window.layoutIfNeeded()
                 let panel = try XCTUnwrap(controller.developmentPanel, "\(width) \(chord) \(entry)")
-                XCTAssertEqual(panel.frame.minY, keys.minY, accuracy: 0.5, "\(width) \(chord) \(entry)")
+                // 胶囊 and 信箱 bring the Buffer's input line with them, so the keys are measured now. The panel covers them all.
+                let keys = controller.layoutViews.keys.convert(controller.layoutViews.keys.bounds, to: controller.view)
+                XCTAssertLessThanOrEqual(panel.frame.minY, keys.minY + 0.5, "\(width) \(chord) \(entry)")
+                XCTAssertGreaterThanOrEqual(panel.frame.maxY, keys.maxY - 0.5, "\(width) \(chord) \(entry)")
                 XCTAssertFalse(panel.ribbon.isHidden); XCTAssertEqual(panel.ribbon.frame.height, panel.bounds.height)
                 // The page that is showing has its icon in view, even where a short panel scrolls the rest.
                 let chosen = try XCTUnwrap(panel.ribbon.buttons.first { $0.isSelected }, "\(width) \(chord) \(entry)")

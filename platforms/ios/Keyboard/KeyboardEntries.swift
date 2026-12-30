@@ -36,8 +36,10 @@ final class EntryCapButton: KeycapButton {
         super.layoutSubviews()
         let cap = KeycapStyle.capRect(in: bounds, pressed: isHighlighted)
         let glyph = glyphSize, spacing: CGFloat = glyph.width > 0 ? 3 : 0
-        let room = max(0, cap.width - 12 - spacing - glyph.width)
-        let textWidth = min(room, ceil(titleLabel?.intrinsicContentSize.width ?? 0))
+        // A long name on a narrow phone takes the margins before it shrinks.
+        let wanted = ceil(titleLabel?.intrinsicContentSize.width ?? 0)
+        let room = max(0, cap.width - (wanted + spacing + glyph.width > cap.width - 12 ? 6 : 12) - spacing - glyph.width)
+        let textWidth = min(room, wanted)
         let textHeight = ceil(titleLabel?.font.lineHeight ?? 0)
         let x = cap.midX - (textWidth + spacing + glyph.width) / 2
         titleLabel?.frame = CGRect(x: x, y: cap.midY - textHeight / 2, width: textWidth, height: textHeight)

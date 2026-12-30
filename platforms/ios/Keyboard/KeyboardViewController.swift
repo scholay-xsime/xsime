@@ -2795,6 +2795,8 @@ final class KeyboardViewController: UIInputViewController {
         guard onscreen, clipboardPresentation == nil, !hasComposition, pendingPaste == nil, hostImportTask == nil,
               let target = currentDocument, DocumentIdentity.read(textDocumentProxy) == target else { return }
         dismissAIConsent(); surface.cancel(); cancelDeletes(); insertButton.cancelPress(); cancelRequest()
+        // 信箱 opens on what was received, whichever page it was left on.
+        if inbox { mailboxPage = .inbox }
         let presentation = ClipboardPresentation(target: target, revision: buffer.sourceRevision, plugin: selectedPlugin,
             wasAutoSuspended: autoSuspended, fullAccess: canReadClipboard, autoDelay: defaultDelay, showsInbox: inbox)
         collapseCandidates(); stopDefaultAutoSend(); autoSuspended = true
