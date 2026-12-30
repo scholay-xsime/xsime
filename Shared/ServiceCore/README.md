@@ -147,8 +147,7 @@ before it is turned on, `Sync(state.sync, !state.Recipients().empty(), …)` whi
 `ResetConsequences` first, and with `ClearConsequences` before `ClearSync()`.
 
 The sentences in `service_text` and `device_link_text` are those of the Apple apps, word for word.
-Change them in both places or not at all. One does not fit everywhere yet: `PairingSteps` says
-“iPhone”.
+Change them in both places or not at all.
 
 ## Android
 
