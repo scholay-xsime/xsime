@@ -1053,6 +1053,15 @@ TEST(account_page, PicturesOfTheServerAddress) {
   if (!GetEnvironmentVariableW(L"XSIME_TEST_PICTURES", folder, 1024)) return;
   const auto com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
   const std::filesystem::path pictures(folder);
+  // A window is drawn once it has had its messages.
+  const auto settle = [] {
+    const auto end = GetTickCount64() + 400;
+    while (GetTickCount64() < end) {
+      MSG message{};
+      while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&message); DispatchMessageW(&message); }
+      ::Sleep(10);
+    }
+  };
   wb::AccountView signed_out;
   signed_out.state.loaded = true;
   const auto page = [&](const wb::AccountView& view, const wchar_t* name) {
@@ -1060,8 +1069,9 @@ TEST(account_page, PicturesOfTheServerAddress) {
     callbacks.load = [] { return Fresh(); };
     callbacks.account.view = [view] { return view; };
     wb::SettingsUiHost host(std::move(callbacks));
-    host.OpenPage(nullptr, rimes::windows::ui::SettingsPage::kAccount, 0, false);
+    host.OpenPage(nullptr, rimes::windows::ui::SettingsPage::kAccount);
     REQUIRE(host.hwnd());
+    settle();
     wb::SaveWindowPicture(host.hwnd(), pictures / name);
   };
   page(signed_out, L"account-server-official-signed-out.png");
@@ -1071,6 +1081,7 @@ TEST(account_page, PicturesOfTheServerAddress) {
     Shown shown(view);
     shown.Press(AccountCommand::kChangeServer);
     REQUIRE(ServerWindow());
+    settle();
     wb::SaveWindowPicture(ServerWindow(), pictures / name);
   };
   window(signed_out, L"account-server-window-signed-out.png");
