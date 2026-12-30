@@ -25,6 +25,7 @@ add_library(XsimeServiceCore STATIC
     machine_store.cpp
     memory_cloud.cpp
     private_file.cpp
+    qr_code.cpp
     service_account.cpp
     service_account_model.cpp
     service_ai.cpp
@@ -130,11 +131,12 @@ if(BUILD_TESTING)
         tests/link_tests.cpp
         tests/platform_tests.cpp
         tests/protocol_tests.cpp
+        tests/qr_code_tests.cpp
         tests/service_tests.cpp
         tests/site_cloud_tests.cpp
         tests/sync_tests.cpp
         tests/user_service_tests.cpp)
-    set(XSIME_SERVICE_SUITES account bridge center crypto delivery link model platform protocol service site_cloud sync user_service)
+    set(XSIME_SERVICE_SUITES account bridge center crypto delivery link model platform protocol qr_code service site_cloud sync user_service)
     if(TARGET XsimeServicePlatform)
         add_executable(xsime-service-core-tests ${XSIME_SERVICE_TESTS})
         target_link_libraries(xsime-service-core-tests PRIVATE XsimeServicePlatform $<$<BOOL:${WIN32}>:ws2_32>)
