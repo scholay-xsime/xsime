@@ -6,7 +6,7 @@ import android.view.View;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 
-/** iOS-sized plugin entries occupying the idle candidate slot; actions belong to the service. */
+/** The user's Buffer tools as a row of entries, in the Buffer area and in the plug-in settings; actions belong to the service. */
 final class PluginShortcutBar extends HorizontalScrollView {
     interface Listener {
         void onPluginTap(String id);
@@ -17,6 +17,10 @@ final class PluginShortcutBar extends HorizontalScrollView {
     private static final String[] LABELS={"翻译","快问","润色","作诗","画画"};
     private static final KeyboardIcon[] ICONS={KeyboardIcon.TRANSLATE,KeyboardIcon.CHAT_QUESTION,
             KeyboardIcon.MAGIC_WAND,KeyboardIcon.BOOK,KeyboardIcon.GRID_9};
+    /** The picture of a tool, wherever it is shown. A user's own assistant has the one of asking. */
+    static KeyboardIcon icon(String id) { int builtIn=java.util.Arrays.asList(IDS).indexOf(id); return builtIn>=0?ICONS[builtIn]:KeyboardIcon.CHAT_QUESTION; }
+    /** The tools the user put into the list, in their order. */
+    java.util.List<String> entries() { return entries; }
     private final java.util.List<KeyButton> buttons=new java.util.ArrayList<>();
     private final java.util.List<String> entries=new java.util.ArrayList<>();
     private final LinearLayout row;

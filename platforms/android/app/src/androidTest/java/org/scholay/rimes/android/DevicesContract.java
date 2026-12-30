@@ -176,7 +176,7 @@ class DevicesContract extends UserAccountContract {
         shell("ime disable "+own); SystemClock.sleep(500); shell("ime enable "+own); shell("ime set "+own);
         instrumentation.runOnMainSync(() -> { editor=new EditText(activity); editor.setGravity(android.view.Gravity.TOP); editor.setPadding(40,200,40,40); editor.setHint("这里是别的 App 的输入框"); activity.setContentView(editor); editor.requestFocus(); });
         long end=SystemClock.elapsedRealtime()+40000;
-        while(key("keyboard.pet.candidate")==null && key("keyboard.pet.buffer")==null) { if(SystemClock.elapsedRealtime()>end) throw new AssertionError("the keyboard never came up"); instrumentation.runOnMainSync(() -> context.getSystemService(InputMethodManager.class).showSoftInput(editor,0)); SystemClock.sleep(500); }
+        while(key("keyboard.entry.keyboard")==null && key("keyboard.pet.buffer")==null) { if(SystemClock.elapsedRealtime()>end) throw new AssertionError("the keyboard never came up"); instrumentation.runOnMainSync(() -> context.getSystemService(InputMethodManager.class).showSoftInput(editor,0)); SystemClock.sleep(500); }
         checks++; instrumentation.waitForIdleSync();
     }
     /** Brings the keyboard up over another empty field. */
@@ -189,7 +189,7 @@ class DevicesContract extends UserAccountContract {
     final class PracticeComputer extends KeyboardDevices {
         final java.util.List<String> texts=new java.util.ArrayList<>(); final RimesInputMethodService service; UserAccount.Sent waiting; private final java.util.List<DeviceState.Device> computers;
         PracticeComputer() throws Exception {
-            super(context); View view=key("keyboard.pet.candidate")!=null?key("keyboard.pet.candidate"):key("keyboard.pet.buffer"); Context owner=view.getContext(); while(!(owner instanceof RimesInputMethodService)) owner=((android.content.ContextWrapper)owner).getBaseContext(); service=(RimesInputMethodService)owner;
+            super(context); View view=key("keyboard.entry.keyboard")!=null?key("keyboard.entry.keyboard"):key("keyboard.pet.buffer"); Context owner=view.getContext(); while(!(owner instanceof RimesInputMethodService)) owner=((android.content.ContextWrapper)owner).getBaseContext(); service=(RimesInputMethodService)owner;
             computers=new DeviceState(new JSONObject("{\"recipients\":[\"c\"],\"devices\":[{\"id\":\"c\",\"name\":\"书房的电脑\",\"isComputer\":true}]}")).computers; java.lang.reflect.Field devices=RimesInputMethodService.class.getDeclaredField("devices"); devices.setAccessible(true); instrumentation.runOnMainSync(() -> { try { devices.set(service,this); } catch(IllegalAccessException impossible) { throw new AssertionError(impossible); } });
         }
         @Override Sending sending() { return new Sending(Sending.Kind.READY,computers,computers.get(0),"",""); }
@@ -200,7 +200,7 @@ class DevicesContract extends UserAccountContract {
         void delete() { instrumentation.runOnMainSync(() -> { try { java.lang.reflect.Method delete=RimesInputMethodService.class.getDeclaredMethod("delete"); delete.setAccessible(true); delete.invoke(service); } catch(ReflectiveOperationException impossible) { throw new AssertionError(impossible); } }); instrumentation.waitForIdleSync(); }
         private int letters;
         /** Puts a text into the Buffer the way a user can: from 信箱. */
-        void write(String text) throws Exception { account().receive(letter("w"+System.nanoTime()+letters++,text,"")); press("keyboard.inbox"); until("the text in the list",() -> keyText("keyboard.devices").contains(text)); press("keyboard.devices.text"); until("in the Buffer",() -> buffered().endsWith(text)); }
+        void write(String text) throws Exception { account().receive(letter("w"+System.nanoTime()+letters++,text,"")); press("keyboard.entry.mailbox"); until("the text in the list",() -> keyText("keyboard.devices").contains(text)); press("keyboard.devices.text"); until("in the Buffer",() -> buffered().endsWith(text)); }
         void plane() { press("发送到“书房的电脑”"); }
     }
     private PracticeComputer sender(PracticeSite site) throws Exception { UserAccount account=fresh(site); signIn(account); until("a device",() -> site.record!=null && account.devices().loaded && account.devices().signedIn); show(account); keyboardUp(); SystemClock.sleep(1000); return new PracticeComputer(); }
@@ -243,8 +243,11 @@ class DevicesContract extends UserAccountContract {
     }
     /** Taps a key, which never takes the main thread long. */
     void press(String name) { until("the key "+name,() -> key(name)!=null && key(name).isEnabled()); View view=key(name); long[] took={0}; instrumentation.runOnMainSync(() -> { long start=SystemClock.elapsedRealtime(); view.performClick(); took[0]=SystemClock.elapsedRealtime()-start; }); check(took[0]<400,"a key never waits: "+name+" took "+took[0]+" ms"); instrumentation.waitForIdleSync(); }
-    /** Through the pet's panel, where 信箱 always is. */
-    void openInbox() { hold(key("keyboard.pet.candidate")!=null?"keyboard.pet.candidate":"keyboard.pet.buffer"); until("the panel",() -> key("keyboard.action.inbox")!=null || key("信箱")!=null); press("keyboard.action.inbox"); until("the list",() -> key("keyboard.devices")!=null); }
+    /** Through its entry in the top row, where 信箱 always is. */
+    void openInbox() { press("keyboard.entry.mailbox"); until("the list",() -> key("keyboard.devices")!=null); }
+    /** The entry 信箱 carries its dot, and says how many texts were not seen. */
+    boolean unread(int count) { View entry=key("keyboard.entry.mailbox"); return entry!=null && context.getString(R.string.entry_mailbox_unread,context.getString(R.string.entry_mailbox),count).contentEquals(entry.getContentDescription()); }
+    boolean selected(String name) { View view=key(name); return view!=null && view.isSelected(); }
     void hold(String name) { until("the key "+name,() -> key(name)!=null && key(name).isEnabled()); View view=key(name); instrumentation.runOnMainSync(view::performLongClick); instrumentation.waitForIdleSync(); }
     String written() { AtomicReference<String> text=new AtomicReference<>(); instrumentation.runOnMainSync(() -> text.set(editor.getText().toString())); return text.get(); }
     String keyText(String name) { View view=key(name); if(view==null) return ""; StringBuilder all=new StringBuilder(); instrumentation.runOnMainSync(() -> collect(view,all)); return all.toString(); }
@@ -253,8 +256,33 @@ class DevicesContract extends UserAccountContract {
         if(!hasKeyboardTests()) return;
         try(PracticeSite site=new PracticeSite()) {
             UserAccount account=fresh(site); signIn(account); until("a device",() -> site.record!=null && account.devices().loaded && account.devices().signedIn); show(account); keyboardUp(); picture("16-keyboard");
-            account.receive(letter("k1","从电脑来的一句话","")); until("the number beside the plug-ins",() -> key("keyboard.inbox")!=null); picture("17-keyboard-unread"); check(written().isEmpty(),"a text that comes is not typed");
-            press("keyboard.inbox"); until("the texts",() -> keyText("keyboard.devices").contains("从电脑来的一句话")); until("seen",() -> account.inbox().unread()==0); picture("18-keyboard-inbox"); check(written().isEmpty(),"nor when the list is open");
+            account.receive(letter("k1","从电脑来的一句话","")); check(selected("keyboard.entry.keyboard") && key("keyboard.inbox")==null,"the keyboard comes up as 键盘");
+            // 键盘 once more: its settings, in a ribbon over the keys.
+            press("keyboard.entry.keyboard"); until("the settings",() -> selected("keyboard.settings.item.pets") && selected("keyboard.entry.keyboard")); picture("16-keyboard-settings");
+            press("keyboard.settings.item.keys"); until("the page of keys",() -> selected("keyboard.settings.item.keys") && key("布局 26 键")!=null); picture("16-keyboard-settings-keys");
+            press("keyboard.settings.item.more"); until("the page of actions",() -> selected("keyboard.settings.item.more") && key(context.getString(R.string.switch_keyboard))!=null); picture("16-keyboard-settings-more");
+            check(key("keyboard.action.inbox")==null && key("keyboard.action.send")==null && key(context.getString(R.string.clipboard_history))==null,"信箱, sending and the clipboard have left the settings");
+            press("keyboard.entry.keyboard"); until("back at the keys",() -> key("keyboard.settings")==null && key("q")!=null && selected("keyboard.entry.keyboard"));
+            // 缓冲区 keeps the keys; its tools unfold beside their button.
+            press("keyboard.entry.buffer"); until("the Buffer",() -> selected("keyboard.entry.buffer") && key("缓冲区工具：普通缓冲区")!=null && key("q")!=null);
+            press("keyboard.buffer.tool"); until("the tools",() -> key("keyboard.buffer.tools")!=null && key("缓冲区插件：翻译")!=null); picture("16-keyboard-buffer-tools"); check(key("q")!=null,"the keys stay under the unfolded tools");
+            press("缓冲区插件：翻译"); until("the tool in use",() -> key("keyboard.buffer.tools")==null && selected("缓冲区工具：翻译")); picture("16-keyboard-buffer-tool");
+            press("keyboard.entry.keyboard"); until("plain typing",() -> selected("keyboard.entry.keyboard") && key("keyboard.buffer.tool")==null);
+            press("keyboard.entry.buffer"); until("the tool is remembered",() -> selected("keyboard.entry.buffer") && selected("缓冲区工具：翻译"));
+            hold("keyboard.entry.buffer"); until("holding 缓冲区 unfolds the tools",() -> key("keyboard.buffer.tools")!=null); hold("缓冲区插件：作诗");
+            until("the settings of a tool",() -> key("keyboard.plugin")!=null && selected("keyboard.plugin.item.poem") && selected("keyboard.entry.buffer")); picture("16-keyboard-plugin-settings");
+            press("keyboard.entry.keyboard"); until("plain typing again",() -> key("keyboard.plugin")==null && selected("keyboard.entry.keyboard") && key("keyboard.buffer.tool")==null && key("q")!=null); check(written().isEmpty(),"choosing where types nothing");
+            until("the dot on 信箱",() -> unread(1)); picture("17-keyboard-unread"); check(written().isEmpty(),"a text that comes is not typed");
+            press("keyboard.entry.mailbox"); until("the texts",() -> keyText("keyboard.devices").contains("从电脑来的一句话")); until("seen",() -> account.inbox().unread()==0); picture("18-keyboard-inbox"); check(written().isEmpty(),"nor when the list is open");
+            until("the dot is gone",() -> !unread(1)); check(selected("keyboard.entry.mailbox") && !selected("keyboard.entry.keyboard") && selected("keyboard.mailbox.item.inbox"),"信箱 is selected, on the page 收件");
+            // The ribbon: the computers, of which there is none yet, and back.
+            press("keyboard.mailbox.item.computers"); until("the page 电脑",() -> selected("keyboard.mailbox.item.computers") && !keyText("keyboard.devices.note").isEmpty()); picture("18-keyboard-computers-none"); check(key("keyboard.devices.text")==null && key("keyboard.devices.computer")==null,"no computer is paired: the page says what to do");
+            press("keyboard.mailbox.item.inbox"); until("the texts again",() -> selected("keyboard.mailbox.item.inbox") && keyText("keyboard.devices").contains("从电脑来的一句话"));
+            // The selected entry closes its panel, and the user is where they were: plain typing.
+            press("keyboard.entry.mailbox"); until("closed by its entry",() -> key("keyboard.devices")==null && selected("keyboard.entry.keyboard")); check(key("keyboard.pet.buffer")==null,"a Buffer that was opened for the panel and left empty is closed again");
+            press("keyboard.entry.capsule"); until("胶囊",() -> selected("keyboard.entry.capsule") && selected("keyboard.capsule.item.clipboard")); picture("18-keyboard-capsule"); check(keyText("keyboard.capsule").contains(context.getString(R.string.clipboard_collect)),"the clipboard is the page of 胶囊");
+            press("keyboard.entry.keyboard"); until("键盘 closes it",() -> key("keyboard.capsule")==null && selected("keyboard.entry.keyboard") && key("keyboard.pet.buffer")==null); check(written().isEmpty(),"none of this typed anything");
+            press("keyboard.entry.mailbox"); until("the texts",() -> keyText("keyboard.devices").contains("从电脑来的一句话"));
             press("keyboard.devices.text"); until("the list is closed",() -> key("keyboard.devices")==null); check(written().isEmpty(),"picking it only fills the Buffer"); picture("19-keyboard-picked");
             // No computer to send to: the plane key inserts, as it always did.
             press(context.getString(R.string.insert_next)); until("now it is in the field",() -> written().equals("从电脑来的一句话")); check(account.devices().transfers.isEmpty(),"and nothing was sent");

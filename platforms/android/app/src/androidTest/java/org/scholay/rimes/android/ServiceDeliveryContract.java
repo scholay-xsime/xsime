@@ -94,6 +94,7 @@ final class ServiceDeliveryContract {
         if(failure.get()!=null) throw new AssertionError("Service delivery contract failed",failure.get());
         try {
             contract.idleDeleteKeepsPluginButtons(instrumentation);
+            contract.entriesChooseWhere(instrumentation);
             contract.runningMockPolicy(instrumentation);
             contract.atomicSettingsPair(instrumentation);
             contract.deferredSettingsPair(instrumentation);
@@ -562,6 +563,73 @@ final class ServiceDeliveryContract {
         } finally { onMain(instrumentation,() -> { if(reference.get()!=null) reference.get().close(); }); engineIdle(instrumentation); }
     }
 
+    /** The four entries with the real input view: 键盘, 缓冲区 and its tools, the settings in their ribbon. 胶囊 and 信箱 need a shown keyboard and are checked with the devices. */
+    private void entriesChooseWhere(Instrumentation instrumentation) throws Exception {
+        AtomicReference<Fixture> reference=new AtomicReference<>(); RecordingEngine engine=new RecordingEngine("");
+        try {
+            onMain(instrumentation,() -> {
+            Fixture fixture=new Fixture(false); reference.set(fixture); RimesInputMethodService service=fixture.service;
+            set(service,"engine",engine); set(service,"session",1L); set(service,"ready",true);
+            View root=service.onCreateInputView(); KeyboardEntryBar bar=(KeyboardEntryBar)get(service,"entries");
+            KeyButton keyboard=bar.button(KeyboardEntryBar.Entry.KEYBOARD),bufferEntry=bar.button(KeyboardEntryBar.Entry.BUFFER),capsule=bar.button(KeyboardEntryBar.Entry.CAPSULE),mailbox=bar.button(KeyboardEntryBar.Entry.MAILBOX);
+            View pet=root.findViewWithTag("keyboard.pet.candidate"),settings=root.findViewWithTag("keyboard.settings"),tools=root.findViewWithTag("keyboard.buffer.tools"),toolButton=root.findViewWithTag("keyboard.buffer.tool"),plugin=root.findViewWithTag("keyboard.plugin"),keys=(View)get(service,"keys");
+            ViewGroup row=(ViewGroup)((PluginShortcutBar)get(service,"pluginShortcuts")).getChildAt(0);
+            check(root.findViewWithTag("keyboard.inbox")==null && root.findViewWithTag("keyboard.action.inbox")==null && root.findViewWithTag("keyboard.action.send")==null,"the old 信箱 button and the two actions of the pet's panel are gone");
+            // The fixture starts with an open Buffer that holds a sentence.
+            check(shown(bar) && bufferEntry.isSelected() && !keyboard.isSelected() && !shown(pet) && !shown(tools) && shown(toolButton),"an open Buffer selects 缓冲区; the idle row is the four entries alone");
+            check("缓冲区工具：普通缓冲区".contentEquals(toolButton.getContentDescription()) && !toolButton.isSelected(),"the tool button names the plain Buffer");
+            keyboard.performClick();
+            check(!fixture.buffer.isEnabled() && keyboard.isSelected() && !bufferEntry.isSelected() && !shown(settings) && shown(keys),"键盘 is plain typing: Buffer off, nothing over the keys");
+            keyboard.performClick();
+            check(shown(settings) && !shown(keys) && keyboard.isSelected() && (Boolean)get(service,"appearanceOpen"),"键盘 once more opens the keyboard's settings over the keys");
+            check(shown(root.findViewWithTag("keyboard.settings.item.pets")) && root.findViewWithTag("keyboard.settings.item.pets").isSelected() && !root.findViewWithTag("keyboard.settings.item.stats").isEnabled(),"the ribbon starts with the pets; no figures without the Buffer");
+            KeyboardAppearancePanel pages=(KeyboardAppearancePanel)get(service,"appearancePanel");
+            for(String page:new String[]{KeyboardAppearancePanel.KEYS,KeyboardAppearancePanel.MORE,KeyboardAppearancePanel.PETS}) {
+                View item=root.findViewWithTag("keyboard.settings.item."+page); item.performClick();
+                check(page.equals(pages.page()) && item.isSelected() && shown(settings),"the ribbon shows the page "+page);
+            }
+            check(shown(bar) && capsule.isEnabled() && mailbox.isEnabled(),"the entries stay above an open panel");
+            keyboard.performClick(); check(!shown(settings) && shown(keys) && keyboard.isSelected() && !fixture.buffer.isEnabled(),"the selected entry closes its panel");
+            keyboard.performLongClick(); check(shown(settings),"holding 键盘 opens the settings too");
+            bufferEntry.performClick(); check(!shown(settings) && fixture.buffer.isEnabled() && bufferEntry.isSelected() && shown(keys) && get(service,"activePlugin")==null,"缓冲区 leaves the settings and opens the Buffer; the keys stay");
+            // The tools unfold beside their button, and the last one is remembered.
+            bufferEntry.performClick(); check(shown(tools) && row.getChildCount()==5 && toolButton.isSelected() && shown(keys),"缓冲区 once more unfolds the tools, over nothing");
+            row.getChildAt(0).performClick(); check("translate".equals(get(service,"activePlugin")) && !shown(tools) && "缓冲区工具：翻译".contentEquals(toolButton.getContentDescription()) && toolButton.isSelected(),"a picked tool is shown on the button");
+            keyboard.performClick(); check(!fixture.buffer.isEnabled() && get(service,"activePlugin")==null,"键盘 puts the tool away with the Buffer");
+            bufferEntry.performClick(); check(fixture.buffer.isEnabled() && "translate".equals(get(service,"activePlugin")) && toolButton.isSelected(),"the Buffer opens with the tool it was last used with");
+            toolButton.performClick(); check(shown(tools) && row.getChildAt(0).isSelected(),"the tool button unfolds the same list, with the tool in use marked");
+            row.getChildAt(0).performClick(); check(get(service,"activePlugin")==null && fixture.buffer.isEnabled() && !toolButton.isSelected(),"picking the tool in use returns to the plain Buffer");
+            keyboard.performClick(); bufferEntry.performLongClick(); check(fixture.buffer.isEnabled() && get(service,"activePlugin")==null && shown(tools),"the plain Buffer is remembered as well; holding 缓冲区 unfolds the tools at once");
+            invoke(service,"countKey",new Class<?>[0]); invoke(service,"render",new Class<?>[0]); check(!shown(tools),"typing folds the tools away");
+            // Holding a tool opens its settings, in a ribbon of the same tools.
+            toolButton.performClick(); row.getChildAt(3).performLongClick();
+            check(shown(plugin) && !shown(keys) && "poem".equals(get(service,"activePlugin")) && bufferEntry.isSelected(),"holding a tool opens its settings, under 缓冲区");
+            check(root.findViewWithTag("keyboard.plugin.item.poem").isSelected() && !root.findViewWithTag("keyboard.plugin.item.translate").isSelected() && root.findViewWithTag("keyboard.plugin.item.")!=null,"the ribbon marks the tool, beside the plain Buffer and the others");
+            check(!shown(shortcutBarOf((View)get(service,"pluginPanel"))),"the settings do not show the tools a second time");
+            root.findViewWithTag("keyboard.plugin.item.art").performClick(); check("art".equals(get(service,"activePlugin")) && shown(plugin) && root.findViewWithTag("keyboard.plugin.item.art").isSelected(),"the ribbon changes the tool whose settings are shown");
+            bufferEntry.performClick(); check(!shown(plugin) && shown(keys) && "art".equals(get(service,"activePlugin")),"缓冲区 closes the settings and keeps the tool");
+            keyboard.performLongClick(); check(shown(settings) && keyboard.isSelected() && fixture.buffer.isEnabled(),"the keyboard's settings open over an open Buffer");
+            keyboard.performClick(); check(!shown(settings) && fixture.buffer.isEnabled() && bufferEntry.isSelected(),"and leave it open when they close");
+            // Candidates take the row over, as before.
+            set(service,"activePlugin",null); fixture.buffer.setEnabled(false);
+            set(service,"snapshot",new RimeEngine.Snapshot(true,"ni","ni",2,"",new String[]{"你"},new String[]{"ni"},0,0,true)); invoke(service,"render",new Class<?>[0]);
+            check(!shown(bar) && shown(pet),"while composing the row belongs to the candidates and the pet");
+            set(service,"snapshot",RimeEngine.Snapshot.EMPTY); invoke(service,"render",new Class<?>[0]); check(shown(bar) && !shown(pet) && keyboard.isSelected(),"and the entries return with the idle row");
+            // A field that may have no Buffer keeps 键盘 and its settings.
+            fixture.buffer.beginTarget(false); set(service,"privateField",true); invoke(service,"render",new Class<?>[0]);
+            check(shown(bar) && keyboard.isEnabled() && keyboard.isSelected() && !bufferEntry.isEnabled() && !capsule.isEnabled() && !mailbox.isEnabled(),"a private field offers 键盘 alone");
+            keyboard.performClick(); check(shown(settings),"and its settings"); keyboard.performClick(); check(!shown(settings) && !fixture.buffer.isEnabled(),"which close again");
+            set(service,"privateField",false); set(service,"ready",false);
+            });
+            engineIdle(instrumentation);
+        } finally { onMain(instrumentation,() -> { if(reference.get()!=null) reference.get().close(); }); engineIdle(instrumentation); }
+    }
+    private static boolean shown(View view) { for(View v=view;v!=null;v=v.getParent() instanceof View?(View)v.getParent():null) if(v.getVisibility()!=View.VISIBLE) return false; return view!=null; }
+    private static View shortcutBarOf(View view) {
+        if(view instanceof PluginShortcutBar) return view;
+        if(view instanceof ViewGroup) for(int i=0;i<((ViewGroup)view).getChildCount();i++) { View found=shortcutBarOf(((ViewGroup)view).getChildAt(i)); if(found!=null) return found; }
+        return null;
+    }
     private static List<String> labels(ViewGroup keys) { List<String> all=new ArrayList<>(); for(int i=0;i<keys.getChildCount();i++) if(keys.getChildAt(i) instanceof KeyButton) all.add(String.valueOf(keys.getChildAt(i).getContentDescription())); return all; }
     private void ownLayout() throws Exception {
         try(Fixture fixture=new Fixture(false)) {

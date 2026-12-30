@@ -16,7 +16,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.function.Consumer;
 
-/** 信箱, and the computers to choose from, drawn inside the key surface. Picking a text only adds it to the Buffer. */
+/** The two pages of 信箱: the texts that came, and the computers to send to. Picking a text only adds it to the Buffer. */
 final class KeyboardDevicePanel extends LinearLayout {
     private final TextView heading,note;
     private final KeyButton close;
@@ -48,7 +48,8 @@ final class KeyboardDevicePanel extends LinearLayout {
     void inbox(DeviceInbox source,Set<String> isNew,String line,KeyboardTheme theme) {
         inbox=source; draw("信箱",line,source.items(),isNew,null,theme);
     }
-    void computers(List<DeviceState.Device> computers,DeviceState.Device used,KeyboardTheme theme) { draw("发送到","",computers,Collections.emptySet(),used==null?null:used.id,theme); }
+    /** @param line what stands in the way of sending, or nothing */
+    void computers(List<DeviceState.Device> computers,DeviceState.Device used,String line,KeyboardTheme theme) { draw("发送到",line,computers,Collections.emptySet(),used==null?null:used.id,theme); }
     private void draw(String title,String line,List<?> next,Set<String> isNew,String used,KeyboardTheme colors) {
         heading.setText(title); if(!line.equals(shownNote)) { shownNote=line; note.setText(line); } note.setVisibility(line.isEmpty()?GONE:VISIBLE);
         if(next.equals(rows) && colors==theme && java.util.Objects.equals(used,direct) && isNew.size()==freshShown) return;
