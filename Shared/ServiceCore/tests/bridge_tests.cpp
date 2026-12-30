@@ -1,4 +1,5 @@
 // The one call that takes and gives JSON.
+#include "../device_link_text.hpp"
 #include "../service_bridge.hpp"
 #include "../service_text.hpp"
 #include "whole_site.hpp"
@@ -12,7 +13,7 @@ struct Page {
         UserServiceParts parts;
         parts.transport = site;
         parts.secrets = secrets;
-        parts.device_secrets = std::make_shared<MemoryDeviceSecretStore>();
+        parts.device_secrets = device_secrets;
         parts.folder = folder / "service";
         parts.platform = platform;
         parts.device_name = name;
@@ -52,6 +53,7 @@ struct Page {
     const std::shared_ptr<WholeSite> site;
     const TemporaryFolder folder;
     const std::shared_ptr<MemoryStore> secrets = std::make_shared<MemoryStore>();
+    const std::shared_ptr<MemoryDeviceSecretStore> device_secrets = std::make_shared<MemoryDeviceSecretStore>();
     const std::shared_ptr<TestInbox> inbox = std::make_shared<TestInbox>();
     std::atomic<int> changes{0};
     mutable std::mutex mutex;
@@ -147,6 +149,74 @@ TEST(bridge, TwoDevices) {
     CHECK_EQ(phone.Ask("send", {{"text", ""}, {"device", to}})["error"]["kind"], "send");
     computer.Get("remove", {{"device", computer.State()["devices"]["devices"][0]["id"]}});
     EVENTUALLY(phone.State()["account"]["phase"] == "signedOut" || !phone.State()["devices"]["signedIn"].get<bool>());
+}
+
+TEST(bridge, AProblemOfSyncSaysWhatItIs) {
+    const auto devices = std::make_shared<ContractSite>();
+    const Page page(devices, Platform::Android, "口袋里的手机");
+    page.SignIn();
+    page.Get("showDevices");
+    const auto sync = [&] { return page.State()["devices"]["sync"]; };
+    // The link syncs by itself as well, and a call that comes meanwhile does not wait for it.
+    const auto is_fine = [&] { return sync()["state"] == "upToDate"; };
+
+    // No reset helps who may not write.
+    devices->cloud->SetMember(false);
+    page.Get("setSync", {{"on", true}});
+    EVENTUALLY(sync()["problemKind"] == "membership");
+    CHECK(sync()["state"] == "failed" && sync()["needsReset"] == false);
+    devices->cloud->SetMember(true);
+    page.Get("syncNow");
+    EVENTUALLY(is_fine());
+    CHECK(sync()["problemKind"].is_null() && sync()["needsReset"] == false);
+
+    // What the service holds cannot be read, and then is older than what was seen.
+    const std::string name = "settings/shared";
+    const auto good = devices->cloud->objects().at(name);
+    devices->cloud->ReplaceObject(name, good.version, "no settings");
+    page.Get("syncNow");
+    EVENTUALLY(sync()["problemKind"] == "unreadable");
+    CHECK(sync()["state"] == "failed" && sync()["needsReset"] == true);
+    page.Get("resetSync");
+    EVENTUALLY(is_fine());
+    CHECK(sync()["problemKind"].is_null() && sync()["needsReset"] == false);
+    devices->cloud->ReplaceObject(name, good.version, good.bytes);
+    page.Get("syncNow");
+    EVENTUALLY(sync()["problemKind"] == "rolledBack");
+    CHECK(sync()["needsReset"] == true);
+}
+
+TEST(bridge, AProblemOfThisDeviceSaysWhatItIs) {
+    const Page page(std::make_shared<ContractSite>(), Platform::Android, "口袋里的手机");
+    page.SignIn();
+    page.Get("showDevices");
+    CHECK(page.State()["devices"]["problem"].is_null() && page.State()["devices"]["problemKind"].is_null());
+    page.device_secrets->Write("{\"version\":99}");
+    page.Get("showDevices");
+    CHECK_EQ(page.State()["devices"]["problemKind"], "newerData");
+    CHECK(page.State()["devices"]["problem"].is_string());
+}
+
+TEST(bridge, ADeviceThatNeverConfirmedCannotBringTheKey) {
+    const auto devices = std::make_shared<ContractSite>();
+    const Page first(devices, Platform::Android, "口袋里的手机"), second(devices, Platform::Linux, "书房的电脑");
+    for (const auto* one : {&first, &second}) {
+        one->SignIn();
+        one->Get("showDevices");
+        one->Get("setSync", {{"on", true}});
+    }
+    const auto text = [&] { return second.State()["devices"]["sync"]["text"]; };
+    const auto waiting = SettingsSyncState{SettingsSyncState::Kind::WaitingForKey};
+    EVENTUALLY(text() == device_link_text::Sync(waiting, false, true));
+    second.Get("showCode");
+    first.Get("scan", {{"text", second.State()["devices"]["pairing"]["code"]}});
+    EVENTUALLY(second.State()["devices"]["pairing"]["state"] == "asking");
+    first.bridge->Close();
+    second.Get("allowPairing");
+    REQUIRE(second.State()["devices"]["devices"].size() == 1);
+    CHECK_EQ(second.State()["devices"]["devices"][0]["status"], "waiting");
+    EVENTUALLY(second.State()["devices"]["sync"]["state"] == "waitingForKey");
+    CHECK_EQ_MSG(text(), device_link_text::Sync(waiting, false, true), "it still has to be paired");
 }
 
 TEST(bridge, WhatMakesNoSenseIsRefused) {
