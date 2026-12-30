@@ -327,16 +327,18 @@ class UserAccountContract {
     private void server(UserAccount account) throws Exception {
         java.lang.reflect.Field field=SetupActivity.class.getDeclaredField("account"); field.setAccessible(true); AccountPages pages=(AccountPages)field.get(activity);
         try(PracticeSite own=new PracticeSite()) {
-            String host=own.address.substring(7),title=account.words().optString("serverTitle"); check(!title.isEmpty() && text().contains(title),"the row is there before signing in");
+            // In the phone's language, whichever it is: the sentences are compared with what the page was given, never with a literal.
+            String host=own.address.substring(7),title=account.words().optString("serverTitle"),pitch=account.words().optString("ownServerPitch"); check(!title.isEmpty() && text().contains(title),"the row is there before signing in");
+            check(!pitch.isEmpty() && find("service.pitch")!=null && !((TextView)find("service.pitch")).getText().toString().equals(pitch),"the official service speaks of 犀术AI");
             tap("service.server"); until("the question",() -> pages.serverQuestion!=null && pages.serverQuestion.isShowing()); check(pages.serverField.length()==0,"nothing stands for the official service"); picture("04a-server-question");
             instrumentation.runOnMainSync(() -> { pages.serverField.setText(own.address); pages.serverQuestion.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick(); });
-            until("the user's own server",() -> !account.state().official && !account.state().busy && find("service.pitch")!=null && text().contains(account.words().optString("ownServerPitch")) && text().contains(host)); check(!text().contains("API Key"),"nothing of 犀术AI before signing in there"); picture("04b-own-server-signed-out");
+            until("the user's own server",() -> !account.state().official && !account.state().busy && find("service.pitch")!=null && ((TextView)find("service.pitch")).getText().toString().equals(pitch) && text().contains(host)); check(!text().contains("API Key") && !text().contains("API key"),"nothing of 犀术AI before signing in there"); picture("04b-own-server-signed-out");
             account.signIn(page -> { account.answer(answer(page)); return true; }); until("signed in there",() -> account.state().signedIn() && !account.state().busy && text().contains(PracticeSite.EMAIL) && find("service.server")!=null && find("service.signOut")!=null);
             check(find("service.membership")==null && find("account.member")==null,"no member on a server of the user's own"); check(find("service.ai.use")==null && find("service.ai.none")==null && find("service.ai.improve")==null && find("service.ai.notice")==null && find("service.ai.forget")==null,"and nothing of 犀术AI"); picture("04c-own-server-signed-in");
             // The field holds the address in use; emptied, it is the official service again.
             tap("service.server"); until("the question again",() -> pages.serverQuestion!=null && pages.serverQuestion.isShowing()); check(pages.serverField.getText().toString().equals(own.address),"the address in use stands in the field"); picture("04d-server-question-signed-in");
             instrumentation.runOnMainSync(() -> { pages.serverField.setText(""); pages.serverQuestion.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick(); });
-            until("the official service again",() -> account.state().official && !account.state().signedIn() && !account.state().busy && find("service.signIn")!=null && find("service.signIn").isEnabled() && text().contains("API Key")); until("the server was told",() -> own.asked("POST /api/account/token/revoke")==1);
+            until("the official service again",() -> account.state().official && !account.state().signedIn() && !account.state().busy && find("service.signIn")!=null && find("service.signIn").isEnabled() && find("service.pitch")!=null && !((TextView)find("service.pitch")).getText().toString().equals(pitch)); until("the server was told",() -> own.asked("POST /api/account/token/revoke")==1);
         }
     }
     /** Deleted in the browser. Coming back asks nothing: "我已注销" does, and then clears this phone. */
