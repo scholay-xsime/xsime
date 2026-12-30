@@ -77,7 +77,8 @@ All devices belong to one account. What leaves is encrypted on the device.
   front. The keyboard asks once shortly after it appears, never before its keys
   work, and nothing it does waits for an answer.
 - The paper-plane key sends the Buffer to the computer once one is paired, and
-  inserts as before when none is. Holding it shows the computers. The Buffer is
+  inserts as before when none is. Holding it shows the computers, which is the
+  page 电脑 of 信箱. The Buffer is
   emptied only when the text was handed over; what was written behind it meanwhile
   stays, and so does everything if the text was edited. A text that is refused after
   its field was left comes back into the empty Buffer of the next field that may have
@@ -85,7 +86,8 @@ All devices belong to one account. What leaves is encrypted on the device.
 - A text that waits for a connection goes out when the network returns. `UserAccount`
   listens for that only while one waits.
 - A text that arrives is kept by [DeviceInbox](app/src/main/java/org/scholay/rimes/android/DeviceInbox.java)
-  in `no_backup`, one file each, until the user deletes it. In the keyboard a tap
+  in `no_backup`, one file each, until the user deletes it. In the keyboard the
+  entry 信箱 shows a dot while one was not seen, and a tap on a text of its page 收件
   puts it into the Buffer; it never goes into an app by itself. The same text
   delivered twice is kept once.
 - [SyncedSettings](app/src/main/java/org/scholay/rimes/android/SyncedSettings.java)
@@ -123,8 +125,9 @@ leaves the own one at once; nothing is deleted.
 - Offline librime 1.17.0: simplified Pinyin, natural-code Shuangpin and Wubi 86.
   Default Pinyin; the last Chinese schema is remembered. English and numeric
   input remain available while Chinese resources initialize; failures show Retry.
-- The footer 中/英 control changes language. The candidate row's left settings icon opens
-  layout, Chinese schema and palette choices; its right layers icon toggles Buffer. There
+- The footer 中/英 control changes language. The idle candidate row holds the four
+  entries described under [The four entries](#the-four-entries): 键盘 opens layout, Chinese
+  schema and palette choices, and 缓冲区 opens Buffer. There
   are nine candidates per page, with tap selection and previous/next buttons.
   Composing text is displayed through the host's `InputConnection` when Buffer
   is off, and in the Buffer input rail when it is on. Hosts that publish `TYPE_NULL`
@@ -155,12 +158,44 @@ leaves the own one at once; nothing is deleted.
   Android hosts may finish and retain the already displayed preedit in the *old*
   editor before disconnecting it. XSIME never replays it into the next editor.
 
+## The four entries
+
+One rule: the top row chooses where, the left column chooses what, the right side
+is the content, and the paper plane sends away.
+
+With nothing being composed, the candidate row holds four entries, of which exactly
+one is selected: **键盘 · 缓冲区 · 胶囊 · 信箱** (Keyboard, Buffer, Capsule, Mailbox on
+an English system). While the user composes, candidates take the row as before,
+with the pet at its left and the mark of the Buffer at its right.
+
+| Entry | Tap | Tap again, or hold |
+|---|---|---|
+| 键盘 | plain typing: Buffer off, panels closed. Every new field starts here | the keyboard's settings, as a panel |
+| 缓冲区 | Buffer on, with the tool it was last used with. The keys stay | the list of Buffer tools |
+| 胶囊 | a panel; its one page is 剪贴板, the local clipboard | closes the panel |
+| 信箱 | a panel with the pages 收件 (texts that came) and 电脑 (the computers to send to, or what to do before one can) | closes the panel |
+
+- A panel covers the key surface and has a **ribbon**: a 44 dp column of icons at the
+  left, the selected one highlighted, each with a description for TalkBack, and the
+  content to its right. A host's own settings, where it has any, is a gear pinned at
+  the bottom of the column ([KeyboardRibbon](app/src/main/java/org/scholay/rimes/android/KeyboardRibbon.java)).
+  The selected entry, or 键盘, closes a panel. A Buffer that was opened only for a panel
+  and left empty is closed with it.
+- The keyboard's settings have the pages 宠物与皮肤, 键位与方案, 打字统计 and 更多操作
+  (emoji, Insert all, Clear Buffer, paste the clipboard into Buffer, the system keyboard picker).
+- Buffer keeps the keys, so it has no ribbon. The button at the left of its lower row
+  shows the tool in use: the plain Buffer or a plug-in. A tap unfolds the user's tools
+  beside it, with 插件 at the right end for the settings of all of them; picking the
+  tool in use returns to the plain Buffer, and holding a tool opens its settings, whose
+  ribbon is the same list. The tool is remembered until the keyboard's process ends.
+- A field that may have no Buffer (passwords, private fields) offers 键盘 alone.
+
 ## Keyboard layouts and appearance
 
-The candidate-row settings icon, Buffer appearance button and Setup open the
-layout and appearance chooser. The layout and theme are stored with the existing
+The entry 键盘, the pet in the Buffer area (held) and Setup open the
+layout and appearance pages. The layout and theme are stored with the existing
 schema/learning preferences; changing colors does not settle composition or reset
-Buffer. The chooser also exposes schema selection, Clear Buffer and the system
+Buffer. The page 更多操作 also exposes Clear Buffer and the system
 keyboard picker. There is no persistent toolbar or separate 20 dp preedit row.
 A 28 dp status row appears only during preparation, failure or pending delivery.
 
@@ -216,20 +251,21 @@ independent of their hit areas. Nine-key Return spans two visible rows (98 / 69 
 - **18 palettes** mirror iOS: native, Rhino, hermit crab, kitten, puppy, piglet,
   dog, poodle, pig, rabbit, crab, penguin, fox, panda, turtle, octopus, frog and
   chick. Every palette has light/dark colors, functional caps and visible press
-  feedback. Palette names and colors are retained; controls use one pinned Lucide vector family. Tap the top-left pet to cycle through the 18 skins; hold it to open the pet chooser, then select Key layout & schema for input options. The animal skins move while the keyboard is open, with a coloured light while a plug-in works, finishes or fails; they stand still when the system animations are off. **宠物轮换** in the app chooses which of them take turns.
+  feedback. Palette names and colors are retained; controls use one pinned Lucide vector family. Tap the pet to cycle through the 18 skins; hold it to open the keyboard's settings at the pet chooser. The pet stands in the Buffer area, and at the left of the candidates while Buffer is off. The animal skins move while the keyboard is open, with a coloured light while a plug-in works, finishes or fails; they stand still when the system animations are off. **宠物轮换** in the app chooses which of them take turns.
 - **Buffer's two rows** match the iOS source/output positions: ordinary Buffer
   has source above statistics; a selected plugin has output above source. Send
-  stays at the upper right; settings, the optional Run button and plugin selector
-  occupy the lower row. The duplicate edit and close buttons have been removed; explicit paste and clear remain in the pet panel. Only one pet control is visible while Buffer is open. Long-press Send inserts all ordinary Buffer blocks.
+  stays at the upper right; the tool button, the optional Run button and plugin settings
+  occupy the lower row. The duplicate edit and close buttons have been removed; explicit paste and clear remain in the keyboard's settings, on the page 更多操作. Only one pet control is visible while Buffer is open. Long-press Send inserts all ordinary Buffer blocks.
   A confirmed block has its own rounded chip, and preedit stays in the active chip. Visual block gaps never become spaces in delivered text. Near
   the 16,384-unit limit only visible chips are drawn; unchanged confirmed blocks
   are not remeasured when composition changes. Target loss clears both drawing
   and accessibility projections.
 - Candidate refreshes reuse the keyboard surface. Candidates are plain text with
   press feedback, natural widths and horizontal scrolling. With no composition,
-  candidates or held chord, this row shows the five iOS Buffer plugin shortcuts:
-  翻译, 快问, 润色, 作诗 and 画画. Each is 68 × 30 dp with a 6 dp gap.
-  Tap enables Buffer and selects the plugin; tapping it again returns to ordinary
+  candidates or held chord, this row shows the four entries. The Buffer plugin shortcuts
+  (翻译, 快问, 润色, 作诗 and 画画 by default, each 68 × 30 dp with a 6 dp gap) unfold
+  from the tool button of the Buffer area.
+  A tap selects the plugin; tapping it again returns to ordinary
   Buffer. Long-press opens its settings; switching keeps source blocks intact.
   Translation defaults to the bundled local Chinese–English dictionary. Configure
   an OpenAI-compatible provider in the main app for real AI and optional contextual AI translation;
@@ -334,13 +370,12 @@ UTF-16 units. Ordinary Buffer retains its existing next/all block delivery behav
 
 “Learn words on this device” in Setup is on by default. Rime candidate selections,
 including Buffer selections, update local user dictionaries. There is no complete
-input-history log, and learned words are never synchronized. Open Buffer and tap its paste button
-to explicitly read the current clipboard text; it is appended as a preserved block,
+input-history log, and learned words are never synchronized. In the keyboard's settings, 粘贴剪贴板文字 on the page 更多操作
+explicitly reads the current clipboard text; it is appended as a preserved block,
 without inserting into the host or running a plugin. Empty/non-text and over-capacity
 clips leave the draft intact. Composition, private fields, hidden keyboards and
 changed targets cannot read or apply a paste. There is no clipboard monitoring.
-The keyboard settings also offer **Local clipboard**, or hold the Buffer paste
-button to open it. **Collect current text** explicitly saves plain text in
+**Local clipboard** is the page 剪贴板 of the entry 胶囊. **Collect current text** explicitly saves plain text in
 `no_backup/text-clipboard/history-v1.json`: at most 40 entries, 16 KiB each and
 128 KiB total, exact duplicates move to the front and oldest entries are evicted.
 Entries can be deleted or cleared and tapped into Buffer; no AI or host insertion
