@@ -28,19 +28,23 @@ import XCTest
         let demo = DeviceLinkDemo(phoneInbox: store), devices = KeyboardDevices(inbox: store, defaults: defaults) { _ in demo.phone.link }
         await demo.pair()
         let (window, controller) = host(devices); defer { window.isHidden = true }
-        let key = try XCTUnwrap(controller.developmentShortcuts.subviews.first { $0.accessibilityIdentifier == "keyboard.shortcut.inbox" } as? UIButton)
-        XCTAssertTrue(key.isHidden)
-        let plugins = controller.developmentShortcuts.buttons.map { $0.button.convert($0.button.bounds, to: controller.view) }
+        // 信箱 is always in the row; a dot on it says that something new has come in.
+        let entries = controller.developmentEntries, mailbox = entries.button(.mailbox)
+        XCTAssertFalse(entries.isHidden); XCTAssertFalse(mailbox.showsDot)
+        let caps = entries.caps.map { $0.button.convert($0.button.bounds, to: controller.view) }
 
         let phone = await demo.computer.link.currentState.phones.first?.id
         _ = try await demo.computer.link.send("明天见。\n带伞", title: "", to: try XCTUnwrap(phone))
         try await waitUntil { devices.unread == 1 }
         window.layoutIfNeeded()
-        XCTAssertFalse(key.isHidden); XCTAssertEqual(key.title(for: .normal), "1")
-        XCTAssertEqual(controller.developmentShortcuts.buttons.map { $0.button.convert($0.button.bounds, to: controller.view) }, plugins, "A text coming in must not move the plugins under a finger")
+        XCTAssertTrue(mailbox.showsDot); XCTAssertEqual(mailbox.accessibilityLabel, L("信箱，1 条新的", "Mailbox, 1 new"))
+        XCTAssertEqual(entries.caps.map { $0.button.convert($0.button.bounds, to: controller.view) }, caps, "A text coming in must not move the entries under a finger")
 
         controller.developmentBuffer("前后"); controller.developmentBufferCursor(1)
-        controller.developmentOpenInbox(); window.layoutIfNeeded()
+        mailbox.sendActions(for: .touchUpInside); window.layoutIfNeeded()
+        XCTAssertEqual(controller.developmentSelectedEntry, .mailbox); XCTAssertTrue(mailbox.isSelected)
+        XCTAssertEqual(controller.developmentPanel?.ribbon.buttons.map(\.item.id), ["inbox", "computers"])
+        XCTAssertEqual(controller.developmentPanel?.ribbon.selected, "inbox")
         let panel = try XCTUnwrap(controller.developmentInboxPanel)
         XCTAssertEqual(store.items().map(\.isNew), [false])
         XCTAssertEqual(controller.developmentBufferSource.text, "前后")
@@ -48,9 +52,10 @@ import XCTest
         XCTAssertEqual(controller.developmentBufferSource.text, "前明天见。\n带伞后")
         XCTAssertNil(controller.developmentInboxPanel); XCTAssertNil(controller.developmentPanel)
         XCTAssertTrue(controller.layoutProxy.native.text.isEmpty)
+        XCTAssertEqual(controller.developmentSelectedEntry, .buffer)
         // It stays in the inbox until the user deletes it.
         XCTAssertEqual(store.items().count, 1)
-        XCTAssertTrue(key.isHidden)
+        XCTAssertFalse(mailbox.showsDot)
     }
 
     func testATextTooLongForTheBufferIsLeftOutAndSaysSo() throws {
@@ -160,14 +165,57 @@ import XCTest
 
     func testNothingIsOfferedToSomebodyWhoIsNotSignedIn() throws {
         let (window, controller) = host(local(), signedIn: false); defer { window.isHidden = true }
-        controller.developmentBuffer("草稿"); controller.developmentOpenSettings(); window.layoutIfNeeded()
-        XCTAssertFalse(chips(controller).contains("inbox"))
+        controller.developmentBuffer("草稿"); window.layoutIfNeeded()
         XCTAssertTrue(controller.developmentSendKey.isHidden)
+        // 信箱 is in the row all the same. Both of its pages say what signing in is for, and offer nothing.
+        let signIn = DeviceLinkText.signInFirst(chinese: L("zh", "en") == "zh")
+        controller.developmentEntries.button(.mailbox).sendActions(for: .touchUpInside); window.layoutIfNeeded()
+        func label(_ id: String) -> UILabel? { controller.developmentInboxPanel?.subviews.first { $0.accessibilityIdentifier == id } as? UILabel }
+        XCTAssertEqual(label("keyboard.inbox.empty")?.text, signIn); XCTAssertEqual(label("keyboard.inbox.empty")?.isHidden, false)
+        controller.developmentTurnRibbon("computers"); window.layoutIfNeeded()
+        XCTAssertEqual(controller.developmentPanel?.ribbon.selected, "computers")
+        XCTAssertTrue(chips(controller).isEmpty)
         controller.developmentClosePanel()
         // What came in before the user signed out can still be read.
         try receive("a", "旧的"); controller.developmentDevices(local(), signedIn: false)
-        controller.developmentOpenSettings(); window.layoutIfNeeded()
-        XCTAssertTrue(chips(controller).contains("inbox"))
+        controller.developmentOpenInbox(); window.layoutIfNeeded()
+        let table = try XCTUnwrap(controller.developmentInboxPanel?.subviews.first { $0 is UITableView } as? UITableView)
+        XCTAssertEqual(table.numberOfRows(inSection: 0), 1); XCTAssertFalse(table.isHidden)
+    }
+
+    func testTheComputersPageSaysWhereToPairUntilThereIsAComputer() async throws {
+        let demo = DeviceLinkDemo(), devices = KeyboardDevices(inbox: store, defaults: defaults) { _ in demo.phone.link }
+        let (window, controller) = host(devices); defer { window.isHidden = true }
+        try await waitUntil { devices.state.isLoaded }
+        controller.developmentBuffer("发到电脑"); controller.developmentOpenInbox(); controller.developmentTurnRibbon("computers"); window.layoutIfNeeded()
+        XCTAssertEqual(controller.developmentSelectedEntry, .mailbox)
+        XCTAssertEqual(controller.developmentPanel?.ribbon.selected, "computers")
+        XCTAssertTrue(chips(controller).isEmpty)
+        var labels: [String] = []
+        func collect(_ view: UIView) { if let label = view as? UILabel, let text = label.text { labels.append(text) }; view.subviews.forEach(collect) }
+        collect(try XCTUnwrap(controller.developmentPanel))
+        XCTAssertTrue(labels.contains { $0.contains(L("我的 → 我的设备", "Me → My devices")) }, "\(labels)")
+    }
+
+    func testTheComputersPageSendsWhatThePlaneKeyWould() async throws {
+        let theirs = Received(), demo = DeviceLinkDemo(computerInbox: theirs)
+        let devices = KeyboardDevices(inbox: store, defaults: defaults) { _ in demo.phone.link }
+        await demo.pair()
+        let (window, controller) = host(devices); defer { window.isHidden = true }
+        try await waitUntil { devices.computers.count == 1 }
+        controller.developmentBuffer("发到电脑。"); window.layoutIfNeeded()
+        controller.developmentEntries.button(.mailbox).sendActions(for: .touchUpInside)
+        controller.developmentTurnRibbon("computers"); window.layoutIfNeeded()
+        // One chip for each computer, by name.
+        XCTAssertEqual(controller.developmentPanel?.chips.map(\.item.title), ["书房的 Mac"])
+        try XCTUnwrap(controller.developmentPanel?.chips.first).sendActions(for: .touchUpInside)
+        try await waitUntil { controller.developmentBufferSource.text.isEmpty }
+        for _ in 0..<100 where await theirs.texts.isEmpty { try await Task.sleep(nanoseconds: 50_000_000) }
+        let texts = await theirs.texts
+        XCTAssertEqual(texts.map(\.text), ["发到电脑。"])
+        XCTAssertTrue(controller.layoutProxy.native.text.isEmpty, "It goes to the computer, not into the app")
+        // Sending puts the panel away; the Buffer stays for the next sentence.
+        XCTAssertNil(controller.developmentPanel); XCTAssertEqual(controller.developmentSelectedEntry, .buffer)
     }
 
     // MARK: Sending

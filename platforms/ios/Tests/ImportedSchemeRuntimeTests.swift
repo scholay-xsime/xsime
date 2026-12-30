@@ -79,7 +79,7 @@ import RimesCore
         XCTAssertEqual(controller.developmentImportedSelection, selection, "Real Wanxiang resources loaded without falling back to built-in Pinyin.")
         XCTAssertEqual(controller.layoutViews.keys.standardMode, .qwerty)
         XCTAssertEqual(controller.layoutViews.keys.developmentKeyFrames.count, 26)
-        let menu = try XCTUnwrap(controller.layoutViews.settings.menu)
+        let menu = try XCTUnwrap(controller.developmentKeyboardMenu)
         let layout = try XCTUnwrap(menu.children.compactMap { $0 as? UIMenu }.first { menu in
             menu.children.contains { ($0 as? UIAction)?.title == "26 键 · QWERTY" }
         })

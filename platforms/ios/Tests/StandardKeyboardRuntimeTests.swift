@@ -93,7 +93,7 @@ import RimesCore
                 return []
             }
         }
-        let menu = try XCTUnwrap(keyboard.layoutViews.settings.menu)
+        let menu = try XCTUnwrap(keyboard.developmentKeyboardMenu)
         let choices = actions(menu)
         return (try XCTUnwrap(choices.first { $0.title == "26 键 · QWERTY" }),
                 try XCTUnwrap(choices.first { $0.title == "9 键 · 全拼" }))
