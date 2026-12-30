@@ -101,6 +101,16 @@ public final class RimesInputMethodService extends InputMethodService {
     private final java.util.Set<String> freshTexts=new java.util.HashSet<>();
     private KeyButton inboxButton,inboxAction,sendAction;
     private boolean sending,sentMark;
+    /** What is on its way to a computer. */
+    private static final class Outgoing {
+        final BufferSession.Capture source;
+        /** The field was left while the Buffer still held it. */
+        boolean left;
+        Outgoing(BufferSession.Capture source) { this.source=source; }
+    }
+    private Outgoing outgoing;
+    /** The first of the refused texts, while it stands in this field's Buffer. */
+    private BufferSession.Capture returned;
     private long refreshedAt;
     private final Runnable endSentMark=() -> { sentMark=false; render(); };
     private final Runnable refreshDevices=this::refreshDevices;
@@ -265,6 +275,7 @@ public final class RimesInputMethodService extends InputMethodService {
         }
         // Later than the keys, and never something they wait for.
         main.removeCallbacks(refreshDevices); if(!privateField && !directOnly) main.postDelayed(refreshDevices,400);
+        putBack();
         render();
     }
     private String effectiveSchema() {
@@ -471,7 +482,8 @@ public final class RimesInputMethodService extends InputMethodService {
         cancelChord(); appearanceOpen=false; pluginSettingsOpen=false; activePlugin=null; punctuationOpen=false;
         hostPreedit=""; target=null; hostComposing=false; composingStart=-1; selection=-1; selectionStart=-1;
         epoch.revoke(); pending=0; expectedSelections.clear(); snapshot=RimeEngine.Snapshot.EMPTY; retained=""; retainedResults.clear();
-        buffer.finishTarget(); if(metrics!=null) { metrics.setText(""); metrics.setContentDescription(null); } if(bufferRail!=null) bufferRail.clearProjection(); if(pluginOutput!=null) pluginOutput.clearProjection(); resetEngine(); render();
+        if(outgoing!=null && buffer.beginsWith(outgoing.source)) outgoing.left=true;
+        settleReturned(); returned=null; buffer.finishTarget(); if(metrics!=null) { metrics.setText(""); metrics.setContentDescription(null); } if(bufferRail!=null) bufferRail.clearProjection(); if(pluginOutput!=null) pluginOutput.clearProjection(); resetEngine(); render();
     }
     static boolean isPassword(EditorInfo info) {
         int kind=info.inputType&InputType.TYPE_MASK_CLASS, variation=info.inputType&InputType.TYPE_MASK_VARIATION;
@@ -892,18 +904,34 @@ public final class RimesInputMethodService extends InputMethodService {
         final boolean answer=activePlugin!=null; final PluginSession.Snapshot result=pluginSession.snapshot(buffer); final BufferSession.Capture source=buffer.capture();
         if(source==null || answer && result.status!=PluginSession.Status.READY) return;
         final String text=answer?result.output:source.text,plugin=activePlugin; if(text.isEmpty()) return;
-        closeDevices(); cancelChord(); appearanceOpen=false; sending=true;
+        final UserAccount account=devices().account(); final boolean ai=answer?aiWrote(result):returned!=null && account.unsent.peek().ai && buffer.beginsWith(returned);
+        if(returned!=null) { account.unsent.poll(); returned=null; }
+        closeDevices(); cancelChord(); appearanceOpen=false; sending=true; final Outgoing mine=outgoing=new Outgoing(source);
         final Runnable slow=() -> { if(sending && isInputViewShown()) notice("正在发送到“"+computer.name+"”…"); }; main.postDelayed(slow,1_000);
-        devices().account().send(text,answer && aiWrote(result)?"AI 生成":"",computer.id,(outcome,message) -> {
-            main.removeCallbacks(slow); sending=false; if(destroyed) return;
-            // The Buffer lets go of it only once it has been handed over, and not if the user has gone on writing. It stays open: another sentence often follows.
-            if(outcome!=UserAccount.Outcome.REFUSED && buffer.isCurrent(source) && java.util.Objects.equals(plugin,activePlugin) && (!answer || text.equals(pluginSession.snapshot(buffer).output))) { buffer.acknowledge(source); invalidatePlugin(); }
+        devices().send(text,ai?"AI 生成":"",computer.id,(outcome,message) -> {
+            main.removeCallbacks(slow); sending=false; outgoing=null;
+            if(outcome==UserAccount.Outcome.REFUSED && mine.left) account.unsent.add(new KeyboardDevices.Unsent(text,ai));
+            if(destroyed) return;
+            // The Buffer lets go of it only once it has been handed over, and keeps what was written behind it meanwhile. It stays open: another sentence often follows.
+            if(outcome!=UserAccount.Outcome.REFUSED && java.util.Objects.equals(plugin,activePlugin) && (!answer || !buffer.isCurrent(source) || text.equals(pluginSession.snapshot(buffer).output)) && buffer.acknowledgeBeginning(source)) { invalidatePlugin(); if(!retained.isEmpty()) retryRetained(); }
             if(outcome==UserAccount.Outcome.SENT) { sentMark=true; if(insertNext!=null) insertNext.announceForAccessibility(message); main.removeCallbacks(endSentMark); main.postDelayed(endSentMark,1_200); }
             else notice(message);
+            if(isInputViewShown()) putBack();
             render();
         });
         render();
     }
+    /**
+     * A text that was refused after its field had been left comes back into the Buffer of the next field that may
+     * have one, if that is empty. It never goes into the app by itself, and stays until the user does something with it.
+     */
+    private void putBack() {
+        settleReturned(); java.util.ArrayDeque<KeyboardDevices.Unsent> unsent=devices().account().unsent;
+        if(returned!=null || unsent.isEmpty() || !ownsTarget() || !buffer.isPermitted() || privateField || directOnly || buffer.blockCount()!=0 || activePlugin!=null || pending!=0 || snapshot.composing() || !retained.isEmpty() || chords!=null && chords.isChordActive()) return;
+        buffer.setEnabled(true); if(buffer.replaceImported(unsent.peek().text)) returned=buffer.capture(); else unsent.poll();
+    }
+    /** Once the user has used, changed or deleted it, it is an ordinary text in the Buffer. */
+    private void settleReturned() { if(returned!=null && !buffer.isCurrent(returned)) { devices().account().unsent.poll(); returned=null; } }
     private void renderDevices() {
         KeyboardDevices.Sending now=devices().sending(); boolean ready=now.ready(),usable=!privateField && !directOnly; KeyButton plane=(KeyButton)insertNext;
         plane.icon(sentMark?KeyboardIcon.CHECK:KeyboardIcon.PAPER_PLANE); if(ready && sending) plane.setEnabled(false);

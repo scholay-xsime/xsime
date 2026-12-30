@@ -9,7 +9,7 @@ import java.util.Objects;
  * What the keyboard shows of the user's own devices: which computers the plane key can send to, and
  * how many texts have come. It only looks at what the account has in memory; nothing here waits.
  */
-final class KeyboardDevices {
+class KeyboardDevices {
     /** What the plane key does with the Buffer now. */
     static final class Sending {
         enum Kind {
@@ -25,7 +25,7 @@ final class KeyboardDevices {
         final DeviceState.Device direct;
         /** The first for a key, the second for a message. */
         final String brief,reason;
-        private Sending(Kind kind,List<DeviceState.Device> computers,DeviceState.Device direct,String brief,String reason) { this.kind=kind; this.computers=computers; this.direct=direct; this.brief=brief; this.reason=reason; }
+        Sending(Kind kind,List<DeviceState.Device> computers,DeviceState.Device direct,String brief,String reason) { this.kind=kind; this.computers=computers; this.direct=direct; this.brief=brief; this.reason=reason; }
         private static Sending blocked(String brief,String reason) { return new Sending(Kind.BLOCKED,Collections.emptyList(),null,brief,reason); }
         private static Sending blocked(String reason) { return blocked(reason,reason); }
         boolean ready() { return kind==Kind.READY; }
@@ -40,6 +40,15 @@ final class KeyboardDevices {
     private Sending known;
     KeyboardDevices(Context context) { this.context=context; note=new BuiltInAi(context); }
     UserAccount account() { return UserAccount.of(context); }
+    void send(String text,String title,String computer,UserAccount.Sent sent) { account().send(text,title,computer,sent); }
+
+    /** A text that went nowhere, and whose field was left before that was known. In memory only. */
+    static final class Unsent {
+        final String text;
+        /** It is an answer of an AI, and is sent as one the next time too. */
+        final boolean ai;
+        Unsent(String text,boolean ai) { this.text=text; this.ai=ai; }
+    }
 
     /** Whether somebody is signed in, from the keyboard's own note. */
     boolean signedIn() { return note.note().signedIn; }

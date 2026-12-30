@@ -78,7 +78,10 @@ All devices belong to one account. What leaves is encrypted on the device.
   work, and nothing it does waits for an answer.
 - The paper-plane key sends the Buffer to the computer once one is paired, and
   inserts as before when none is. Holding it shows the computers. The Buffer is
-  emptied only when the text was handed over and has not changed since.
+  emptied only when the text was handed over; what was written behind it meanwhile
+  stays, and so does everything if the text was edited. A text that is refused after
+  its field was left comes back into the empty Buffer of the next field that may have
+  one. Until then it is in memory only.
 - A text that arrives is kept by [DeviceInbox](app/src/main/java/org/scholay/rimes/android/DeviceInbox.java)
   in `no_backup`, one file each, until the user deletes it. In the keyboard a tap
   puts it into the Buffer; it never goes into an app by itself. The same text

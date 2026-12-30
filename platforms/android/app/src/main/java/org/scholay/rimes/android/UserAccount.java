@@ -108,6 +108,8 @@ final class UserAccount implements ServiceCore.Host {
     /** What the settings that sync were when the core last heard of them. */
     private volatile String told="";
     private final Object attending=new Object();
+    /** On the main thread: texts that were refused after their field had been left, for the next field with a Buffer. */
+    final java.util.ArrayDeque<KeyboardDevices.Unsent> unsent=new java.util.ArrayDeque<>();
     private volatile JSONObject words=new JSONObject();
     private volatile ServiceCore core;
     private volatile long askedAt;
