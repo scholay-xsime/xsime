@@ -4,6 +4,10 @@ import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -26,14 +30,20 @@ import org.scholay.xsime.service.ServiceCore;
 import org.scholay.xsime.service.UrlHttpClient;
 
 /**
- * The account at xsime.com, for the app's pages and for 犀术AI in the keyboard: the one
- * {@link ServiceCore} of this process. The app and the keyboard are the same process; no other one
+ * The account at xsime.com and this phone among the user's devices, for the app's pages and for the
+ * keyboard: the one {@link ServiceCore} of this process. The app and the keyboard are the same process; no other one
  * may have it. Everything that can wait runs on threads of its own, and nothing is loaded before a
  * page or a question needs it, so typing never depends on any of this. Main-thread callers only
  * read {@link #state}. Nothing here is logged.
  */
 final class UserAccount implements ServiceCore.Host {
-    interface Listener { void accountChanged(); }
+    interface Listener {
+        void accountChanged();
+        /** {@link #devices()} is a new one. */
+        default void devicesChanged() {}
+        /** A text came into 信箱, was seen or was deleted. */
+        default void inboxChanged() {}
+    }
     /** Shows a page of the service. False when nothing can. */
     interface Browser { boolean open(String url); }
 
@@ -85,12 +95,27 @@ final class UserAccount implements ServiceCore.Host {
     private final HttpClient http;
     private final ServiceCore.Secrets secrets;
     private final BuiltInAi builtIn;
+    private final DeviceInbox inbox;
+    private final SharedPreferences preferences;
+    private final SyncedSettings synced;
+    private final SharedPreferences.OnSharedPreferenceChangeListener chosen=this::chosen;
     private final Handler main=new Handler(Looper.getMainLooper());
     private final ExecutorService work=Executors.newCachedThreadPool(task -> { Thread thread=new Thread(task,"XSIME-account"); thread.setDaemon(true); return thread; });
     private final List<Listener> listeners=new ArrayList<>();
     /** Held while the state is read and replaced, never on the main thread. */
     private final Object reading=new Object();
     private volatile State state=new State(new JSONObject());
+    private volatile DeviceState devices=new DeviceState(new JSONObject());
+    /** Whether the app is in front. Then the connection to the other devices stays open. */
+    private volatile boolean front;
+    /** What the settings that sync were when the core last heard of them. */
+    private volatile String told="";
+    private final Object attending=new Object();
+    /** Held while listening for the network begins or ends. The callback is there only while a text waits for a connection. */
+    private final Object watching=new Object();
+    private volatile ConnectivityManager.NetworkCallback network;
+    /** On the main thread: texts that were refused after their field had been left, for the next field with a Buffer. */
+    final java.util.ArrayDeque<KeyboardDevices.Unsent> unsent=new java.util.ArrayDeque<>();
     private volatile JSONObject words=new JSONObject();
     private volatile ServiceCore core;
     private volatile long askedAt;
@@ -100,6 +125,9 @@ final class UserAccount implements ServiceCore.Host {
     UserAccount(Context context,File folder,String address,HttpClient http,ServiceCore.Secrets secrets) {
         if(!mainProcess()) throw new IllegalStateException("The account belongs to the main process");
         this.context=context; this.folder=folder; this.address=address; this.http=http; this.secrets=secrets; builtIn=new BuiltInAi(context);
+        // Beside the core's own folder, and like it neither backed up nor carried over to another phone.
+        inbox=new DeviceInbox(new File(folder.getParentFile(),folder.getName()+"-inbox"),() -> tell(Listener::inboxChanged));
+        preferences=context.getSharedPreferences(KeyboardSettings.PREFERENCES_NAME,Context.MODE_PRIVATE); synced=new SyncedSettings(preferences); preferences.registerOnSharedPreferenceChangeListener(chosen);
     }
     /** RimeSchemesActivity has a process of its own, named after the package and a colon. */
     private static boolean mainProcess() {
@@ -111,25 +139,42 @@ final class UserAccount implements ServiceCore.Host {
     }
 
     State state() { return state; }
+    DeviceState devices() { return devices; }
+    DeviceInbox inbox() { return inbox; }
     /** The sentences that never change. Read with the first state; empty until then, when no page needs them. */
     JSONObject words() { return words; }
     boolean chinese() { return SettingsActivity.chinese(context); }
-    /** On the main thread, after {@link #state} is a new one. */
+    /** On the main thread, after something is a new one. */
     void observe(Listener listener) { synchronized(listeners) { listeners.add(listener); } }
     void forget(Listener listener) { synchronized(listeners) { listeners.remove(listener); } }
 
     // For the pages. Each returns at once; what came of it is in the state.
 
+    /** The app is in front. */
+    void arrive() { front=true; attend(); lookAtInbox(); }
     /**
-     * The app is in front. Without a sign-in this only looks into the phone's own store. What could
+     * A page wants to know who is signed in. Without a sign-in this only looks into the phone's own store. What could
      * not be found out is asked again at once, what is known only when it is old.
      */
-    void come() { State now=state; if(askedAt==0 || now.error!=null || now.signedIn() && !now.aiKnown || SystemClock.elapsedRealtime()-askedAt>STALE_MILLIS) load(); }
+    void come() {
+        State now=state;
+        if(askedAt==0 || now.error!=null || now.signedIn() && !now.aiKnown || SystemClock.elapsedRealtime()-askedAt>STALE_MILLIS) load();
+    }
     void load() { askedAt=Math.max(1,SystemClock.elapsedRealtime()); run("load"); }
     /** The page 服务与账号 has come into view. */
-    void show() { run("showAccount"); }
+    void show() { visit("showAccount"); }
+    /** Both visits connect this phone, and may do so only after the user has left the app. */
+    private void visit(String name) { work.execute(() -> { ServiceCore open=open(); if(open!=null) call(open,name,new JSONObject()); if(!front) attend(); }); }
     /** The app is out of sight: nothing has to be connected for it. */
-    void rest() { ServiceCore open=core; if(open!=null) work.execute(() -> call(open,"stop",new JSONObject())); }
+    void rest() { front=false; attend(); }
+    /** Connects this phone to the user's others while the app is in front, if it ever was one of them. */
+    private void attend() {
+        work.execute(() -> { synchronized(attending) {
+            if(!front) { ServiceCore open=core; if(open!=null) call(open,"stop",new JSONObject()); watchNetwork(); return; }
+            ServiceCore open=wasDevice()?open():null; if(open!=null) call(open,"start",new JSONObject());
+        } });
+    }
+    private boolean wasDevice() { return new File(folder,"devices").exists(); }
     void clearError() { run("clearError"); }
     void signOut() { run("signOut"); }
     void deleteAccount(String password,Consumer<Boolean> done) { ask("deleteAccount",json("password",password),done); }
@@ -168,7 +213,93 @@ final class UserAccount implements ServiceCore.Host {
         catch(ActivityNotFoundException | SecurityException none) { return false; }
     }
 
+    // This phone and the user's others.
+
+    /** 我的设备, 信箱 or 设置同步 has come into view. */
+    void showDevices() { visit("showDevices"); }
+    void rename(String name) { run("rename",json("name",name)); }
+    void remove(String device) { run("remove",json("device",device)); }
+    /** What the camera read: a key that works once. It goes to the core and nowhere else. */
+    void scan(String code,Runnable asked) { ask("scan",json("text",code),done -> asked.run()); }
+    void closePairing() { run("closePairing"); }
+    void sync(boolean on,Runnable done) { ask("setSync",json("on",on),ignored -> done.run()); }
+    void resetSync() { run("resetSync"); }
+    /** @param done with null, or with what went wrong. */
+    void clearSync(Consumer<String> done) {
+        work.execute(() -> { ServiceCore open=open(); JSONObject failure=open==null?new JSONObject():call(open,"clearSync",new JSONObject()).optJSONObject("error"); String message=failure==null?null:failure.optString("message"); main.post(() -> done.accept(message)); });
+    }
+    /** Reads which texts there are, without asking the service. */
+    void lookAtInbox() { work.execute(this::readInbox); }
+    /** That there is nothing is news too, the first time. */
+    private void readInbox() { boolean first=!inbox.isRead(); inbox.reload(); if(first && inbox.items().isEmpty()) tell(Listener::inboxChanged); }
+    void markSeen(List<DeviceInbox.Item> items) { List<DeviceInbox.Item> shown=new ArrayList<>(items); work.execute(() -> inbox.markSeen(shown)); }
+    /** @param done false when something is still there. */
+    void delete(List<DeviceInbox.Item> items,Consumer<Boolean> done) {
+        List<DeviceInbox.Item> gone=new ArrayList<>(items);
+        work.execute(() -> {
+            boolean wasFull=inbox.isFull(),deleted=inbox.remove(gone); main.post(() -> done.accept(deleted));
+            if(wasFull && !inbox.isFull()) { ServiceCore open=open(); if(open!=null) call(open,"inboxHasRoom",new JSONObject()); }
+        });
+    }
+    private void chosen(SharedPreferences changed,String key) {
+        if(!SyncedSettings.concerns(key)) return;
+        work.execute(() -> {
+            if(KeyboardSettings.KEY_TRANSLATION_DIRECTION.equals(key)) synced.directionChosen();
+            ServiceCore open=core; if(open==null) return;
+            try { if(synced.read().toString().equals(told)) return; } catch(JSONException damaged) { return; }
+            call(open,"settingsChanged",new JSONObject());
+        });
+    }
+
     // For the keyboard.
+
+    private static final String COULD_SEND="devices_could_send_v1",LAST_COMPUTER="devices_last_computer_v1";
+    /** One round with the service: takes in what waits there and sends what could not be sent before. */
+    void refreshDevices() { work.execute(() -> { readInbox(); ServiceCore open=open(); if(open!=null) call(open,"refresh",new JSONObject()); watchNetwork(); }); }
+    /**
+     * Listens for the network while a text waits for it, and only then. Without the app in front the core
+     * does nothing by itself. Once this process is gone, the keyboard sends the text when it next appears.
+     */
+    private void watchNetwork() {
+        synchronized(watching) {
+            boolean waits=!closed && devices.waits(); if(waits==(network!=null)) return;
+            ConnectivityManager networks=context.getSystemService(ConnectivityManager.class);
+            try {
+                if(waits) { ConnectivityManager.NetworkCallback next=new Returning(); networks.registerDefaultNetworkCallback(next); network=next; }
+                else { ConnectivityManager.NetworkCallback last=network; network=null; networks.unregisterNetworkCallback(last); }
+            } catch(RuntimeException refused) { /* The next opening of the keyboard sends it. */ }
+        }
+    }
+    /** Called on a thread of the system's, never the main one. */
+    private final class Returning extends ConnectivityManager.NetworkCallback {
+        private Network checked; private boolean busy,again;
+        @Override public void onAvailable(Network network) { sendWaiting(); }
+        /** A network that asks for a sign-in first is there before anything gets through. */
+        @Override public void onCapabilitiesChanged(Network network,NetworkCapabilities can) { if(can.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) && !network.equals(checked)) { checked=network; sendWaiting(); } }
+        private synchronized void sendWaiting() {
+            if(busy) { again=true; return; } busy=true;
+            work.execute(() -> { do { ServiceCore open=core; if(open!=null && devices.waits()) call(open,"refresh",new JSONObject()); } while(more()); watchNetwork(); });
+        }
+        private synchronized boolean more() { boolean once=again && devices.waits(); again=false; busy=once; return once; }
+    }
+    /** Whether a text could be sent to a computer when that was last known: what the plane key does has to be clear before the devices have been read. */
+    boolean couldSend() { return preferences.getBoolean(COULD_SEND,false); }
+    /** The one a text went to last. Null before that, or once that computer has gone. */
+    DeviceState.Device lastComputer() { String last=preferences.getString(LAST_COMPUTER,null); for(DeviceState.Device computer:devices.computers) if(computer.id.equals(last)) return computer; return null; }
+
+    /** How a text fared. The user has to keep it only after REFUSED. */
+    enum Outcome { SENT,WAITING,REFUSED }
+    interface Sent { void done(Outcome outcome,String message); }
+    /** Hands a text over for one of the user's computers. SENT: it is there or on its way. WAITING: it is kept, to be sent later. REFUSED: it went nowhere. */
+    void send(String text,String title,String computer,Sent sent) {
+        JSONObject letter=json("text",text); put(letter,"title",title); put(letter,"device",computer);
+        work.execute(() -> {
+            ServiceCore open=open(); JSONObject answer=open==null?json("error",json("message",state.error)):call(open,"send",letter),failure=answer.optJSONObject("error"); DeviceState.Transfer transfer=new DeviceState.Transfer(failure==null?answer.optJSONObject("result"):new JSONObject());
+            Outcome outcome=transfer.isSent()?Outcome.SENT:transfer.isWaiting()?Outcome.WAITING:Outcome.REFUSED; if(outcome!=Outcome.REFUSED) preferences.edit().putString(LAST_COMPUTER,computer).apply();
+            main.post(() -> sent.done(outcome,failure==null?transfer.text:failure.optString("message")));
+            if(outcome==Outcome.WAITING) watchNetwork();
+        });
+    }
 
     interface Instruction { String read() throws Exception; }
     /**
@@ -210,7 +341,8 @@ final class UserAccount implements ServiceCore.Host {
         }
         return core;
     }
-    private void run(String name) { work.execute(() -> { ServiceCore open=open(); if(open!=null) call(open,name,new JSONObject()); }); }
+    private void run(String name) { run(name,new JSONObject()); }
+    private void run(String name,JSONObject arguments) { work.execute(() -> { ServiceCore open=open(); if(open!=null) call(open,name,arguments); }); }
     private void ask(String name,JSONObject arguments,Consumer<Boolean> done) {
         work.execute(() -> { ServiceCore open=open(); boolean success=open!=null && call(open,name,arguments).optBoolean("result"); main.post(() -> done.accept(success)); });
     }
@@ -224,7 +356,10 @@ final class UserAccount implements ServiceCore.Host {
     private static JSONObject json(String name,Object value) { JSONObject json=new JSONObject(); put(json,name,value); return json; }
     private static void put(JSONObject json,String name,Object value) { try { json.put(name,value); } catch(JSONException impossible) { throw new IllegalArgumentException(impossible); } }
     /** For a test: ends everything that is under way. */
-    void close() { ServiceCore open; synchronized(this) { synchronized(reading) { closed=true; } open=core; core=null; } if(open!=null) { call(open,"cancelSignIn",new JSONObject()); open.close(); } }
+    void close() {
+        preferences.unregisterOnSharedPreferenceChangeListener(chosen); ServiceCore open; synchronized(this) { synchronized(reading) { closed=true; } open=core; core=null; } if(open!=null) { call(open,"cancelSignIn",new JSONObject()); open.close(); }
+        watchNetwork();
+    }
 
     @Override public boolean openPage(String url) { return browser.open(url); }
     /** On a thread of the library's, or of ours after a call: the last one to read has the newest. */
@@ -234,8 +369,20 @@ final class UserAccount implements ServiceCore.Host {
             JSONObject all=call(open,"state",new JSONObject()).optJSONObject("result");
             JSONObject sentences=call(open,"words",new JSONObject()).optJSONObject("result"); if(sentences!=null) words=sentences;
             JSONObject account=all==null?null:all.optJSONObject("account"); if(account==null) return;
-            take(account);
+            boolean wasLoaded=state.loaded,wasSignedIn=state.signedIn(); take(account);
+            JSONObject link=all.optJSONObject("devices"); if(link!=null) take(new DeviceState(link));
+            // A sign-in makes this phone one of the devices, and that is when there is something to connect.
+            if(front && wasLoaded && !wasSignedIn && state.signedIn()) attend();
         }
+    }
+    private void take(DeviceState next) {
+        synchronized(reading) {
+            if(closed || next.equals(devices)) return;
+            devices=next; boolean can=next.signedIn && next.canSend && !next.computers.isEmpty();
+            if(next.loaded && can!=couldSend()) preferences.edit().putBoolean(COULD_SEND,can).apply();
+        }
+        if(network!=null && !next.waits()) work.execute(this::watchNetwork);
+        tell(Listener::devicesChanged);
     }
     private void take(JSONObject json) {
         State next=new State(json);
@@ -243,11 +390,10 @@ final class UserAccount implements ServiceCore.Host {
             if(closed || next.equals(state)) return;
             builtIn.follow(next); state=next;
         }
-        main.post(() -> { List<Listener> all; synchronized(listeners) { all=new ArrayList<>(listeners); } for(Listener listener:all) listener.accountChanged(); });
+        tell(Listener::accountChanged);
     }
-    /** Texts from other devices wait at the service until 信箱 can take them here. */
-    @Override public int receive(String text) { return LATER; }
-    /** Nothing syncs on Android yet: a setting that is not named is never applied. */
-    @Override public String settings() { return "{}"; }
-    @Override public void apply(String settings) { throw new UnsupportedOperationException(); }
+    private void tell(Consumer<Listener> news) { main.post(() -> { List<Listener> all; synchronized(listeners) { all=new ArrayList<>(listeners); } for(Listener listener:all) news.accept(listener); }); }
+    @Override public int receive(String text) { return inbox.receive(text); }
+    @Override public String settings() throws JSONException { return told=synced.read().toString(); }
+    @Override public void apply(String settings) throws JSONException { synced.apply(new JSONObject(settings)); told=synced.read().toString(); }
 }

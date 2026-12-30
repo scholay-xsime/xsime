@@ -1,8 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Network is used by explicit official plugin downloads, the explicitly enabled AI service, and by the account of a user who has signed in. -->
+    <!-- Network is used by explicit official plugin downloads, the explicitly enabled AI service, and by the account of a user who has signed in, with what passes between their own devices. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Only to notice that there is a network again, while a text the user has sent to their own computer waits for one. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Only to scan the code a computer shows when the user pairs it. Asked for on that page; no picture is kept. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
     <application android:label="@string/app_name" android:theme="@style/RimesTheme" android:icon="@mipmap/ic_launcher"
         android:dataExtractionRules="@xml/data_extraction_rules" android:allowBackup="false" android:usesCleartextTraffic="false"
         android:supportsRtl="true">

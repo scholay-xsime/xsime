@@ -35,6 +35,12 @@ final class PracticeSite implements AutoCloseable {
     /** Holds everything; only what is asked about the allowance; an answer after its first piece. */
     volatile CountDownLatch hold,holdAllowance,holdAnswer;
 
+    /** How many connections are open on which the service tells of news. */
+    final java.util.concurrent.atomic.AtomicInteger listening=new java.util.concurrent.atomic.AtomicInteger();
+
+    /** What this phone said of itself. There is never another device here: that takes two programs. */
+    volatile String record;
+
     PracticeSite() throws IOException {
         Thread thread=new Thread(() -> {
             while(!socket.isClosed()) try { Socket one=socket.accept(); Thread answer=new Thread(() -> answer(one)); answer.setDaemon(true); answer.start(); } catch(IOException closed) { return; }
@@ -70,13 +76,21 @@ final class PracticeSite implements AutoCloseable {
                 questions.add(json);
                 if(refusal!=null) { reply(output,429,error(refusal)); break; }
                 head(output,200,"text/event-stream"); event(output,"第一句，"); await(holdAnswer); if(refusalHalfway!=null) { output.write(("event: error\ndata: "+error(refusalHalfway).put("type","error")+"\n\n").getBytes(StandardCharsets.UTF_8)); output.flush(); break; } Thread.sleep(150); event(output,"第二句。"); if(cut) break; output.write("event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n".getBytes(StandardCharsets.UTF_8)); output.flush(); break;
+            case "POST /api/account/device": record=json.getString("signedRecord"); reply(output,200,new JSONObject()); break;
+            case "GET /api/account/devices": reply(output,200,new JSONObject().put("account","practice").put("devices",record==null?new JSONArray():new JSONArray().put(new JSONObject().put("signedRecord",record).put("lastSeenAt",JSONObject.NULL).put("current",true)))); break;
+            case "GET /api/relay/inbox": reply(output,200,new JSONObject().put("envelopes",new JSONArray()).put("more",false)); break;
+            case "POST /api/relay/ack": reply(output,200,new JSONObject()); break;
+            case "GET /api/storage/changes": reply(output,200,new JSONObject().put("epoch",1).put("changes",new JSONArray()).put("cursor","0").put("more",false)); break;
+            case "GET /api/account/events":
+                head(output,200,"text/event-stream"); output.write("event: ready\ndata: {}\n\n".getBytes(StandardCharsets.UTF_8)); output.flush();
+                listening.incrementAndGet(); try { while(!socket.isClosed()) { Thread.sleep(200); output.write(": still here\n\n".getBytes(StandardCharsets.UTF_8)); output.flush(); } } finally { listening.decrementAndGet(); } break;
             default: reply(output,404,error("not_found"));
         }
     }
     private JSONObject account() throws Exception {
         return new JSONObject().put("email",hasPassword?EMAIL:JSONObject.NULL)
                 .put("identities",hasPassword?new JSONArray():new JSONArray().put(new JSONObject().put("platform","github").put("label","practice-user")))
-                .put("membership",member?new JSONObject().put("plan","member").put("until",JSONObject.NULL).put("entitlements",new JSONArray().put("ai")):JSONObject.NULL).put("improve",improve);
+                .put("membership",member?new JSONObject().put("plan","member").put("until",JSONObject.NULL).put("entitlements",new JSONArray().put("ai").put("relay").put("sync")):JSONObject.NULL).put("improve",improve);
     }
     private JSONObject session() throws Exception {
         if(!member) return new JSONObject().put("signedIn",true).put("limit",0).put("remaining",0).put("windows",new JSONArray());

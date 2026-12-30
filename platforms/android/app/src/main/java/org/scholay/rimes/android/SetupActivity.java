@@ -41,6 +41,7 @@ public final class SetupActivity extends SettingsActivity {
     private String installingPlugin;
     static final String CONTACT="pm@scholay.com";
     private AccountPages account;
+    private DevicePages devices;
     private String tab="home",page="home",segment="buffer",license,habitScheme;
     private String renderedPage;
     /** Pages opened inside each tab, without the tab's own first page. */
@@ -53,12 +54,12 @@ public final class SetupActivity extends SettingsActivity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         officialPlugins=new OfficialPluginStore(this);
-        settings=new KeyboardSettings(this); account=new AccountPages(this);
+        settings=new KeyboardSettings(this); account=new AccountPages(this); devices=new DevicePages(this);
         for(String name:TABS) stacks.put(name,new java.util.ArrayList<>());
         if(state!=null) {
             String saved=state.getString("settings.tab","home"); tab=stacks.containsKey(saved)?saved:"home";
             for(String name:TABS) { java.util.ArrayList<String> stack=state.getStringArrayList("settings.stack."+name); if(stack!=null) stacks.get(name).addAll(stack); }
-            segment=state.getString("settings.segment","buffer"); license=state.getString("settings.license"); habitScheme=state.getString("settings.habitScheme");
+            segment=state.getString("settings.segment","buffer"); license=state.getString("settings.license"); habitScheme=state.getString("settings.habitScheme"); devices.device=state.getString("settings.device"); devices.text=state.getString("settings.text");
         }
         page=top();
         getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
@@ -72,17 +73,25 @@ public final class SetupActivity extends SettingsActivity {
         if(resumed && content!=null && !page.equals("playground")) render();
         resumed=true;
     }
-    @Override protected void onStart() { super.onStart(); account.start(); }
-    @Override protected void onStop() { account.stop(); super.onStop(); }
+    @Override protected void onStart() { super.onStart(); account.start(); devices.start(); }
+    @Override protected void onStop() { devices.stop(); account.stop(); super.onStop(); }
     /** For the account, which changes while a page is open. */
     String shownPage() { return page; }
     void redraw() { if(!destroyed && content!=null && content.getRootView()==getWindow().getDecorView()) render(); }
+    boolean showsInbox() { return page.equals("hub") && segment.equals("inbox"); }
+    /** Only the number on the tab, so that whatever is typed on the page stays. */
+    void countUnread() {
+        TextView mark=content==null?null:content.getRootView().findViewWithTag("settings.tab.unread"); if(mark==null) return; int count=devices.unread();
+        mark.setText(count>99?"99+":String.valueOf(count)); mark.setVisibility(count==0?View.GONE:View.VISIBLE); View item=content.getRootView().findViewWithTag("settings.tab.hub"); if(item!=null) item.setContentDescription(tabDescription("hub"));
+    }
+    @Override public void onRequestPermissionsResult(int request,String[] names,int[] results) { if(!devices.permission(request)) super.onRequestPermissionsResult(request,names,results); }
     /** Goes back from this page if it is still the one shown. */
     void leave(String from) { if(page.equals(from)) getWindow().getDecorView().post(() -> { if(!destroyed && page.equals(from)) goBack(); }); }
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
         state.putString("settings.tab",tab); state.putString("settings.segment",segment);
         state.putString("settings.license",license); state.putString("settings.habitScheme",habitScheme);
+        state.putString("settings.device",devices.device); state.putString("settings.text",devices.text);
         for(String name:TABS) state.putStringArrayList("settings.stack."+name,new java.util.ArrayList<>(stacks.get(name)));
         // Typing fields deliberately have no saved state or preference entry.
     }
@@ -111,12 +120,14 @@ public final class SetupActivity extends SettingsActivity {
         getSystemService(InputMethodManager.class).hideSoftInputFromWindow(getWindow().getDecorView().getWindowToken(),0);
         if(currentScroll!=null) scrollPositions.put(page,currentScroll.getScrollY());
         if(page.equals(AccountPages.DELETE) && !destination.equals(page)) account.leftDelete();
-        page=destination; render(); if(destination.equals(AccountPages.ACCOUNT)) UserAccount.of(this).show();
+        devices.left(page,destination);
+        page=destination; render(); if(destination.equals(AccountPages.ACCOUNT)) UserAccount.of(this).show(); devices.opened(destination);
     }
     private boolean root() { return stacks.containsKey(page); }
     private void render() {
         documentGeneration++;
         int previousScroll=page.equals(renderedPage) && currentScroll!=null?currentScroll.getScrollY():scrollPositions.getOrDefault(page,0);
+        if(!showsInbox()) devices.leftInbox();
         renderedPage=page; beginPage("settings.page."+page);
         if(!root()) {
             java.util.ArrayList<String> stack=stacks.get(tab);
@@ -131,6 +142,8 @@ public final class SetupActivity extends SettingsActivity {
             case "translation":translation();break;case "ai":ai();break;case "assistant":assistant();break;case "poem":poem();break;case "pets":pets();break;
             case "plugins.buffer":plugins("buffer");break;case "plugins.extension":plugins("extension");break;
             case AccountPages.ACCOUNT:account.account();break;case AccountPages.DELETE:account.delete();break;
+            case DevicePages.DEVICES:devices.devices();break;case DevicePages.DEVICE:devices.device();break;case DevicePages.PAIR:devices.pair();break;case DevicePages.PROTECTION:devices.protection();break;
+            case DevicePages.TEXT:devices.text();break;case DevicePages.SYNC:devices.sync();break;case DevicePages.EXPLANATION:devices.explanation();break;
             case "data":data();break;case "privacy":privacy();break;case "licenses":licenses();break;case "license":document();break;
             // A page saved by an older version of the app may no longer exist.
             default:stacks.get(tab).clear();page=tab;render();return;
@@ -143,12 +156,18 @@ public final class SetupActivity extends SettingsActivity {
         for(int i=0;i<TABS.length;i++) {
             String name=TABS[i]; boolean selected=name.equals(tab); int color=selected?accent:secondary;
             LinearLayout item=column(); item.setGravity(Gravity.CENTER); item.setMinimumHeight(dp(56)); item.setPadding(0,dp(6),0,dp(6));
-            item.addView(icon(TAB_ICONS[i],color,24)); TextView label=text(titleFor(name),12,color,selected); label.setGravity(Gravity.CENTER); label.setPadding(0,dp(2),0,0); label.setSingleLine(true); item.addView(label);
-            item.setTag("settings.tab."+name); item.setSelected(selected); item.setContentDescription(titleFor(name)+(selected?t("，已选择",", selected"):""));
+            FrameLayout symbol=new FrameLayout(this); symbol.addView(icon(TAB_ICONS[i],color,24),new FrameLayout.LayoutParams(dp(24),dp(24),Gravity.CENTER)); item.addView(symbol,new LinearLayout.LayoutParams(dp(72),dp(24)));
+            if(name.equals("hub")) {
+                int unread=devices.unread(); TextView mark=text(unread>99?"99+":String.valueOf(unread),11,dark()?0xFF06201F:0xFFFFFFFF,true); mark.setTag("settings.tab.unread"); mark.setGravity(Gravity.CENTER); mark.setIncludeFontPadding(false); mark.setMinWidth(dp(18)); mark.setPadding(dp(5),0,dp(5),0); mark.setBackground(shape(accent,9)); mark.setVisibility(unread==0?View.GONE:View.VISIBLE);
+                FrameLayout.LayoutParams corner=new FrameLayout.LayoutParams(-2,dp(18),Gravity.TOP|Gravity.START); corner.setMarginStart(dp(44)); symbol.addView(mark,corner);
+            }
+            TextView label=text(titleFor(name),12,color,selected); label.setGravity(Gravity.CENTER); label.setPadding(0,dp(2),0,0); label.setSingleLine(true); item.addView(label);
+            item.setTag("settings.tab."+name); item.setSelected(selected); item.setContentDescription(tabDescription(name));
             clickable(item,() -> openTab(name)); bar.addView(item,new LinearLayout.LayoutParams(0,-2,1));
         }
         shell.addView(bar,new LinearLayout.LayoutParams(-1,-2)); return shell;
     }
+    private String tabDescription(String name) { int unread=name.equals("hub")?devices.unread():0; return titleFor(name)+(name.equals(tab)?t("，已选择",", selected"):"")+(unread==0?"":t("，"+unread+" 条新的",", "+unread+" new")); }
     private String titleFor(String destination) {
         switch(destination) {
             case "home":return t("首页","Home");case "hub":return t("插件","Plugins");case "settings":return t("设置","Settings");case "me":return t("我的","Me");
@@ -161,6 +180,8 @@ public final class SetupActivity extends SettingsActivity {
             case "assistant":return t("AI 助手与快捷入口","AI assistants & shortcuts");
             case "translation":return t("本机翻译词典","On-device dictionary");case "ai":return t("AI 服务","AI services");
             case AccountPages.ACCOUNT:return t("服务与账号","Service & account");case AccountPages.DELETE:return t("注销账号","Delete account");
+            case DevicePages.DEVICES:return t("我的设备","My devices");case DevicePages.DEVICE:return devices.deviceName();case DevicePages.PAIR:return t("配对电脑","Pair a computer");case DevicePages.PROTECTION:return t("文字怎样保护","How text is protected");
+            case DevicePages.TEXT:return t("收到的文字","Received text");case DevicePages.SYNC:return t("设置同步","Settings sync");case DevicePages.EXPLANATION:return t("同步怎样进行","How sync works");
             case "data":return t("数据管理","Data management");case "privacy":return t("隐私与第三方许可","Privacy & licenses");
             case "licenses":return t("第三方许可","Third-party licenses");case "license":return license==null?t("许可","License"):license;
             default:return "";
@@ -232,12 +253,14 @@ public final class SetupActivity extends SettingsActivity {
     }
     /** 插件: one page for every host, and only the hosts that hold something on Android. */
     private void hub() {
-        String[] ids={"buffer","extensions"},labels={t("缓冲区","Buffer"),t("内置扩展","Extensions")};
+        boolean inbox=devices.offersInbox(); if(!inbox && segment.equals("inbox")) segment="buffer";
+        String[] ids=inbox?new String[]{"buffer","inbox","extensions"}:new String[]{"buffer","extensions"},labels=inbox?new String[]{t("缓冲区","Buffer"),t("信箱","Inbox"),t("内置扩展","Extensions")}:new String[]{t("缓冲区","Buffer"),t("内置扩展","Extensions")};
         java.util.function.Consumer<String> choose=id -> { segment=id; render(); };
         LinearLayout bar=column(); content.addView(bar); segments(bar,ids,labels,segment,"settings.segment.",choose);
         ((LinearLayout.LayoutParams)bar.getChildAt(0).getLayoutParams()).setMargins(0,0,0,0);
         sideSwipe=direction -> { int at=java.util.Arrays.asList(ids).indexOf(segment)+direction; if(at>=0 && at<ids.length) choose.accept(ids[at]); };
-        if(segment.equals("extensions")) {
+        if(segment.equals("inbox")) devices.inbox();
+        else if(segment.equals("extensions")) {
             link(group(),KeyboardIcon.PUZZLE,"plugins.extension",null);
             link(group(t("并击","Slide chords")),KeyboardIcon.SLIDERS,"chords",null);
         } else {
@@ -255,11 +278,11 @@ public final class SetupActivity extends SettingsActivity {
         LinearLayout keyboard=group(t("键盘与外观","Keyboard & appearance"));
         link(keyboard,KeyboardIcon.SLIDERS,"habits",null); link(keyboard,KeyboardIcon.KEYBOARD,"appearance",null);
         LinearLayout more=group();
-        link(more,KeyboardIcon.MAGIC_WAND,"ai",null); link(more,KeyboardIcon.STACK_LAYERS,"data",null);
+        link(more,KeyboardIcon.MAGIC_WAND,"ai",null); devices.syncRow(more); link(more,KeyboardIcon.STACK_LAYERS,"data",null);
     }
     private void me() {
         account.card();
-        // 我的设备 follows the account once it works on Android.
+        devices.meRow();
         LinearLayout app=group();
         row(app,KeyboardIcon.SAVE,t("检查更新","Software update"),null,null,"settings.open.update",() -> startActivity(new Intent(this,AppUpdateActivity.class)));
         link(app,KeyboardIcon.BOOK,"privacy",null);
@@ -675,7 +698,7 @@ public final class SetupActivity extends SettingsActivity {
         LinearLayout input=group(t("输入与学习","Typing & learning")); paragraph(input,getString(R.string.privacy)+"\n\n"+getString(R.string.learning_detail));
         LinearLayout clipboard=group(t("本地剪贴板","Local clipboard")); paragraph(clipboard,t("键盘设置里的“本地剪贴板”只在主动点“收录当前文字”后保存文字，不自动监听。最多 40 条、总共 128 KiB、单条 16 KiB，保存在本机私有且不参与备份的目录。可逐条删除或清空；点条目加入缓冲区，结果确认后再插入；当前若启用实时 AI 翻译，会自动翻译已确认的原文。密码和私密输入框禁用。长按左上宠物，在面板中打开“本地剪贴板”。","Hold the top-left pet and open Local clipboard in its panel. Only Collect current text saves a record; there is no monitoring. Up to 40 entries, 128 KiB total and 16 KiB each stay in private device-only storage, excluded from backup. Delete entries or clear history. Tapping an entry adds it to Buffer; enabled live AI translation automatically translates confirmed source. Insert the result explicitly when ready. Password and private fields disable this feature."));
         LinearLayout plugins=group(t("翻译与 AI","Translation & AI")); paragraph(plugins,t("翻译默认查阅本机 CC-CEDICT 词典。联网 AI 需在 AI 服务中配置并启用。实时翻译自动处理已确认的缓冲区原文；若开启 AI 翻译，会自动发送本次原文给已配置的服务，其他 AI 插件需点执行。只有主动点“粘贴剪贴板文字”才读取当前文字到缓冲区，不监听剪贴板，不读取联系人或完整输入历史。结果只有点发送后进入当前输入框。","Translation defaults to bundled CC-CEDICT lookup. Online AI requires explicit configuration and enabling. Live translation runs on confirmed Buffer input; enabling AI translation sends that source automatically to the configured provider. Other AI plugins require Run. An explicit Paste clipboard text tap reads the current text into Buffer; there is no clipboard monitoring, contacts or full typing-history access. Results enter the current field only after you insert them."));
-        LinearLayout service=group(t("犀术账号与犀术AI","XSIME account & XSIME AI")); paragraph(service,t("使用犀术AI 时，你发送的内容由阿里云生成回答，对话保存在服务器上。存什么、存多久，见《隐私说明》。","When you use XSIME AI, Alibaba Cloud generates the answer from what you send, and the conversation is kept on the server. See the privacy notice for what is kept and for how long."));
+        LinearLayout service=group(t("犀术账号与犀术AI","XSIME account & XSIME AI")); paragraph(service,t("使用犀术AI 时，你发送的内容由阿里云生成回答，对话保存在服务器上。在自己的设备之间传的文字和同步的设置，在设备上加密，服务器看不到内容。存什么、存多久，见《隐私说明》。","When you use XSIME AI, Alibaba Cloud generates the answer from what you send, and the conversation is kept on the server. Text sent between your devices and synced settings are encrypted on the device; the server cannot read them. See the privacy notice for what is kept and for how long."));
         row(service,null,t("《隐私说明》","Privacy notice"),null,null,"settings.privacy.service",() -> { if(!UserAccount.open(this,AccountPages.PRIVACY)) message(t("没有可用的浏览器","No browser is available.")); });
         LinearLayout legal=group(t("开源软件与资源","Open-source software & resources")); row(legal,KeyboardIcon.BOOK,t("第三方许可","Third-party licenses"),null,null,"settings.privacy.licenses",() -> navigate("licenses"));
     }

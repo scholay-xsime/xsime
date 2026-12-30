@@ -23,17 +23,17 @@ import org.scholay.xsime.service.ServiceCore;
 import org.scholay.xsime.service.UrlHttpClient;
 
 /** Signing in, the account's pages and 犀术AI with the packaged library, against {@link PracticeSite}. */
-final class UserAccountContract {
-    private final Instrumentation instrumentation;
-    private final Context context;
-    private final SharedPreferences preferences;
+class UserAccountContract {
+    final Instrumentation instrumentation;
+    final Context context;
+    final SharedPreferences preferences;
     /** Where pictures of the pages go, when asked for. */
-    private final File pictures;
-    private final List<File> folders=new ArrayList<>();
-    private int checks;
-    private SetupActivity activity;
+    final File pictures;
+    final List<File> folders=new ArrayList<>();
+    int checks;
+    SetupActivity activity;
 
-    private UserAccountContract(Instrumentation instrumentation,String pictures) {
+    UserAccountContract(Instrumentation instrumentation,String pictures) {
         this.instrumentation=instrumentation; context=instrumentation.getTargetContext(); preferences=context.getSharedPreferences(KeyboardSettings.PREFERENCES_NAME,Context.MODE_PRIVATE);
         this.pictures=pictures==null?null:new File(context.getExternalFilesDir(null),pictures);
     }
@@ -53,21 +53,22 @@ final class UserAccountContract {
             for(File folder:contract.folders) delete(folder);
         }
     }
-    private static void delete(File file) { File[] inside=file.listFiles(); if(inside!=null) for(File one:inside) delete(one); file.delete(); }
-    private void check(boolean value,String label) { checks++; if(!value) throw new AssertionError("Account: "+label); }
-    private interface Condition { boolean met(); }
-    private void until(String label,Condition condition) {
+    static void delete(File file) { File[] inside=file.listFiles(); if(inside!=null) for(File one:inside) delete(one); file.delete(); }
+    void check(boolean value,String label) { checks++; if(!value) throw new AssertionError("Account: "+label); }
+    interface Condition { boolean met(); }
+    void until(String label,Condition condition) {
         long end=SystemClock.elapsedRealtime()+20000; while(!condition.met()) { if(SystemClock.elapsedRealtime()>end) { checks++; throw new AssertionError("Account: never came: "+label); } SystemClock.sleep(20); } checks++;
     }
-    private void reset() { preferences.edit().remove(BuiltInAi.KEY).remove(OpenAiSettings.KEY).commit(); }
-    private File folder() { File folder=new File(context.getNoBackupFilesDir(),"practice-"+java.util.UUID.randomUUID()); folders.add(folder); return folder; }
-    private UserAccount account(String address,File folder) { return new UserAccount(context,folder,address,new UrlHttpClient(),new KeystoreSecrets(new File(folder,"secrets"))); }
-    private BuiltInAi.Note note() { return new BuiltInAi(preferences).note(); }
+    void reset() { preferences.edit().remove(BuiltInAi.KEY).remove(OpenAiSettings.KEY).commit(); }
+    File folder() { File folder=new File(context.getNoBackupFilesDir(),"practice-"+java.util.UUID.randomUUID()); folders.add(folder); return folder; }
+    org.scholay.xsime.service.HttpClient http() { return new UrlHttpClient(); }
+    UserAccount account(String address,File folder) { return new UserAccount(context,folder,address,http(),new KeystoreSecrets(new File(folder,"secrets"))); }
+    BuiltInAi.Note note() { return new BuiltInAi(preferences).note(); }
     private OpenAiSettings.Snapshot service() { return new OpenAiSettings(preferences).snapshot(); }
 
     /** What the site's page answers with, once the user has signed in there. */
-    private static String answer(String page) { Uri uri=Uri.parse(page); return uri.getQueryParameter("redirect_uri")+"?state="+Uri.encode(uri.getQueryParameter("state"))+"&code=practice-code"; }
-    private void signIn(UserAccount account) {
+    static String answer(String page) { Uri uri=Uri.parse(page); return uri.getQueryParameter("redirect_uri")+"?state="+Uri.encode(uri.getQueryParameter("state"))+"&code=practice-code"; }
+    void signIn(UserAccount account) {
         account.signIn(page -> { account.answer(answer(page)); return true; });
         until("signed in",() -> account.state().signedIn() && account.state().aiKnown && !account.state().busy);
     }
@@ -84,9 +85,11 @@ final class UserAccountContract {
         try(PracticeSite site=new PracticeSite()) {
             UserAccount account=account(site.address,folder()); account.load(); until("loaded",() -> account.state().loaded); AtomicInteger opened=new AtomicInteger(); UserAccount.Browser browser=page -> { opened.incrementAndGet(); return true; };
             account.signIn(browser); until("waiting",() -> account.state().signingIn() && opened.get()==1); account.signIn(browser); SystemClock.sleep(200); check(opened.get()==1,"a second tap opens no second page");
-            account.cancelSignIn(); until("called off",() -> !account.state().signingIn()); check(!account.state().signedIn() && account.state().error==null && site.requests.isEmpty(),"cancelling leaves no trace");
+            account.cancelSignIn(); until("called off",() -> !account.state().signingIn() && !account.state().busy); check(!account.state().signedIn() && account.state().error==null && site.requests.isEmpty(),"cancelling leaves no trace");
             // The user said no on the page itself.
-            account.signIn(page -> { account.answer("xsime://sign-in?state="+Uri.encode(Uri.parse(page).getQueryParameter("state"))+"&error=access_denied"); return true; });
+            // Only once the page is open: before that nobody is signing in either.
+            AtomicReference<String> refused=new AtomicReference<>(); account.signIn(page -> { refused.set(page); return true; }); until("the page is open",() -> refused.get()!=null && account.state().signingIn());
+            account.answer("xsime://sign-in?state="+Uri.encode(Uri.parse(refused.get()).getQueryParameter("state"))+"&error=access_denied");
             until("refused on the page",() -> !account.state().signingIn() && !account.state().busy); check(!account.state().signedIn() && !note().signedIn,"nobody is signed in after a no");
             account.signIn(page -> false); until("no browser",() -> account.state().error!=null); check(!account.state().signedIn(),"without a browser nobody is signed in"); signIn(account); check(account.state().error==null,"the next try works"); account.close(); reset();
         }
@@ -247,18 +250,18 @@ final class UserAccountContract {
 
     // The pages
 
-    private View find(String tag) { AtomicReference<View> view=new AtomicReference<>(); instrumentation.runOnMainSync(() -> { View found=activity.getWindow().getDecorView().findViewWithTag(tag); if(found!=null && found.isShown()) view.set(found); }); return view.get(); }
-    private void tap(String tag) { until(tag,() -> find(tag)!=null); View view=find(tag); instrumentation.runOnMainSync(() -> { check(view.isEnabled(),"can be tapped: "+tag); view.performClick(); }); instrumentation.waitForIdleSync(); }
-    private String text() { StringBuilder all=new StringBuilder(); instrumentation.runOnMainSync(() -> collect(activity.getWindow().getDecorView(),all)); return all.toString(); }
-    private static void collect(View view,StringBuilder all) {
+    View find(String tag) { AtomicReference<View> view=new AtomicReference<>(); instrumentation.runOnMainSync(() -> { View found=activity.getWindow().getDecorView().findViewWithTag(tag); if(found!=null && found.isShown()) view.set(found); }); return view.get(); }
+    void tap(String tag) { until(tag,() -> find(tag)!=null); View view=find(tag); instrumentation.runOnMainSync(() -> { check(view.isEnabled(),"can be tapped: "+tag); view.performClick(); }); instrumentation.waitForIdleSync(); }
+    String text() { StringBuilder all=new StringBuilder(); instrumentation.runOnMainSync(() -> collect(activity.getWindow().getDecorView(),all)); return all.toString(); }
+    static void collect(View view,StringBuilder all) {
         if(view.getVisibility()!=View.VISIBLE) return; if(view instanceof TextView) all.append(((TextView)view).getText()).append('\n');
         if(view instanceof ViewGroup) for(int i=0;i<((ViewGroup)view).getChildCount();i++) collect(((ViewGroup)view).getChildAt(i),all);
     }
-    private void picture(String name) throws Exception {
+    void picture(String name) throws Exception {
         if(pictures==null) return; pictures.mkdirs(); instrumentation.waitForIdleSync(); SystemClock.sleep(700); Bitmap shown=instrumentation.getUiAutomation().takeScreenshot();
         try(java.io.OutputStream output=new java.io.FileOutputStream(new File(pictures,name+".png"))) { shown.compress(Bitmap.CompressFormat.PNG,100,output); }
     }
-    private void show(UserAccount account) {
+    void show(UserAccount account) {
         if(activity!=null) instrumentation.runOnMainSync(activity::finish); UserAccount.replace(account);
         activity=(SetupActivity)instrumentation.startActivitySync(new Intent(context,SetupActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK)); instrumentation.waitForIdleSync();
     }
@@ -303,8 +306,8 @@ final class UserAccountContract {
         }
     }
     private static View find0(View root,String tag) { return root.findViewWithTag(tag); }
-    private void scroll() { scroll(Integer.MAX_VALUE/4); }
-    private void top() { scroll(0); }
+    void scroll() { scroll(Integer.MAX_VALUE/4); }
+    void top() { scroll(0); }
     private void scroll(int y) { instrumentation.runOnMainSync(() -> { View view=find0(activity.getWindow().getDecorView()); if(view!=null) view.scrollTo(0,y); }); instrumentation.waitForIdleSync(); }
     private static View find0(View root) { if(root instanceof android.widget.ScrollView) return root; if(root instanceof ViewGroup) for(int i=0;i<((ViewGroup)root).getChildCount();i++) { View found=find0(((ViewGroup)root).getChildAt(i)); if(found!=null) return found; } return null; }
 }

@@ -39,6 +39,13 @@ enum KeyboardIcon {
     SAVE(R.drawable.rimes_icon_save),
     PLUS(R.drawable.rimes_icon_plus),
     TRASH(R.drawable.rimes_icon_trash),
+    INBOX(R.drawable.rimes_icon_inbox),
+    COMPUTER(R.drawable.rimes_icon_computer),
+    PHONE(R.drawable.rimes_icon_phone),
+    SCAN(R.drawable.rimes_icon_scan),
+    SYNC(R.drawable.rimes_icon_sync),
+    CAMERA(R.drawable.rimes_icon_camera),
+    WARNING(R.drawable.rimes_icon_warning),
     PAW(R.drawable.rimes_icon_paw);
 
     private final int resource;

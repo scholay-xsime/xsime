@@ -161,6 +161,10 @@ jobs:
           adb -s emulator-5554 shell am instrument -w -r -e mode account org.scholay.rimes.android.debug.test/org.scholay.rimes.android.EngineInstrumentation | tee .native/account.log
           grep -Fq 'PASS account checks=' .native/account.log
           grep -Fq 'INSTRUMENTATION_CODE: -1' .native/account.log
+          # The user's own devices, 信箱, settings sync and the keyboard's part in them, against the same kind of service.
+          adb -s emulator-5554 shell am instrument -w -r -e mode devices org.scholay.rimes.android.debug.test/org.scholay.rimes.android.EngineInstrumentation | tee .native/devices.log
+          grep -Fq 'PASS device checks=' .native/devices.log
+          grep -Fq 'INSTRUMENTATION_CODE: -1' .native/devices.log
           python3 ../../scripts/input-schemes/fetch_fixture.py .native/wanxiang-original.zip
           adb -s emulator-5554 shell run-as org.scholay.rimes.android.debug mkdir -p cache
           # Stream the unchanged archive as the debuggable app's own UID;

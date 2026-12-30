@@ -32,7 +32,7 @@ final class AccountPages implements UserAccount.Listener {
 
     AccountPages(SetupActivity page) { this.page=page; account=UserAccount.of(page); builtIn=new BuiltInAi(page); }
     void start() {
-        account.observe(this);
+        account.observe(this); account.arrive();
         // On 注销账号 the user may just have deleted the account in the browser. Asking now would find a
         // sign-in that is over, before "我已注销" can clear what is left here. That button asks.
         if(!page.shownPage().equals(DELETE) || !account.state().loaded) { account.come(); if(page.shownPage().equals(ACCOUNT)) account.show(); }
@@ -114,7 +114,9 @@ final class AccountPages implements UserAccount.Listener {
         if(state.signedIn()) signedIn(state); else if(!unknown(state)) signedOut(state);
         if(state.busy && !state.signingIn()) disable(page.content);
     }
-    private int red() { return page.dark()?0xFFFF8A80:0xFFC62828; }
+    static int orange(boolean dark) { return dark?0xFFFFB74D:0xFFB45309; }
+    static int red(boolean dark) { return dark?0xFFFF8A80:0xFFC62828; }
+    private int red() { return red(page.dark()); }
     private static void disable(View view) {
         if("settings.back".equals(view.getTag())) return;
         if(view.isClickable()) { view.setEnabled(false); view.setAlpha(0.5f); }
@@ -150,7 +152,7 @@ final class AccountPages implements UserAccount.Listener {
         page.row(conversations,null,t("《隐私说明》","Privacy notice"),null,null,"service.ai.notice",() -> browse(state.privacyPage==null?PRIVACY:state.privacyPage));
         page.row(conversations,null,t("举报犀术AI 的回答","Report an XSIME AI answer"),null,null,"service.ai.report",this::report);
         page.row(conversations,null,words().optString("deleteConversations"),null,null,"service.ai.forget",this::forget);
-        page.row(page.group(),null,t("退出登录","Sign out"),null,null,"service.signOut",() -> page.confirm(t("退出登录？","Sign out?"),t("词库和设置不受影响。","Dictionaries and settings stay."),t("退出登录","Sign out"),account::signOut));
+        page.row(page.group(),null,t("退出登录","Sign out"),null,null,"service.signOut",() -> page.confirm(t("退出登录？","Sign out?"),t("退出后会解除配对，还没收到的文字会丢失。词库和设置不受影响。","This unpairs the phone, and text not yet received is lost. Dictionaries and settings stay."),t("退出登录","Sign out"),account::signOut));
         page.row(page.group(),null,t("注销账号…","Delete account…"),null,null,"service.delete",() -> { stillThere=false; account.clearError(); page.navigate(DELETE); });
         page.note(t("永久删除这个账号。","Deletes this account for good."));
     }
@@ -158,7 +160,7 @@ final class AccountPages implements UserAccount.Listener {
     private void allowance(LinearLayout group,UserAccount.Allowance allowance) {
         page.divider(group,false); LinearLayout line=page.column(); line.setPadding(page.dp(16),page.dp(12),page.dp(16),page.dp(12)); LinearLayout top=new LinearLayout(page); top.setOrientation(large()?LinearLayout.VERTICAL:LinearLayout.HORIZONTAL);
         TextView title=page.text(allowance.title,17,page.ink,false),count=page.text(allowance.count,15,page.secondary,false); top.addView(title,large()?new LinearLayout.LayoutParams(-1,-2):new LinearLayout.LayoutParams(0,-2,1)); top.addView(count); line.addView(top);
-        boolean isLeft=allowance.remaining>0; int orange=page.dark()?0xFFFFB74D:0xFFB45309;
+        boolean isLeft=allowance.remaining>0; int orange=orange(page.dark());
         ProgressBar bar=new ProgressBar(page,null,android.R.attr.progressBarStyleHorizontal); bar.setMax(Math.max(1,allowance.limit)); bar.setProgress(Math.max(0,Math.min(allowance.remaining,allowance.limit))); bar.setProgressTintList(ColorStateList.valueOf(isLeft?page.accent:orange)); bar.setProgressBackgroundTintList(ColorStateList.valueOf(isLeft?page.secondary:orange)); bar.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         LinearLayout.LayoutParams frame=new LinearLayout.LayoutParams(-1,page.dp(6)); frame.topMargin=page.dp(8); line.addView(bar,frame);
         if(allowance.reset!=null) { TextView reset=page.text(allowance.reset,13,isLeft?page.secondary:orange,false); reset.setPadding(0,page.dp(6),0,0); line.addView(reset); }

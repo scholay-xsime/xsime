@@ -20,11 +20,12 @@ Four pages sit at the bottom, as on the iPhone:
 - **首页 (Home)**: brand card, typing figures as a mosaic, getting started and
   the practice page, whose text is never restored.
 - **插件 (Plug-ins)**: 缓冲区 (Buffer plug-ins, assistants, poem forms and word
-  cards) and 内置扩展 (official plug-ins, slide chords and chord maps). Mailbox
-  and Capsule get their segments when they do something on Android.
+  cards), 信箱 (Mailbox: what the user's computers sent, once signed in) and
+  内置扩展 (official plug-ins, slide chords and chord maps). Capsule gets its
+  segment when it does something on Android.
 - **设置 (Settings)**: default scheme, Rime scheme import with per-scheme
-  switches, typing habits, layouts and skins, AI services, data management.
-- **我的 (Me)**: the account, updates, privacy and licenses.
+  switches, typing habits, layouts and skins, AI services, settings sync, data management.
+- **我的 (Me)**: the account, one's own devices, updates, privacy and licenses.
 
 The keyboard and main app share validated preferences. Nine-key selects Pinyin;
 another Chinese scheme returns it to QWERTY. Selecting a regular scheme exits
@@ -64,6 +65,40 @@ adb reverse tcp:18850 tcp:18850
 The instrumentation mode `account` needs no service: it brings an invented one
 along. With `-e pictures <folder>` it saves a picture of each page in the app's
 external files.
+
+## One's own devices
+
+Members can pair this phone with their computers by scanning a code, send text
+from the Buffer to them, receive text from them and keep a few settings the same.
+All devices belong to one account. What leaves is encrypted on the device.
+
+- [Shared/ServiceCore](../../Shared/ServiceCore/README.md) holds the keys, the
+  pairing and the delivery. `UserAccount` runs its connection while the app is in
+  front. The keyboard asks once shortly after it appears, never before its keys
+  work, and nothing it does waits for an answer.
+- The paper-plane key sends the Buffer to the computer once one is paired, and
+  inserts as before when none is. Holding it shows the computers. The Buffer is
+  emptied only when the text was handed over; what was written behind it meanwhile
+  stays, and so does everything if the text was edited. A text that is refused after
+  its field was left comes back into the empty Buffer of the next field that may have
+  one. Until then it is in memory only.
+- A text that waits for a connection goes out when the network returns. `UserAccount`
+  listens for that only while one waits.
+- A text that arrives is kept by [DeviceInbox](app/src/main/java/org/scholay/rimes/android/DeviceInbox.java)
+  in `no_backup`, one file each, until the user deletes it. In the keyboard a tap
+  puts it into the Buffer; it never goes into an app by itself. The same text
+  delivered twice is kept once.
+- [SyncedSettings](app/src/main/java/org/scholay/rimes/android/SyncedSettings.java)
+  names what is synced: the five habits of the two Wubi schemes and the translation
+  languages. A setting that was never chosen here is not sent.
+- The scan page asks for the camera when it opens. Pictures stay in memory and are
+  dropped after one look; neither they nor the code are kept or logged.
+  [CodeReader](app/src/main/java/org/scholay/rimes/android/CodeReader.java) uses
+  ZXing Core, pinned by checksum in the build.
+
+The instrumentation mode `devices` needs no service. The mode `device-transfer`
+pairs the app with a real second client on a practice service and sends both ways;
+[device-transfer.py](scripts/device-transfer.py) describes how to run it.
 
 ## Typing figures
 
@@ -299,7 +334,7 @@ UTF-16 units. Ordinary Buffer retains its existing next/all block delivery behav
 
 “Learn words on this device” in Setup is on by default. Rime candidate selections,
 including Buffer selections, update local user dictionaries. There is no complete
-input-history log or cloud synchronization. Open Buffer and tap its paste button
+input-history log, and learned words are never synchronized. Open Buffer and tap its paste button
 to explicitly read the current clipboard text; it is appended as a preserved block,
 without inserting into the host or running a plugin. Empty/non-text and over-capacity
 clips leave the draft intact. Composition, private fields, hidden keyboards and
@@ -313,7 +348,9 @@ runs automatically. Private fields cannot view, collect or insert the history.
 This is local explicit collection, not a background clipboard history or sync service.
 The INTERNET
 permission serves explicitly configured and invoked online AI, user-requested
-official plugin downloads, and the account of a user who has signed in.
+official plugin downloads, and the account and own devices of a user who has
+signed in. The CAMERA permission serves the pairing scan alone, and
+ACCESS_NETWORK_STATE a text that waits for a connection.
 Turning learning off preserves existing data and uses precompiled schema variants
 with `enable_user_dict: false`. A live setting change settles unfinished raw code
 through the current route, preserves confirmed Buffer blocks, and switches the
