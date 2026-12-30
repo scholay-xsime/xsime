@@ -899,6 +899,29 @@ TEST(sync_page, TellsWhatSyncsAndAsksBeforeItIsThrownAway) {
   CHECK(Has(items, words::Problem(*shown.view.devices.problem, true)) && !Has(items, "重置同步…"));
 }
 
+TEST(sync_page, ResetIsOfferedOnlyWhereItHelps) {
+  using Trouble = SettingsSyncProblem::Kind;
+  auto view = View();
+  auto& sync = view.devices.sync;
+  const auto items = [&] { return wb::AccountItems(view, Now(), AccountTab::kSync); };
+  for (const auto kind : {Trouble::RolledBack, Trouble::Unreadable, Trouble::NeedsUpdate, Trouble::CouldNotApply, Trouble::Membership, Trouble::Storage}) {
+    sync = SettingsSyncState::Failed(kind);
+    CHECK(Has(items(), words::Sync(sync, true, true)));
+    CHECK_EQ(Has(items(), "重置同步…"), kind == Trouble::RolledBack || kind == Trouble::Unreadable);
+  }
+  sync = {}; sync.kind = Sync::WaitingForKey;
+  CHECK(Has(items(), words::Sync(sync, true, true)) && Has(items(), "重置同步…"));
+  // A device whose pairing was never finished cannot send the key.
+  for (auto& device : view.devices.devices) device.status = LinkedDevice::Status::Waiting;
+  CHECK(Has(items(), words::Sync(sync, false, true)) && !Has(items(), words::Sync(sync, true, true)) && Has(items(), "重置同步…"));
+  // With a wrong clock neither the state nor the way out is shown.
+  for (const auto kind : {DeviceLinkProblem::Kind::Clock, DeviceLinkProblem::Kind::ClockBehind}) {
+    view.devices.problem = DeviceLinkProblem{kind};
+    CHECK(Has(items(), words::Problem(*view.devices.problem, true)));
+    CHECK(!Has(items(), words::Sync(sync, false, true)) && !Has(items(), "重置同步…"));
+  }
+}
+
 TEST(devices_page, EverythingCanBeReachedAtEveryScale) {
   for (const unsigned dpi : {96U, 144U, 192U}) {
     Shown shown(View(), AccountTab::kDevices, dpi);
