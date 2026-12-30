@@ -992,6 +992,7 @@ wb::AccountView OnOwnServer(wb::AccountView view) {
   view.state.address = "https://192.168.1.20:8443";
   view.state.is_official = false;
   if (view.state.phase != Phase::SignedIn) return view;
+  view.state.credentials->address = view.state.address;
   // As the service hands it on there: no 犀术AI and no choice about it.
   view.state.ai.reset(); view.state.ai_allowance.reset();
   view.host = "192.168.1.20:8443"; view.account_page = "https://192.168.1.20:8443/account/"; view.privacy_page = "https://192.168.1.20:8443/privacy/";
@@ -1032,6 +1033,8 @@ TEST(account_page, TheServerAddressIsAskedInAWindow) {
   shown.Press(AccountCommand::kChangeServer);
   REQUIRE(ServerWindow());
   CHECK(GetDlgItem(ServerWindow(), kWarning));
+  REQUIRE(Find(wb::AccountItems(shown.view, Now()), "服务器地址"));
+  CHECK_EQ(Find(wb::AccountItems(shown.view, Now()), "服务器地址")->text, "192.168.1.20:8443");
   wchar_t held[300]{};
   GetWindowTextW(GetDlgItem(ServerWindow(), kEdit), held, 300);
   CHECK(std::wstring(held) == L"https://192.168.1.20:8443");

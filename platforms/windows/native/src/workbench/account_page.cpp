@@ -10,7 +10,6 @@
 
 #include "../../../../../Shared/ServiceCore/device_link_text.hpp"
 #include "../../../../../Shared/ServiceCore/qr_code.hpp"
-#include "../../../../../Shared/ServiceCore/service_address.hpp"
 #include "../../../../../Shared/ServiceCore/service_ai.hpp"
 #include "../../../../../Shared/ServiceCore/service_text.hpp"
 #include "../ui/settings_paint.hpp"
@@ -39,8 +38,8 @@ AccountItem Problem(std::string message, std::vector<AccountItem::Button> button
 void ServerItems(const AccountView& view, bool enabled, std::vector<AccountItem>* items) {
   const auto& state = view.state;
   items->push_back(Heading("服务器"));
-  items->push_back({Kind::kRow, text::ServerTitle(true), text::ServerValue(state.is_official ? service::service_address::kOfficial : state.address, true),
-                    {}, false, {}, {{AccountCommand::kChangeServer, "更改…", enabled}}});
+  items->push_back({Kind::kRow, text::ServerTitle(true), text::ServerValue(state.ShownAddress(), true), {}, false, {},
+                    {{AccountCommand::kChangeServer, "更改…", enabled}}});
 }
 
 void ServiceAiItems(const AccountView& view, bool working, service::WallTime now, std::vector<AccountItem>* items) {
@@ -212,8 +211,8 @@ std::vector<AccountItem> AccountItems(const AccountView& view, service::WallTime
     const bool waiting = state.phase == Phase::SigningIn;
     // A server of the user's own has neither 犀术AI nor members.
     AccountItem card{Kind::kCard, "登录犀术IME 账号",
-                     state.is_official ? "登录后直接能用犀术AI，不用填 API Key。会员还可以在自己的手机和电脑之间传文字、同步设置。\n\n" + text::SignedOutNote(true)
-                                       : text::OwnServerPitch(true) + "\n\n" + text::SignedOutNote(true, state.address)};
+                     (state.is_official ? std::string("登录后直接能用犀术AI，不用填 API Key。会员还可以在自己的手机和电脑之间传文字、同步设置。") : text::OwnServerPitch(true)) +
+                         "\n\n" + text::SignedOutNote(true, state.ShownAddress())};
     card.buttons = {{AccountCommand::kSignIn, waiting ? "正在等待浏览器里的登录…" : "登录或注册…", !working && !waiting}};
     if (waiting) card.buttons.push_back({AccountCommand::kCancelSignIn, "取消", true});
     items.push_back(std::move(card));
