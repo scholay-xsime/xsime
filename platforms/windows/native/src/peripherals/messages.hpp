@@ -13,11 +13,13 @@ struct MessageSpan {
 // Display-only Markdown. The original bytes remain the copy/save authority.
 std::vector<MessageSpan> FormatMessage(const std::string& source,
                                        bool markdown);
-enum class MessageAction { Copy, Stage, Save, OpenImage, SaveImage, Ignore };
+enum class MessageAction { Copy, Stage, Save, OpenImage, SaveImage, Ignore, Phone };
 struct MessageItem {
   std::string id, role, body, format, time;
   std::filesystem::path image;
   bool streaming = false, review = false;
+  std::wstring phone;  // what the button that sends it to a phone says; empty where there is none
+  bool phone_allowed = false;
 };
 class MessageView {
  public:

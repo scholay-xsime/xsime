@@ -1,4 +1,5 @@
 #include "window.hpp"
+#include "../workbench/device_inbox.hpp"
 
 #include <commctrl.h>
 #include <commdlg.h>
@@ -96,6 +97,7 @@ enum Control {
   UnlockPins,
   Cite,
   CopyCite,
+  ToPhone,
   Nav = 300
 };
 // The 「邮箱」 workspace window inside the Mailbox pane (below FilterButton).
@@ -296,6 +298,9 @@ struct Windows::Impl {
         workbench::EffectiveTheme(runtime.Configuration())));
   }
   unsigned long long gateway_revision = 0;
+  workbench::PhoneSending phones;
+  // Which of them, where there are several.
+  void SendToPhone(HWND from, const std::string& text, const std::string& title, const std::string& except);
   Impl(workbench::Runtime& r, std::filesystem::path root,
        workbench::Runtime::APIGenerator g, ClipboardSource source, ClipboardActions writes)
       : runtime(r), generate(std::move(g)), store(std::move(root)),
@@ -433,6 +438,7 @@ struct Windows::Impl::Pane {
   void StoreDraft();
   Session* CurrentTerminal();
   std::string CopyText(bool* by_ai = nullptr);
+  std::optional<std::string> PhoneText();
   void CopySelection(bool paste_image = false);
   static LRESULT CALLBACK Proc(HWND, UINT, WPARAM, LPARAM);
   static LRESULT CALLBACK EditProc(HWND, UINT, WPARAM, LPARAM, UINT_PTR,
@@ -1225,7 +1231,7 @@ void Windows::Impl::Pane::DrawList(DRAWITEMSTRUCT* d) {
     std::replace(summary.begin(), summary.end(), L'\n', L' ');
     metadata = module == Module::Chat ? Wide(item.value("route", Json::object())
                                                  .value("model", "独立会话"))
-               : module == Module::Inbox ? L"收件 · 本地"
+               : module == Module::Inbox ? L"收件 · " + Wide(item.value("source_name", "本地"))
                                          : Wide(item.value("kind", ""));
     if (item.value("archived", false)) metadata += L" · 已归档";
     unread = item.value("unread", false);
@@ -1465,6 +1471,10 @@ void Windows::Impl::Pane::ItemMenu() {
   if (module != Module::Passwords && module != Module::Resources &&
       (!selected.contains("asset") || selected.value("kind", "") == "text"))
     add(Stage, L"加入 Buffer", !selected.empty());
+  if (PhoneText()) {
+    const auto offer = host.phones.Offer();
+    if (!offer.phones.empty()) add(ToPhone, offer.title.c_str(), offer.allowed);
+  }
   if (selected.contains("asset") || module == Module::Resources)
     add(Asset, L"打开附件", !selected.empty());
   if (module == Module::Temporary || module == Module::Inbox)
@@ -1591,6 +1601,13 @@ void Windows::Impl::Pane::SelectInspector(int index) {
 void Windows::Impl::Pane::RenderTranscript(const std::string& preview) {
   if (!mail || !message_view || module == Module::Terminal) return;
   std::vector<MessageItem> items;
+  // Not to the phone it came from.
+  const auto offer = host.phones.Offer(workbench::RecordDevice(selected.value("source", "")));
+  const auto offers = [&](MessageItem& item) {
+    if (offer.phones.empty()) return;
+    item.phone = offer.title;
+    item.phone_allowed = offer.allowed;
+  };
   if (selected.empty()) {
     items.push_back(
         {"empty", "empty",
@@ -1607,6 +1624,7 @@ void Windows::Impl::Pane::RenderTranscript(const std::string& preview) {
       if (selected.value("kind", "") == "image" && selected.contains("asset"))
         item.image = host.store.Asset(selected);
       item.review = selected.value("review", "pending") == "pending";
+      offers(item);
       items.push_back(std::move(item));
     }
     int index = 0;
@@ -1616,6 +1634,7 @@ void Windows::Impl::Pane::RenderTranscript(const std::string& preview) {
           {m.value("id", std::to_string(index++)), role, m.value("body", ""),
            m.value("format", role == "assistant" ? "markdown" : "plain"),
            m.value("time", "")});
+      if (role == "assistant") offers(items.back());
     }
     if (!preview.empty())
       items.push_back(
@@ -1648,6 +1667,11 @@ void Windows::Impl::Pane::MessageAct(const MessageItem& item,
         selected = host.store.Save(selected, selected.at("revision"));
       }
       StatusText("已加入 Buffer；在目标输入框重新绑定后发送。");
+      break;
+    case MessageAction::Phone:
+      host.SendToPhone(hwnd, item.body,
+                       workbench::PhoneTitle(selected.value("title", ""), module == Module::Chat && item.role == "assistant"),
+                       workbench::RecordDevice(selected.value("source", "")));
       break;
     case MessageAction::Save:
       if (!host.store.Enabled(Module::Notes))
@@ -1981,6 +2005,7 @@ void Windows::Impl::Pane::Load() {
               ? (selected.empty() ? "选择连接器，开始一个独立会话"
                                   : selected.value("route", Json::object())
                                         .value("id", "独立会话"))
+              : selected.contains("source_name") ? "来自“" + selected.value("source_name", "") + "”"
               : "让完成的工作，有一个落点";
     Set(Subtitle, subtitle);
   }
@@ -2013,6 +2038,16 @@ void Windows::Impl::Pane::SaveRecord() {
   StatusText("已保存到本机。");
   if (mail) Set(Heading, selected.value("title", ""));
   Layout();
+}
+// Text of the clipboard history and of the notes. Passwords never leave this computer.
+std::optional<std::string> Windows::Impl::Pane::PhoneText() {
+  if (mail || selected.empty() || (module != Module::Temporary && module != Module::Notes)) return std::nullopt;
+  if (module == Module::Temporary && (selected.contains("asset") || ClipboardHasFiles(selected) || selected.value("kind", "text") != "text"))
+    return std::nullopt;
+  auto text = selected.value("body", "");
+  if (dirty) text = Get(Body);
+  if (text.empty()) return std::nullopt;
+  return text;
 }
 std::string Windows::Impl::Pane::CopyText(bool* by_ai) {
   if (!mail && detail &&
@@ -2345,6 +2380,10 @@ void Windows::Impl::Pane::Act(int id) {
       ShowWindow(hwnd, SW_HIDE);
       break;
     }
+    case ToPhone:
+      if (const auto text = PhoneText())
+        host.SendToPhone(hwnd, *text, module == Module::Notes ? Get(Title) : "", {});
+      break;
     case Import:
     case Receive: {
       if (id == Receive && inspector_tab == 0 && !inspector_selection.empty()) {
@@ -3742,6 +3781,22 @@ void Windows::Impl::Generate(Pane& pane) {
     job.done = true;
   });
 }
+void Windows::Impl::SendToPhone(HWND from, const std::string& text, const std::string& title, const std::string& except) {
+  const auto offer = phones.Offer(except);
+  if (offer.phones.empty() || !offer.allowed || !phones.send) return;
+  std::size_t chosen = 0;
+  if (offer.phones.size() > 1) {
+    const auto menu = CreatePopupMenu();
+    for (std::size_t i = 0; i < offer.phones.size(); ++i) AppendMenuW(menu, MF_STRING, i + 1, Wide(offer.phones[i].name).c_str());
+    POINT cursor{};
+    GetCursorPos(&cursor);
+    const int command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, cursor.x, cursor.y, 0, from, nullptr);
+    DestroyMenu(menu);
+    if (command < 1) return;
+    chosen = static_cast<std::size_t>(command - 1);
+  }
+  phones.send(from, text, title, offer.phones[chosen]);
+}
 void Windows::Impl::Tick() {
   if (!protected_session && GetTickCount64() >= cleanup_due) Cleanup();
   // Unsaved text comes first; the change waits until it is saved.
@@ -3981,6 +4036,13 @@ void Windows::PreviewTheme(std::optional<ui::ThemeId> theme) {
   if (impl_->capture) impl_->capture->RefreshTheme();
 }
 void Windows::ClipboardChanged() { impl_->ClipboardChanged(); }
+void Windows::SetPhoneSending(workbench::PhoneSending phones) {
+  impl_->phones = std::move(phones);
+  if (impl_->mailbox && impl_->mailbox->hwnd) impl_->mailbox->RenderTranscript({});
+}
+void Windows::InboxChanged() {
+  if (impl_->mailbox && impl_->mailbox->hwnd) impl_->mailbox->Refresh();
+}
 bool Windows::CollectClipboard() const { return impl_->store.CollectClipboard(); }
 void Windows::SetCollectClipboard(bool enabled) {
   impl_->store.SetCollectClipboard(enabled);

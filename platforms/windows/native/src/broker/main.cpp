@@ -10,6 +10,9 @@
 #include "../engine/rime_engine.hpp"
 #include "../workbench/window.hpp"
 #include "../workbench/account_service.hpp"
+#include "../workbench/device_inbox.hpp"
+#include "../workbench/synced_values.hpp"
+#include "../peripherals/store.hpp"
 #include "../workbench/local_translation.hpp"
 #include "../workbench/local_gateway.hpp"
 #include "../workbench/user_lexicon.hpp"
@@ -255,7 +258,11 @@ int wmain(const int argc, wchar_t** argv) {
   workbench::Runtime runtime(generate,
       {workbench::LocalTranslationReady, workbench::PrepareLocalTranslation},
       [] { return GetTickCount64(); }, workbench::Runtime::ForegroundProcess, readiness);
+  workbench::DeviceParts devices;
   if (account) {
+    devices.inbox = std::make_shared<workbench::DeviceInbox>(peripherals::DefaultRoot());
+    devices.settings = std::make_shared<workbench::SyncedSettings>(runtime);
+    account->Provide(devices.inbox, devices.settings, [settings = devices.settings] { settings->Stop(); });
     account->ObserveOffer([&runtime](const std::optional<std::string>& offer) { runtime.ServiceAiOffered(offer); });
     account->Resume();
   }
@@ -314,7 +321,7 @@ int wmain(const int argc, wchar_t** argv) {
       workbench::RunWindow(
           runtime, [&] { server.RequestStop(); input_server.RequestStop(); },
           [&] { engine.RunMaintenance(true, nullptr); }, &commands,
-          options.open_settings, account.get());
+          options.open_settings, account.get(), devices);
     });
   std::jthread maintenance_stop([&](std::stop_token stop) {
     while (!stop.stop_requested()) {

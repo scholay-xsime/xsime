@@ -69,6 +69,7 @@ struct BufferPaintState {
   std::size_t insertion = 0;
   unsigned preedit_caret = 0, auto_send_seconds = 0;
   bool close_after_send = false;
+  bool show_phone = false, phone_enabled = false; // Only where a phone is paired.
   bool translation_speech = false, translation_controls_enabled = true;
   std::wstring source_language = L"简体中文", target_language = L"英语";
   float spinner_phase = 0;
@@ -99,6 +100,7 @@ enum class BufferHitKind {
   kBind,
   kEdit, kAutoSend, kCloseAfter,
   kSourceLanguage, kSwapLanguages, kTargetLanguage, kSpeech, kAIModel, kAIEffort, kReasoning,
+  kPhone,
 };
 
 struct BufferLayout {
@@ -120,7 +122,7 @@ struct BufferLayout {
   DipRect copy{};
   DipRect send{};
   DipRect waiting{};
-  DipRect edit{}, auto_send{}, close_after{}, association{};
+  DipRect edit{}, auto_send{}, close_after{}, association{}, phone{};
   DipRect source_language{}, swap_languages{}, target_language{}, speech{};
   DipRect ai_model{}, ai_effort{}, live_metrics{}, reasoning{};
   bool show_reasoning = false;
@@ -247,7 +249,7 @@ struct BufferLayout {
   layout.show_ai_choices = state.mode == BufferMode::kGenerate && state.show_ai_choices;
   if (layout.show_ai_choices) {
     layout.ai_model = {controls_right + gap, layout.mode_chip.top,
-                       controls_right + gap + (width_dip < 620 ? 104.f : 138.f), layout.mode_chip.bottom};
+                       controls_right + gap + (width_dip >= 620 ? 138.f : state.show_phone ? 84.f : 104.f), layout.mode_chip.bottom};
     layout.ai_effort = {layout.ai_model.right + gap, layout.mode_chip.top,
                         layout.ai_model.right + gap + 72, layout.mode_chip.bottom};
     if (!state.show_ai_effort) layout.ai_effort = {};
@@ -263,6 +265,12 @@ struct BufferLayout {
     layout.auto_send = {layout.close_after.left - gap - icon, layout.mode_button.top,
                         layout.close_after.left - gap, layout.mode_button.bottom};
     trailing_left = layout.auto_send.left;
+  }
+  if (state.show_phone) {
+    layout.phone = {trailing_left - gap - icon, layout.mode_button.top, trailing_left - gap, layout.mode_button.bottom};
+    // A long plug-in name in a narrow window: what an AI wrote has to say so first of all.
+    if (layout.phone.left - 16.0f - controls_right < (state.ai_text ? 78.0f : 0.0f)) layout.phone = {};
+    else trailing_left = layout.phone.left;
   }
   layout.bind_label = {controls_right + 8.0f, layout.toolbar.top + 8.0f,
                        (std::max)(controls_right + 8.0f, trailing_left - 8.0f),
@@ -350,11 +358,13 @@ struct BufferLayout {
   if (!RectInside(layout.toolbar, bounds)) return false;
   if (!RectInside(layout.mode_button, bounds)) return false;
   if (!RectInside(layout.close_button, bounds)) return false;
-  for (const auto& control : {layout.auto_send, layout.close_after,
+  for (const auto& control : {layout.auto_send, layout.close_after, layout.phone,
                              layout.source_language, layout.swap_languages, layout.target_language, layout.speech, layout.ai_model, layout.ai_effort})
     if (!RectInside(control, layout.toolbar)) return false;
   if (layout.close_after.right > layout.association.left) return false;
   if (layout.show_ai_choices && layout.ai_effort.right > layout.association.left) return false;
+  if (layout.phone.width() > 0 && (layout.phone.right > (layout.show_auto_send ? layout.auto_send : layout.association).left ||
+      layout.phone.left < (std::max)({layout.mode_chip.right, layout.speech.right, layout.ai_model.right, layout.ai_effort.right}))) return false;
   if (layout.show_ai_label && (!RectInside(layout.ai_label, layout.toolbar) ||
       layout.ai_label.right > layout.status_label.right)) return false;
   if (layout.show_live_metrics && !RectInside(layout.live_metrics, layout.chrome)) return false;
@@ -392,6 +402,7 @@ struct BufferLayout {
   if (layout.show_edit && layout.edit.contains(x, y)) return BufferHitKind::kEdit;
   if (layout.auto_send.contains(x, y)) return BufferHitKind::kAutoSend;
   if (layout.close_after.contains(x, y)) return BufferHitKind::kCloseAfter;
+  if (layout.phone.contains(x, y)) return BufferHitKind::kPhone;
   if (layout.show_languages) {
     if (layout.source_language.contains(x, y)) return BufferHitKind::kSourceLanguage;
     if (layout.swap_languages.contains(x, y)) return BufferHitKind::kSwapLanguages;
