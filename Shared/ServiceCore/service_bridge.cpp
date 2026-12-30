@@ -63,7 +63,8 @@ Json AccountJson(ServiceAccountModel& page, bool chinese) {
               {"server", {{"address", state.address}, {"isOfficial", page.IsOfficial()}, {"value", service_text::ServerValue(state.address, chinese)}}},
               {"signedOutNote", service_text::SignedOutNote(chinese, state.address)},
               {"ai", Json()}};
-    if (!state.ai_checked) return json;
+    // Nothing of 犀术AI on a server of the user's own: a page draws what it finds here.
+    if (!state.ai_checked || !state.is_official) return json;
     const double now = Now();
     Json rows = Json::array();
     if (state.ai_allowance) {

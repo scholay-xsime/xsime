@@ -129,6 +129,8 @@ TEST(bridge, TheServerAddress) {
     CHECK_EQ(account["signedOutNote"], service_text::SignedOutNote(true, "https://svc.test"));
     page.SignIn();
     CHECK(page.State()["account"]["membership"].is_string());
+    page.Get("load");
+    CHECK(page.State()["account"]["ai"].is_object());
 
     CHECK(page.Get("useServer", {{"address", "http://example.org"}}) == false);
     account = page.State()["account"];
@@ -142,6 +144,15 @@ TEST(bridge, TheServerAddress) {
     CHECK(account["signedOutNote"].get<std::string>().find("192.168.1.20:8443") != std::string::npos);
     CHECK_EQ(account["accountPage"], "https://192.168.1.20:8443/account/");
     CHECK(page.State()["devices"]["signedIn"] == false);
+    // Signed in there, the page is given no member and nothing of 犀术AI to draw.
+    auto work = std::async(std::launch::async, [&] { return page.Get("signIn"); });
+    EVENTUALLY(page.opened().rfind("https://192.168.1.20:8443/account/authorize/?", 0) == 0);
+    CHECK(page.Get("answer", {{"address", page.site->account.Agree(page.opened())}}) == true);
+    CHECK(work.get() == true);
+    page.Get("load");
+    account = page.State()["account"];
+    CHECK(account["phase"] == "signedIn" && account["error"].is_null());
+    CHECK(account["membership"].is_null() && account["ai"].is_null() && account["improvement"].is_null() && account["aiBenefit"].is_null());
 
     // Without an address it is the official service again.
     CHECK(page.Get("useServer") == true);
