@@ -8,20 +8,24 @@
 #include "../ui/settings_layout.hpp"
 #include "account_service.hpp"
 
-// 设置 > 账号. What it says comes as data from `AccountItems`, which tests read without a window.
+// 设置 > 账号, 我的设备 and 设置同步. What they say comes as data from `AccountItems`, which tests read without a window.
 namespace rimes::windows::workbench {
 
 enum class AccountCommand {
   kSignIn, kCancelSignIn, kRetry, kManage, kPrivacy, kUseServiceAi, kImprove,
-  kForgetConversations, kReport, kSignOut, kDeleteAccount, kCount
+  kForgetConversations, kReport, kSignOut, kDeleteAccount,
+  kRename, kRemoveDevice, kShowCode, kClosePairing, kAllowPairing, kDeclinePairing, kProtection,
+  kSetSync, kExplainSync, kResetSync, kClearSync, kCount
 };
+enum class AccountTab { kAccount, kDevices, kSync };
 
 struct AccountItem {
-  enum class Kind { kHeading, kRow, kCard };
+  enum class Kind { kHeading, kRow, kCard, kCode };
   struct Button {
     AccountCommand command = AccountCommand::kSignIn;
     std::string title;
     bool enabled = true;
+    std::string target;  // the device it is about, where there is one button for each
     friend bool operator==(const Button&, const Button&) = default;
   };
   Kind kind = Kind::kRow;
@@ -31,15 +35,20 @@ struct AccountItem {
   std::optional<Button> link;
   std::vector<Button> buttons;
   std::optional<bool> on;  // a switch, moved by the one button
+  std::string code, countdown;  // what a phone scans, and for how long
   friend bool operator==(const AccountItem&, const AccountItem&) = default;
 };
-std::vector<AccountItem> AccountItems(const AccountView& view, xsime::service::WallTime now);
+std::vector<AccountItem> AccountItems(const AccountView& view, xsime::service::WallTime now, AccountTab tab = AccountTab::kAccount);
 
 struct AccountPageActions {
   std::function<AccountView()> view;  // nothing: this program has no account
   std::function<void()> shown, sign_in, cancel_sign_in, retry, sign_out, confirm_deleted, forget_conversations, use_service_ai;
   std::function<void(std::string password)> delete_account;
   std::function<void(bool)> improve;
+  std::function<void()> devices_shown, devices_hidden, show_code, close_pairing, allow_pairing, decline_pairing, reset_sync, clear_sync;
+  std::function<void(std::string name)> rename;
+  std::function<void(xsime::service::DeviceId)> remove_device;
+  std::function<void(bool)> set_sync;
   std::function<std::vector<AccountOutcome>()> outcomes;
   std::function<bool(const std::string& address)> open;
   // How the user is asked and told. The page brings its own.
@@ -51,7 +60,7 @@ class AccountPage {
  public:
   AccountPage(HWND parent, AccountPageActions actions);
   ~AccountPage();
-  void Layout(bool shown, const ui::DipRect& body, unsigned dpi, ui::ThemeId theme);
+  void Layout(bool shown, int tab, const ui::DipRect& body, unsigned dpi, ui::ThemeId theme);
   void Refresh();  // on the window's thread; costs nothing while nothing changed
   bool Owns(HWND window) const;
   HWND window() const;

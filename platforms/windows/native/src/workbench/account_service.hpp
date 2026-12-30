@@ -1,5 +1,6 @@
 #pragma once
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <filesystem>
@@ -15,13 +16,17 @@
 #include "../../../../../Shared/ServiceCore/user_service.hpp"
 #include "provider.hpp"
 
-// The user's account at xsime.com and 犀术AI, for the one Broker that has the settings window.
+// The user's account at xsime.com, 犀术AI and the user's own devices, for the one Broker that
+// has the settings window.
 // Shared/ServiceCore does the work. Here it gets its place on this computer and its threads:
 // nothing in this file makes a caller wait except `Generate`, which runs on the worker that
 // asks a text AI. Nobody who never opened the page has a folder, a thread or a request for it.
 namespace rimes::windows::workbench {
 
-enum class AccountAction { kNone, kSignIn, kRetry, kSignOut, kDeleteAccount, kConfirmDeleted, kImprove, kForgetConversations };
+enum class AccountAction {
+  kNone, kSignIn, kRetry, kSignOut, kDeleteAccount, kConfirmDeleted, kImprove, kForgetConversations,
+  kPair, kRename, kRemoveDevice, kSetSync, kResetSync, kClearSync
+};
 
 // What the page draws from.
 struct AccountView {
@@ -30,11 +35,15 @@ struct AccountView {
   xsime::service::ServiceAccountState state;
   std::optional<xsime::service::ServiceMembership> membership;
   std::string host, account_page, privacy_page;
-  // What the user asked for and is under way, and for `kImprove` what they want.
+  xsime::service::DeviceLinkState devices;
+  // What the user asked for and is under way, and for a switch what they want.
   AccountAction action = AccountAction::kNone;
   bool wanted = false;
   // Whether text plug-ins ask 犀术AI now. Whoever draws the page fills it in.
   bool uses_service_ai = false;
+  // Whether a phone's question has been on the screen long enough to be answered with yes. The
+  // page fills it in: a click meant for something else must not let a phone in.
+  bool may_allow = false;
 };
 
 // How something the user asked for in a question went, to be said where they asked.
@@ -42,6 +51,13 @@ struct AccountOutcome {
   AccountAction action = AccountAction::kNone;
   bool wanted = false, done = false;
   std::string message;  // Why not. Empty when the page says it already.
+};
+
+// What became of a text on its way to another device.
+struct SendNote {
+  std::uint64_t id = 0;
+  std::string text;
+  bool problem = false, last = true;  // not the last while it is still being sent
 };
 
 class AccountService {
@@ -63,6 +79,9 @@ class AccountService {
   AccountService(const AccountService&) = delete;
   AccountService& operator=(const AccountService&) = delete;
 
+  // Where texts from other devices go, and the settings that sync. Before anything else is used.
+  void Provide(std::shared_ptr<xsime::service::DeviceTextInbox> inbox, std::shared_ptr<xsime::service::SyncedSettingsSource> settings,
+               std::function<void()> stop = {});  // called when all of it ends, so that neither keeps it waiting
   // Goes on with a sign-in from before. Does nothing where there never was one.
   void Resume();
   // The page has come into view.
@@ -86,6 +105,28 @@ class AccountService {
   bool Improve(bool agree);
   bool ForgetConversations();
   std::vector<AccountOutcome> TakeOutcomes();
+
+  // 我的设备 has come into view, or has gone. A code nobody can see any more is void.
+  void ShowDevices();
+  void HideDevices();
+  // Costs nothing and waits for nothing; empty where nobody ever signed in.
+  xsime::service::DeviceLinkState DeviceState() const;
+  bool ShowCode();
+  void AllowPairing();
+  void DeclinePairing();
+  void ClosePairing();
+  bool Rename(std::string name);
+  bool RemoveDevice(xsime::service::DeviceId device);
+  bool SetSync(bool on);
+  bool ResetSync();
+  bool ClearSync();
+  void SettingsChanged();  // costs nothing where nothing syncs
+  void InboxHasRoom();
+  void Refresh();  // after the computer has slept
+  // Sends a text the user chose to send. The notes with the number it returns say how that
+  // went; there are none for 0, a second click within a second.
+  std::uint64_t SendText(std::string text, std::string title, xsime::service::DeviceId to, std::string name);
+  std::vector<SendNote> TakeSendNotes();
   bool OpenInBrowser(const std::string& address) const { return parts_.open && parts_.open(address); }
 
   // Whether 犀术AI can be asked, as a sentence for the user when it cannot.
@@ -104,6 +145,7 @@ class AccountService {
   std::shared_ptr<xsime::service::UserService> Existing() const;
   bool Work(std::function<void()> work);
   bool Do(AccountAction action, bool wanted, std::function<void(xsime::service::UserService&)> work);
+  bool Devices(std::function<void(xsime::service::UserService&)> work);  // for whoever has one already
   void Changed();
   void Tell();
 
@@ -112,7 +154,18 @@ class AccountService {
   std::mutex ending_, making_;
   mutable std::mutex mutex_;
   std::shared_ptr<xsime::service::UserService> user_;
+  std::shared_ptr<xsime::service::DeviceTextInbox> inbox_;
+  std::shared_ptr<xsime::service::SyncedSettingsSource> settings_;
+  std::function<void()> stop_providing_;
   bool failed_ = false, closing_ = false, showing_ = false;
+  bool devices_shown_ = false, showing_devices_ = false;
+  std::uint64_t devices_visit_ = 0;
+  std::condition_variable wake_;  // for whoever waits a moment, when all of it ends
+  struct Sending { std::uint64_t id = 0; std::string name; std::chrono::steady_clock::time_point began; bool told = false; std::optional<SendNote> note; };
+  std::list<Sending> sendings_;
+  std::uint64_t last_sending_ = 0;
+  std::size_t last_sent_ = 0;
+  std::chrono::steady_clock::time_point last_sent_at_{};
   AccountAction action_ = AccountAction::kNone;
   bool wanted_ = false;
   std::deque<AccountOutcome> outcomes_;
