@@ -68,8 +68,9 @@ other. Nobody who is not signed in has a request, a timer or a file for it.
 
 - A phone is paired by a QR code that this computer draws (`MakeQrCode`), black on white
   whatever the theme. The code is never logged, and is void as soon as nobody can see it:
-  the page, the tab or the window has gone for 300 ms. 允许 works only after the question
-  has been on the screen for a second, so that a click meant for something else lets nobody in.
+  the page, the tab or the window has gone for 300 ms, the window is minimised or the screen
+  is locked. 允许 works only after it could be seen for a second without a break, so that a
+  click meant for something else lets nobody in.
 - The phone button sends a text the user points at: the result or the source in the Buffer,
   a message, a Capsule text or note. It is shown only where a phone is paired. The text is
   taken once, at the click; a second click with the same text within a second does nothing.
@@ -77,11 +78,18 @@ other. Nobody who is not signed in has a request, a timer or a file for it.
 - A text from another device becomes one unread record of Mailbox 收件 (`DeviceInbox`), with
   an id made from the message, so that it is there once however often it is delivered. It
   never reaches the Buffer or another program by itself. While 收件 is switched off or
-  the record cannot be written, the text stays at the service and is fetched later.
+  the record cannot be written, the text stays at the service and is fetched later: seen
+  within ten seconds after 收件 is on again. What Mailbox shows stays selected when something
+  arrives, also where a filter or a search hides it, so every button is about the text on
+  the screen.
 - `SyncedSettings` gives and takes the settings that sync, by the names all platforms use:
   the options of the two Wubi schemes, the translation languages and reading aloud. What
   arrives waits until no answer is being written and is applied like a change made in the
-  settings; the engine takes it up between two words. A language that only this computer's
+  settings; the engine takes it up between two words. After 20 seconds it is given up and
+  asked for again once nothing is being written. A setting the user has changed in the
+  meantime is left alone and goes out with the next sync. A language code with a region, such
+  as `en-GB`, is kept as it came until the user chooses another language, and is translated
+  like the language it belongs to. A language that only this computer's
   user typed in stays here. One that arrives is kept also when the translation on this
   computer cannot do it: the Buffer then says that it needs an AI translation.
 
