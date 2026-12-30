@@ -100,8 +100,10 @@ separate access requirements described below.
   exactly the combined result.
 - Explicit Buffer mode, character cursor editing, ordered next/all insertion,
   in-memory drafts and manual result confirmation. The fixed order above the keys
-  is output → input → candidates. Send, plugin and the Buffer toggle form one
-  right-hand column (output, input and candidate rows). Buffer shows both rows
+  is output → input → candidates. Send and the Buffer settings key form the
+  right-hand column; the status light and the tool key form the left one. The tool
+  key shows the Buffer's current tool (plain Buffer or a plug-in) and opens the
+  list of plug-in shortcuts in the candidate row. Buffer shows both rows
   when enabled and hides both when disabled. Every mode uses the same two single
   lines that never wrap and scroll horizontally: a grey display-only output line
   and a teal-outlined input line with the caret. Candidates wrap by measured text
@@ -110,8 +112,8 @@ separate access requirements described below.
   Tap the paper plane for one block; hold it for one second for all remaining blocks.
   Once a computer is paired, the paper plane sends all of the Buffer to it instead, and
   holding it picks the computer. Return goes on inserting: a tap for one block, a hold for all.
-  The More menu contains explicit source insertion, cursor movement and Clear.
-- Local clipboard in the keyboard's Settings menu and Buffer settings. Collect
+  Buffer settings (the key right of the input line) hold explicit source insertion and Clear.
+- Local clipboard under the 胶囊 (Capsule) entry of the candidate row. Collect
   current text uses an explicit native `UIPasteControl` tap and Full Access;
   opening the list never reads the system clipboard. Up to 40 text entries,
   16 KiB each and 128 KiB total remain in the keyboard's private, backup-excluded
@@ -132,8 +134,14 @@ separate access requirements described below.
 - Composition appears inline as native marked text in the host, or at the Buffer
   cursor. Confirming a candidate replaces it once; unconfirmed text stays out of
   Buffer source revisions and translation requests. There is no separate preedit row.
-- Settings is a gear at candidate-row left; input schemes and translation languages
-  are nested in its menu. There is no top toolbar. A conditional system-required globe and wide Space
+- The empty candidate row is four entries: 键盘 · 缓冲区 · 胶囊 · 信箱 (Keyboard,
+  Buffer, Capsule, Mailbox), exactly one selected. 键盘 is plain typing; tapping it
+  again, or holding it, opens the keyboard settings (input schemes, layout, look,
+  key feedback, candidates and output). 缓冲区 turns Buffer on with the tool used
+  last. 胶囊 and 信箱 open panels over the keys; 信箱 has the received texts and the
+  paired computers, and shows a dot while something is unread. Panels have a
+  narrow column of icons on the left and the content on the right. While typing,
+  candidates take the row. There is no top toolbar. A conditional system-required globe and wide Space
   key. The candidate row always reserves at least 32 pt, even when empty;
   the typing block stays anchored to the bottom while auxiliaries grow upward.
 - Default Buffer shows committed characters/minute, touch starts/character,
@@ -154,7 +162,7 @@ separate access requirements described below.
   and timers. Translation/AI output remains explicitly inserted.
 - Tap the Default Buffer stats readout to choose Emoji blocks, ordinary text, or
   an optional PNG in one preview. Text is inserted only after tapping Insert text;
-  the gear menu has no stats-export entry. Emoji frames stay eight cells wide;
+  the keyboard settings have no stats-export entry. Emoji frames stay eight cells wide;
   long numbers continue on additional rows, with the complete GitHub link below.
   The preview
   has a complete drawn frame and a full-width hint at the bottom. Save to Photos
