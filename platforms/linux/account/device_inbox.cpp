@@ -23,12 +23,20 @@ Answer DeviceInbox::Receive(const xsime::service::ReceivedDeviceText& text) {
     body.erase(std::remove(body.begin(), body.end(), '\0'), body.end());
     const auto thread = Thread(text.id);
     for (int tries = 0;; ++tries) {
+        const auto changes = changes_.load();
+        const auto may_be_retried = [&] {
+            is_one_waiting_ = true;
+            return changes_ != changes && tries < 40;
+        };
         try {
             if (capsule::TrimText(body).empty()) return Answer::Blocked;
             // With 收件 switched off nobody would see it. It stays at the service until that is on.
             plugins::PackageStore packages(root_ / "plugins", plugins::OfficialCatalog(), plugins::BundledPackages(), plugins::CompiledAdapters(), RIMES_PRODUCT_VERSION, false);
             const auto inbox = packages.Inspect("builtin.mailbox.inbox");
-            if (!inbox.available || !inbox.installed || !inbox.enabled) break;
+            if (!inbox.available || !inbox.installed || !inbox.enabled) {
+                if (may_be_retried()) continue;
+                break;
+            }
             bool is_new = false;
             mailbox::Store store(root_ / "mailbox", {}, [&](const auto& publish) {
                 packages.WithEnabledGrant(inbox.id, inbox.grant, publish, false);
@@ -36,7 +44,10 @@ Answer DeviceInbox::Receive(const xsime::service::ReceivedDeviceText& text) {
             });
             const auto receipt = store.ReceiveDevice(thread, text.device.text(), text.device_name, text.title, body);
             if (receipt == Receipt::TooLarge) return Answer::TooLarge;
-            if (receipt == Receipt::Full) break;
+            if (receipt == Receipt::Full) {
+                if (may_be_retried()) continue;
+                break;
+            }
             if (is_new) received_(thread);
             return Answer::Accepted;
         } catch (const runtime::StorageBusy&) {

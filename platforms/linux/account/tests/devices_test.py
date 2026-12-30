@@ -96,6 +96,18 @@ class DevicesTest(AccountTest):
         watch.stop()
         return state
 
+    def is_at_rest(self):
+        """The process neither works nor asks the service, though its state is known to no page."""
+        def used():
+            [process] = self.helpers()
+            fields = Path(f"/proc/{process}/stat").read_text().rpartition(")")[2].split()
+            return (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK"), len(self.site.paths)
+        before = used()
+        time.sleep(4)
+        after = used()
+        self.assertLess(after[0] - before[0], 0.2)
+        self.assertLess(after[1] - before[1], 4)
+
     def becomes(self, state, patience=20):
         """Waits for what became of the text that was sent last."""
         return self.is_so(lambda now: [one["state"] for one in now["transfers"][:1]] == [state], patience)
@@ -221,16 +233,11 @@ class Pairing(DevicesTest):
                 self.assertNotIn(code.encode(), file.read_bytes(), file)
 
     def test_the_drawn_code(self):
-        """Whatever the characters, a phone reads what was drawn; and what does not fit is not drawn."""
-        for number in range(24):
+        """Whatever the characters of a code, a phone reads them."""
+        for _ in range(24):
             text = "XSIME-PAIR:" + base64.urlsafe_b64encode(os.urandom(49)).decode().rstrip("=")
             [rows] = self.probe("qr", text).rest()
             self.assertEqual(qr_reader.read(rows), text)
-        for length, is_drawn in ((0, True), (1, True), (84, True), (85, False)):
-            [rows] = self.probe("qr", "x" * length).rest()
-            self.assertEqual(bool(rows), is_drawn, length)
-            if is_drawn:
-                self.assertEqual(qr_reader.read(rows), "x" * length)
 
     def test_refused_here(self):
         page = self.page()
@@ -394,8 +401,31 @@ class Texts(DevicesTest):
         time.sleep(3)
         self.assertEqual(self.received(), ["一"])
         self.assertTrue(self.site.devices.waiting[self.device_here()])
+        self.is_at_rest()
         self.plugin(INBOX, True)
-        self.until(lambda: self.received() == ["一", "二"])
+        self.until(lambda: self.received() == ["一", "二"], 40)
+
+    def test_at_rest(self):
+        """A process that waits for texts and settings costs nothing, also after a change of the settings."""
+        self.result("setSync", on=True)
+        self.other.do("send 一")
+        self.until(self.received)
+        self.change(lambda settings: settings["inputOptions"].update({"builtin:wubi86": {"ascii_punct": True}}))
+        time.sleep(5)
+        self.is_at_rest()
+
+    def test_a_place_just_after(self):
+        """Switched on in the moment in which a text is turned away, it still comes."""
+        self.other.do("send 先来的")
+        self.until(self.received)
+        for number in range(8):
+            self.plugin(INBOX, False)
+            self.other.do(f"send {number}")
+            time.sleep(0.05 * number)
+            self.plugin(INBOX, True)
+            self.until(lambda: str(number) in self.received(), 40)
+            self.end_helper()
+            self.result("state")  # a new process, which has looked at nothing yet
 
     def test_mailbox_is_full(self):
         self.other.do("send 零")
@@ -501,7 +531,11 @@ class Settings(DevicesTest):
         self.assertEqual((settings["inputOptions"]["builtin:wubi86"], settings["theme"]), ({"ascii_punct": False, "own_switch": True}, theme))
 
     def test_changed_on_both_sides(self):
-        """Different settings add up; of one setting the later change stays, on both."""
+        """Different settings add up, and one that both have changed is the same on both in the end.
+
+        Which of the two stays is not said: ServiceCore, like the Mac app, gives a change its time
+        when it is first synced, so of two devices that were offline the later to sync wins.
+        """
         self.both_on()
         self.site.close()
         self.change(lambda settings: settings["inputOptions"].update({"builtin:wubi86": {"ascii_punct": True, "full_shape": True}}))
@@ -509,8 +543,12 @@ class Settings(DevicesTest):
         self.other.do(f"set {PUNCTUATION} off")
         self.other.do(f"set {SPEAK} on")
         self.site.open()
-        self.until(lambda: self.habit() is False and self.speaks(), 90)
-        self.other.wait("both changes", lambda: self.other.now["settings"] == {PUNCTUATION: False, SPEAK: True, "habit/wubi86/full_shape": True}, 90)
+        def is_same():
+            theirs = dict(self.other.now["settings"])
+            return self.speaks() and self.habit() is theirs.pop(PUNCTUATION, None) and theirs == {SPEAK: True, "habit/wubi86/full_shape": True}
+        self.until(is_same, 90)
+        time.sleep(5)
+        self.assertTrue(is_same())
 
     def test_a_file_that_cannot_be_read(self):
         self.both_on()

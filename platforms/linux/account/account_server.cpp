@@ -77,14 +77,15 @@ private:
     std::thread thread_;
 };
 
-// Tells that something in these folders was written.
+// Tells that something in these folders was saved, which always ends with a new name. A lock is
+// opened and closed for reading, too: to be told of that would never come to an end.
 class FolderWatch {
 public:
     FolderWatch() : handle_(inotify_init1(IN_NONBLOCK | IN_CLOEXEC)) {}
     int get() const { return handle_.get(); }
     // A name for the folder, never 0; or -1.
     int Add(const std::filesystem::path& folder) {
-        return handle_ ? inotify_add_watch(handle_.get(), folder.c_str(), IN_CLOSE_WRITE | IN_MOVED_TO | IN_DELETE | IN_ONLYDIR) : -1;
+        return handle_ ? inotify_add_watch(handle_.get(), folder.c_str(), IN_MOVED_TO | IN_DELETE | IN_ONLYDIR) : -1;
     }
     std::set<int> Take() {
         std::set<int> folders;
@@ -165,6 +166,7 @@ private:
     void BeADevice();
     bool AreDevicesInUse();
     void ClosePairingNobodySees();
+    void TakeWhatWaits();
     std::string KeyringMessage() const { return has_keyring_ && !has_keyring_() ? kNoKeyring : kLockedKeyring; }
     static bool IsReplaced() {
         std::error_code ignored;
@@ -229,9 +231,11 @@ Ended Server::Run(Listener& listener) {
             if (bridge_.service().WasUsed()) chores_.Do([this] { bridge_.service().devices().Refresh(); });
         }
         if (inbox_->IsOneWaiting()) {
-            // Both folders are there: a text was to be written.
+            const auto before = std::pair(mailbox, plugins);
             if (mailbox < 0) mailbox = folders.Add(root_ / "mailbox");
             if (plugins < 0) plugins = folders.Add(root_ / "plugins");
+            // What changed before somebody looked is not told any more.
+            if (before != std::pair(mailbox, plugins)) TakeWhatWaits();
         }
         if (!may_accept) {
             std::this_thread::sleep_for(50ms);
@@ -243,7 +247,10 @@ Ended Server::Run(Listener& listener) {
         if (both[1].revents) {
             const auto changed = folders.Take();
             if (changed.count(configuration)) chores_.Do([this] { if (synced_->HaveChanged()) bridge_.service().devices().SettingsChanged(); });
-            if ((changed.count(mailbox) || changed.count(plugins)) && inbox_->IsOneWaiting()) chores_.Do([this] { if (inbox_->TakeWaiting()) bridge_.service().devices().InboxHasRoom(); });
+            if (changed.count(mailbox) || changed.count(plugins)) {
+                inbox_->Changed();
+                TakeWhatWaits();
+            }
         }
         if (!both[0].revents) continue;
         auto handle = listener.Accept();
@@ -293,6 +300,9 @@ bool Server::AreDevicesInUse() {
     if (is_waiting_for_keyring_) return true;
     const auto state = bridge_.service().devices().State();
     return state.is_signed_in && (!state.devices.empty() || state.sync.kind != SettingsSyncState::Kind::Off);
+}
+void Server::TakeWhatWaits() {
+    if (inbox_->IsOneWaiting()) chores_.Do([this] { if (inbox_->TakeWaiting()) bridge_.service().devices().InboxHasRoom(); });
 }
 // A code that is not on the screen is void, also when its window did not get to say so.
 void Server::ClosePairingNobodySees() {

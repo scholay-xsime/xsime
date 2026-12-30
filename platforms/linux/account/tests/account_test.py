@@ -70,6 +70,9 @@ class Probe:
         lines = []
         while (line := self.lines.get(timeout=1)) is not None:
             lines.append(line)
+        self.process.stdin.close()
+        self.process.stdout.close()
+        self.process.wait(10)
         return lines
 
     def stop(self):
