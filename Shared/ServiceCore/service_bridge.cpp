@@ -115,13 +115,18 @@ Json PairingJson(const DevicePairingState& pairing, bool chinese) {
 
 Json SyncJson(const DeviceLinkState& state, bool chinese) {
     constexpr const char* kStates[] = {"off", "working", "upToDate", "waitingForKey", "failed"};
+    constexpr const char* kProblems[] = {"rolledBack", "needsUpdate", "unreadable", "couldNotApply", "membership", "storage", "service"};
+    using Kind = SettingsSyncProblem::Kind;
+    const auto& problem = state.sync.problem;
     return {{"state", Word(static_cast<int>(state.sync.kind), kStates)},
             {"at", state.sync.at},
-            {"text", device_link_text::Sync(state.sync, !state.devices.empty(), chinese)},
-            {"needsReset", state.sync.problem && state.sync.problem->kind == SettingsSyncProblem::Kind::RolledBack}};
+            {"text", device_link_text::Sync(state.sync, !state.Recipients().empty(), chinese)},
+            {"problemKind", problem ? Json(Word(static_cast<int>(problem->kind), kProblems)) : Json()},
+            {"needsReset", problem && (problem->kind == Kind::RolledBack || problem->kind == Kind::Unreadable)}};
 }
 
 Json DevicesJson(const DeviceLinkState& state, bool chinese) {
+    constexpr const char* kProblems[] = {"clock", "clockBehind", "storage", "newerData", "service"};
     const auto list = [&](const std::vector<LinkedDevice>& devices) {
         Json all = Json::array();
         for (const auto& device : devices) all.push_back(DeviceJson(device, chinese));
@@ -142,6 +147,7 @@ Json DevicesJson(const DeviceLinkState& state, bool chinese) {
             {"transfers", transfers},
             {"sync", SyncJson(state, chinese)},
             {"problem", state.problem ? Json(device_link_text::Problem(*state.problem, chinese)) : Json()},
+            {"problemKind", state.problem ? Json(Word(static_cast<int>(state.problem->kind), kProblems)) : Json()},
             {"revision", state.revision}};
 }
 

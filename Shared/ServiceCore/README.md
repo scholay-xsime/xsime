@@ -139,8 +139,9 @@ on its way, now or when the network is back, and `transfers` says how far, worde
 `Protection` says how texts are protected.
 
 **Settings sync.** `SyncNote` beside the switch, `SyncExplanation` and `synced_settings::Groups()`
-before it is turned on, `Sync(state.sync, …)` while it is. Ask with `ResetConsequences` before
-`ResetSync()` and with `ClearConsequences` before `ClearSync()`.
+before it is turned on, `Sync(state.sync, !state.Recipients().empty(), …)` while it is. The button for
+`ResetSync()` belongs to `WaitingForKey`, `RolledBack` and `Unreadable` alone; ask with
+`ResetConsequences` first, and with `ClearConsequences` before `ClearSync()`.
 
 The sentences in `service_text` and `device_link_text` are those of the Apple apps, word for word.
 Change them in both places or not at all. One does not fit everywhere yet: `PairingSteps` says
@@ -183,6 +184,12 @@ and the activity for `xsime://sign-in` calls `answer`.
 | `inboxHasRoom`, `resetSync`, `clearSync`, `syncNow` | | |
 | `settingsChanged` | | at once |
 | `setSync` | `on` | |
+
+In `state`, `devices.sync.problemKind` names what a sync that `failed` failed of: `rolledBack`,
+`needsUpdate`, `unreadable`, `couldNotApply`, `membership`, `storage` or `service`. `needsReset` is true
+for the two that only a reset puts right; `waitingForKey` is the third state with that button.
+`devices.problemKind` names what is wrong with this device: `clock`, `clockBehind`, `storage`,
+`newerData` or `service`. Both are null while nothing is.
 
 ## Where things are kept
 
