@@ -431,7 +431,16 @@ std::string ServiceAccount::AskAi(const AiQuestion& question, const AiProgress& 
     for (;; ++index) {
         try {
             const auto text = Authorized([&](const ServiceClient& client, const std::string& token) {
-                return GenerateAnswer(*transport_, client.AiBaseUrl(), token, AiRequestBody(question, spellings[index]), progress, cancel);
+                AiQuestion asked = question;
+                if (asked.while_typing) {
+                    // That came with the choice to improve the answers. A service from before it
+                    // would hand the word on to its model. A sign-in that cannot be read says
+                    // nothing of the choice, and the text is not sent then.
+                    const auto current = Stored();
+                    if (!current) throw ServiceError::SignedOut();
+                    asked.while_typing = current->improvement.has_value();
+                }
+                return GenerateAnswer(*transport_, client.AiBaseUrl(), token, AiRequestBody(asked, spellings[index]), progress, cancel);
             });
             const std::lock_guard<std::mutex> lock(mutex_);
             spelling_[level] = static_cast<int>(index);

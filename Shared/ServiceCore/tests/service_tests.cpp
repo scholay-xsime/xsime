@@ -392,6 +392,46 @@ TEST(service, RefusedTextIsWordedAndNotSentAgain) {
     CHECK_EQ(setting.site->seen().ai_tokens.size(), 1u);
 }
 
+/// 意识流输入 sends what is typed by itself, and that is not to be kept.
+TEST(service, OnlyATextSentWhileTypingSaysSo) {
+    Setting setting;
+    auto& site = *setting.site;
+    const auto account = setting.Account();
+    const auto sent = [&](const AiQuestion& question) {
+        site.PlanAi({kGood});
+        CHECK_EQ(CODE(account->AskAi(question, {})), "accepted");
+        const auto bodies = site.seen().ai_bodies;
+        REQUIRE(bodies.size() == 1);
+        return Json::parse(bodies[0]);
+    };
+    AiQuestion typed = kQuestion;
+    typed.while_typing = true;
+    AiQuestion chat;
+    chat.chat = R"({"messages":[{"role":"user","content":"nihao"}],"request_source":"typing"})";
+    AiQuestion typed_chat = chat;
+    typed_chat.while_typing = true;
+
+    // A service from before the choice would hand the word on to its model.
+    setting.SignIn(*account);
+    for (const auto& question : {typed, typed_chat}) CHECK(!sent(question).contains("request_source"));
+    // Whatever the choice is, the text is not kept.
+    for (const bool improve : {true, false}) {
+        site.Set([&](auto& s) { s.improve = improve; });
+        (void)account->RefreshAccount();
+        for (const auto& question : {typed, typed_chat}) CHECK(sent(question).at("request_source") == "typing");
+        for (const auto& question : {kQuestion, chat}) CHECK_MSG(!sent(question).contains("request_source"), "nothing else says it");
+        Json rest = sent(typed);
+        rest.erase("request_source");
+        CHECK_MSG(rest == sent(kQuestion), "the rest is the same question");
+    }
+    // Asked again, with a new token or in another way, it still says so.
+    site.PlanAi({Refusal(401, "account_token_invalid"), Refusal(400, "ai_request_rejected"), kGood});
+    CHECK_EQ(CODE(account->AskAi(typed, {})), "accepted");
+    const auto bodies = site.seen().ai_bodies;
+    REQUIRE(bodies.size() == 3);
+    for (const auto& body : bodies) CHECK(Json::parse(body).at("request_source") == "typing");
+}
+
 TEST(service, AnAnswerCanBeCalledOff) {
     Setting setting;
     const auto account = setting.Account();

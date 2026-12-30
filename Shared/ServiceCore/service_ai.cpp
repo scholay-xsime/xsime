@@ -93,7 +93,9 @@ std::string AiRequestBody(const AiQuestion& question, std::string_view spelling)
     const Json extra = json::Object(spelling);
     for (const auto& [name, value] : extra.items())
         if (!chat.contains(name)) chat[name] = value;
-    return json::Write(MessagesBody(chat));
+    Json body = MessagesBody(chat);
+    if (question.while_typing) body["request_source"] = "typing";
+    return json::Write(body);
 }
 
 std::string AiMessagesBody(std::string_view chat) { return json::Write(MessagesBody(json::Object(chat))); }
