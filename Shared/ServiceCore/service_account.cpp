@@ -296,6 +296,8 @@ ServiceCredentials ServiceAccount::RefreshAccount(const CancelToken& cancel) {
         return choices_;
     };
     const int asked = choices();
+    const auto before = Stored();
+    if (!before) throw ServiceError::SignedOut();
     std::optional<ServiceAccountInfo> answer;
     try {
         answer = Authorized([&](const ServiceClient& client, const std::string& token) { return client.Account(token, cancel); });
@@ -304,12 +306,14 @@ ServiceCredentials ServiceAccount::RefreshAccount(const CancelToken& cancel) {
     }
     auto known = Stored();
     if (!known) throw ServiceError::SignedOut();
-    if (!answer) return *std::move(known);
+    // Another process may have signed in with another account meanwhile, which this does not describe.
+    if (!answer || !known->IsSameAccount(*before)) return *std::move(known);
     // Chosen here while this answer was on its way: it may be from before.
     if (asked != choices()) answer->improvement = known->improvement;
     if (known->email == answer->email && known->identities == answer->identities && known->membership == answer->membership && known->improvement == answer->improvement)
         return *std::move(known);
     return Amend([&](ServiceCredentials& current) {
+        if (!current.IsSameAccount(*before)) return;
         current.email = answer->email;
         current.identities = answer->identities;
         current.membership = answer->membership;
