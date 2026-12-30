@@ -433,6 +433,112 @@ function Assert-InstalledAppRegistration([string]$InstallRoot,[string]$Directory
     Assert-OwnedVersion $InstallRoot $launcher | Out-Null
     if(-not (Test-Path -LiteralPath (Join-Path $launcher 'Uninstall-App.ps1') -PathType Leaf) -or $values.UninstallString.value -ne (Get-UninstallCommand $InstallRoot $launcher)){throw 'Installed Apps uninstall command is invalid'}
 }
+# The sign-in page of xsime.com answers on xsime://sign-in. Windows starts the
+# command registered here, for this user only, and that Broker hands the address
+# to the running one. It runs without a login startup entry just the same.
+# What another program had registered before is kept, whole, under a key of our
+# own, and comes back when this entry goes.
+function Get-SignInAddressKey {return 'Software\Classes\xsime'}
+function Get-KeptSignInAddressKey {return 'Software\Scholay\XSIME Previous Address'}
+function Get-SignInAddressCommand([string]$Directory) {return '"'+(Join-Path $Directory 'x64\RimesBroker.exe')+'" --open-address "%1"'}
+function Read-UserRegistryTree([string]$Path) {
+    $key=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($Path)
+    if($null -eq $key){return $null}
+    try {
+        $values=@{};$keys=@{}
+        foreach($name in $key.GetValueNames()){$values[$name]=[pscustomobject]@{value=$key.GetValue($name,$null,[Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames);kind=$key.GetValueKind($name)}}
+        foreach($name in $key.GetSubKeyNames()){$keys[$name]=Read-UserRegistryTree ($Path+'\'+$name)}
+        return [pscustomobject]@{values=$values;keys=$keys}
+    } finally {$key.Dispose()}
+}
+# Adds to what is there; the values of the tree win.
+function Add-UserRegistryTree([string]$Path,$Tree) {
+    if($null -eq $Tree){return}
+    $key=[Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($Path)
+    try {foreach($entry in $Tree.values.GetEnumerator()){$key.SetValue($entry.Key,$entry.Value.value,$entry.Value.kind)}} finally {$key.Dispose()}
+    foreach($entry in $Tree.keys.GetEnumerator()){Add-UserRegistryTree ($Path+'\'+$entry.Key) $entry.Value}
+}
+function Set-UserRegistryTree([string]$Path,$Tree) {
+    [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($Path,$false)
+    Add-UserRegistryTree $Path $Tree
+}
+function Read-SignInAddress {
+    $key=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey((Get-SignInAddressKey)+'\shell\open\command')
+    try {if($key){return $key.GetValue('',$null,[Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)}} finally {if($key){$key.Dispose()}}
+}
+# The whole registration, for putting everything back when a step fails.
+function Read-SignInAddressState {return [pscustomobject]@{current=(Read-UserRegistryTree (Get-SignInAddressKey));kept=(Read-UserRegistryTree (Get-KeptSignInAddressKey))}}
+function Restore-SignInAddress($State) {
+    Set-UserRegistryTree (Get-SignInAddressKey) $(if($State){$State.current})
+    Set-UserRegistryTree (Get-KeptSignInAddressKey) $(if($State){$State.kept})
+}
+function Get-SignInAddressValues([string]$Command) {
+    return @(@('','','URL:XSIME'),@('','URL Protocol',''),@('\shell\open','FriendlyAppName',(Get-ProductDisplayName)),@('\shell\open\command','',$Command))
+}
+function Test-ManagedSignInAddress($Command) {return [string]$Command -match '^"[^"]+\\versions\\[^"\\]+\\x64\\RimesBroker\.exe" --open-address "%1"$'}
+function Set-SignInAddressCommand([string]$Command) {
+    $path=Get-SignInAddressKey
+    $before=Read-UserRegistryTree $path
+    if($null -ne $before -and -not (Test-ManagedSignInAddress (Read-SignInAddress))){
+        Set-UserRegistryTree (Get-KeptSignInAddressKey) $before
+        [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($path,$false)
+    }
+    # A DelegateExecute, a ddeexec or another default verb would win over the command.
+    [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($path+'\shell',$false)
+    foreach($entry in (Get-SignInAddressValues $Command)){
+        $key=[Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($path+$entry[0])
+        try {$key.SetValue($entry[1],$entry[2],[Microsoft.Win32.RegistryValueKind]::String)} finally {$key.Dispose()}
+    }
+}
+function Test-OwnedSignInAddress([string]$InstallRoot,$Command) {
+    $versions='"'+[IO.Path]::GetFullPath((Join-Path $InstallRoot 'versions')).TrimEnd('\')+'\'
+    return $null -ne $Command -and $Command.StartsWith($versions,[StringComparison]::OrdinalIgnoreCase) -and $Command.EndsWith('\x64\RimesBroker.exe" --open-address "%1"',[StringComparison]::OrdinalIgnoreCase)
+}
+function Test-SignInAddressSupported([string]$Directory) {
+    try {
+        $help=& (Join-Path $Directory 'x64\RimesBroker.exe') --help 2>&1 | Out-String
+        return $LASTEXITCODE -eq 0 -and $help -match '--open-address\b'
+    } catch {return $false}
+}
+function Write-SignInAddress([string]$InstallRoot,[string]$Directory) {
+    if(-not (Test-SignInAddressSupported $Directory)){Remove-OwnedSignInAddress $InstallRoot;return}
+    Set-SignInAddressCommand (Get-SignInAddressCommand $Directory)
+    Assert-SignInAddress $InstallRoot $Directory
+}
+function Assert-SignInAddress([string]$InstallRoot,[string]$Directory) {
+    $current=Read-SignInAddress
+    if(-not (Test-SignInAddressSupported $Directory)){
+        if(Test-OwnedSignInAddress $InstallRoot $current){throw 'The xsime address targets a version that lacks sign-in'}
+        return
+    }
+    if($current -ne (Get-SignInAddressCommand $Directory)){throw 'The xsime address for signing in is missing or points elsewhere'}
+    $tree=Read-UserRegistryTree (Get-SignInAddressKey)
+    $open=$tree.keys['shell'].keys['open']
+    if(-not $tree.values.ContainsKey('URL Protocol') -or $open.keys['command'].values.ContainsKey('DelegateExecute') -or $open.keys.ContainsKey('ddeexec')){throw 'Windows would not start the xsime address registered for signing in'}
+}
+# Takes away what is ours, value by value, and gives the address back to the
+# program that had it before. Whatever else is there stays.
+function Remove-OwnedSignInAddress([string]$InstallRoot) {
+    $command=Read-SignInAddress
+    $kept=Read-UserRegistryTree (Get-KeptSignInAddressKey)
+    if(Test-OwnedSignInAddress $InstallRoot $command){
+        $path=Get-SignInAddressKey
+        foreach($entry in (Get-SignInAddressValues $command)){
+            $key=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($path+$entry[0],$true)
+            if($null -eq $key){continue}
+            try {if($entry[1] -eq 'FriendlyAppName' -or $key.GetValue($entry[1]) -eq $entry[2]){$key.DeleteValue($entry[1],$false)}} finally {$key.Dispose()}
+        }
+        foreach($part in @('\shell\open\command','\shell\open','\shell','')){
+            $key=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($path+$part)
+            if($null -eq $key){continue}
+            try {$used=$key.ValueCount+$key.SubKeyCount} finally {$key.Dispose()}
+            if($used -eq 0){[Microsoft.Win32.Registry]::CurrentUser.DeleteSubKey($path+$part,$false)}
+        }
+        Add-UserRegistryTree $path $kept
+    }
+    # Where a third program has the address by now it stays with that one.
+    [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree((Get-KeptSignInAddressKey),$false)
+}
 function Get-SettingsShortcutPath {return Join-Path ([Environment]::GetFolderPath('Programs')) 'RIMES\RIMES Settings.lnk'}
 function Read-SettingsShortcut {
     $path=Get-SettingsShortcutPath
@@ -559,6 +665,7 @@ function Remove-OwnedSettingsShortcut([string]$InstallRoot) {
 }
 function Assert-UserUninstallCleanup([string]$InstallRoot) {
     if($null -ne (Get-BrokerAutostart)){throw 'A RimesBroker startup entry remains. User cleanup is incomplete.'}
+    if(Test-OwnedSignInAddress $InstallRoot (Read-SignInAddress)){throw 'The managed xsime address remains. User cleanup is incomplete.'}
     $path=Get-SettingsShortcutPath
     if(-not (Test-Path -LiteralPath $path -PathType Leaf)){return}
     $shell=New-Object -ComObject WScript.Shell
@@ -605,6 +712,7 @@ function Invoke-UserUninstall([string]$InstallRoot,[string]$Directory,[scriptblo
     Assert-OwnedBrokerAutostart $Directory
     $oldAutostart=Get-BrokerAutostart
     $oldShortcut=Read-SettingsShortcut
+    $oldAddress=Read-SignInAddressState
     $reservation=New-BrokerMaintenanceReservation
     try {
     try {
@@ -612,6 +720,7 @@ function Invoke-UserUninstall([string]$InstallRoot,[string]$Directory,[scriptblo
         # failed elevated phase restores them under this same original token.
         Remove-OwnedBrokerAutostart $Directory
         Remove-OwnedSettingsShortcut $InstallRoot
+        Remove-OwnedSignInAddress $InstallRoot
         $code=& $UnregisterMachine
         if($code -notin @(0,3010)){throw 'System unregistration failed'}
     } catch {
@@ -619,6 +728,7 @@ function Invoke-UserUninstall([string]$InstallRoot,[string]$Directory,[scriptblo
         $recoveryFailures=@()
         try{Restore-BrokerAutostart $oldAutostart}catch{$recoveryFailures+=$_.ToString()}
         try{Restore-SettingsShortcut $oldShortcut}catch{$recoveryFailures+=$_.ToString()}
+        try{Restore-SignInAddress $oldAddress}catch{$recoveryFailures+=$_.ToString()}
         if($recoveryFailures.Count){throw "Uninstall failed: $failure. User entry recovery is incomplete: $($recoveryFailures -join '; ')"}
         throw $failure
     }
@@ -628,6 +738,7 @@ function Invoke-UserUninstall([string]$InstallRoot,[string]$Directory,[scriptblo
     try {
         Remove-OwnedBrokerAutostart $Directory
         Remove-OwnedSettingsShortcut $InstallRoot
+        Remove-OwnedSignInAddress $InstallRoot
         Assert-UserUninstallCleanup $InstallRoot
     } catch {throw "RIMES system registration was removed, but original-user cleanup is incomplete. Repair with the current Setup.exe and retry uninstall. $($_.Exception.Message)"}
     return $code

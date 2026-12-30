@@ -178,6 +178,17 @@ void SettingsUiHost::Toggle(HWND owner) {
   }
   Open(owner);
 }
+void SettingsUiHost::AccountChanged() {
+  if (!hwnd_ || !ready_ || !account_) return;
+  if (parity_ && callbacks_.load) {
+    updating_controls_ = true;
+    const bool changed = parity_->Adopt(callbacks_.load());
+    updating_controls_ = false;
+    if (changed) Relayout();
+  }
+  account_->Refresh();
+  // Nothing of this object from here on: see the timer.
+}
 void SettingsUiHost::Open(HWND owner, bool visible) {
   owner_ = owner;
   if (hwnd_) {
@@ -191,6 +202,7 @@ void SettingsUiHost::Open(HWND owner, bool visible) {
     return;
   }
   if (callbacks_.load) SyncDraftFromConfig(callbacks_.load());
+  draft_.account = static_cast<bool>(callbacks_.account.view);
   ready_ = false;
   pending_save_ = false;
   draft_.save_error.clear();
@@ -238,6 +250,7 @@ void SettingsUiHost::Open(HWND owner, bool visible) {
   if (callbacks_.metrics) extensions_ = std::make_unique<ExtensionPages>(hwnd_, ExtensionCallbacks{
       callbacks_.metrics, callbacks_.load, callbacks_.plugins, callbacks_.manage_plugin,
       [this](ui::SettingsPage page) { OpenPage(owner_, page); }, callbacks_.open_plugin});
+  if (callbacks_.account.view) account_ = std::make_unique<AccountPage>(hwnd_, callbacks_.account);
   for (const auto id : {5112, 6000, 6007, 6011, 6023, 6032})
     SetWindowSubclass(GetDlgItem(hwnd_, id), ComboProcedure, 1, reinterpret_cast<DWORD_PTR>(this));
   SetWindowSubclass(GetDlgItem(hwnd_, 6070), ConnectorScrollProcedure, 1, reinterpret_cast<DWORD_PTR>(this));
@@ -315,6 +328,7 @@ bool SettingsUiHost::HandleDialogMessage(MSG* message) {
     if (GetDlgCtrlID(message->hwnd) == 7004) return false;
     return IsDialogMessageW(extensions_->window(), message) != FALSE;
   }
+  if (account_ && account_->Owns(message->hwnd)) return IsDialogMessageW(account_->window(), message) != FALSE;
   const bool down = message->message == WM_KEYDOWN || message->message == WM_SYSKEYDOWN;
   const bool up = message->message == WM_KEYUP || message->message == WM_SYSKEYUP;
   if ((down || up) && recorded_key_ && message->wParam == recorded_key_) {
@@ -745,7 +759,7 @@ void SettingsUiHost::Relayout() {
     draft_.theme_detail = -1;
   RECT client{};
   GetClientRect(hwnd_, &client);
-  dpi_ = GetDpiForWindow(hwnd_);
+  dpi_ = fixed_dpi_ ? fixed_dpi_ : GetDpiForWindow(hwnd_);
   fonts_.Ensure(dpi_);
   const float width = static_cast<float>(client.right) * 96.0f /
                       static_cast<float>(dpi_);
@@ -886,6 +900,7 @@ void SettingsUiHost::Relayout() {
   }
   if (parity_) parity_->Layout(draft_.page, draft_.subpage, layout_.body, dpi_, fonts_.body);
   if (extensions_) extensions_->Layout(draft_.page, draft_.subpage, layout_.body, dpi_, draft_.preview_theme);
+  if (account_) account_->Layout(draft_.page == ui::SettingsPage::kAccount, layout_.body, dpi_, draft_.preview_theme);
   // WS_CLIPCHILDREN excludes native labels/controls from the shell repaint.
   // They must also redraw after navigation, resizing or a theme preview.
   // Coalesce child layout/notification changes into the next complete frame.
@@ -1058,6 +1073,7 @@ bool SettingsUiHost::CommitSave() {
     config.vertical_candidates = draft_.vertical_candidates;
     auto key = GetText(edit_key_);
     std::string error;
+    if (parity_) parity_->Adopt(config);
     if (parity_ && !parity_->Read(&config, &error)) {
       SaveError(Wide(error)); return false;
     }
@@ -1078,7 +1094,7 @@ bool SettingsUiHost::CommitSave() {
     pending_save_ = false;
     draft_.save_error.clear();
     updating_controls_ = true;
-    if (parity_) parity_->Saved();
+    if (parity_) { parity_->Saved(); if (callbacks_.load) parity_->Adopt(callbacks_.load()); }
     if (!GetText(edit_key_).empty()) SetWindowTextW(edit_key_, L"");
     updating_controls_ = false;
     InvalidateRect(hwnd_, nullptr, FALSE);
@@ -1224,6 +1240,8 @@ LRESULT CALLBACK SettingsUiHost::Procedure(HWND hwnd, UINT message,
       self->updating_controls_ = false;
       if (wparam == 11 && self->draft_.page == ui::SettingsPage::kPlugins) self->UpdatePlugins();
       if (wparam == 11 && self->draft_.page == ui::SettingsPage::kCapsule) self->UpdateCloud();
+      // Last: it may ask or tell something, and the program can end meanwhile.
+      if (wparam == 11) self->AccountChanged();
       return 0;
     case WM_APP + 73:
       self->Relayout();
@@ -1468,6 +1486,7 @@ LRESULT CALLBACK SettingsUiHost::Procedure(HWND hwnd, UINT message,
                                dpi);
       limits->ptMinTrackSize = {min_client.right - min_client.left,
                                 min_client.bottom - min_client.top};
+      if (self->fixed_dpi_) limits->ptMaxTrackSize = {8192, 8192};
       return 0;
     }
     case WM_SIZE:
@@ -1606,7 +1625,9 @@ LRESULT CALLBACK SettingsUiHost::Procedure(HWND hwnd, UINT message,
         return 0;
       }
       if (wparam >= '1' && wparam <= '9' && (GetKeyState(VK_CONTROL) & 0x8000)) {
-        self->SelectPage(ui::kSettingsNavOrder[wparam - '1']);
+        auto place = wparam - '1';
+        for (const auto page : ui::kSettingsNavOrder)
+          if (ui::SettingsPageAvailable(self->draft_, page) && !place--) { self->SelectPage(page); break; }
         return 0;
       }
       if (wparam == VK_UP || wparam == VK_DOWN || wparam == VK_LEFT ||
@@ -1656,6 +1677,7 @@ LRESULT CALLBACK SettingsUiHost::Procedure(HWND hwnd, UINT message,
       self->ready_ = false;
       KillTimer(hwnd, 12);
       self->extensions_.reset();
+      self->account_.reset();
       self->parity_.reset();
       self->recording_shortcut_ = -1; self->recorded_key_ = 0;
       self->edit_send_ = self->combo_send_modifiers_ = nullptr;

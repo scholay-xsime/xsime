@@ -52,6 +52,20 @@ bool RequireAbsolute(const std::filesystem::path& path,
 
 }  // namespace
 
+static bool IsSignInAddress(std::wstring_view address) {
+  constexpr std::wstring_view kScheme = L"xsime://";
+  constexpr std::size_t kMaximum = 4096;
+  if (address.size() <= kScheme.size() || address.size() > kMaximum) return false;
+  for (std::size_t index = 0; index < kScheme.size(); ++index) {
+    const wchar_t letter = address[index];
+    if ((letter >= L'A' && letter <= L'Z' ? letter + (L'a' - L'A') : letter) != kScheme[index]) return false;
+  }
+  // Browsers escape everything else.
+  for (const wchar_t letter : address)
+    if (letter <= L' ' || letter > L'~' || letter == L'"') return false;
+  return true;
+}
+
 bool ParseBrokerOptions(int argc, wchar_t** argv, BrokerOptions* options,
                         std::wstring* error) noexcept {
   if (options == nullptr || argc < 1 || argv == nullptr) {
@@ -73,6 +87,19 @@ bool ParseBrokerOptions(int argc, wchar_t** argv, BrokerOptions* options,
     bool saw_shared = false;
     bool saw_user = false;
     bool saw_log = false;
+
+    // Anybody's page can open such an address, so nothing else may stand beside
+    // it, and what it says is never repeated in an error.
+    for (int index = 1; index < argc; ++index) {
+      if (argv[index] == nullptr || std::wstring_view(argv[index]) != L"--open-address") continue;
+      if (argc != 3 || index != 1 || argv[2] == nullptr || !IsSignInAddress(argv[2])) {
+        SetError(error, L"--open-address takes one xsime address and nothing else");
+        return false;
+      }
+      parsed.sign_in_address = argv[2];
+      parsed.open_settings = true;
+      argc = 1;
+    }
 
     for (int index = 1; index < argc; ++index) {
       if (argv[index] == nullptr) {

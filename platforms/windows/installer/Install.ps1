@@ -28,6 +28,7 @@ if($MachineOnly -and $UserAutostartSnapshot){
 }
 $oldInstalledApp=Read-InstalledAppRegistration
 $oldShortcut=if(-not $MachineOnly){Read-SettingsShortcut}else{$null}
+$oldAddress=if(-not $MachineOnly){Read-SignInAddressState}else{$null}
 if (Test-Path -LiteralPath "$InstallRoot\state.json") {
     try {$previous=Get-Content -LiteralPath "$InstallRoot\state.json" -Raw | ConvertFrom-Json;Assert-OwnedVersion $InstallRoot $previous.active | Out-Null}
     catch {$previous=$null}
@@ -37,9 +38,9 @@ if (Test-Path -LiteralPath "$InstallRoot\state.json") {
         try {
             $launcher=if(Test-Path -LiteralPath "$target\Uninstall-App.ps1"){$target}elseif($oldInstalledApp){[string]$oldInstalledApp.RIMESUninstallDirectory.value}else{$PSScriptRoot}
             Write-InstalledAppRegistration $InstallRoot $target $manifest $launcher $UserSid
-            if(-not $MachineOnly){Write-SettingsShortcut $InstallRoot $target}
+            if(-not $MachineOnly){Write-SettingsShortcut $InstallRoot $target;Write-SignInAddress $InstallRoot $target}
             & "$PSScriptRoot\Verify.ps1" -InstallRoot $InstallRoot -MachineOnly:$MachineOnly
-        } catch {Restore-InstalledAppRegistration $oldInstalledApp;if(-not $MachineOnly){Restore-SettingsShortcut $oldShortcut};throw}
+        } catch {Restore-InstalledAppRegistration $oldInstalledApp;if(-not $MachineOnly){Restore-SettingsShortcut $oldShortcut;Restore-SignInAddress $oldAddress};throw}
         return
     }
     if($previous){try{Assert-Unlocked $previous.active}catch{if(-not $AllowPendingRestart){throw};$requiresRestart=$true}}
@@ -88,7 +89,7 @@ try {
     }
     $launcher=if(Test-Path -LiteralPath "$target\Uninstall-App.ps1"){$target}elseif($previous -and (Test-Path -LiteralPath "$($previous.active)\Uninstall-App.ps1")){$previous.active}else{$PSScriptRoot}
     Write-InstalledAppRegistration $InstallRoot $target $manifest $launcher $UserSid
-    if(-not $MachineOnly){Write-SettingsShortcut $InstallRoot $target}
+    if(-not $MachineOnly){Write-SettingsShortcut $InstallRoot $target;Write-SignInAddress $InstallRoot $target}
     $oldPath=if($previous){$previous.active}else{''}
     Write-InstallState $InstallRoot ([ordered]@{active=$target;userSid=$UserSid;previous=$oldPath;version=$manifest.version;commit=$manifest.commit;requiresSignOut=$requiresRestart;legacy=$legacy;previousAutostart=$oldAutostart;installedAt=(Get-Date).ToString('o')})
 } catch {
@@ -100,6 +101,7 @@ try {
     try{if(-not $MachineOnly){Restore-BrokerAutostart $oldAutostart}}catch{$rollbackFailures+=$_.ToString()}
     try{Restore-InstalledAppRegistration $oldInstalledApp}catch{$rollbackFailures+=$_.ToString()}
     try{if(-not $MachineOnly){Restore-SettingsShortcut $oldShortcut}}catch{$rollbackFailures+=$_.ToString()}
+    try{if(-not $MachineOnly){Restore-SignInAddress $oldAddress}}catch{$rollbackFailures+=$_.ToString()}
     if($rollbackFailures.Count){throw "Installation failed: $failure. Recovery is incomplete: $($rollbackFailures -join '; '). Recovery records and all prior DLLs are retained."}
     throw "Installation failed; prior registration and startup setting restored. $failure"
 }

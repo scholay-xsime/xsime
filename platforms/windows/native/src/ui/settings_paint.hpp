@@ -454,8 +454,9 @@ inline void PaintSettingsShell(HDC dc, const SettingsLayout& layout,
   RECT status = px(layout.status_bar);
   status.left += MulDiv(12, static_cast<int>(dpi), 96);
   status.right -= MulDiv(12, static_cast<int>(dpi), 96);
-  const std::wstring route = std::wstring(kSettingsPageTitles[static_cast<int>(draft.page)]) +
-      L" · " + kSettingsSubpageLabels[static_cast<int>(draft.page)][draft.subpage];
+  std::wstring route = kSettingsPageTitles[static_cast<int>(draft.page)];
+  const std::wstring tab = kSettingsSubpageLabels[static_cast<int>(draft.page)][draft.subpage];
+  if (tab != route) route += L" · " + tab;
   SIZE route_size{};
   GetTextExtentPoint32W(dc, route.c_str(), static_cast<int>(route.size()), &route_size);
   RECT route_rect = status;

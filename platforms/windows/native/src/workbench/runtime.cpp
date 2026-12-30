@@ -29,10 +29,53 @@ std::string PluginConnector(const Settings& settings, const std::string& plugin)
       : plugin == official::kReference ? settings.reference_connector : settings.latex_connector;
   return official::Academic(plugin) && !chosen.empty() ? chosen : settings.ai_connector;
 }
+// The connection for a kind of connector: the one in use, or the first that is
+// set up. 意识流输入 never uses 犀术AI and takes the first, as it always has.
+const ConnectionProfile* PickConnection(const Settings& settings, const std::string& kind, const std::string& plugin) {
+  const auto usable = [&](const ConnectionProfile& p) {
+    return p.kind == kind && (plugin != official::kStream || p.id != kServiceAiConnection);
+  };
+  const ConnectionProfile *first = nullptr, *ready = nullptr;
+  for (const auto& profile : settings.connections) {
+    if (!usable(profile)) continue;
+    if (settings.ai_connector == kind && profile.id == settings.active_connection) return &profile;
+    if (!first) first = &profile;
+    if (!ready && plugin != official::kStream && (kind != kApiKind || (!profile.base_url.empty() && !profile.model.empty()))) ready = &profile;
+  }
+  return ready ? ready : first;
+}
 // The connector's own official package must be allowed as well.
 std::string ConnectorPlugin(const std::string& kind) {
   return kind == kCodexKind ? official::kCodex : kind == kClaudeKind ? official::kClaude : "";
 }
+}
+Runtime::Readiness Runtime::ConnectorReadiness(const Settings& config, const std::function<bool()>& cancelled) {
+  if (config.ai_connector == "codex-cli") {
+    try {
+      const auto exe = ResolveCodex(config.codex_path);
+      std::string error, said;
+      if (RunCodexControl(exe, {L"login", L"status"}, cancelled, &error, 10000, [&](std::string_view part) { if (said.size() < 4096) said.append(part); }))
+        return {true, {}};
+      // It fails in the same way when it is slow, broken or out of date.
+      return {false, "请在设置 > 连接器中登录 ChatGPT。", said.find("Not logged in") != std::string::npos};
+    } catch (...) {
+      // Where the user named the program themselves it may only be out of reach.
+      return {false, "未找到 Codex CLI，请在设置 > 连接器中配置。", config.codex_path.empty()};
+    }
+  }
+  if (config.ai_connector == kClaudeKind) {
+    try {
+      const auto state = CheckClaude(ResolveClaude(config.claude_path), cancelled);
+      return {state.ready, state.ready ? "" : state.supported ? "请在设置 > 连接器中登录 Claude。"
+                                                              : "Claude Code 版本过旧，请先更新。"};
+    } catch (...) { return {false, "未找到 Claude Code，请在设置 > 连接器中配置。"}; }
+  }
+  if (!ValidConnectionURL(config.base_url) || config.model.empty())
+    return {false, "请在设置 > 连接器中配置地址和模型。"};
+  ConnectionProfile profile{CredentialIdentity(config), {}, "openai-compatible", config.base_url, config.model, {}};
+  if (!config.base_url.starts_with("http://") && !HasConnectionSecret(profile))
+    return {false, "请在设置 > 连接器中填写此 Provider 的 API Key。"};
+  return {true, {}};
 }
 Runtime::Runtime(APIGenerator generate, TranslationResources resources,
                  std::function<std::uint64_t()> clock, std::function<std::uint32_t()> foreground,
@@ -48,29 +91,7 @@ Runtime::Runtime(APIGenerator generate, TranslationResources resources,
   // An injected generator is a complete transport fixture. Production always
   // probes its real connector off the UI/engine threads before enabling send.
   if (!readiness_probe_ && native && *native == GenerateText) {
-    readiness_probe_ = [](const Settings& config, const std::function<bool()>& cancelled) -> Readiness {
-      if (config.ai_connector == "codex-cli") {
-        try {
-          const auto exe = ResolveCodex(config.codex_path);
-          std::string error;
-          if (RunCodexControl(exe, {L"login", L"status"}, cancelled, &error)) return {true, {}};
-          return {false, "请在设置 > 连接器中登录 ChatGPT。"};
-        } catch (...) { return {false, "未找到 Codex CLI，请在设置 > 连接器中配置。"}; }
-      }
-      if (config.ai_connector == kClaudeKind) {
-        try {
-          const auto state = CheckClaude(ResolveClaude(config.claude_path), cancelled);
-          return {state.ready, state.ready ? "" : state.supported ? "请在设置 > 连接器中登录 Claude。"
-                                                                  : "Claude Code 版本过旧，请先更新。"};
-        } catch (...) { return {false, "未找到 Claude Code，请在设置 > 连接器中配置。"}; }
-      }
-      if (!ValidConnectionURL(config.base_url) || config.model.empty())
-        return {false, "请在设置 > 连接器中配置地址和模型。"};
-      ConnectionProfile profile{CredentialIdentity(config), {}, "openai-compatible", config.base_url, config.model, {}};
-      if (!config.base_url.starts_with("http://") && !HasConnectionSecret(profile))
-        return {false, "请在设置 > 连接器中填写此 Provider 的 API Key。"};
-      return {true, {}};
-    };
+    readiness_probe_ = ConnectorReadiness;
   }
   std::string error;
   settings_valid_ = LoadSettings(&settings_, &error);
@@ -656,6 +677,9 @@ Json Runtime::Snapshot() {
   std::lock_guard lock(mutex_);
   if (model_.visible && (ai_mode_ || model_.translate)) RefreshReadinessLocked(model_.translate);
   const auto readiness = GenerationReadinessLocked(model_.translate);
+  const auto* connection = ai_mode_ && PluginConnector(settings_, SelectedBufferPluginLocked()) == kApiKind
+      ? PickConnection(settings_, kApiKind, SelectedBufferPluginLocked()) : nullptr;
+  const bool service_ai = connection && connection->id == kServiceAiConnection;
   Json source = Json::array(), result = Json::array(), streaming = Json::array();
   for (const auto& b : model_.source)
     source.push_back({{"id", b.id}, {"text", b.text}, {"age_ms", auto_clock_.Age(b.id)}});
@@ -696,6 +720,7 @@ Json Runtime::Snapshot() {
           {"chatgpt_model", settings_.chatgpt_model}, {"chatgpt_effort", settings_.chatgpt_effort},
           {"claude_model", settings_.claude_model}, {"claude_effort", settings_.claude_effort},
           {"connector", ai_mode_ ? PluginConnector(settings_, SelectedBufferPluginLocked()) : ""},
+          {"service_ai", service_ai},
           {"source_language", settings_.source_language},
           {"target_language", settings_.target_language},
           {"translation_speech", settings_.translation_speech},
@@ -760,10 +785,14 @@ bool Runtime::Configure(Settings value, const std::wstring& key,
   }
   if (!imported_schema_.empty()) value.schema = settings_.schema;
   MigrateConnections(&value);
+  const auto wanted = value.active_connection;
+  KeepServiceAi(settings_, &value);
   if (!SelectConnection(&value, value.active_connection)) {
     if (error) *error = "连接器配置无效。";
     return false;
   }
+  if (wanted != settings_.active_connection && wanted == value.active_connection)
+    value.text_ai_choice = AsksServiceAi(value) ? "service" : "own";
   value.revision = settings_.revision + 1;
   if (!SaveSettings(value, error)) return false;
   auto updates = secrets;
@@ -786,7 +815,11 @@ bool Runtime::Configure(Settings value, const std::wstring& key,
     }
     return false;
   }
-  settings_ = std::move(value);
+  AdoptLocked(std::move(value));
+  return true;
+}
+void Runtime::AdoptLocked(Settings next) {
+  settings_ = std::move(next);
   readiness_worker_.request_stop();
   readiness_cache_.clear();
   RevokePeripheral();
@@ -802,6 +835,53 @@ bool Runtime::Configure(Settings value, const std::wstring& key,
   model_.capture = false;
   CaptureChanged();
   Changed();
+}
+void Runtime::ServiceAiOffered(const std::optional<std::string>& offer) {
+  Settings config;
+  ReadinessProbe probe;
+  {
+    std::lock_guard lock(mutex_);
+    if (offer && settings_.text_ai_choice.empty() && settings_.ai_connector == kCodexKind) probe = readiness_probe_;
+    config = settings_;
+  }
+  // Nobody chose ChatGPT here, it is what a new installation starts with. Who
+  // is signed in to it uses it all the same.
+  std::optional<bool> in_use = false;
+  if (probe) {
+    in_use.reset();
+    try {
+      const auto state = probe(config, [this] { std::lock_guard lock(mutex_); return stopping_; });
+      if (state.ready || state.certain) in_use = state.ready;
+    } catch (...) {}
+  }
+  std::lock_guard lock(mutex_);
+  service_ai_wish_ = {offer, in_use};
+  ApplyServiceAiLocked();
+}
+void Runtime::ApplyServiceAiLocked() {
+  if (!service_ai_wish_ || stopping_ || !settings_valid_ || model_.Pending()) return;
+  const auto wish = std::move(*service_ai_wish_);
+  service_ai_wish_.reset();
+  auto next = settings_;
+  if (!SyncServiceAi(&next, wish.offer, wish.in_use)) return;
+  // Another entry in the list ends nothing that is under way.
+  const bool other = next.active_connection != settings_.active_connection || AsksServiceAi(next);
+  if (other) ++next.revision;
+  if (!SaveSettings(next, nullptr)) return;
+  if (other) { AdoptLocked(std::move(next)); return; }
+  settings_ = std::move(next);
+  readiness_cache_.clear();
+  Changed();
+}
+bool Runtime::UseServiceAi() {
+  std::lock_guard lock(mutex_);
+  if (stopping_ || !settings_valid_ || model_.Pending()) return false;
+  auto next = settings_;
+  if (!SelectConnection(&next, kServiceAiConnection)) return false;
+  next.text_ai_choice = "service";
+  ++next.revision;
+  if (!SaveSettings(next, nullptr)) return false;
+  AdoptLocked(std::move(next));
   return true;
 }
 void Runtime::BindLocked(std::uint32_t foreground_process) {
@@ -1146,16 +1226,15 @@ bool Runtime::EffectiveGenerationSettings(bool translation, Settings* effective)
   *effective = settings_;
   if (translation || ai_plugin_.empty()) return true;
   const std::string kind = PluginConnector(settings_, ai_plugin_);
-  if (effective->ai_connector == kind) return true;
-  const auto found = std::find_if(effective->connections.begin(), effective->connections.end(),
-      [&](const auto& p) { return p.kind == kind; });
-  if (found == effective->connections.end() && kind == kClaudeKind) {
+  const auto* found = PickConnection(settings_, kind, ai_plugin_);
+  if (effective->ai_connector == kind && (!found || found->id == effective->active_connection)) return found || ai_plugin_ != official::kStream;
+  if (!found && kind == kClaudeKind) {
     // Needs no set-up of its own: the program is found where it installs itself.
     effective->ai_connector = kind; effective->active_connection = "claude";
     effective->claude_path.clear(); effective->claude_cli_model.clear();
     return true;
   }
-  return found != effective->connections.end() && SelectConnection(effective, found->id);
+  return found && SelectConnection(effective, found->id);
 }
 Runtime::Readiness Runtime::GenerationReadinessLocked(bool translation) {
   if (!settings_valid_) return {false, "设置不可用，请先修复设置文件。"};
@@ -1465,6 +1544,7 @@ void Runtime::Tick() {
   if (clock_() - metrics_save_at_ > 5000) { metrics_->Save(); metrics_save_at_ = clock_(); }
   std::lock_guard lock(mutex_);
   CheckPluginAuthorization();
+  ApplyServiceAiLocked();
   TickStream();
   PrepareTranslationResources();
   if (translation_pending_ && translation_ready_ && model_.translate && model_.visible && !translation_paused_)

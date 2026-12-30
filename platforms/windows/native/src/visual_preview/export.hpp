@@ -5,6 +5,11 @@
 #include <stdexcept>
 #include <tuple>
 
+#include "../../../../../Shared/ServiceCore/service_ai.hpp"
+#include "../workbench/account_page.hpp"
+#include "../workbench/tool_window.hpp"
+#include "../workbench/window_picture.hpp"
+
 // Offscreen fixture rendering using the production painters and child controls.
 // No desktop capture, input synthesis, user preferences, or IME registration.
 namespace parity_render {
@@ -39,6 +44,103 @@ struct Canvas {
     Require(frame->WriteSource(source.Get(), nullptr)); Require(frame->Commit()); Require(encoder->Commit());
   }
 };
+// The buttons of a page are drawn by the page itself, also under a window nobody sees.
+inline void PrintAccountPage(HWND page, HDC dc) {
+  RECT client{}; GetClientRect(page, &client);
+  IntersectClipRect(dc, 0, 0, client.right, client.bottom);
+  SendMessageW(page, WM_PRINTCLIENT, reinterpret_cast<WPARAM>(dc), PRF_CLIENT);
+  for (HWND child = GetWindow(page, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT)) {
+    wchar_t kind[32]{}; GetClassNameW(child, kind, 32);
+    if (!(GetWindowLongPtrW(child, GWL_STYLE) & WS_VISIBLE) || _wcsicmp(kind, L"BUTTON") != 0) continue;
+    DRAWITEMSTRUCT draw{};
+    draw.CtlType = ODT_BUTTON; draw.CtlID = static_cast<UINT>(GetDlgCtrlID(child)); draw.itemAction = ODA_DRAWENTIRE;
+    draw.itemState = IsWindowEnabled(child) ? 0 : ODS_DISABLED; draw.hwndItem = child; draw.hDC = dc;
+    RECT box{}; GetWindowRect(child, &box); MapWindowPoints(nullptr, page, reinterpret_cast<POINT*>(&box), 2);
+    GetClientRect(child, &draw.rcItem);
+    const int saved = SaveDC(dc); POINT origin{}; GetViewportOrgEx(dc, &origin);
+    SetViewportOrgEx(dc, origin.x + box.left, origin.y + box.top, nullptr);
+    SendMessageW(page, WM_DRAWITEM, draw.CtlID, reinterpret_cast<LPARAM>(&draw));
+    RestoreDC(dc, saved);
+  }
+}
+// 设置 > 账号 with an invented account, in every state a user can meet.
+inline void ExportAccount(const std::filesystem::path& directory, IWICImagingFactory* imaging) {
+  using namespace rimes::windows;
+  namespace service = xsime::service;
+  using Phase = service::ServiceAccountState::Phase;
+  workbench::AccountView out;
+  out.state.loaded = out.state.ai_checked = true;
+  auto waiting = out;
+  waiting.state.phase = Phase::SigningIn; waiting.state.busy = true;
+  auto offline = out;
+  offline.state.error = service::ServiceError::StoreLocked();
+  auto deleted = out;
+  deleted.state.account_deleted = true;
+  auto member = out;
+  member.state.phase = Phase::SignedIn;
+  service::ServiceCredentials credentials;
+  credentials.email = "name@example.com"; credentials.improvement = true;
+  member.state.credentials = credentials;
+  member.state.ai = "https://service.example/api/ai/v1";
+  const auto now = service::Now();
+  member.state.ai_allowance = service::ServiceAiAllowance(100, 86, std::vector<service::ServiceAiWindow>{
+      {service::ServiceAiPeriod::FiveHours, 100, 86, now + 3 * 3600}, {service::ServiceAiPeriod::Week, 1000, 640, now + 4 * 86400}});
+  member.membership = service::ServiceMembership{"member", {}, {"ai"}};
+  member.host = "xsime.com"; member.account_page = "https://service.example/account/"; member.privacy_page = "https://service.example/privacy/";
+  member.uses_service_ai = true;
+  auto plain = member;
+  plain.membership.reset(); plain.uses_service_ai = false; plain.state.credentials->email.clear();
+  plain.state.credentials->identities = {{"google", "somebody"}};
+  plain.state.ai_allowance = service::ServiceAiAllowance(20, 0, std::vector<service::ServiceAiWindow>{{service::ServiceAiPeriod::Month, 20, 0, now + 9 * 86400}});
+  const std::pair<const wchar_t*, workbench::AccountView> states[] = {
+      {L"signed-out", out}, {L"waiting", waiting}, {L"unreadable", offline}, {L"deleted", deleted}, {L"member", member}, {L"used-up", plain}};
+  for (const unsigned dpi : {96U, 144U}) for (const int theme : {0, 1}) for (const auto& [name, view] : states) {
+    workbench::SettingsUiCallbacks callbacks;
+    callbacks.load = [theme] { workbench::Settings s; s.theme = ui::ThemeIdString(static_cast<ui::ThemeId>(theme)); return s; };
+    callbacks.account.view = [&view] { return view; };
+    workbench::SettingsUiHost settings(callbacks);
+    settings.OpenPage(nullptr, ui::SettingsPage::kAccount, 0, false);
+    RECT outer{0, 0, MulDiv(980, dpi, 96), MulDiv(680, dpi, 96)};
+    AdjustWindowRectExForDpi(&outer, WS_OVERLAPPEDWINDOW, FALSE, 0, dpi);
+    RECT place{0, 0, outer.right - outer.left, outer.bottom - outer.top};
+    settings.FixScale(dpi);
+    SetWindowPos(settings.hwnd(), nullptr, 0, 0, place.right, place.bottom, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    const auto page = FindWindowExW(settings.hwnd(), nullptr, L"Rimes.AccountPage", nullptr);
+    if (!page) throw std::runtime_error("account page missing");
+    for (const bool end : {false, true}) {
+      SCROLLINFO info{sizeof(info), SIF_RANGE | SIF_PAGE};
+      const auto bar = GetDlgItem(page, 7200);
+      GetScrollInfo(bar, SB_CTL, &info);
+      if (end && info.nMax < static_cast<int>(info.nPage)) break;
+      if (end) SendMessageW(page, WM_VSCROLL, SB_BOTTOM, 0);
+      RECT rect{}; GetClientRect(settings.hwnd(), &rect); Canvas canvas(rect.right, rect.bottom);
+      SendMessageW(settings.hwnd(), WM_PRINTCLIENT, reinterpret_cast<WPARAM>(canvas.dc), PRF_CLIENT);
+      RECT box{}; GetWindowRect(page, &box); MapWindowPoints(nullptr, settings.hwnd(), reinterpret_cast<POINT*>(&box), 2);
+      const int saved = SaveDC(canvas.dc); SetViewportOrgEx(canvas.dc, box.left, box.top, nullptr);
+      PrintAccountPage(page, canvas.dc);
+      RestoreDC(canvas.dc, saved);
+      canvas.Save(directory / (L"account-" + std::wstring(name) + (theme ? L"-day" : L"-night") + (dpi == 96 ? L"-100" : L"-150") + (end ? L"-end" : L"") + L".png"), imaging);
+    }
+    if (view.state.phase != Phase::SignedIn) continue;
+    // Deleting the account, with a password to type and without one.
+    const int button = workbench::AccountPage::ControlId(workbench::AccountCommand::kDeleteAccount);
+    SendMessageW(page, WM_COMMAND, MAKEWPARAM(button, BN_CLICKED), reinterpret_cast<LPARAM>(GetDlgItem(page, button)));
+    const auto deleting = workbench::ToolWindow::Find(L"Rimes.AccountDeletion");
+    if (!deleting) throw std::runtime_error("deletion window missing");
+    const auto window = deleting->window();
+    const int own = static_cast<int>(GetDpiForWindow(window)), wanted = static_cast<int>(dpi);
+    RECT box{}; GetWindowRect(window, &box);
+    box.right = box.left + MulDiv(box.right - box.left, wanted, own);
+    box.bottom = box.top + MulDiv(box.bottom - box.top, wanted, own);
+    SendMessageW(window, WM_DPICHANGED, MAKEWPARAM(dpi, dpi), reinterpret_cast<LPARAM>(&box));
+    // A new window reaches the desktop's own picture of it a moment later.
+    for (const auto until = GetTickCount64() + 400; GetTickCount64() < until; Sleep(5))
+      for (MSG next{}; PeekMessageW(&next, nullptr, 0, 0, PM_REMOVE);) { TranslateMessage(&next); DispatchMessageW(&next); }
+    workbench::SaveWindowPicture(window, directory / (L"account-delete-" + std::wstring(view.state.credentials->HasPassword() ? L"password" : L"on-site") +
+                                                      (theme ? L"-day" : L"-night") + (dpi == 96 ? L"-100" : L"-150") + L".png"));
+    DestroyWindow(window);
+  }
+}
 inline int Export(const std::filesystem::path& directory) {
   using namespace rimes::windows;
   try {
@@ -177,6 +279,7 @@ inline int Export(const std::filesystem::path& directory) {
         }
       }
     }
+    ExportAccount(directory, imaging.Get());
     return 0;
   } catch (...) { return 1; }
 }

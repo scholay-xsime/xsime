@@ -1011,7 +1011,8 @@ Json FreezeRoute(const workbench::Settings& s) {
              claude = s.ai_connector == workbench::kClaudeKind;
   return {{"id", s.active_connection},
           {"kind", s.ai_connector},
-          {"url", codex || claude ? "" : s.base_url},
+          // Where 犀术AI is asked is the service's to say, and may change.
+          {"url", codex || claude || workbench::AsksServiceAi(s) ? "" : s.base_url},
           {"model", codex ? s.codex_model : claude ? s.claude_cli_model : s.model},
           {"executable", codex ? s.codex_path : claude ? s.claude_path : ""}};
 }
@@ -1019,7 +1020,8 @@ workbench::Settings ResolveRoute(const Json& route,
                                  const workbench::Settings& current) {
   auto s = current;
   if (!workbench::SelectConnection(&s, route.at("id")))
-    throw std::runtime_error("此对话的连接器已移除，请恢复连接器或新建对话。");
+    throw std::runtime_error(route.at("id") == workbench::kServiceAiConnection
+        ? "请先在设置 > 账号中登录。" : "此对话的连接器已移除，请恢复连接器或新建对话。");
   if (FreezeRoute(s) != route)
     throw std::runtime_error(
         "此对话的连接器或模型已变化，请恢复原配置或新建对话。");

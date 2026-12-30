@@ -1,5 +1,9 @@
 #include "broker_options.hpp"
 
+#if defined(_WIN32)
+#include <Windows.h>
+#endif
+
 #include <cstdlib>
 #include <iostream>
 #include <string>
@@ -113,6 +117,43 @@ void TestDiagnosticsNeedNoEngine() {
   }
 }
 
+void TestSignInAddressStandsAlone() {
+#if defined(_WIN32)
+  for (const wchar_t* address : {L"xsime://sign-in/?code=a&state=b", L"XSIME://sign-in?error=cancelled"}) {
+    Arguments arguments{L"RimesBroker.exe", L"--open-address", address};
+    BrokerOptions options;
+    std::wstring error;
+    EXPECT(Parse(&arguments, &options, &error));
+    EXPECT(options.open_settings && options.used_default_paths);
+    EXPECT(options.sign_in_address == address);
+    EXPECT(!options.serve_once && !options.deploy_only && !options.remove_autostart);
+  }
+#endif
+  const std::wstring too_long = L"xsime://sign-in?code=" + std::wstring(5000, L'a');
+  for (const wchar_t* address : {L"", L"xsime://", L"https://example.test/", L"--deploy-only",
+                                 L"xsime://a b", L"xsime://a\"b", L"xsime://\x4e2d", too_long.c_str()}) {
+    Arguments arguments{L"RimesBroker.exe", L"--open-address", address};
+    BrokerOptions options;
+    std::wstring error;
+    EXPECT(!Parse(&arguments, &options, &error));
+    EXPECT(options.sign_in_address.empty() && !options.open_settings);
+    // What a page put into it is not repeated.
+    EXPECT(error.find(L"sign-in?") == std::wstring::npos && error.find(L"example") == std::wstring::npos);
+  }
+  // An address cannot bring options along, on either side.
+  for (auto arguments : {Arguments{L"RimesBroker.exe", L"--open-address", L"xsime://sign-in?a", L"--rime-dll", kDllPath},
+                         Arguments{L"RimesBroker.exe", L"--settings", L"--open-address", L"xsime://sign-in?a"},
+                         Arguments{L"RimesBroker.exe", L"--open-address"}}) {
+    // The pointers of a copy are the original's.
+    Arguments own = arguments;
+    own.argv.clear();
+    for (auto& value : own.storage) own.argv.push_back(value.data());
+    BrokerOptions options;
+    std::wstring error;
+    EXPECT(!Parse(&own, &options, &error));
+  }
+}
+
 void TestExplicitEngineConfiguration() {
   Arguments arguments{
       L"RimesBroker.exe",
@@ -209,11 +250,31 @@ void TestRestartParentArguments() {
   }
 }
 
+#if defined(_WIN32)
+// What the built Broker tells Windows about itself.
+void TestStartsWithoutAWindow(const wchar_t* broker) {
+  const HMODULE file = LoadLibraryExW(broker, nullptr, LOAD_LIBRARY_AS_DATAFILE);
+  EXPECT(file != nullptr);
+  if (!file) return;
+  const HRSRC found = FindResourceW(file, MAKEINTRESOURCEW(1), MAKEINTRESOURCEW(24));
+  const HGLOBAL loaded = found ? LoadResource(file, found) : nullptr;
+  const auto* bytes = loaded ? static_cast<const char*>(LockResource(loaded)) : nullptr;
+  const std::string manifest = bytes ? std::string(bytes, SizeofResource(file, found)) : std::string{};
+  EXPECT(manifest.find("consoleAllocationPolicy") != std::string::npos && manifest.find(">detached<") != std::string::npos);
+  EXPECT(manifest.find("activeCodePage") != std::string::npos && manifest.find(">UTF-8<") != std::string::npos);
+  FreeLibrary(file);
+}
+#endif
+
 }  // namespace
 
-int RunBrokerOptionsTests() {
+int RunBrokerOptionsTests([[maybe_unused]] const wchar_t* broker) {
+#if defined(_WIN32)
+  if (broker) TestStartsWithoutAWindow(broker);
+#endif
   TestMissingEngineConfigurationUsesDefaults();
   TestDiagnosticsNeedNoEngine();
+  TestSignInAddressStandsAlone();
   TestExplicitEngineConfiguration();
   TestAmbiguousOrRelativeConfigurationFails();
   TestSettingsLaunchAndConflictingCommands();
@@ -224,9 +285,10 @@ int RunBrokerOptionsTests() {
 }  // namespace rimes::windows::broker::tests
 
 #if defined(_WIN32)
-int wmain() {
+int wmain(int argc, wchar_t** argv) {
+  return rimes::windows::broker::tests::RunBrokerOptionsTests(argc > 1 && *argv[1] ? argv[1] : nullptr);
 #else
 int main() {
+  return rimes::windows::broker::tests::RunBrokerOptionsTests(nullptr);
 #endif
-  return rimes::windows::broker::tests::RunBrokerOptionsTests();
 }

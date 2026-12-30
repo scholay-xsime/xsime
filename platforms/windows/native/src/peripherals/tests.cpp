@@ -806,6 +806,17 @@ void Routes() {
                           {"second", "Second", "openai-compatible",
                            "https://example.invalid/v2", "model-b", ""}};
   workbench::SelectConnection(&settings, "first");
+  {
+    // Where 犀术AI is asked may change under a conversation; the sign-in it needs may not.
+    auto account = settings;
+    workbench::SyncServiceAi(&account, "https://one.invalid/v1", false);
+    Check(workbench::SelectConnection(&account, workbench::kServiceAiConnection), "犀术AI is offered");
+    const auto kept = FreezeRoute(account);
+    workbench::SyncServiceAi(&account, "https://two.invalid/v1", false);
+    Check(ResolveRoute(kept, account).base_url == "https://two.invalid/v1", "conversation follows the service");
+    workbench::SyncServiceAi(&account, std::nullopt, false);
+    Reject([&] { ResolveRoute(kept, account); }, "signed out, it cannot go on");
+  }
   auto route = FreezeRoute(settings);
   workbench::SelectConnection(&settings, "second");
   Check(ResolveRoute(route, settings).active_connection == "first",

@@ -51,6 +51,13 @@ int wmain(int argc, wchar_t** argv) {
   if (argc > 1 && (std::wstring(argv[1]) == L"--help" || std::wstring(argv[1]) == L"auth" || std::wstring(argv[1]) == L"--print"))
     return Claude(argc, argv);
   const std::wstring mode = argc > 1 ? argv[1] : L"success";
+  if (mode == L"login" && argc == 3 && std::wstring(argv[2]) == L"status") {
+    std::wstring program(MAX_PATH, 0);
+    program.resize(GetModuleFileNameW(nullptr, program.data(), MAX_PATH));
+    const bool in = program.find(L"codex-in") != std::wstring::npos, out = program.find(L"codex-out") != std::wstring::npos;
+    std::cerr << (in ? "Logged in using ChatGPT\n" : out ? "Not logged in\n" : "Error checking login status: fixture\n");
+    return in ? 0 : 1;
+  }
   if (mode == L"login-output" || mode == L"login-cancel") {
     std::cerr << "https://auth.openai.com/oauth/authorize?state=" << std::flush;
     Sleep(50);

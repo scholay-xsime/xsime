@@ -93,12 +93,14 @@ BrokerConnection::BrokerConnection(DWORD broker_session_id,
                                    engine::RimeEngine* engine,
                                    workbench::Runtime* runtime,
                                    std::function<bool()> open_settings,
-                                   bool input_only) noexcept
+                                   bool input_only,
+                                   std::function<void(const std::string&)> sign_in_answer) noexcept
     : broker_session_id_(broker_session_id),
       engine_(engine),
       runtime_(input_only ? nullptr : runtime),
       settings_(runtime),
-      open_settings_(input_only ? std::function<bool()>{} : std::move(open_settings)) {}
+      open_settings_(input_only ? std::function<bool()>{} : std::move(open_settings)),
+      sign_in_answer_(input_only ? std::function<void(const std::string&)>{} : std::move(sign_in_answer)) {}
 
 BrokerConnection::~BrokerConnection() { CloseAllSessions(); }
 
@@ -131,19 +133,27 @@ ClientAction BrokerConnection::Handle(const core::Frame& request,
       return ClientAction::kCloseAfterResponse;
     }
     try {
-      if (message->value("op", "") == "open_settings") {
+      const bool sign_in = message->value("op", "") == "sign_in_answer";
+      if (sign_in || message->value("op", "") == "open_settings") {
         // The named-pipe server verifies SID/logon identity, and the Hello
         // above verifies the peer PID. A UI command does not own an input
         // context: never manufacture a Rime session or publish a focus target.
         if (verified_client_process_id != peer_process_ ||
-            message->size() != 1 || !open_settings_) {
+            message->size() != (sign_in ? 2U : 1U) || !open_settings_ ||
+            (sign_in && (!sign_in_answer_ || !message->contains("address") ||
+                         !message->at("address").is_string()))) {
           MakeError(request, core::BrokerErrorCode::kUnsupportedMessage,
                     "settings require the authenticated interactive Broker",
                     response);
           return ClientAction::kCloseAfterResponse;
         }
+        // The window shows how it went. Whether anybody waited for the answer is
+        // for the account to know, and while the window starts nobody can have.
+        const bool opened = open_settings_();
+        if (sign_in && opened)
+          sign_in_answer_(message->at("address").get<std::string>());
         MakeResponse(request, core::MessageType::kControlState,
-                     core::EncodeControl({{"kind", open_settings_() ? "ok" : "starting"}}),
+                     core::EncodeControl({{"kind", opened ? "ok" : "starting"}}),
                      response);
         return ClientAction::kContinue;
       }
