@@ -26,6 +26,15 @@ inline constexpr std::array kTranslationLanguages{
     TranslationLanguage{"zh-hant", "Traditional Chinese", L"繁体中文", L"zh-TW"},
     TranslationLanguage{"ar", "Arabic", L"阿拉伯语", L"ar-SA"},
     TranslationLanguage{"nl", "Dutch", L"荷兰语", L"nl-NL"}};
+// A code as devices exchange it: two or three letters, and a script or region where one matters.
+inline bool IsLanguageCode(std::string_view value) {
+  const auto letter = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); };
+  const auto end = (std::min)(value.find('-'), value.size());
+  if ((end != 2 && end != 3) || value.size() > 35) return false;
+  if (end == value.size()) return std::all_of(value.begin(), value.end(), [](char c) { return c >= 'a' && c <= 'z'; });
+  return std::all_of(value.begin(), value.begin() + end, letter) &&
+      std::all_of(value.begin() + end, value.end(), [&](char c) { return letter(c) || (c >= '0' && c <= '9') || c == '-'; });
+}
 inline std::string TranslationLanguageID(std::string value) {
   std::transform(value.begin(), value.end(), value.begin(),
       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -33,7 +42,7 @@ inline std::string TranslationLanguageID(std::string value) {
   if (first == std::string::npos) return {};
   value = value.substr(first, value.find_last_not_of(" \t\r\n") - first + 1);
   if (value == "中文" || value == "简体中文" || value == "zh-cn" || value == "zh-hans") return "zh";
-  if (value == "繁体中文" || value == "zh-hant" || value == "zh-tw" || value == "zh-hk") return "zh-hant";
+  if (value == "繁体中文" || value == "zh-hant" || value == "zh-tw" || value == "zh-hk" || value.starts_with("zh-hant-")) return "zh-hant";
   if (value == "英语" || value == "英文") return "en";
   for (const auto& language : kTranslationLanguages) {
     auto name = std::string(language.name);
@@ -43,6 +52,13 @@ inline std::string TranslationLanguageID(std::string value) {
       return language.id;
   }
   return value; // Keep custom AI languages in existing settings.
+}
+// English and en-GB are two languages for a device that offers both; English and en are one.
+inline bool DifferentTranslationLanguages(const std::string& a, const std::string& b) {
+  const auto first = TranslationLanguageID(a), second = TranslationLanguageID(b);
+  if (first != second) return true;
+  const auto region = [&](const std::string& value) { return IsLanguageCode(value) && value.find('-') != std::string::npos; };
+  return first != "zh" && first != "zh-hant" && (region(a) || region(b)) && a != b;
 }
 inline bool LocalTranslationLanguage(std::string_view id) { return id == "zh" || id == "en"; }
 inline std::string OppositeTranslationLanguage(const std::string& value) {

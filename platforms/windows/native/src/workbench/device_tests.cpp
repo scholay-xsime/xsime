@@ -610,11 +610,27 @@ TEST(synced_values, HaveTheNamesAllDevicesUse) {
     }
     CHECK_MSG(settings.target_language == known.name, "the menus know it by this name");
   }
-  for (const auto& pair : {names::Languages("zh-Hans", "zh-Hant"), names::Languages("th", "zh-Hans"), names::Languages("en", "sr-Latn")}) {
+  // A phone sends whatever its system offers. Nothing of that may be changed for all devices here.
+  for (const auto& pair : {names::Languages("zh-Hans", "zh-Hant"), names::Languages("th", "zh-Hans"), names::Languages("en", "sr-Latn"),
+                           names::Languages("zh-Hans", "en-GB"), names::Languages("pt-PT", "fr-CA"), names::Languages("zh-Hant-HK", "es-419"),
+                           names::Languages("en", "en-GB"), names::Languages("fil", "zh")}) {
     wb::AdoptSynced({{names::kTranslationLanguages, pair}}, &settings);
-    CHECK_MSG(wb::SyncedValues(settings).at(names::kTranslationLanguages) == pair, pair.text());
+    const auto back = wb::SyncedValues(settings);
+    CHECK_MSG(back.contains(names::kTranslationLanguages) && back.at(names::kTranslationLanguages) == pair, pair.text());
     CHECK_MSG(wb::ValidSettings(settings), pair.text());
   }
+  CHECK_EQ(wb::TranslationLanguageID("zh-Hant-HK"), "zh-hant");
+  // Until the user chooses another one.
+  wb::AdoptSynced({{names::kTranslationLanguages, names::Languages("zh-Hans", "en-GB")}}, &settings);
+  settings.source_language = "Japanese";
+  CHECK(wb::SyncedValues(settings).at(names::kTranslationLanguages) == names::Languages("ja", "en-GB"));
+  settings.target_language = "Chinese";
+  CHECK(wb::SyncedValues(settings).at(names::kTranslationLanguages) == names::Languages("ja", "zh-Hans"));
+  for (const auto& [a, b] : {std::pair{"English", "en"}, std::pair{"Chinese", "zh-CN"}, std::pair{"en-GB", "en-GB"}}) {
+    settings.source_language = a; settings.target_language = b;
+    CHECK_MSG(!wb::ValidSettings(settings), std::string(a) + " and " + b + " are one language");
+  }
+  settings.source_language = "Chinese";
   // A language somebody typed in for an AI means nothing elsewhere: it stays here.
   settings.target_language = "粤语";
   CHECK(!wb::SyncedValues(settings).contains(names::kTranslationLanguages));
@@ -648,13 +664,16 @@ TEST(synced_values, ArriveOnlyWhileNothingIsBeingWritten) {
   REQUIRE(runtime.Snapshot().value("busy", false));
   const SettingValues wanted{{names::kSpeakTranslation, SettingValue::Flag(true)}};
   bool refused = false;
+  const auto before = hurried.Values();
   try { hurried.Apply(wanted); } catch (const std::exception&) { refused = true; }
   CHECK_MSG(refused && !runtime.Configuration().translation_speech, "the answer is not thrown away for it");
-  hurried.Apply(hurried.Values());  // what is there already needs nobody's permission
+  // ServiceCore puts back what was there. That needs nobody's permission, and is not what is waited for.
+  hurried.Apply(before);
   CHECK(!hurried.Changed());
   computer.writes = false;
   EVENTUALLY(!runtime.Snapshot().value("busy", true));
   CHECK(runtime.Snapshot().value("result", "").starts_with("Hello."));
+  CHECK_MSG(hurried.Changed() && !hurried.Changed(), "now they can be taken over, and that is said once");
   hurried.Apply(wanted);
   CHECK(runtime.Configuration().translation_speech);
   CHECK_MSG(!hurried.Changed(), "what has arrived is no news for the others");
@@ -664,6 +683,29 @@ TEST(synced_values, ArriveOnlyWhileNothingIsBeingWritten) {
   wb::SyncedSettings patient(runtime);
   patient.Stop();
   CHECK(Took([&] { try { patient.Apply(wanted); } catch (const std::exception&) {} }) < 1);
+}
+
+TEST(synced_values, NeverReplaceWhatTheUserHasChosenMeanwhile) {
+  Computer computer(std::make_shared<ContractSite>());
+  auto& runtime = *computer.runtime;
+  wb::SyncedSettings settings(runtime, std::chrono::milliseconds(120));
+  const auto languages = [&] { return wb::SyncedValues(computer.Stored()).at(names::kTranslationLanguages); };
+  const SettingValues arriving{{names::kTranslationLanguages, names::Languages("ja", "zh-Hans")}, {names::kSpeakTranslation, SettingValue::Flag(true)}};
+  const auto choose = [&](const char* language) {
+    CHECK(runtime.ChangeSettings([&](wb::Settings& s) { s.target_language = language; }) == wb::Runtime::SettingsChange::kDone);
+  };
+  const auto before = settings.Values();
+  choose("French");
+  settings.Apply(arriving);
+  CHECK(languages() == names::Languages("zh-Hans", "fr"));
+  CHECK_MSG(runtime.Configuration().translation_speech, "the others are taken over");
+  CHECK_MSG(settings.Changed() && !settings.Changed(), "what the user chose goes out");
+  settings.Apply(before);
+  CHECK_MSG(languages() == names::Languages("zh-Hans", "fr"), "nor does the way back replace it");
+  // Asked again, sync knows about it, and what it has made of that counts.
+  settings.Values();
+  settings.Apply(arriving);
+  CHECK(languages() == names::Languages("ja", "zh-Hans") && !settings.Changed());
 }
 
 TEST(settings_sync, SettingsChangedOnBothSidesMeet) {

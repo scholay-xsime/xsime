@@ -1,6 +1,6 @@
 #include "synced_values.hpp"
 
-#include <algorithm>
+#include <optional>
 #include <stdexcept>
 #include <thread>
 
@@ -16,13 +16,13 @@ std::string Scope(const std::string& scheme) { return "builtin:" + scheme; }
 
 // The code all devices use for a language. Nothing for a name the user made up for an AI.
 std::string Code(const std::string& language) {
+  // One that another device chose, like en-GB, is not changed for all of them by passing through here.
+  if (IsLanguageCode(language)) return language;
   const auto id = TranslationLanguageID(language);
   if (id == "zh") return "zh-Hans";
   if (id == "zh-hant") return "zh-Hant";
   for (const auto& known : kTranslationLanguages) if (id == known.id) return id;
-  const auto letters = id.find('-') == std::string::npos ? id.size() : id.find('-');
-  const bool plain = std::all_of(id.begin(), id.end(), [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-'; });
-  return plain && (letters == 2 || letters == 3) ? language : std::string();
+  return {};
 }
 // The name this app has for it, so that the menus show it as chosen.
 std::string Name(const std::string& code) {
@@ -72,26 +72,42 @@ void AdoptSynced(const SettingValues& values, Settings* settings) {
 }
 
 SyncedSettings::SyncedSettings(Runtime& runtime, std::chrono::milliseconds patience) : runtime_(runtime), patience_(patience) {
-  if (const auto stored = runtime_.StoredSettings()) seen_ = SyncedValues(*stored);
+  if (const auto stored = runtime_.StoredSettings()) seen_ = given_ = SyncedValues(*stored);
 }
 
 SettingValues SyncedSettings::Values() {
   const auto stored = runtime_.StoredSettings();
   // Settings that cannot be read are not settings nobody chose.
   if (!stored) throw std::runtime_error("The settings cannot be read");
-  return SyncedValues(*stored);
+  auto values = SyncedValues(*stored);
+  std::lock_guard lock(mutex_);
+  given_ = values;
+  return values;
 }
 
 void SyncedSettings::Apply(const SettingValues& values) {
   const auto until = std::chrono::steady_clock::now() + patience_;
-  refused_ = false;
+  const auto given = [this] { std::lock_guard lock(mutex_); return given_; }();
+  const auto find = [](const SettingValues& all, const std::string& name) {
+    const auto found = all.find(name);
+    return found == all.end() ? std::optional<SettingValue>() : found->second;
+  };
   while (!stopping_) {
-    const auto result = runtime_.ChangeSettings([&](Settings& settings) { AdoptSynced(values, &settings); });
-    if (result == Runtime::SettingsChange::kDone) {
-      const auto now = Values();
-      std::lock_guard lock(mutex_);
+    SettingValues taken, before, now;
+    const auto result = runtime_.ChangeSettings([&](Settings& settings) {
+      before = SyncedValues(settings);
+      // What the user has chosen since these were asked for is newer. It goes out with the next sync.
       for (const auto& [name, value] : values)
-        if (const auto found = now.find(name); found != now.end()) seen_[name] = found->second;
+        if (find(before, name) == find(given, name)) taken.emplace(name, value);
+      AdoptSynced(taken, &settings);
+      now = SyncedValues(settings);
+    });
+    if (result == Runtime::SettingsChange::kDone) {
+      // Going back to what was there, after waiting in vain, leaves the others waiting.
+      if (now != before) refused_ = false;
+      std::lock_guard lock(mutex_);
+      for (const auto& [name, value] : taken)
+        if (const auto found = now.find(name); found != now.end()) seen_[name] = given_[name] = found->second;
       return;
     }
     if (result == Runtime::SettingsChange::kRefused) break;

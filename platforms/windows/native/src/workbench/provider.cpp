@@ -253,7 +253,7 @@ bool ValidSettings(const Settings& value) {
          value.base_url.size() <= 2048 && value.model.size() <= 256 &&
          !value.source_language.empty() && value.source_language.size() <= 128 &&
          !value.target_language.empty() && value.target_language.size() <= 128 &&
-         TranslationLanguageID(value.source_language) != TranslationLanguageID(value.target_language) &&
+         DifferentTranslationLanguages(value.source_language, value.target_language) &&
          ConnectorKind(value.ai_connector) &&
          (value.polisher_connector.empty() || ConnectorKind(value.polisher_connector)) &&
          (value.latex_connector.empty() || ConnectorKind(value.latex_connector)) &&

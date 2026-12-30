@@ -12,7 +12,7 @@ xsime::service::SettingValues SyncedValues(const Settings& settings);
 void AdoptSynced(const xsime::service::SettingValues& values, Settings* settings);
 
 // What this computer syncs. Settings that arrive wait until nobody is in the middle of a word and
-// no answer is being written.
+// no answer is being written, and never replace what the user has chosen since `Values()`.
 class SyncedSettings final : public xsime::service::SyncedSettingsSource {
  public:
   explicit SyncedSettings(Runtime& runtime, std::chrono::milliseconds patience = std::chrono::seconds(20));
@@ -26,7 +26,7 @@ class SyncedSettings final : public xsime::service::SyncedSettingsSource {
   Runtime& runtime_;
   const std::chrono::milliseconds patience_;
   std::mutex mutex_;
-  xsime::service::SettingValues seen_;
+  xsime::service::SettingValues seen_, given_;
   std::atomic<bool> stopping_{false}, refused_{false};
 };
 }  // namespace rimes::windows::workbench
