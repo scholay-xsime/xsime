@@ -348,9 +348,9 @@ service::DeviceLinkState AccountService::DeviceState() const {
 bool AccountService::ShowCode() {
   return Do(AccountAction::kPair, true, [this](service::UserService& user) {
     user.devices().ShowCode();
-    // Whoever left the page meanwhile has not seen it.
+    // Whoever left the page meanwhile has not seen it. One that is only laid out anew is back at once.
     std::unique_lock lock(mutex_);
-    const bool shown = devices_shown_;
+    const bool shown = wake_.wait_for(lock, kPageGone, [&] { return closing_ || devices_shown_; }) && devices_shown_;
     lock.unlock();
     if (!shown) user.devices().ClosePairing();
   });
