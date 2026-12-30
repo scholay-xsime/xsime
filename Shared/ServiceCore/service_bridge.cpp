@@ -59,6 +59,9 @@ Json AccountJson(ServiceAccountModel& page, bool chinese) {
               {"hasPassword", state.credentials && state.credentials->HasPassword()},
               {"membership", membership ? Json(service_text::MembershipValidity(*membership, chinese)) : Json()},
               {"aiBenefit", OrNull(service_text::MembershipAiBenefit(membership, chinese))},
+              // 服务器地址: where a sign-in goes, and what the signed-out page says of it.
+              {"server", {{"address", state.address}, {"isOfficial", page.IsOfficial()}, {"value", service_text::ServerValue(state.address, chinese)}}},
+              {"signedOutNote", service_text::SignedOutNote(chinese, state.address)},
               {"ai", Json()}};
     if (!state.ai_checked) return json;
     const double now = Now();
@@ -157,6 +160,13 @@ Json WordsJson(bool chinese) {
     Json groups = Json::array();
     for (const auto& group : synced_settings::Groups()) groups.push_back({{"title", group.Title(chinese)}, {"text", group.Detail(chinese)}, {"names", group.names}});
     return {{"signedOutNote", service_text::SignedOutNote(chinese)},
+            {"serverTitle", service_text::ServerTitle(chinese)},
+            {"serverNote", service_text::ServerNote(chinese)},
+            {"serverPlaceholder", service_text::ServerPlaceholder()},
+            {"serverChangeWarning", service_text::ServerChangeWarning(chinese)},
+            {"serverSave", service_text::ServerSave(chinese)},
+            {"serverReset", service_text::ServerReset(chinese)},
+            {"ownServerPitch", service_text::OwnServerPitch(chinese)},
             {"deleteConsequences", service_text::DeleteConsequences(chinese)},
             {"deleteOnSiteSteps", service_text::DeleteOnSiteSteps(chinese)},
             {"stillThere", service_text::StillThere(chinese)},
@@ -224,6 +234,7 @@ std::string ServiceBridge::Call(const std::string& name, const std::string& text
             {"answer", [&] { return Json(sign_in_page_.Answer(Argument(a, "address"))); }},
             {"cancelSignIn", done([&] { sign_in_page_.Cancel(); })},
             {"signOut", done([&] { page.SignOut(); })},
+            {"useServer", [&] { return Json(page.UseServer(Argument(a, "address", ""))); }},
             {"clearError", done([&] { page.ClearError(); })},
             {"deleteAccount", [&] { return Json(page.DeleteAccount(Argument(a, "password"))); }},
             {"confirmDeletedOnSite", [&] { return Json(page.ConfirmDeletedOnSite()); }},

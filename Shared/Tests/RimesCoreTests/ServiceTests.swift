@@ -302,6 +302,28 @@ private final class FakeAI: URLProtocol {
 }
 
 final class ServiceClientTests: XCTestCase {
+    /// The rule both implementations keep: `docs/protocols/service-address.md`.
+    func testAddressVectors() throws {
+        let vectors = try DeviceProtocolTests.vectors("service-address")
+        XCTAssertEqual(vectors["official"] as? String, ServiceAddress.official)
+        let valid = try XCTUnwrap(vectors["valid"] as? [[String: Any]]), invalid = try XCTUnwrap(vectors["invalid"] as? [String])
+        XCTAssertFalse(valid.isEmpty || invalid.isEmpty)
+        for entry in valid {
+            let input = try XCTUnwrap(entry["input"] as? String), origin = try XCTUnwrap(entry["origin"] as? String)
+            XCTAssertEqual(try ServiceAddress.normalize(input), origin, input)
+            XCTAssertEqual(try ServiceAddress.normalize(origin), origin, "kept as it is: " + origin)
+            XCTAssertEqual(ServiceAddress.isOfficial(input), entry["official"] as? Bool, input)
+            XCTAssertEqual(try ServiceClient(address: input).origin, origin, input)
+        }
+        for input in invalid {
+            XCTAssertThrowsError(try ServiceAddress.normalize(input), input) { XCTAssertEqual(($0 as? ServiceError)?.code, "invalid_address", input) }
+            XCTAssertFalse(ServiceAddress.isOfficial(input), input)
+        }
+        XCTAssertEqual(ServiceAddress.shown("https://xsime.com"), "xsime.com")
+        XCTAssertEqual(ServiceAddress.shown(" http://192.168.1.20:8080/ "), "192.168.1.20:8080")
+        XCTAssertEqual(ServiceAddress.shown("not an address"), "not an address")
+    }
+
     func testAddressRules() {
         XCTAssertEqual(try ServiceClient.normalize(" xsime.example/ ").absoluteString, "https://xsime.example")
         XCTAssertEqual(try ServiceClient.normalize("http://127.0.0.1:8080").absoluteString, "http://127.0.0.1:8080")
@@ -934,7 +956,7 @@ final class ServiceAccountTests: XCTestCase {
             XCTAssertTrue(error.isDeviceRemoved)
             XCTAssertEqual(BuiltInAI.message(for: error, chinese: true), "这台设备已从账号里移除，请在 App 里重新登录")
         }
-        let model = ServiceAccountModel(account: app, address: "https://svc.test", deviceName: nil)
+        let model = ServiceAccountModel(account: app, address: "https://svc.test", deviceName: nil, official: "https://svc.test")
         await model.load()
         XCTAssertEqual(model.phase, .signedOut)
         XCTAssertTrue(model.loaded)
@@ -1104,7 +1126,7 @@ final class ServiceAccountTests: XCTestCase {
         try await account.forgetConversations()
         XCTAssertEqual(site.forgotten, 1)
 
-        let model = ServiceAccountModel(account: account, address: "https://svc.test", deviceName: nil)
+        let model = ServiceAccountModel(account: account, address: "https://svc.test", deviceName: nil, official: "https://svc.test")
         await model.load()
         let gone = await model.forgetConversations()
         XCTAssertTrue(gone); XCTAssertNil(model.error); XCTAssertEqual(site.forgotten, 2)
@@ -1175,7 +1197,7 @@ final class ServiceAccountTests: XCTestCase {
     func testModelHasTheSwitchToImprove() async throws {
         let site = FakeSite(), account = make(site)
         try await signIn(account, site)
-        let model = ServiceAccountModel(account: account, address: "https://svc.test", deviceName: nil)
+        let model = ServiceAccountModel(account: account, address: "https://svc.test", deviceName: nil, official: "https://svc.test")
         await model.load()
         XCTAssertEqual(model.privacyPage?.absoluteString, "https://svc.test/privacy/")
         // An older service: there is no switch.
@@ -1211,7 +1233,7 @@ final class ServiceAccountTests: XCTestCase {
         let site = FakeSite(), account = make(site)
         site.improve = true
         try await signIn(account, site)
-        let model = ServiceAccountModel(account: account, address: "https://svc.test", deviceName: nil)
+        let model = ServiceAccountModel(account: account, address: "https://svc.test", deviceName: nil, official: "https://svc.test")
         await model.load()
         site.losesImproveAnswer = true
         let done = await model.setImprovement(false)
@@ -1442,11 +1464,129 @@ final class ServiceAccountTests: XCTestCase {
         XCTAssertTrue(site.revoked.isEmpty) // nothing left to revoke
     }
 
+    /// The setting 服务器地址: whoever is signed in leaves the old service first, and nothing
+    /// changes for an address that cannot be used.
+    @MainActor
+    func testChangingTheServerSignsOutFirst() async throws {
+        let site = FakeSite(), account = make(site)
+        try await signIn(account, site)
+        var saved: [String?] = [], leaves = 0
+        let model = ServiceAccountModel(account: account, address: "https://svc.test", deviceName: nil, official: "https://svc.test", saveAddress: { saved.append($0) })
+        model.onLeave = { leaves += 1 }
+        await model.load()
+        XCTAssertTrue(model.isOfficial)
+
+        for bad in ["http://svc.example", "https://svc.example/path", "ftp://svc.example"] {
+            let changed = await model.useServer(bad)
+            XCTAssertFalse(changed, bad)
+            XCTAssertEqual(model.error?.code, "invalid_address", bad)
+        }
+        XCTAssertEqual(model.phase, .signedIn)
+        XCTAssertEqual(model.address, "https://svc.test")
+        XCTAssertTrue(saved.isEmpty)
+        XCTAssertEqual(leaves, 0)
+
+        // The same service, however it is written, changes nothing.
+        var changed = await model.useServer(" HTTPS://SVC.TEST/ ")
+        XCTAssertTrue(changed)
+        XCTAssertNil(model.error)
+        XCTAssertEqual(model.phase, .signedIn)
+        XCTAssertTrue(saved.isEmpty)
+
+        changed = await model.useServer("http://192.168.1.20:8080/")
+        XCTAssertTrue(changed)
+        XCTAssertEqual(model.phase, .signedOut)
+        XCTAssertEqual(model.address, "http://192.168.1.20:8080")
+        XCTAssertFalse(model.isOfficial)
+        XCTAssertEqual(saved, ["http://192.168.1.20:8080"])
+        XCTAssertEqual(leaves, 1)
+        XCTAssertEqual(site.revoked.count, 1) // told at the service it was signed in at
+        var stored = await account.credentials()
+        XCTAssertNil(stored)
+
+        // On a server of the user's own nobody is called a member, whatever it answers.
+        site.membership = memberJSON
+        site.improve = true
+        await model.signIn { page, _ in
+            XCTAssertTrue(page.absoluteString.hasPrefix("http://192.168.1.20:8080/account/authorize/?"))
+            return site.agree(to: ServiceSignInRequest(address: "http://192.168.1.20:8080", state: "", codeVerifier: "", url: page))
+        }
+        XCTAssertEqual(model.phase, .signedIn)
+        XCTAssertEqual(model.credentials?.address, "http://192.168.1.20:8080")
+        XCTAssertNotNil(model.credentials?.membership)
+        XCTAssertNil(model.membership)
+        XCTAssertFalse(model.isOfficial)
+        // Nor is there 犀术AI, or a choice about it, though this server would answer both.
+        await model.refresh()
+        XCTAssertNil(model.error)
+        XCTAssertNil(model.ai)
+        XCTAssertNil(model.aiAllowance)
+        XCTAssertNil(model.aiModel)
+        XCTAssertNotNil(model.credentials?.improvement)
+        XCTAssertNil(model.improvement)
+
+        // An empty field is the official service again.
+        changed = await model.useServer("  ")
+        XCTAssertTrue(changed)
+        XCTAssertEqual(model.phase, .signedOut)
+        XCTAssertEqual(model.address, "https://svc.test")
+        XCTAssertTrue(model.isOfficial)
+        XCTAssertEqual(saved, ["http://192.168.1.20:8080", nil])
+        XCTAssertEqual(leaves, 2)
+        XCTAssertEqual(site.revoked.count, 2)
+        stored = await account.credentials()
+        XCTAssertNil(stored)
+    }
+
+    /// A sign-in the screen has not shown yet is ended as well, and one that cannot be seen
+    /// (a locked device) keeps the address as it is.
+    @MainActor
+    func testChangingTheServerLeavesNoSignInBehind() async throws {
+        let site = FakeSite(), store = MemoryStore(), account = make(site, store: store)
+        try await signIn(account, site)
+        var saved: [String?] = [], leaves = 0
+        let model = ServiceAccountModel(account: account, address: "https://svc.test", deviceName: nil, official: "https://svc.test", saveAddress: { saved.append($0) })
+        model.onLeave = { leaves += 1 }
+
+        store.isClosed = true
+        var changed = await model.useServer("https://own.example")
+        XCTAssertFalse(changed)
+        XCTAssertEqual(model.error?.code, "store_locked")
+        XCTAssertEqual(model.address, "https://svc.test")
+        XCTAssertTrue(saved.isEmpty)
+
+        // Not loaded: the model still says signed out, and the sign-in is there.
+        store.isClosed = false
+        XCTAssertEqual(model.phase, .signedOut)
+        changed = await model.useServer("https://own.example")
+        XCTAssertTrue(changed)
+        XCTAssertNil(model.error)
+        XCTAssertEqual(saved, ["https://own.example"])
+        XCTAssertEqual(leaves, 1)
+        XCTAssertEqual(site.revoked.count, 1)
+        let stored = await account.credentials()
+        XCTAssertNil(stored)
+    }
+
+    func testTheServerTextsNameTheServer() {
+        for chinese in [true, false] {
+            XCTAssertEqual(ServiceText.signedOutNote(chinese: chinese, address: "https://xsime.com/"), ServiceText.signedOutNote(chinese: chinese))
+            let own = ServiceText.signedOutNote(chinese: chinese, address: "http://192.168.1.20:8080")
+            XCTAssertTrue(own.contains("192.168.1.20:8080"))
+            // Nothing of the official service is promised for another server.
+            for word in ["xsime.com", "阿里云", "Alibaba", "犀术AI", "XSIME AI", "会员", "member"] { XCTAssertFalse(own.contains(word), word) }
+            XCTAssertFalse(ServiceText.ownServerPitch(chinese: chinese).contains(chinese ? "犀术AI" : "XSIME AI"))
+            XCTAssertEqual(ServiceText.serverValue("xsime.com", chinese: chinese), chinese ? "官方服务" : "Official service")
+            XCTAssertEqual(ServiceText.serverValue("https://ime.example.org:8443", chinese: chinese), "ime.example.org:8443")
+            XCTAssertTrue(ServiceText.serverInvalid(chinese: chinese).contains("https://"))
+        }
+    }
+
     @MainActor
     func testModelDeletesTheAccount() async throws {
         let site = FakeSite(), account = make(site)
         try await signIn(account, site)
-        let model = ServiceAccountModel(account: account, address: "https://svc.test", deviceName: nil)
+        let model = ServiceAccountModel(account: account, address: "https://svc.test", deviceName: nil, official: "https://svc.test")
         await model.load()
         XCTAssertEqual(model.phase, .signedIn)
         XCTAssertNotNil(model.ai)
@@ -1496,7 +1636,7 @@ final class ServiceAccountTests: XCTestCase {
         let reread = await make(site, store: store).credentials()
         XCTAssertEqual(reread?.identities, [ServiceIdentity(platform: "linuxdo", label: "neo")])
 
-        let model = ServiceAccountModel(account: account, address: "https://svc.test", deviceName: nil)
+        let model = ServiceAccountModel(account: account, address: "https://svc.test", deviceName: nil, official: "https://svc.test")
         await model.load()
         XCTAssertEqual(model.phase, .signedIn)
         XCTAssertNotNil(model.ai)
@@ -1561,7 +1701,7 @@ final class ServiceAccountTests: XCTestCase {
     func testModelShowsAMembershipWhileItLasts() async throws {
         let site = FakeSite(), clock = Clock(), account = make(site, clock: clock)
         try await signIn(account, site)
-        let model = ServiceAccountModel(account: account, address: "https://svc.test", deviceName: nil, now: { clock.now })
+        let model = ServiceAccountModel(account: account, address: "https://svc.test", deviceName: nil, official: "https://svc.test", now: { clock.now })
         await model.load()
         XCTAssertNil(model.error)
         XCTAssertNil(model.membership)
@@ -1575,7 +1715,7 @@ final class ServiceAccountTests: XCTestCase {
 
         // The app opened again finds it in the stored session, before any answer.
         site.offline = true
-        let again = ServiceAccountModel(account: account, address: "https://svc.test", deviceName: nil, now: { clock.now })
+        let again = ServiceAccountModel(account: account, address: "https://svc.test", deviceName: nil, official: "https://svc.test", now: { clock.now })
         await again.load()
         XCTAssertEqual(again.membership, member)
         site.offline = false
@@ -1592,7 +1732,7 @@ final class ServiceAccountTests: XCTestCase {
         let site = FakeSite(), account = make(site)
         site.withoutMe = true
         try await signIn(account, site)
-        let model = ServiceAccountModel(account: account, address: "https://svc.test", deviceName: nil)
+        let model = ServiceAccountModel(account: account, address: "https://svc.test", deviceName: nil, official: "https://svc.test")
         await model.load()
         XCTAssertEqual(model.phase, .signedIn)
         XCTAssertNil(model.error)
@@ -1607,7 +1747,7 @@ final class ServiceAccountTests: XCTestCase {
     func testALockedDeviceIsNotSignedOut() async throws {
         let site = FakeSite(), store = MemoryStore(), clock = Clock(), account = make(site, store: store, clock: clock)
         try await signIn(account, site)
-        let model = ServiceAccountModel(account: account, address: "https://svc.test", deviceName: nil, now: { clock.now })
+        let model = ServiceAccountModel(account: account, address: "https://svc.test", deviceName: nil, official: "https://svc.test", now: { clock.now })
         store.isClosed = true
         await model.load()
         XCTAssertFalse(model.loaded)
@@ -1639,7 +1779,7 @@ final class ServiceAccountTests: XCTestCase {
     func testAnAnswerAfterSigningOutIsDropped() async throws {
         let site = FakeSite(), account = make(site)
         try await signIn(account, site)
-        let model = ServiceAccountModel(account: account, address: "https://svc.test", deviceName: nil)
+        let model = ServiceAccountModel(account: account, address: "https://svc.test", deviceName: nil, official: "https://svc.test")
         await model.load()
         XCTAssertNotNil(model.ai)
         let asked = expectation(description: "asked"), answer = Gate()
@@ -1664,7 +1804,7 @@ final class ServiceAccountTests: XCTestCase {
     func testASignOutInTheMiddleOfSomethingElseIsNotShownAsDone() async throws {
         let site = FakeSite(), account = make(site)
         try await signIn(account, site)
-        let model = ServiceAccountModel(account: account, address: "https://svc.test", deviceName: nil)
+        let model = ServiceAccountModel(account: account, address: "https://svc.test", deviceName: nil, official: "https://svc.test")
         var left = 0
         model.onLeave = { left += 1 }
         await model.load()
@@ -1691,7 +1831,7 @@ final class ServiceAccountTests: XCTestCase {
     func testARefreshThatIsCalledOffIsNoFailure() async throws {
         let site = FakeSite(), account = make(site)
         try await signIn(account, site)
-        let model = ServiceAccountModel(account: account, address: "https://svc.test", deviceName: nil)
+        let model = ServiceAccountModel(account: account, address: "https://svc.test", deviceName: nil, official: "https://svc.test")
         await model.load()
         site.meDelay = 60_000_000_000
         let page = Task { await model.refresh() }
@@ -1718,7 +1858,7 @@ final class ServiceAccountTests: XCTestCase {
     func testANewSignInIsAskedAboutBeforeAnOldAnswerComes() async throws {
         let site = FakeSite(), account = make(site)
         try await signIn(account, site)
-        let model = ServiceAccountModel(account: account, address: "https://svc.test", deviceName: nil)
+        let model = ServiceAccountModel(account: account, address: "https://svc.test", deviceName: nil, official: "https://svc.test")
         await model.load()
         let asked = expectation(description: "asked"), answer = Gate()
         site.beforeMe = { asked.fulfill(); await answer.wait() }
@@ -1744,7 +1884,7 @@ final class ServiceAccountTests: XCTestCase {
     @MainActor
     func testTroubleOnTheDeviceIsNotCalledTheNetwork() async throws {
         let site = FakeSite(), store = MemoryStore()
-        let model = ServiceAccountModel(account: make(site, store: store), address: "https://svc.test", deviceName: nil)
+        let model = ServiceAccountModel(account: make(site, store: store), address: "https://svc.test", deviceName: nil, official: "https://svc.test")
         await model.load()
         func signIn() async {
             await model.signIn { page, _ in
@@ -1773,7 +1913,7 @@ final class ServiceAccountTests: XCTestCase {
     @MainActor
     func testModelSignsInThroughTheBrowser() async throws {
         let site = FakeSite(), account = make(site)
-        let model = ServiceAccountModel(account: account, address: "https://svc.test", deviceName: "Test Mac")
+        let model = ServiceAccountModel(account: account, address: "https://svc.test", deviceName: "Test Mac", official: "https://svc.test")
         await model.load()
         XCTAssertEqual(model.phase, .signedOut)
         XCTAssertTrue(model.aiChecked)
@@ -1810,7 +1950,7 @@ final class ServiceAccountTests: XCTestCase {
         XCTAssertEqual(model.aiModel?.filing, "某地-某某-2026")
 
         // A second model (the app opened again) finds the session.
-        let again = ServiceAccountModel(account: account, address: "https://svc.test", deviceName: nil)
+        let again = ServiceAccountModel(account: account, address: "https://svc.test", deviceName: nil, official: "https://svc.test")
         await again.load()
         XCTAssertEqual(again.phase, .signedIn)
         XCTAssertEqual(again.credentials?.email, "reader@example.test")

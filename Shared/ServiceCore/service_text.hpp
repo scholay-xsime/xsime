@@ -12,6 +12,25 @@ namespace xsime::service::service_text {
 
 /// Under the button to sign in.
 std::string SignedOutNote(bool chinese);
+/// The same for the service at `address`: a server of the user's own is named, and promises
+/// nothing of an AI.
+std::string SignedOutNote(bool chinese, const std::string& address);
+
+// The service address
+std::string ServerTitle(bool chinese);
+/// What the row shows for the address in use.
+std::string ServerValue(const std::string& address, bool chinese);
+/// Under the field where the address is typed.
+std::string ServerNote(bool chinese);
+std::string ServerPlaceholder();
+/// Said for an address that cannot be used.
+std::string ServerInvalid(bool chinese);
+/// Asked before the address changes while someone is signed in.
+std::string ServerChangeWarning(bool chinese);
+std::string ServerSave(bool chinese);
+std::string ServerReset(bool chinese);
+/// What signing in gives on a server of the user's own, for the card that invites to sign in.
+std::string OwnServerPitch(bool chinese);
 /// What deleting the account does, shown before the user confirms.
 std::string DeleteConsequences(bool chinese);
 /// How an account without a password is deleted: there is nothing to type here, so the

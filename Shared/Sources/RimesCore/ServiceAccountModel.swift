@@ -4,7 +4,7 @@ import Foundation
 /// setting this default to false by hand hides them again on that device.
 public enum ServiceFeature {
     public static let defaultsKey = "ServiceAccountsEnabled"
-    /// A development override of the service address (a local stand-in). Unset in normal use.
+    /// The service address the user set, for a server of their own. Unset for the official service.
     public static let addressKey = "ServiceAccountAddress"
 
     public static func isEnabled(defaults: UserDefaults = .standard) -> Bool {
@@ -18,6 +18,11 @@ public enum ServiceFeature {
 
     public static func address(defaults: UserDefaults = .standard) -> String {
         defaults.string(forKey: addressKey).flatMap { $0.isEmpty ? nil : $0 } ?? ServiceClient.officialAddress
+    }
+
+    /// Keeps the address for the next start. Nil, and the official address, keep nothing.
+    public static func setAddress(_ address: String?, defaults: UserDefaults = .standard) {
+        if let address, !ServiceAddress.isOfficial(address) { defaults.set(address, forKey: addressKey) } else { defaults.removeObject(forKey: addressKey) }
     }
 }
 
@@ -57,7 +62,10 @@ public final class ServiceAccountModel: ObservableObject {
     /// ended by itself, which signing in again goes on from.
     public var onLeave: (@MainActor () async -> Void)?
 
-    public let address: String
+    /// The service a sign-in from here goes to: the official one, or the user's own server.
+    @Published public private(set) var address: String
+    private let saveAddress: (String?) -> Void
+    private let official: String
     private let account: ServiceAccount
     private let deviceName: String?
     private let now: () -> Date
@@ -71,24 +79,72 @@ public final class ServiceAccountModel: ObservableObject {
     private var refreshFailure: ServiceError?
 
     /// `deviceName` is sent at sign-in so the account's owner can tell its devices apart; nil sends none.
+    /// `saveAddress` keeps an address the user changed to, nil for the official one. `official`
+    /// is the official service's address: another only where a stand-in plays its part.
     public init(account: ServiceAccount, address: String = ServiceFeature.address(), deviceName: String?,
+                official: String = ServiceAddress.official,
+                saveAddress: @escaping (String?) -> Void = { ServiceFeature.setAddress($0) },
                 now: @escaping () -> Date = Date.init) {
         self.account = account
         self.address = address
+        self.official = (try? ServiceAddress.normalize(official)) ?? official
+        self.saveAddress = saveAddress
         self.deviceName = deviceName
         self.now = now
     }
 
     /// The account's membership while it lasts, or nil for an ordinary account. One that has
     /// ended is an ordinary account again, whether or not the service has been asked since.
+    /// A server of the user's own has no memberships, whatever it answers: nothing is shown or
+    /// asked for there.
     public var membership: ServiceMembership? {
-        credentials?.membership.flatMap { $0.isActive(at: now()) ? $0 : nil }
+        guard isOfficial else { return nil }
+        return credentials?.membership.flatMap { $0.isActive(at: now()) ? $0 : nil }
+    }
+
+    /// Whether the service in use is the official one: the one signed in at, or else the one a
+    /// sign-in would go to.
+    public var isOfficial: Bool { isOfficial(credentials?.address ?? address) }
+
+    private func isOfficial(_ address: String) -> Bool { (try? ServiceAddress.normalize(address)) == official }
+
+    /// Moves this device to another service: the user's own server, or the official service for
+    /// an empty text. Whoever is signed in is signed out first, at the service they signed in
+    /// at, and `onLeave` clears what this device kept as one of that account's devices. Returns
+    /// true when `address` is the one asked for; otherwise `error` says why and nothing changed.
+    @discardableResult
+    public func useServer(_ text: String) async -> Bool {
+        guard !busy else { return false }
+        let next: String
+        do {
+            next = text.allSatisfy(\.isWhitespace) ? official : try ServiceAddress.normalize(text)
+        } catch {
+            self.error = .invalidAddress
+            return false
+        }
+        error = nil
+        guard next != address else { return true }
+        // While the store cannot be read (the device is locked) a sign-in may be there unseen,
+        // and it would come back later as a session at the old address.
+        guard await account.isReadable() else {
+            error = ServiceError(status: 0, code: "store_locked", message: "")
+            return false
+        }
+        if phase != .signedOut { await signOut() } else if await account.credentials() != nil {
+            await account.signOut()
+            await onLeave?()
+        }
+        guard phase == .signedOut, !busy else { return false }
+        saveAddress(isOfficial(next) ? nil : next)
+        address = next
+        accountDeleted = false
+        return true
     }
 
     /// Whether the service may use the account's conversations to improve the answers, for the
     /// switch on the account screen. Nil where the service does not offer the choice: then there
     /// is no switch.
-    public var improvement: Bool? { credentials?.improvement }
+    public var improvement: Bool? { isOfficial ? credentials?.improvement : nil }
 
     /// Where the account itself (its password) is managed, in a browser.
     public var accountPage: URL? {
@@ -185,8 +241,11 @@ public final class ServiceAccountModel: ObservableObject {
         defer { if refreshing == asked { refreshing = nil } }
         do {
             // Asked together: neither answer waits for the other, and the screen shows both at once.
+            // 犀术AI is the official service's: a server of the user's own is not asked for it, and
+            // need not know the question.
+            let hasAI = isOfficial
             async let known = account.refreshAccount()
-            async let offered = account.aiStatus()
+            async let offered = hasAI ? account.aiStatus() : ServiceAIStatus()
             _ = try await known
             let status = try await offered
             let stored = await account.credentials()
@@ -312,6 +371,54 @@ public enum ServiceText {
     public static func signedOutNote(chinese: Bool) -> String {
         chinese ? "不登录也能正常打字。登录和注册在 xsime.com 进行，犀术AI 的回答由阿里云生成。"
             : "Typing works without an account. You sign in or register on xsime.com. XSIME AI answers come from Alibaba Cloud."
+    }
+
+    /// The same for the service at `address`: a server of the user's own is named, and promises
+    /// nothing of an AI.
+    public static func signedOutNote(chinese: Bool, address: String) -> String {
+        guard !ServiceAddress.isOfficial(address) else { return signedOutNote(chinese: chinese) }
+        let host = ServiceAddress.shown(address)
+        return chinese ? "不登录也能正常打字。登录和注册在你设置的服务器 \(host) 进行。"
+            : "Typing works without an account. You sign in or register on the server you set, \(host)."
+    }
+
+    // MARK: The service address
+
+    public static func serverTitle(chinese: Bool) -> String { chinese ? "服务器地址" : "Server address" }
+
+    /// What the row shows for the address in use.
+    public static func serverValue(_ address: String, chinese: Bool) -> String {
+        guard !ServiceAddress.isOfficial(address) else { return chinese ? "官方服务" : "Official service" }
+        return ServiceAddress.shown(address)
+    }
+
+    /// Under the field where the address is typed.
+    public static func serverNote(chinese: Bool) -> String {
+        chinese ? "默认用官方服务。自己搭了服务器的，在这里填它的地址：登录、设备间传文字和设置同步都走那台服务器，不需要会员。留空就是官方服务。"
+            : "The official service is the default. If you run a server of your own, enter its address: sign-in, sending text between devices and settings sync then go through that server, and no membership is needed. Leave it empty for the official service."
+    }
+
+    public static func serverPlaceholder() -> String { "https://example.com" }
+
+    /// Said for an address that cannot be used.
+    public static func serverInvalid(chinese: Bool) -> String {
+        chinese ? "这个地址不能用。地址要以 https:// 开头，只有本机和自己局域网里的服务器可以用 http://。"
+            : "This address cannot be used. It has to begin with https://. Only a server on this device or on your own network may use http://."
+    }
+
+    /// Asked before the address changes while someone is signed in.
+    public static func serverChangeWarning(chinese: Bool) -> String {
+        chinese ? "更换服务器会退出当前账号，并清除这台设备上的设备配对和同步状态。本机的词库和设置不受影响。"
+            : "Changing the server signs this device out and clears its device pairing and sync state. Dictionaries and settings on this device stay."
+    }
+
+    public static func serverSave(chinese: Bool) -> String { chinese ? "使用这个地址" : "Use this address" }
+    public static func serverReset(chinese: Bool) -> String { chinese ? "恢复官方服务" : "Use the official service" }
+
+    /// What signing in gives on a server of the user's own, for the card that invites to sign in.
+    public static func ownServerPitch(chinese: Bool) -> String {
+        chinese ? "登录后可以在自己的手机和电脑之间传文字、同步设置。AI 请在 AI 设置里填自己的服务。"
+            : "Signed in, you can send text between your own phones and computers and sync settings. For AI, enter a service of your own in the AI settings."
     }
 
     /// What deleting the account does, shown before the user confirms.
@@ -450,7 +557,8 @@ public enum ServiceText {
         func pick(_ zh: String, _ en: String) -> String { chinese ? zh : en }
         if error.isDeviceRemoved { return pick("这台设备已从账号里移除，请重新登录。", "This device was removed from the account. Sign in again.") }
         switch error.code {
-        case "invalid_address": return pick("服务地址需要是 HTTPS 地址。", "The service address must be an HTTPS address.")
+        case "invalid_address": return serverInvalid(chinese: chinese)
+        case "store_locked": return pick("登录信息暂时读不出来，请稍后再试，或重新登录。", "The sign-in on this device cannot be read right now. Try again later, or sign in again.")
         case "bad_response": return pick("服务返回了无法识别的内容。", "The service sent an unexpected response.")
         case "sign_in_cancelled": return pick("已取消登录。", "Sign-in was cancelled.")
         case "sign_in_unavailable": return pick("登录页打不开，请再试一次。", "The sign-in page could not be opened. Try again.")

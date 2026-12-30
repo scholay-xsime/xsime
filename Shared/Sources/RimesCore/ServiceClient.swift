@@ -32,7 +32,7 @@ public struct ServiceError: Error, Equatable {
         self.init(status: status, code: code, message: error["message"] as? String ?? "")
     }
 
-    public static let invalidAddress = ServiceError(status: 0, code: "invalid_address", message: "The service address must be an HTTPS address.")
+    public static let invalidAddress = ServiceError(status: 0, code: "invalid_address", message: "The service address must be an HTTPS address, or an address on this device or network.")
     public static let badResponse = ServiceError(status: 0, code: "bad_response", message: "The service sent an unexpected response.")
     /// The user closed the sign-in page or chose not to agree.
     public static let signInCancelled = ServiceError(status: 0, code: "sign_in_cancelled", message: "Sign-in was cancelled.")
@@ -175,7 +175,7 @@ public final class URLSessionServiceTransport: NSObject, ServiceTransport, URLSe
 /// section "Clients".
 public struct ServiceClient: Sendable {
     /// The official service. Accounts and 犀术AI are this site's.
-    public static let officialAddress = "https://xsime.com"
+    public static let officialAddress = ServiceAddress.official
     /// How the site knows this application. The site's owner lists the client and its
     /// redirect address; a sign-in for any other pair is refused before the user is asked.
     public static let clientID = "xsime"
@@ -185,7 +185,8 @@ public struct ServiceClient: Sendable {
     public let baseURL: URL
     let transport: ServiceTransport
 
-    /// `address` must be an HTTPS origin. Plain HTTP is accepted only for loopback, for development.
+    /// `address` must be an origin `ServiceAddress.normalize` takes: HTTPS, or plain HTTP on the
+    /// user's own device or network.
     public init(address: String, transport: ServiceTransport = URLSessionServiceTransport()) throws {
         baseURL = try Self.normalize(address)
         self.transport = transport
@@ -201,14 +202,7 @@ public struct ServiceClient: Sendable {
     public var privacyPage: URL { baseURL.appendingPathComponent("privacy/") }
 
     static func normalize(_ address: String) throws -> URL {
-        var text = address.trimmingCharacters(in: .whitespacesAndNewlines)
-        while text.hasSuffix("/") { text.removeLast() }
-        if !text.contains("://") { text = "https://" + text }
-        guard let parts = URLComponents(string: text), let host = parts.host, !host.isEmpty,
-              parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil, parts.path.isEmpty,
-              parts.scheme == "https" || (parts.scheme == "http" && ["localhost", "127.0.0.1", "::1"].contains(host)),
-              let url = parts.url
-        else { throw ServiceError.invalidAddress }
+        guard let url = URL(string: try ServiceAddress.normalize(address)) else { throw ServiceError.invalidAddress }
         return url
     }
 

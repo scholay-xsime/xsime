@@ -59,7 +59,7 @@ struct Setting {
         return account.CompleteSignIn(request, site->Agree(request.url), device_name);
     }
     ServiceAccountModel Model(const std::shared_ptr<ServiceAccount>& account, ServiceAccountModel::Listener listener = {}) {
-        return ServiceAccountModel(account, "https://svc.test", "", std::move(listener), [this] { return clock.now(); });
+        return ServiceAccountModel(account, "https://svc.test", "", std::move(listener), [this] { return clock.now(); }, "https://svc.test");
     }
     ServiceBrowser Browser() {
         return [this](const std::string& page) { return site->Agree(page); };
@@ -70,6 +70,43 @@ template <typename Work> auto InBackground(Work&& work) { return std::async(std:
 } // namespace
 
 // The client
+
+/// The rule both implementations keep: docs/protocols/service-address.md.
+TEST(service, AddressVectors) {
+    const Json vectors = Vectors("service-address");
+    CHECK_EQ(vectors.at("official").get<std::string>(), std::string(service_address::kOfficial));
+    CHECK(!vectors.at("valid").empty() && !vectors.at("invalid").empty());
+    for (const auto& entry : vectors.at("valid")) {
+        const auto input = entry.at("input").get<std::string>(), origin = entry.at("origin").get<std::string>();
+        CHECK_EQ_MSG(service_address::Normalize(input), origin, input);
+        CHECK_EQ_MSG(service_address::Normalize(origin), origin, "kept as it is: " + origin);
+        CHECK_EQ_MSG(service_address::IsOfficial(input), entry.at("official").get<bool>(), input);
+        CHECK_EQ_MSG(ServiceClient(input, nullptr).origin(), origin, input);
+    }
+    for (const auto& entry : vectors.at("invalid")) {
+        const auto input = entry.get<std::string>();
+        CHECK_EQ_MSG(CODE(service_address::Normalize(input)), "invalid_address", input);
+        CHECK_MSG(!service_address::IsOfficial(input), input);
+    }
+    CHECK_EQ(service_address::Shown("https://xsime.com"), "xsime.com");
+    CHECK_EQ(service_address::Shown(" http://192.168.1.20:8080/ "), "192.168.1.20:8080");
+    CHECK_EQ(service_address::Shown("not an address"), "not an address");
+}
+
+TEST(service, TheServerTextsNameTheServer) {
+    for (const bool chinese : {true, false}) {
+        CHECK_EQ(service_text::SignedOutNote(chinese, "https://xsime.com/"), service_text::SignedOutNote(chinese));
+        const auto own = service_text::SignedOutNote(chinese, "http://192.168.1.20:8080");
+        CHECK(own.find("192.168.1.20:8080") != std::string::npos);
+        // Nothing of the official service is promised for another server.
+        for (const char* word : {"xsime.com", "阿里云", "Alibaba", "犀术AI", "XSIME AI", "会员", "member"}) CHECK_MSG(own.find(word) == std::string::npos, word);
+        CHECK(service_text::OwnServerPitch(chinese).find(chinese ? "犀术AI" : "XSIME AI") == std::string::npos);
+        CHECK_EQ(service_text::ServerValue("xsime.com", chinese), chinese ? "官方服务" : "Official service");
+        CHECK_EQ(service_text::ServerValue("https://ime.example.org:8443", chinese), "ime.example.org:8443");
+        CHECK(service_text::ServerInvalid(chinese).find("https://") != std::string::npos);
+        CHECK_EQ(service_text::Message(ServiceError::InvalidAddress(), chinese), service_text::ServerInvalid(chinese));
+    }
+}
 
 TEST(service, AddressRules) {
     CHECK_EQ(ServiceClient::Normalize(" xsime.example/ "), "https://xsime.example");
@@ -1079,6 +1116,107 @@ TEST(account, StoredSessionsRead) {
 }
 
 // The account page
+
+/// The setting 服务器地址: whoever is signed in leaves the old service first, and nothing changes
+/// for an address that cannot be used.
+TEST(model, ChangingTheServerSignsOutFirst) {
+    Setting setting;
+    auto& site = *setting.site;
+    const auto account = setting.Account();
+    setting.SignIn(*account);
+    int leaves = 0;
+    std::vector<std::optional<std::string>> saved;
+    const ServiceAccountModel::Listener listener{{}, [&] { ++leaves; }, [&](const std::optional<std::string>& address) { saved.push_back(address); }};
+    auto model = setting.Model(account, listener);
+    model.Load();
+    CHECK(model.IsOfficial() && model.state().address == "https://svc.test");
+
+    for (const char* bad : {"http://svc.example", "https://svc.example/path", "ftp://svc.example"}) {
+        CHECK_MSG(!model.UseServer(bad), bad);
+        CHECK_EQ_MSG(model.state().error->code, "invalid_address", bad);
+    }
+    CHECK(model.state().phase == Phase::SignedIn && model.state().address == "https://svc.test" && saved.empty() && leaves == 0);
+
+    // The same service, however it is written, changes nothing.
+    CHECK(model.UseServer(" HTTPS://SVC.TEST/ "));
+    CHECK(!model.state().error && model.state().phase == Phase::SignedIn && saved.empty());
+
+    CHECK(model.UseServer("http://192.168.1.20:8080/"));
+    CHECK(model.state().phase == Phase::SignedOut && model.state().loaded && !model.state().busy);
+    CHECK_EQ(model.state().address, "http://192.168.1.20:8080");
+    CHECK(!model.IsOfficial());
+    REQUIRE(saved.size() == 1);
+    CHECK(saved[0] == std::optional<std::string>("http://192.168.1.20:8080"));
+    CHECK_EQ(leaves, 1);
+    CHECK_EQ(site.seen().revoked.size(), std::size_t{1}); // told at the service it was signed in at
+    CHECK(!account->Stored());
+
+    // On a server of the user's own nobody is called a member, whatever it answers.
+    site.Set([](auto& s) { s.membership = kMemberJson, s.improve = true; });
+    model.SignIn([&](const std::string& page) {
+        CHECK(page.rfind("http://192.168.1.20:8080/account/authorize/?", 0) == 0);
+        return site.Agree(page);
+    });
+    CHECK(model.state().phase == Phase::SignedIn);
+    CHECK_EQ(model.state().credentials->address, "http://192.168.1.20:8080");
+    CHECK(model.state().credentials->membership.has_value());
+    CHECK(!model.Membership() && !model.IsOfficial());
+    CHECK_EQ(model.AccountPage(), "http://192.168.1.20:8080/account/");
+    // Nor is there 犀术AI, or a choice about it, though this server would answer both.
+    model.Refresh();
+    CHECK(!model.state().error && model.state().ai_checked);
+    CHECK(!model.state().ai && !model.state().ai_allowance && !model.state().ai_model);
+    CHECK(model.state().credentials->improvement.has_value() && !model.state().Improvement());
+
+    // An empty field is the official service again.
+    CHECK(model.UseServer("  "));
+    CHECK(model.state().phase == Phase::SignedOut && model.IsOfficial());
+    CHECK_EQ(model.state().address, "https://svc.test");
+    REQUIRE(saved.size() == 2);
+    CHECK(!saved[1]);
+    CHECK_EQ(leaves, 2);
+    CHECK_EQ(site.seen().revoked.size(), std::size_t{2});
+    CHECK(!account->Stored());
+}
+
+/// A sign-in the page has not shown yet is ended as well; one that cannot be seen (a store that
+/// does not open) keeps the address as it is, and so does an address that cannot be kept.
+TEST(model, ChangingTheServerLeavesNoSignInBehind) {
+    Setting setting;
+    const auto account = setting.Account();
+    setting.SignIn(*account);
+    int leaves = 0;
+    bool keeps = false;
+    std::vector<std::optional<std::string>> saved;
+    const ServiceAccountModel::Listener listener{{}, [&] { ++leaves; }, [&](const std::optional<std::string>& address) {
+                                                     if (!keeps) throw SystemError("File", 28);
+                                                     saved.push_back(address);
+                                                 }};
+    auto model = setting.Model(account, listener);
+
+    setting.store->is_closed = true;
+    CHECK(!model.UseServer("https://own.example"));
+    CHECK(model.state().error && model.state().error->IsStoreLocked());
+    CHECK(model.state().address == "https://svc.test" && saved.empty() && leaves == 0);
+    setting.store->is_closed = false;
+
+    // Not loaded: the model still says signed out, and the sign-in is there. The address cannot
+    // be kept: the user has left the old service all the same, and is not sent to the new one.
+    CHECK(model.state().phase == Phase::SignedOut);
+    CHECK(!model.UseServer("https://own.example"));
+    CHECK(model.state().error.has_value() && model.state().address == "https://svc.test");
+    CHECK(model.state().phase == Phase::SignedOut && model.state().loaded && !model.state().busy);
+    CHECK_EQ(leaves, 1);
+    CHECK_EQ(setting.site->seen().revoked.size(), std::size_t{1});
+    CHECK(!account->Stored());
+
+    keeps = true;
+    CHECK(model.UseServer("https://own.example"));
+    CHECK(!model.state().error && model.state().address == "https://own.example");
+    REQUIRE(saved.size() == 1);
+    CHECK(saved[0] == std::optional<std::string>("https://own.example"));
+    CHECK_EQ(leaves, 1);
+}
 
 TEST(model, SignsInThroughTheBrowser) {
     Setting setting;

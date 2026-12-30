@@ -212,7 +212,9 @@ class FakeSite final : public Transport {
     }
 
     void Stream(const HttpRequest& request, const std::function<bool(int)>& status, const std::function<bool(std::string_view)>& data, const CancelToken& cancel) override {
-        const std::string path = request.url.substr(std::string("https://svc.test").size());
+        // Whatever the address: the same site answers for the official service and for a server of the user's own.
+        const auto host = request.url.find("://");
+        const std::string path = request.url.substr(std::min(request.url.find('/', host == std::string::npos ? 0 : host + 3), request.url.size()));
         const Json body = json::Object(request.body);
         const bool is_refresh = json::Text(body, "grantType") == "refresh_token", is_me = path == "/api/account/me";
         const auto settings = [&] {

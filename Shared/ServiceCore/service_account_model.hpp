@@ -41,11 +41,16 @@ struct ServiceAccountState {
     bool account_deleted = false;
     /// Rises with every sign-in made here, so that one that follows a sign-out at once is seen.
     int sign_ins = 0;
+    /// The service a sign-in from here goes to: the official one, or the user's own server.
+    std::string address = {};
+    /// Whether the service in use is the official one: the one signed in at, or else the one a
+    /// sign-in would go to. A server of the user's own has no 犀术AI, no choice about it and no members.
+    bool is_official = true;
 
     /// Whether the service may use the account's conversations to improve the answers, for the
     /// switch on the account screen. Nothing where the service does not offer the choice: then
     /// there is no switch.
-    std::optional<bool> Improvement() const { return credentials ? credentials->improvement : std::nullopt; }
+    std::optional<bool> Improvement() const { return credentials && is_official ? credentials->improvement : std::nullopt; }
 };
 
 /// Opens the sign-in page and waits for the address it answers with. Throws
@@ -86,6 +91,9 @@ struct ServiceAccountListener {
     /// `DeviceLink::SignedOut` belongs here. Not called for a sign-in that the service ended by
     /// itself, which signing in again goes on from.
     std::function<void()> left = {};
+    /// Keeps the address the user changed to for the next start; nothing for the official one.
+    /// What it throws is shown as the change's error, and the address stays as it was.
+    std::function<void(const std::optional<std::string>& address)> save_address = {};
 };
 
 /// Every action blocks until it is done, so each runs away from the thread that draws. They may
@@ -95,13 +103,26 @@ class ServiceAccountModel {
     using Listener = ServiceAccountListener;
 
     /// `device_name` is sent at sign-in so the account's owner can tell its devices apart; empty
-    /// sends none.
-    ServiceAccountModel(std::shared_ptr<ServiceAccount> account, std::string address, std::string device_name, Listener listener = {}, WallClock now = Now);
+    /// sends none. `official` is the official service's address: another only where a stand-in
+    /// plays its part.
+    ServiceAccountModel(std::shared_ptr<ServiceAccount> account, std::string address, std::string device_name, Listener listener = {}, WallClock now = Now,
+                        std::string official = ServiceClient::kOfficialAddress);
 
     ServiceAccountState state() const;
     /// The account's membership while it lasts, or nothing for an ordinary account. One that has
-    /// ended is an ordinary account again, whether or not the service has been asked since.
+    /// ended is an ordinary account again, whether or not the service has been asked since. A
+    /// server of the user's own has no memberships, whatever it answers: nothing is shown or
+    /// asked for there.
     std::optional<ServiceMembership> Membership() const;
+    /// Whether the service in use is the official one: the one signed in at, or else the one a
+    /// sign-in would go to.
+    bool IsOfficial() const;
+    /// Moves this device to another service: the user's own server, or the official service for
+    /// an empty text. Whoever is signed in is signed out first, at the service they signed in
+    /// at, and `left` clears what this device kept as one of that account's devices. Returns
+    /// true when `state().address` is the one asked for; otherwise `error` says why and the
+    /// address is as it was.
+    bool UseServer(const std::string& text);
     /// Where the account itself (its password) is managed, in a browser.
     std::string AccountPage() const;
     /// The service's own privacy notice, which says what it keeps and for how long.
@@ -162,7 +183,7 @@ class ServiceAccountModel {
 
     Visits visits_;
     const std::shared_ptr<ServiceAccount> account_;
-    const std::string address_, device_name_;
+    const std::string device_name_, official_;
     const Listener listener_;
     const WallClock now_;
 

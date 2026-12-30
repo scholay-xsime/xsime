@@ -22,7 +22,7 @@ class ServiceError : public std::exception {
     /// the code and the message under `error`; an answer without them is known by its status.
     static ServiceError FromBody(int status, std::string_view body);
 
-    static ServiceError InvalidAddress() { return {0, "invalid_address", "The service address must be an HTTPS address."}; }
+    static ServiceError InvalidAddress() { return {0, "invalid_address", "The service address must be an HTTPS address, or an address on this device or network."}; }
     static ServiceError BadResponse() { return {0, "bad_response", "The service sent an unexpected response."}; }
     /// The user closed the sign-in page or chose not to agree.
     static ServiceError SignInCancelled() { return {0, "sign_in_cancelled", "Sign-in was cancelled."}; }

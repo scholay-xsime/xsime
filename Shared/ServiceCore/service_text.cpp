@@ -21,6 +21,44 @@ std::string SignedOutNote(bool chinese) {
                 "Typing works without an account. You sign in or register on xsime.com. XSIME AI answers come from Alibaba Cloud.");
 }
 
+std::string SignedOutNote(bool chinese, const std::string& address) {
+    if (service_address::IsOfficial(address)) return SignedOutNote(chinese);
+    const std::string host = service_address::Shown(address);
+    return chinese ? "不登录也能正常打字。登录和注册在你设置的服务器 " + host + " 进行。" : "Typing works without an account. You sign in or register on the server you set, " + host + ".";
+}
+
+std::string ServerTitle(bool chinese) { return Pick(chinese, "服务器地址", "Server address"); }
+
+std::string ServerValue(const std::string& address, bool chinese) {
+    return service_address::IsOfficial(address) ? Pick(chinese, "官方服务", "Official service") : service_address::Shown(address);
+}
+
+std::string ServerNote(bool chinese) {
+    return Pick(chinese, "默认用官方服务。自己搭了服务器的，在这里填它的地址：登录、设备间传文字和设置同步都走那台服务器，不需要会员。留空就是官方服务。",
+                "The official service is the default. If you run a server of your own, enter its address: sign-in, sending text between devices and settings sync then go "
+                "through that server, and no membership is needed. Leave it empty for the official service.");
+}
+
+std::string ServerPlaceholder() { return "https://example.com"; }
+
+std::string ServerInvalid(bool chinese) {
+    return Pick(chinese, "这个地址不能用。地址要以 https:// 开头，只有本机和自己局域网里的服务器可以用 http://。",
+                "This address cannot be used. It has to begin with https://. Only a server on this device or on your own network may use http://.");
+}
+
+std::string ServerChangeWarning(bool chinese) {
+    return Pick(chinese, "更换服务器会退出当前账号，并清除这台设备上的设备配对和同步状态。本机的词库和设置不受影响。",
+                "Changing the server signs this device out and clears its device pairing and sync state. Dictionaries and settings on this device stay.");
+}
+
+std::string ServerSave(bool chinese) { return Pick(chinese, "使用这个地址", "Use this address"); }
+std::string ServerReset(bool chinese) { return Pick(chinese, "恢复官方服务", "Use the official service"); }
+
+std::string OwnServerPitch(bool chinese) {
+    return Pick(chinese, "登录后可以在自己的手机和电脑之间传文字、同步设置。AI 请在 AI 设置里填自己的服务。",
+                "Signed in, you can send text between your own phones and computers and sync settings. For AI, enter a service of your own in the AI settings.");
+}
+
 std::string DeleteConsequences(bool chinese) {
     return Pick(chinese, "账号、会员、对话和同步的数据会永久删除，不能恢复，法律要求留存的记录除外。本机的词库和设置不受影响。",
                 "Your account, membership, conversations and synced data are deleted for good, except records the law requires us to keep. Dictionaries and settings on this "
@@ -114,11 +152,11 @@ std::string AiGenerated(bool chinese) { return Pick(chinese, "内容由 AI 生�
 
 std::string Message(const ServiceError& error, bool chinese) {
     if (error.IsDeviceRemoved()) return Pick(chinese, "这台设备已从账号里移除，请重新登录。", "This device was removed from the account. Sign in again.");
+    if (error.code == "invalid_address") return ServerInvalid(chinese);
     struct Sentence {
         const char *code, *zh, *en;
     };
     static constexpr Sentence kSentences[] = {
-        {"invalid_address", "服务地址需要是 HTTPS 地址。", "The service address must be an HTTPS address."},
         {"bad_response", "服务返回了无法识别的内容。", "The service sent an unexpected response."},
         {"sign_in_cancelled", "已取消登录。", "Sign-in was cancelled."},
         {"sign_in_unavailable", "登录页打不开，请再试一次。", "The sign-in page could not be opened. Try again."},
