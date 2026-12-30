@@ -390,7 +390,7 @@ class ServerWindow final : public ToolWindow {
  public:
   static constexpr const wchar_t* kName = L"Rimes.ServerAddress";
   enum : int { kNote = 1, kEdit, kCancel, kSave, kWarning };
-  static constexpr int kHeight = 214, kHeightSignedIn = 272;
+  static constexpr int kHeight = 250, kHeightSignedIn = 310;  // with the title bar
   // `address`: the one in use when it is the user's own, for a change of one digit.
   ServerWindow(std::string address, bool signed_in, std::function<void(std::string)> save)
       : address_(std::move(address)), signed_in_(signed_in), save_(std::move(save)) {}
@@ -411,9 +411,13 @@ class ServerWindow final : public ToolWindow {
   }
   void Arrange(int width, int height) override {
     const int inner = width - 40;
-    Place(kNote, 20, 18, inner, 80);
-    if (signed_in_) Place(kWarning, 20, 104, inner, 52);
-    Place(kEdit, 20, signed_in_ ? 164 : 106, inner, 28);
+    Place(kNote, 20, 18, inner, 62);
+    if (signed_in_) Place(kWarning, 20, 88, inner, 44);
+    Place(kEdit, 20, signed_in_ ? 142 : 90, inner, 28);
+    // It was filled before it had a width: show the address from its beginning.
+    SendMessageW(Item(kEdit), EM_SETSEL, 0, 0);
+    SendMessageW(Item(kEdit), EM_SCROLLCARET, 0, 0);
+    SendMessageW(Item(kEdit), EM_SETSEL, 0, -1);
     Place(kCancel, width - 236, height - 50, 84, 30);
     Place(kSave, width - 144, height - 50, 124, 30);
   }

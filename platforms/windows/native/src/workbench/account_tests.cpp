@@ -1038,6 +1038,21 @@ TEST(account_page, TheServerAddressIsAskedInAWindow) {
   wchar_t held[300]{};
   GetWindowTextW(GetDlgItem(ServerWindow(), kEdit), held, 300);
   CHECK(std::wstring(held) == L"https://192.168.1.20:8443");
+  // Nothing lies on anything else, and all of it is inside the window.
+  {
+    RECT client{};
+    GetClientRect(ServerWindow(), &client);
+    std::vector<RECT> boxes;
+    for (const int id : {1, kWarning, kEdit, 3, kSave}) {
+      RECT box{};
+      GetWindowRect(GetDlgItem(ServerWindow(), id), &box);
+      MapWindowPoints(nullptr, ServerWindow(), reinterpret_cast<POINT*>(&box), 2);
+      CHECK_MSG(box.left >= 0 && box.top >= 0 && box.right <= client.right && box.bottom <= client.bottom, std::to_string(id) + " is cut off");
+      RECT both{};
+      for (const auto& other : boxes) CHECK_MSG(!IntersectRect(&both, &box, &other), std::to_string(id) + " lies on another");
+      boxes.push_back(box);
+    }
+  }
   // Signed out meanwhile: what the window says of signing out is no longer so.
   shown.Update([&](auto& view) { view = OnOwnServer(signed_out); });
   CHECK(!ServerWindow());
