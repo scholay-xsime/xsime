@@ -280,6 +280,17 @@ class Pairing(DevicesTest):
         state = self.devices()
         self.assertEqual((state["devices"], state["pairing"]["state"]), ([], "idle"))
 
+    def test_the_page_of_the_settings(self):
+        """It is about the devices, too, but no code is on it: it does not get one, and keeps none alive."""
+        page = self.page()
+        self.result("showCode")
+        self.shown(page, lambda now: now["pairing"]["state"] == "showing")
+        other = self.probe("watch", "sync")
+        self.assertNotIn("pairing", other.next()["devices"])
+        page.stop()
+        time.sleep(6)
+        self.assertEqual(self.devices()["pairing"]["state"], "idle")
+
     def test_the_page_is_drawn_anew(self):
         page = self.page()
         self.result("showCode")
@@ -402,8 +413,11 @@ class Texts(DevicesTest):
         self.assertEqual(self.received(), ["一"])
         self.assertTrue(self.site.devices.waiting[self.device_here()])
         self.is_at_rest()
+        page = self.page()
+        self.assertIn("“收件”关着", self.shown(page, lambda now: now.get("waiting"))["waiting"])
         self.plugin(INBOX, True)
         self.until(lambda: self.received() == ["一", "二"], 40)
+        self.shown(page, lambda now: not now["waiting"])
 
     def test_at_rest(self):
         """A process that waits for texts and settings costs nothing, also after a change of the settings."""
@@ -448,9 +462,13 @@ class Texts(DevicesTest):
         self.other.do("send 最后")
         time.sleep(3)
         self.assertEqual(len(self.mailbox()), 50)
-        document["threads"].pop()
+        page = self.page()
+        self.assertIn("待处理的太多", self.shown(page, lambda now: now.get("waiting"))["waiting"])
+        # One of them is read, and that is enough.
+        document["threads"][7]["unread"] = False
         write()
         self.until(lambda: self.received()[-1] == "最后")
+        self.shown(page, lambda now: not now["waiting"])
 
     def test_nobody_opens_a_window(self):
         """It goes on by itself after a new start of the desktop, and stays for as long as it is needed."""

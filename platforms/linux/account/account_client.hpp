@@ -4,6 +4,7 @@
 // when it is needed. Every call blocks: never on a thread that draws or types.
 #include "account_line.hpp"
 #include <atomic>
+#include <filesystem>
 #include <functional>
 
 namespace rimes::account {
@@ -35,10 +36,13 @@ bool Answer(const std::string& address);
 // could not be started. Watched is
 //   "account"  what the page 账号 shows. The first message carries the "words" of the page, too.
 //   "devices"  that and the user's devices. A pairing code is only good while somebody watches this.
+//   "sync"     the same without the pairing.
 //   "phones"   to whom a text can be sent, and nothing else.
 bool Watch(const std::atomic<bool>& cancelled, const std::function<void(const Json& message)>& receive, const std::string& what = "account");
 
-// Whether this computer was ever one of the account's devices. Looks for a folder, no more.
+// The folder that is there once this computer was one of the account's devices. Empty when none can be.
+std::filesystem::path DevicesFolder();
+// Whether it ever was. Looks for the folder, no more.
 bool AreDevicesUsed();
 // Has rimes-account go on with them, for the start of the input method. Waits for nothing.
 void KeepDevices();

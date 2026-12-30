@@ -16,12 +16,29 @@ void Activated(GtkWidget* item, std::function<void()> work) {
 } // namespace
 
 PhoneSending::PhoneSending(std::function<void()> changed) : changed_(std::move(changed)) {}
-PhoneSending::~PhoneSending() { gone_->store(true); }
+PhoneSending::~PhoneSending() {
+    gone_->store(true);
+    g_clear_object(&folder_); // which ends it
+}
 
 void PhoneSending::Look() {
-    if (is_followed_ || !AreDevicesUsed()) return;
+    if (is_followed_) return;
+    if (!AreDevicesUsed()) return LookWhenThereIsOne();
     is_followed_ = true;
     Follow();
+}
+// The first phone may be paired while the window is open.
+void PhoneSending::LookWhenThereIsOne() {
+    if (folder_) return;
+    const auto folder = DevicesFolder();
+    if (folder.empty()) return;
+    auto* file = g_file_new_for_path(folder.c_str());
+    folder_ = g_file_monitor_directory(file, G_FILE_MONITOR_NONE, nullptr, nullptr);
+    g_object_unref(file);
+    if (folder_) g_signal_connect(folder_, "changed", G_CALLBACK((+[](GFileMonitor*, GFile*, GFile*, GFileMonitorEvent, gpointer data) {
+        auto* self = static_cast<PhoneSending*>(data);
+        if (AreDevicesUsed()) self->Look();
+    })), this);
 }
 // Goes on when rimes-account ends, as it does after an update.
 void PhoneSending::Follow() {

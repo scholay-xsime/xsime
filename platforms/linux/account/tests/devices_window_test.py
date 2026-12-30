@@ -131,10 +131,59 @@ def a_name(account):
     desk.shows(APP, "Study desk")
 
 
+def out_of_sight(account):
+    """A code that is not on the screen lets nobody in: on another page, with the window minimised or on another workspace. A question ends, too."""
+    desk = account.desk
+    phone = account.phone()
+    window = desk.window(WINDOW)
+
+    def shown():
+        desk.click(APP, "显示二维码…")
+        return account.code()
+
+    def minimised():
+        desk.run("xdotool", "windowminimize", window)
+        desk.wait(lambda: not desk.windows(WINDOW), "the window is still there")
+        time.sleep(1)
+
+    code = shown()
+    account.go("设置同步")
+    time.sleep(1)
+    phone.do("scan " + code)
+    time.sleep(2)
+    account.go("我的设备")
+    desk.widget(APP, "显示二维码…")
+    require(not any("允许" in text for text in desk.texts(APP)), "the phone is asked for")
+    code = shown()
+    minimised()
+    phone.do("scan " + code)
+    time.sleep(2)
+    desk.activate(window)
+    desk.widget(APP, "显示二维码…")
+    require(not any("允许" in text for text in desk.texts(APP)), "the phone is asked for")
+    code = shown()
+    desk.run("xdotool", "set_num_desktops", 2)
+    desk.run("xdotool", "set_desktop", 1)
+    time.sleep(2)
+    phone.do("scan " + code)
+    time.sleep(2)
+    desk.run("xdotool", "set_desktop", 0)
+    desk.activate(window)
+    desk.widget(APP, "显示二维码…")
+    require(not any("允许" in text for text in desk.texts(APP)), "the phone is asked for")
+    phone.do("scan " + shown())
+    account.says(f"允许“{PHONE}”")
+    minimised()
+    phone.wait("refused", lambda: phone.now["pairing"]["state"] == "failed")
+    desk.activate(window)
+    desk.widget(APP, "显示二维码…")
+    require(not desk.look(APP, "允许"), "the question is still there")
+
+
 def pairing(account):
     """The phone reads the code from the screen. 允许 is no answer to a key or to a hasty click."""
     desk = account.desk
-    phone = account.phone()
+    phone = account.phones[0]
     desk.click(APP, "显示二维码…")
     account.says("还有 ")
     account.picture("pairing-code")
@@ -152,6 +201,18 @@ def pairing(account):
     desk.shows(APP, PHONE)
     require(not desk.unnamed(APP), f"buttons without a name: {desk.unnamed(APP)}")
     account.picture("devices-paired")
+
+
+def waiting(account):
+    """收件 is off: the page says in one line that a text is waiting, and no longer once it has come."""
+    desk, phone = account.desk, account.phones[0]
+    desk.plugin("builtin.mailbox.inbox", False)
+    phone.do("send 等着的一句话")
+    account.says("“收件”关着，有新的文字在等")
+    account.picture("text-waiting")
+    desk.plugin("builtin.mailbox.inbox")
+    desk.wait(lambda: not any("在等" in text for text in desk.texts(APP)), "it is still said", 40)
+    require("等着的一句话" in (desk.user / "mailbox/mailbox.json").read_text(), "the text did not come")
 
 
 def syncing(account):
@@ -226,7 +287,7 @@ def main():
         try:
             desk.window_manager()
             account = Devices(desk)
-            for part in (signed_out, not_a_member, a_name, pairing, syncing, removing, helper_gone, signing_out):
+            for part in (signed_out, not_a_member, a_name, out_of_sight, pairing, waiting, syncing, removing, helper_gone, signing_out):
                 started = time.monotonic()
                 try:
                     part(account)

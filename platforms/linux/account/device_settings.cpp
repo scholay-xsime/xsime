@@ -26,8 +26,7 @@ std::optional<DeviceSettings::Foreign> DeviceSettings::ReadForeign() const {
     return foreign;
 }
 
-SettingValues DeviceSettings::Read() const {
-    const auto configuration = store_.Load();
+SettingValues DeviceSettings::Read(const Json& configuration, const std::optional<Foreign>& foreign) {
     SettingValues values;
     for (const auto& scheme : synced_settings::WubiSchemes()) {
         const auto chosen = configuration.at("inputOptions").value("builtin:" + scheme, Json::object());
@@ -36,7 +35,6 @@ SettingValues DeviceSettings::Read() const {
     }
     const auto translation = Translation(configuration);
     const std::string source = translation.at("sourceLanguage"), target = translation.at("targetLanguage");
-    const auto foreign = ReadForeign();
     if (foreign && foreign->source == source && foreign->target == target) values[synced_settings::kTranslationLanguages] = SettingValue::Text(foreign->pair);
     // 自动识别 is a choice of this platform. With two languages it can only mean the other one.
     else values[synced_settings::kTranslationLanguages] = synced_settings::Languages(source != "auto" ? source : target == "en" ? "zh-Hans" : "en", target);
@@ -46,7 +44,7 @@ SettingValues DeviceSettings::Read() const {
 
 SettingValues DeviceSettings::Values() {
     const std::lock_guard<std::mutex> lock(mutex_);
-    known_ = Read();
+    known_ = started_from_ = Read();
     return *known_;
 }
 
@@ -58,10 +56,15 @@ bool DeviceSettings::HaveChanged() {
     return true;
 }
 
-void DeviceSettings::Apply(const SettingValues& values) {
+void DeviceSettings::Apply(const SettingValues& wanted_values) {
     const std::lock_guard<std::mutex> lock(mutex_);
     for (int tries = 0;; ++tries) {
         const auto before = store_.Load();
+        std::optional<Foreign> foreign = ReadForeign();
+        auto values = wanted_values;
+        if (started_from_)
+            for (const auto& [name, value] : Read(before, foreign))
+                if (const auto old = started_from_->find(name); old != started_from_->end() && old->second != value) values.erase(name);
         auto next = before;
         for (const auto& scheme : synced_settings::WubiSchemes())
             for (const auto& option : synced_settings::WubiOptions()) {
@@ -76,7 +79,6 @@ void DeviceSettings::Apply(const SettingValues& values) {
         auto translation = Translation(before);
         auto wanted = translation;
         if (const auto speak = values.find(synced_settings::kSpeakTranslation); speak != values.end()) wanted["speech"] = speak->second.flag();
-        std::optional<Foreign> foreign = ReadForeign();
         if (const auto languages = values.find(synced_settings::kTranslationLanguages); languages != values.end()) {
             const auto pair = synced_settings::Languages(languages->second).value_or(std::make_pair("zh-Hans", "en"));
             const std::string source = translation.at("sourceLanguage"), target = translation.at("targetLanguage");
@@ -100,9 +102,13 @@ void DeviceSettings::Apply(const SettingValues& values) {
                 continue;
             }
         }
+        // Before anything else can fail: with this it may be taken back.
+        const auto now = Read(next, foreign);
+        for (const auto& [name, value] : values)
+            for (auto* noted : {&known_, &started_from_})
+                if (*noted && now.count(name)) (**noted)[name] = now.at(name);
         if (foreign) folder_.Write(kForeign, Json{{"pair", foreign->pair}, {"source", foreign->source}, {"target", foreign->target}}.dump());
         else folder_.Remove(kForeign);
-        known_ = Read();
         return;
     }
 }

@@ -20,10 +20,27 @@ std::string HostOf(const std::string& page) {
 AccountPane::AccountPane(GtkWindow* window, Page page, Host host, bool rendering)
     : window_(window), page_(page), host_(std::move(host)), rendering_(rendering), box_(Column(8)) {
     if (rendering_) return;
+    if (page_ == Page::Devices) {
+        handlers_ = {
+            g_signal_connect(window_, "window-state-event", G_CALLBACK((+[](GtkWidget*, GdkEventWindowState* event, gpointer data) -> gboolean {
+                auto* self = static_cast<AccountPane*>(data);
+                self->is_minimised_ = event->new_window_state & GDK_WINDOW_STATE_ICONIFIED;
+                if (self->is_minimised_) self->OutOfSight();
+                return FALSE;
+            })), this),
+            g_signal_connect(window_, "unmap", G_CALLBACK((+[](GtkWidget*, gpointer data) { static_cast<AccountPane*>(data)->OutOfSight(); })), this),
+            g_signal_connect(window_, "draw", G_CALLBACK((+[](GtkWidget*, cairo_t*, gpointer data) -> gboolean {
+                static_cast<AccountPane*>(data)->undrawn_ = 0;
+                return FALSE;
+            })), this)};
+    }
     Follow();
     Refresh();
 }
-AccountPane::~AccountPane() { gone_->store(true); }
+AccountPane::~AccountPane() {
+    gone_->store(true);
+    for (const auto handler : handlers_) g_signal_handler_disconnect(window_, handler);
+}
 
 AccountPane::Page AccountPane::PageNamed(const std::string& name) { return name == "devices" ? Page::Devices : name == "sync" ? Page::Sync : Page::Account; }
 void AccountPane::Refresh() {
@@ -33,12 +50,12 @@ void AccountPane::Refresh() {
 
 // Goes on when rimes-account ends, as it does after an update.
 void AccountPane::Follow() {
-    std::thread([this, gone = gone_, is_account = page_ == Page::Account] {
+    std::thread([this, gone = gone_, page = page_] {
         const auto post = [&](Json message) {
             Later([this, gone, message = std::move(message)] { if (!gone->load()) Show(message); });
         };
         while (!gone->load()) {
-            const bool is_there = Watch(*gone, post, is_account ? "account" : "devices");
+            const bool is_there = Watch(*gone, post, page == Page::Account ? "account" : page == Page::Sync ? "sync" : "devices");
             if (gone->load()) return;
             if (!is_there) return post(nullptr);
             for (int step = 0; step < 20 && !gone->load(); ++step) std::this_thread::sleep_for(50ms);

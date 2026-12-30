@@ -105,11 +105,14 @@ Json& Find(Json& document, const std::string& id) {
 void Expected(const Json& thread, const std::string& expected) {
     Need(!expected.empty() && expected == Revision(thread), "Mailbox 会话已被更新，请刷新后重试");
 }
-// What arrives by itself waits for the user, and only so much of it.
+constexpr char kDevice[] = "device:";
+// What arrives by itself waits for the user, and only so much of it. Nobody has to decide about a
+// text from one of the user's own devices: once it was read or put away it does not wait any more.
 bool HasRoomForReview(const Json& document, const std::string& body) {
     std::size_t count = 0, characters = CharacterCount(body);
     for (const auto& row : document.at("threads"))
-        if (!Optional(row, "review") && row.at("review").at("state") == "pending") {
+        if (!Optional(row, "review") && row.at("review").at("state") == "pending" &&
+            !(FromDevice(row.at("source")) && (row.at("unread") == false || !Optional(row, "archivedAt")))) {
             ++count;
             for (const auto& item : row.at("messages"))
                 if (item.at("id") == row.at("review").at("messageID"))
@@ -118,7 +121,6 @@ bool HasRoomForReview(const Json& document, const std::string& body) {
     return count < 50 && characters <= 1048576;
 }
 bool FitsReceipt(const std::string& body) { return CharacterCount(body) <= 20000 && body.size() <= 256 * 1024; }
-constexpr char kDevice[] = "device:";
 } // namespace
 
 double Now() {
@@ -399,9 +401,11 @@ Store::DeviceReceipt Store::ReceiveDevice(const std::string& id, const std::stri
     if (std::any_of(threads.begin(), threads.end(), [&](const Json& row) { return row.at("id") == id; }))
         return DeviceReceipt::Stored;
     // JSON writes a control character in six bytes, and nothing in more than that for each of its own.
-    if (threads.size() >= limits_.threads || !HasRoomForReview(state.document, body) ||
+    if (threads.size() >= limits_.threads ||
         state.document.dump(2).size() + 6 * (body.size() + title.size()) + 4096 > limits_.bytes)
         return DeviceReceipt::Full;
+    if (!HasRoomForReview(state.document, body))
+        return DeviceReceipt::ManyWait;
     const auto shown = capsule::CharacterPrefix(capsule::OneLine(name), 128);
     CreateReceipt(Json{{"kind", "other"}, {"displayName", TrimText(shown).empty() ? "我的设备" : shown},
                        {"identifier", kDevice + device}, {"replyCapability", "localNotesOnly"}},

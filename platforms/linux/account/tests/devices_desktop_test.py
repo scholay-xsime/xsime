@@ -46,6 +46,58 @@ def no_phone(desk, account):
     desk.gone()
 
 
+def an_open_mailbox(desk, account):
+    """Mailbox is open before there is any phone. Its text has no title."""
+    message = {"id": "00000000-0000-4000-8000-00000000000a", "role": "inbound", "kind": "content", "author": "别处", "body": "没有标题的一段话", "format": "plain", "createdAt": 721692800}
+    thread = {"id": "00000000-0000-4000-8000-00000000000b", "sequence": 1, "unread": True, "createdAt": 721692800, "updatedAt": 721692800, "messages": [message],
+              "review": {"messageID": message["id"], "state": "pending"},
+              "source": {"kind": "http", "displayName": "别处", "identifier": "别处", "replyCapability": "localNotesOnly"}}
+    folder = desk.user / "mailbox"
+    folder.mkdir(mode=0o700, exist_ok=True)
+    (folder / "mailbox.json").write_text(json.dumps({"schemaVersion": 1, "nextSequence": 2, "threads": [thread]}))
+    (folder / "mailbox.json").chmod(0o600)
+    desk.run("rimes-launch", "mailbox")
+    desk.window("^Mailbox$")
+    if not desk.look(MAILBOX, "复制"):
+        desk.click(MAILBOX, "没有标题的一段话", None)
+    desk.widget(MAILBOX, "复制")
+    require(not desk.look(MAILBOX, TO_PHONE), "a phone is offered")
+
+
+def the_first_phone(desk, account):
+    """The open Mailbox offers the phone as soon as it is paired, also for a text without a title."""
+    [phone] = account.phones
+    [mailbox] = desk.pids(MAILBOX)
+    desk.activate(desk.window("^Mailbox$"))
+    desk.click(MAILBOX, TO_PHONE)
+    got(phone, "没有标题的一段话")
+    require(desk.pids(MAILBOX) == [mailbox], "Mailbox had to be started again")
+
+
+def a_conversation(desk, account):
+    """The answer of a chat, which has no title either, goes to the phone as one of an AI."""
+    [phone] = account.phones
+    [mailbox] = desk.pids(MAILBOX)
+    account.site.answers.append(says("对话里的", "回答。"))
+    desk.click(MAILBOX, "对话")
+    desk.click(MAILBOX, "Codex CLI · 默认模型", None)
+    desk.click(MAILBOX, "犀术AI", "menu item")
+    desk.click(MAILBOX, "消息输入框", "text")
+    desk.type("hello")
+    desk.click(MAILBOX, "发送")
+    desk.shows(MAILBOX, LABEL)
+    desk.picture("mailbox-conversation")
+    desk.click(MAILBOX, TO_PHONE)
+    got(phone, "对话里的回答。")
+    require(any(LABEL in one.get("title", "") for one in phone.now["texts"] if one["text"] == "对话里的回答。"), f"the label is lost: {phone.now['texts']}")
+    require(desk.pids(MAILBOX) == [mailbox], "Mailbox had to be started again")
+    desk.click(MAILBOX, "收件")
+    desk.key("Escape")
+    (desk.user / "mailbox/mailbox.json").unlink()
+    os.kill(mailbox, signal.SIGKILL)
+    desk.activate(desk.host_window)
+
+
 def pairing(desk, account):
     """Signed in and paired in the settings window."""
     account.keyring()
@@ -245,7 +297,8 @@ def main():
             desk.fcitx(desk.shared)
             desk.host()
             desk.plugin("builtin.mailbox.inbox")
-            for part in (no_phone, pairing, from_the_buffer, an_answer, received, from_mailbox, from_capsule, a_phone_that_is_off, offline,
+            desk.plugin("builtin.mailbox.chat")
+            for part in (no_phone, an_open_mailbox, pairing, the_first_phone, a_conversation, from_the_buffer, an_answer, received, from_mailbox, from_capsule, a_phone_that_is_off, offline,
                          after_a_restart, locked_keyring):
                 started = time.monotonic()
                 try:

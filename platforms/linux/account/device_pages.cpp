@@ -5,12 +5,16 @@
 #include <algorithm>
 #include <cmath>
 #include <ctime>
+#include <thread>
+#ifdef GDK_WINDOWING_X11
+#include <gdk/gdkx.h>
+#endif
 
 namespace rimes::account {
 using namespace desktop;
 namespace {
 constexpr char kLater[] = "请稍后再试。";
-constexpr gint64 kAskFor = 1'000'000; // µs
+constexpr gint64 kAskFor = 1'000'000, kLongestFrame = 100'000; // µs
 
 double Now() { return static_cast<double>(g_get_real_time()) / 1e6; }
 std::string When(double at) {
@@ -59,10 +63,64 @@ void Every(GtkWidget* widget, guint milliseconds, std::function<bool(GtkWidget*)
         return widget && timer->tick(widget) ? G_SOURCE_CONTINUE : G_SOURCE_REMOVE;
     }, new Timer{Weak(widget), std::move(tick)}, +[](gpointer data) { delete static_cast<Timer*>(data); });
 }
+// X11 only: the window goes on being drawn there.
+bool IsOnAnotherWorkspace(GtkWindow* window) {
+#ifdef GDK_WINDOWING_X11
+    auto* gdk = gtk_widget_get_window(GTK_WIDGET(window));
+    if (!gdk || !GDK_IS_X11_WINDOW(gdk)) return false;
+    constexpr guint32 kEverywhere = 0xffffffff;
+    const auto own = gdk_x11_window_get_desktop(gdk);
+    return own != kEverywhere && own != gdk_x11_screen_get_current_desktop(gdk_window_get_screen(gdk));
+#else
+    (void)window;
+    return false;
+#endif
+}
 } // namespace
+
+void AccountPane::OutOfSight() {
+    if (page_ != Page::Devices || is_void_ || !devices_.is_object()) return;
+    const auto state = String(devices_.at("pairing"), "state");
+    if (state != "showing" && state != "asking") return;
+    is_void_ = true;
+    // Also when this page is gone by then.
+    std::thread([] { (void)Call("closePairing", Json::object(), std::atomic<bool>{false}); }).detach();
+}
+// Wayland does not tell a window that it is minimised or on another workspace. It is only not
+// asked to draw any more, so every now and then a pixel of it is made to need it.
+void AccountPane::WatchSight(GtkWidget* pairing) {
+    if (rendering_) return;
+    Every(pairing, 500, [this, gone = gone_](GtkWidget*) {
+        if (gone->load()) return false;
+        if (is_minimised_ || !gtk_widget_get_mapped(GTK_WIDGET(window_)) || IsOnAnotherWorkspace(window_) || ++undrawn_ > 4) {
+            OutOfSight();
+            return false;
+        }
+        gtk_widget_queue_draw_area(GTK_WIDGET(window_), 0, 0, 1, 1);
+        return true;
+    });
+}
+// The click that is on its way when the question appears was meant for something else. Its first
+// second is counted by the pictures of the window, of which there are none out of sight.
+void AccountPane::AllowWhenSeen(GtkWidget* button) {
+    gtk_widget_set_sensitive(button, seen_for_ >= kAskFor);
+    if (seen_for_ >= kAskFor) return;
+    struct Eye { AccountPane* pane; std::shared_ptr<std::atomic<bool>> gone; gint64 last = 0; };
+    gtk_widget_add_tick_callback(button, +[](GtkWidget* button, GdkFrameClock* clock, gpointer data) -> gboolean {
+        auto& eye = *static_cast<Eye*>(data);
+        if (eye.gone->load()) return G_SOURCE_REMOVE;
+        const auto now = gdk_frame_clock_get_frame_time(clock);
+        if (eye.last && !eye.pane->is_minimised_) eye.pane->seen_for_ += std::min(now - eye.last, kLongestFrame);
+        eye.last = now;
+        if (eye.pane->seen_for_ < kAskFor) return G_SOURCE_CONTINUE;
+        gtk_widget_set_sensitive(button, TRUE);
+        return G_SOURCE_REMOVE;
+    }, new Eye{this, gone_}, +[](gpointer data) { delete static_cast<Eye*>(data); });
+}
 
 void AccountPane::DrawDevices() {
     if (devices_.at("problem").is_string()) Add(box_, Card("", String(devices_, "problem"), true));
+    if (const auto waiting = String(devices_, "waiting"); !waiting.empty()) Add(box_, Card("", waiting, false));
     Add(box_, Heading("这台电脑"));
     const auto name = String(devices_, "name");
     Add(box_, Entry(name.empty() ? g_get_host_name() : name, "", "其他设备上显示的名称", {Action("改名…", [this] { Rename(); })}));
@@ -86,22 +144,20 @@ void AccountPane::DrawPairing() {
     const auto& pairing = devices_.at("pairing");
     const std::string state = pairing.at("state"), name = String(pairing, "name");
     const bool can_send = devices_.at("canSend") == true;
-    if (state != "asking") asked_since_ = 0;
+    if (state != "asking") seen_for_ = 0;
+    if (state != "showing" && state != "asking") is_void_ = false;
     const auto start = [&](const char* title) { return Action(title, [this] { Ask("showCode", Json::object()); }, can_send); };
     const auto close = [&](const char* title) { return Button(title, [this] { Ask("closePairing", Json::object()); }); };
     if (state == "idle") {
         Add(box_, Entry("配对手机", can_send ? "" : String(words_, "membersOnly"), "", {start("显示二维码…")}));
     } else if (state == "showing") {
-        Add(box_, PairingCode(pairing.at("code"), pairing.at("until")));
+        auto* code = PairingCode(pairing.at("code"), pairing.at("until"));
+        Add(box_, code);
+        WatchSight(code);
     } else if (state == "asking") {
-        // The click that is on its way when the question appears was meant for something else.
-        if (!asked_since_) asked_since_ = g_get_monotonic_time();
         auto* allow = Button("允许", [this] { Ask("allowPairing", Json::object()); });
-        const auto may = [since = asked_since_] { return g_get_monotonic_time() - since >= kAskFor; };
-        Every(allow, 50, [may](GtkWidget* button) {
-            gtk_widget_set_sensitive(button, may());
-            return !may();
-        });
+        AllowWhenSeen(allow);
+        WatchSight(allow);
         Add(box_, Card(String(pairing, "question"), String(words_, "pairingConsequences"), false,
                        {Button("不允许", [this] { Ask("declinePairing", Json::object()); }), allow}));
     } else if (state == "confirming") {

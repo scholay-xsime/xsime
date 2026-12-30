@@ -314,6 +314,21 @@ class SignedOut(AccountTest):
         watch = self.probe("watch", "nonsense")
         self.assertEqual(watch.rest(), [{"ended": True}])
 
+    def test_a_watch_that_is_none(self):
+        """It is answered like every call that there is none of, and does not keep the process."""
+        self.env["RIMES_ACCOUNT_QUIET_MS"] = "300"
+        for what in ({"for": 1}, {"for": None}, {"for": "nonsense"}, ["account"], 7):
+            self.state()
+            with socket.socket(socket.AF_UNIX) as line:
+                line.settimeout(5)
+                line.connect(str(self.place() / "socket"))
+                line.sendall(json.dumps({"call": "watch", "arguments": what}).encode() + b"\n")
+                got = b""
+                while block := line.recv(65536):
+                    got += block
+            self.assertEqual([json.loads(word) for word in got.splitlines()][1:], [{"error": {"kind": "argument", "code": "argument", "message": "no such call"}}], what)
+            self.until(lambda: not self.helpers())
+
     def test_it_ends_when_nobody_needs_it(self):
         self.env["RIMES_ACCOUNT_QUIET_MS"] = "300"
         watch = self.probe("watch")

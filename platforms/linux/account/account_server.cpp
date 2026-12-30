@@ -33,6 +33,19 @@ constexpr const char* kCalls[] = {"state", "showAccount", "load", "clearError", 
 // How long a code may be nowhere on the screen: the page is drawn anew now and then.
 constexpr auto kPairingPatience = 2s;
 
+const Json kNoSuchCall{{"error", {{"kind", "argument"}, {"code", "argument"}, {"message", "no such call"}}}};
+// Why texts for this computer have to stay at the service, in one line for 我的设备.
+const char* Words(DeviceInbox::Obstacle obstacle) {
+    using Obstacle = DeviceInbox::Obstacle;
+    switch (obstacle) {
+    case Obstacle::SwitchedOff: return "“收件”关着，有新的文字在等。在“插件”里打开就会收到。";
+    case Obstacle::ManyWait: return "收件里待处理的太多，有新的文字在等。看过、处理或删除几条就会收到。";
+    case Obstacle::Full: return "Mailbox 满了，有新的文字在等。删除几条就会收到。";
+    case Obstacle::None: break;
+    }
+    return "";
+}
+
 // Work that asks the service, done one after the other on a thread of its own.
 class Chores {
 public:
@@ -145,7 +158,7 @@ private:
         std::optional<bool> opened;
         bool is_closed = false;
         // For one that watches: what it is shown, and what it was shown last.
-        enum class View { Account, Devices, Phones } view = View::Account;
+        enum class View { Account, Devices, Sync, Phones } view = View::Account;
         Json shown;
     };
     static UserServiceParts With(UserServiceParts parts, std::shared_ptr<DeviceInbox> inbox, std::shared_ptr<DeviceSettings> settings) {
@@ -162,6 +175,7 @@ private:
     static Json Phones(const Json& state);
     void Show(Connection& connection, const Json& state);
     void Changed();
+    void Tell();
     void SyncProviders();
     void BeADevice();
     bool AreDevicesInUse();
@@ -181,6 +195,7 @@ private:
     runtime::ConfigurationStore settings_;
     const std::shared_ptr<DeviceInbox> inbox_;
     const std::shared_ptr<DeviceSettings> synced_;
+    DeviceInbox::Obstacle told_obstacle_ = DeviceInbox::Obstacle::None; // to the pages, by Run
     std::atomic<bool> has_provider_problem_{false}, is_waiting_for_keyring_{false};
 
     std::mutex telling_; // from reading the state until it is sent: the last word is the newest
@@ -229,6 +244,10 @@ Ended Server::Run(Listener& listener) {
             // The connection from before is gone, and the other side may not have said so.
             slept = now;
             if (bridge_.service().WasUsed()) chores_.Do([this] { bridge_.service().devices().Refresh(); });
+        }
+        if (const auto obstacle = inbox_->WaitsFor(); obstacle != told_obstacle_) {
+            told_obstacle_ = obstacle;
+            chores_.Do([this] { Tell(); });
         }
         if (inbox_->IsOneWaiting()) {
             const auto before = std::pair(mailbox, plugins);
@@ -302,7 +321,12 @@ bool Server::AreDevicesInUse() {
     return state.is_signed_in && (!state.devices.empty() || state.sync.kind != SettingsSyncState::Kind::Off);
 }
 void Server::TakeWhatWaits() {
-    if (inbox_->IsOneWaiting()) chores_.Do([this] { if (inbox_->TakeWaiting()) bridge_.service().devices().InboxHasRoom(); });
+    if (!inbox_->IsOneWaiting()) return;
+    chores_.Do([this] {
+        if (!inbox_->TakeWaiting()) return;
+        bridge_.service().devices().InboxHasRoom();
+        inbox_->Settle();
+    });
 }
 // A code that is not on the screen is void, also when its window did not get to say so.
 void Server::ClosePairingNobodySees() {
@@ -319,22 +343,23 @@ void Server::ClosePairingNobodySees() {
 
 void Server::Talk(Connection& connection) {
     Json request;
-    const auto closed = [&] {
-        connection.Answer(std::nullopt);
-        const std::lock_guard<std::mutex> lock(mutex_);
-        --open_;
-        used_at_ = Clock::now();
-    };
-    if (!connection.line.Send({{"hello", 1}}) || connection.line.Next(request, 10s) != Line::Got::Message || !request.value("call", Json()).is_string()) {
-        closed();
-        return;
-    }
+    // However this ends: a connection that still counted would keep the process for ever.
+    struct Counted {
+        ~Counted() { End(); }
+        void End() {
+            if (!std::exchange(is_open, false)) return;
+            connection.Answer(std::nullopt);
+            const std::lock_guard<std::mutex> lock(server.mutex_);
+            --server.open_;
+            server.used_at_ = Clock::now();
+        }
+        Server& server;
+        Connection& connection;
+        bool is_open = true;
+    } counted{*this, connection};
+    if (!connection.line.Send({{"hello", 1}}) || connection.line.Next(request, 10s) != Line::Got::Message || !request.value("call", Json()).is_string()) return;
     const std::string name = request["call"];
-    if (name == "watch") {
-        Watch(connection, request.value("arguments", Json::object()));
-        closed();
-        return;
-    }
+    if (name == "watch") return Watch(connection, request.value("arguments", Json::object()));
     CancelSource cancel;
     std::thread work([&] {
         Connection::current = &connection;
@@ -353,7 +378,7 @@ void Server::Talk(Connection& connection) {
         if (got == Line::Got::Closed) break;
         if (got == Line::Got::Message && message.contains("opened") && message["opened"].is_boolean()) connection.Answer(message["opened"].get<bool>());
     }
-    closed();
+    counted.End();
     // The page in the browser is still there when the settings window is not.
     if (name != "signIn") cancel.Cancel();
     work.join();
@@ -361,11 +386,26 @@ void Server::Talk(Connection& connection) {
 
 void Server::Watch(Connection& connection, const Json& arguments) {
     using View = Connection::View;
-    const auto wanted = arguments.is_object() ? arguments.value("for", "account") : "";
-    if (wanted != "account" && wanted != "devices" && wanted != "phones") return;
-    connection.view = wanted == "devices" ? View::Devices : wanted == "phones" ? View::Phones : View::Account;
+    const auto wanted = arguments.is_object() ? arguments.value("for", Json("account")) : Json();
+    if (wanted == "account") connection.view = View::Account;
+    else if (wanted == "devices") connection.view = View::Devices;
+    else if (wanted == "sync") connection.view = View::Sync;
+    else if (wanted == "phones") connection.view = View::Phones;
+    else {
+        connection.line.Send(kNoSuchCall);
+        return;
+    }
     Json words;
     if (connection.view != View::Phones) words = Json::parse(bridge_.Call("words", "{}")).at("result");
+    struct Watching {
+        ~Watching() {
+            const std::lock_guard<std::mutex> telling(server.telling_);
+            const std::lock_guard<std::mutex> lock(server.mutex_);
+            server.watchers_.erase(&connection);
+        }
+        Server& server;
+        Connection& connection;
+    } watching{*this, connection};
     {
         const std::lock_guard<std::mutex> telling(telling_);
         {
@@ -378,9 +418,6 @@ void Server::Watch(Connection& connection, const Json& arguments) {
     }
     Json ignored;
     while (connection.line.Next(ignored, 1h) != Line::Got::Closed) {}
-    const std::lock_guard<std::mutex> telling(telling_);
-    const std::lock_guard<std::mutex> lock(mutex_);
-    watchers_.erase(&connection);
 }
 
 // The state of everything. What of it leaves this process is in Show.
@@ -397,6 +434,7 @@ Json Server::DevicesPage(Json state) {
     state["clockProblem"] = now.problem && (now.problem->kind == Problem::Clock || now.problem->kind == Problem::ClockBehind);
     // As on the Mac: what cannot be read here is not read by waiting either.
     state["sync"]["needsReset"] = now.sync.problem && (now.sync.problem->kind == SyncProblem::RolledBack || now.sync.problem->kind == SyncProblem::Unreadable);
+    state["waiting"] = Words(inbox_->WaitsFor());
     return state;
 }
 Json Server::Phones(const Json& state) {
@@ -415,6 +453,10 @@ void Server::Show(Connection& connection, const Json& state) {
     case Connection::View::Phones: message = Phones(state); break;
     case Connection::View::Account: message = state; message.erase("devices"); break;
     case Connection::View::Devices: message = state; break;
+    case Connection::View::Sync:
+        message = state;
+        message["devices"].erase("pairing");
+        break;
     }
     if (message == connection.shown) return;
     // One that takes nothing for a while is shut down by its line.
@@ -426,6 +468,9 @@ void Server::Show(Connection& connection, const Json& state) {
 // On the bridge's own thread, one after the other.
 void Server::Changed() {
     SyncProviders();
+    Tell();
+}
+void Server::Tell() {
     const std::lock_guard<std::mutex> telling(telling_);
     const auto state = State();
     const std::lock_guard<std::mutex> lock(mutex_);
@@ -447,7 +492,7 @@ void Server::SyncProviders() {
 
 Json Server::Answer(const std::string& name, const Json& arguments, Connection& connection, const CancelToken& cancel) {
     if (std::none_of(std::begin(kCalls), std::end(kCalls), [&](const char* call) { return name == call; }))
-        return {{"error", {{"kind", "argument"}, {"code", "argument"}, {"message", "no such call"}}}};
+        return kNoSuchCall;
     if (name == "state") return {{"result", State()["state"]}};
     if (name != "ask") {
         auto reply = Json::parse(bridge_.Call(name, arguments.dump(), {}, cancel));

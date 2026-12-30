@@ -41,12 +41,14 @@ public:
 
 private:
     void Follow();
+    void LookWhenThereIsOne();
     GtkWidget* Menu(const std::vector<Phone>& phones, Fetch fetch, Report report);
     void Send(const Phone& phone, const Fetch& fetch, const Report& report);
     void Send(const Phone& phone, const Text& text, const Report& report);
 
     const std::function<void()> changed_;
     std::vector<Phone> phones_;
+    GFileMonitor* folder_ = nullptr; // for as long as this computer was never one of the devices
     bool is_allowed_ = false, is_followed_ = false;
     std::string members_only_;
     std::string last_; // what was sent last, and when: a double click asks for one text, not for two

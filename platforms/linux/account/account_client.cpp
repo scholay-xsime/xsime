@@ -118,12 +118,17 @@ bool Watch(const std::atomic<bool>& cancelled, const std::function<void(const Js
     return true;
 }
 
-bool AreDevicesUsed() {
+std::filesystem::path DevicesFolder() {
     try {
-        return std::filesystem::exists(runtime::UserRoot() / "service/devices");
+        return runtime::UserRoot() / "service/devices";
     } catch (const std::exception&) {
-        return false; // no folder of the user's, or none that can be read
+        return {}; // no folder of the user's
     }
+}
+bool AreDevicesUsed() {
+    std::error_code ignored;
+    const auto folder = DevicesFolder();
+    return !folder.empty() && std::filesystem::exists(folder, ignored);
 }
 void KeepDevices() {
     if (AreDevicesUsed()) Launch(); // one that is there already is not disturbed

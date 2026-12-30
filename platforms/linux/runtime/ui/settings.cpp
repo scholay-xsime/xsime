@@ -183,6 +183,7 @@ struct Settings {
                        auto *self = static_cast<Settings *>(p);
                        self->alive->store(false);
                        self->capsule_sync.reset();
+                       if (self->account_pane) self->account_pane->OutOfSight();
                        self->account_pane.reset();
                        self->chord_pane.reset();
                        self->statistics_pane.reset();
@@ -292,6 +293,9 @@ struct Settings {
     statistics_pane.reset();
     practice_pane.reset();
     capsule_sync.reset();
+    using rimes::account::AccountPane;
+    // The same page may only be drawn anew.
+    if (account_pane && (next != "core.account" || AccountPane::PageNamed(page) != account_pane->Shown())) account_pane->OutOfSight();
     account_pane.reset();
     lexicon_pane.reset();
     if (lexicon_review && !packages.Inspect(rimes::lexicon::kPluginID).enabled) lexicon_review.reset();

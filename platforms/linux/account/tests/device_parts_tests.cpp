@@ -44,8 +44,19 @@ void Inbox(const std::filesystem::path& root) {
     // Every text that does not fit stays at the service, and is taken again later.
     for (int i = 0; inbox.Receive(Text("many" + std::to_string(i), "x")) == Answer::Accepted; ++i) Check(i < 60, "no end");
     Check(store.Read().document.at("threads").size() == 50 && inbox.TakeWaiting() && !inbox.IsOneWaiting(), "fifty wait for the user");
+    Check(inbox.WaitsFor() == account::DeviceInbox::Obstacle::ManyWait, "and that can be said");
     store.Remove(thread, mailbox::Revision(store.Get(thread)));
     Check(inbox.Receive(Text("later", "x")) == Answer::Accepted, "there is room again");
+    inbox.Settle();
+    Check(inbox.WaitsFor() == account::DeviceInbox::Obstacle::None, "nothing more to say");
+    // What was read or put away does not wait, though nobody has decided anything about it.
+    for (const char* one : {"zero", "longest"}) {
+        const auto read = account::DeviceInbox::Thread(one);
+        Check(inbox.Receive(Text(std::string("before ") + one, "x")) == Answer::Later, "full");
+        if (one == std::string("zero")) store.MarkRead(read, mailbox::Revision(store.Get(read)));
+        else store.Archive(read, mailbox::Revision(store.Get(read)), true);
+        Check(store.Get(read).at("review").at("state") == "pending" && inbox.Receive(Text(std::string("after ") + one, "x")) == Answer::Accepted, "it still counts");
+    }
     // Somebody is writing for a moment, or for long.
     store.Remove(named.at("id"), mailbox::Revision(named));
     auto held = std::make_unique<runtime::FileLock>(runtime::PrivateDirectory(root / "mailbox").Lock());
@@ -59,7 +70,7 @@ void Inbox(const std::filesystem::path& root) {
     const auto module = packages.Inspect("builtin.mailbox.inbox");
     packages.Enable(module.id, false, module.grant);
     store.Remove(account::DeviceInbox::Thread("busy"), mailbox::Revision(store.Get(account::DeviceInbox::Thread("busy"))));
-    Check(inbox.Receive(Text("off", "x")) == Answer::Later && inbox.TakeWaiting(), "收件 is switched off");
+    Check(inbox.Receive(Text("off", "x")) == Answer::Later && inbox.TakeWaiting() && inbox.WaitsFor() == account::DeviceInbox::Obstacle::SwitchedOff, "收件 is switched off");
     packages.Enable(module.id, true, packages.Inspect(module.id).grant);
     runtime::PrivateDirectory(root / "mailbox").Write("mailbox.json", "{");
     Check(inbox.Receive(Text("broken", "x")) == Answer::Later && *runtime::PrivateDirectory(root / "mailbox").Read("mailbox.json", 10) == "{", "a file that cannot be read stays as it is");
@@ -104,6 +115,27 @@ void Settings(const std::filesystem::path& root) {
     Check(settings.Values()[synced_settings::kTranslationLanguages] == pair("ja>zh-Hans"), "another setting does not touch it");
     choose("en", "zh-Hans");
     Check(settings.Values()[synced_settings::kTranslationLanguages] == pair("en>zh-Hans"), "the user chose");
+    // The user goes on while a sync is under way. What they did stays, and is noticed.
+    const auto habit = [&](const char* option, bool on) {
+        auto next = store.Load();
+        next["inputOptions"]["builtin:wubi86"][option] = on;
+        store.Save(next, next.at("revision"));
+    };
+    const auto chosen = [&](const char* option) { return store.Load().at("inputOptions").at("builtin:wubi86").value(option, runtime::Json()); };
+    settings.Apply({{punctuation, SettingValue::Flag(false)}});
+    (void)settings.Values();
+    habit("full_shape", true);
+    settings.Apply({{synced_settings::kSpeakTranslation, SettingValue::Flag(false)}});
+    Check(chosen("full_shape") == true && translation().at("speech") == false && settings.HaveChanged(), "another setting: both are there, and the user's is noticed");
+    (void)settings.Values();
+    habit("ascii_punct", true);
+    habit("full_shape", false);
+    settings.Apply({{punctuation, SettingValue::Standard()}, {synced_settings::kSpeakTranslation, SettingValue::Flag(true)}});
+    Check(chosen("ascii_punct") == true && translation().at("speech") == true && settings.HaveChanged(), "the same setting: the user's is newer");
+    (void)settings.Values();
+    settings.Apply({{punctuation, SettingValue::Flag(false)}});
+    settings.Apply({{punctuation, SettingValue::Flag(true)}});
+    Check(chosen("ascii_punct") == true && !settings.HaveChanged(), "what was applied can be taken back");
     runtime::PrivateDirectory(root / "configuration").Write("preferences.json", "{");
     for (int i = 0; i < 3; ++i) {
         bool refused = false;

@@ -41,7 +41,8 @@ class Store {
                         const std::string& digest = "");
     // A text that one of the user's own devices sent. `id` names the thread, so that the same text
     // arriving twice is one receipt. Where it does not fit, nothing is thrown and nothing changes.
-    enum class DeviceReceipt { Stored, TooLarge, Full };
+    // Many wait: there is room as soon as some were read. Full: only when something is deleted.
+    enum class DeviceReceipt { Stored, TooLarge, ManyWait, Full };
     DeviceReceipt ReceiveDevice(const std::string& id, const std::string& device, const std::string& name,
                                 const std::string& title, const std::string& body);
     Json ImportTerminalResult(const std::string& session, const std::string& source,

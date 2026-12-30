@@ -1184,7 +1184,8 @@ struct Workspace::Impl {
         if (!phones) return;
         const auto from = FromDevice(thread.at("source")) ? thread["source"]["identifier"].get<std::string>().substr(std::strlen("device:")) : "";
         if (phones->Phones(from).empty()) return;
-        std::string subject = thread.at("title");
+        // A conversation has none, and a text need not have one.
+        std::string subject = thread.contains("title") && thread["title"].is_string() ? thread["title"].get<std::string>() : "";
         if (WrittenByAI(thread, message)) subject = std::string(branding::kAIGenerated) + (subject.empty() ? "" : " · " + subject);
         const auto holder = std::make_shared<GtkWidget*>(nullptr);
         const account::PhoneSending::Text text{message.at("body"), subject};
