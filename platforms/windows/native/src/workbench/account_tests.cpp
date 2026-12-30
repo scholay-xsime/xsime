@@ -555,6 +555,11 @@ TEST(account, AServerOfTheUsersOwnIsKept) {
   REQUIRE(Find(items, "服务器地址"));
   CHECK_EQ(Find(items, "服务器地址")->text, "own.example:8443");
   CheckWords(items);
+  // Not even if something of it were left in what the page draws from.
+  view.state.ai = "https://own.example:8443/api/ai/v1";
+  view.state.ai_allowance = ServiceAiAllowance(300, 0);
+  items = wb::AccountItems(view, Now());
+  CHECK(!Find(items, "文本 AI") && !Find(items, "模型") && !Has(items, "犀术AI"));
 
   // An empty field is the official service again.
   REQUIRE(program.service->UseServer(""));

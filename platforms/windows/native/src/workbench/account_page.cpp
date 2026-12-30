@@ -45,6 +45,8 @@ void ServerItems(const AccountView& view, bool enabled, std::vector<AccountItem>
 
 void ServiceAiItems(const AccountView& view, bool working, service::WallTime now, std::vector<AccountItem>* items) {
   const auto& state = view.state;
+  // 犀术AI is the official service's: nothing of it on a server of the user's own, whatever that answers.
+  if (!state.is_official) return;
   // Nothing from a service that does not offer the choice.
   std::optional<AccountItem> improvement;
   if (const auto stored = state.Improvement()) {
