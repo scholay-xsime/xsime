@@ -2,6 +2,7 @@
 // What an account page shows and does, without the page. Follows `ServiceAccountModel` in
 // RimesCore.
 #include "service_account.hpp"
+#include "service_address.hpp"
 #include <condition_variable>
 #include <functional>
 #include <memory>
@@ -46,6 +47,10 @@ struct ServiceAccountState {
     /// Whether the service in use is the official one: the one signed in at, or else the one a
     /// sign-in would go to. A server of the user's own has no 犀术AI, no choice about it and no members.
     bool is_official = true;
+    /// The address the texts about the server are made from (`service_text::ServerValue`,
+    /// `SignedOutNote`): the official one for whatever plays the official service, a practice
+    /// service too, so that a page never says two things about one server.
+    std::string ShownAddress() const { return is_official ? std::string(service_address::kOfficial) : credentials ? credentials->address : address; }
 
     /// Whether the service may use the account's conversations to improve the answers, for the
     /// switch on the account screen. Nothing where the service does not offer the choice: then

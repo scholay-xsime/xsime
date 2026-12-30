@@ -108,7 +108,7 @@ extension AccountPage {
         let pitch = source.account.isOfficial ? "登录后直接能用犀术AI，不用填 API Key。会员还可以在自己的手机和电脑之间传文字、同步设置。" : ServiceText.ownServerPitch(chinese: true)
         items.append(.card(
             title: "登录犀术IME 账号",
-            text: pitch + "\n\n" + ServiceText.signedOutNote(chinese: true, address: source.account.address),
+            text: pitch + "\n\n" + ServiceText.signedOutNote(chinese: true, address: source.account.shownAddress),
             isProblem: false,
             buttons: [AccountButton(title: isWaiting ? "正在等待浏览器里的登录…" : "登录或注册…", action: .signIn, isEnabled: !working && !isWaiting)]))
         if self == .account { items += server(source, working || isWaiting) }
@@ -118,7 +118,7 @@ extension AccountPage {
     /// 服务器地址: the official service, or the user's own server.
     private func server(_ source: MacAccount, _ working: Bool) -> [AccountPageItem] {
         [.heading("服务器"),
-         .row(AccountRow(symbol: "server.rack", title: ServiceText.serverTitle(chinese: true), value: ServiceText.serverValue(source.address, chinese: true),
+         .row(AccountRow(symbol: "server.rack", title: ServiceText.serverTitle(chinese: true), value: ServiceText.serverValue(source.account.shownAddress, chinese: true),
                          detail: ServiceText.serverNote(chinese: true), control: .button(AccountButton(title: "更改…", action: .changeServer, isEnabled: !working))))]
     }
 

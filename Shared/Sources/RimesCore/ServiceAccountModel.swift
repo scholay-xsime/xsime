@@ -114,6 +114,11 @@ public final class ServiceAccountModel: ObservableObject {
     /// sign-in would go to.
     public var isOfficial: Bool { isOfficial(credentials?.address ?? address) }
 
+    /// The address the texts about the server are made from (`ServiceText.serverValue`,
+    /// `signedOutNote`): the official one for whatever plays the official service, a practice
+    /// service too, so that a page never says two things about one server.
+    public var shownAddress: String { isOfficial ? ServiceAddress.official : credentials?.address ?? address }
+
     private func isOfficial(_ address: String) -> Bool { (try? ServiceAddress.normalize(address)) == official }
 
     /// Moves this device to another service: the user's own server, or the official service for

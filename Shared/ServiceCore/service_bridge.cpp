@@ -60,8 +60,8 @@ Json AccountJson(ServiceAccountModel& page, bool chinese) {
               {"membership", membership ? Json(service_text::MembershipValidity(*membership, chinese)) : Json()},
               {"aiBenefit", OrNull(service_text::MembershipAiBenefit(membership, chinese))},
               // 服务器地址: where a sign-in goes, and what the signed-out page says of it.
-              {"server", {{"address", state.address}, {"isOfficial", page.IsOfficial()}, {"value", service_text::ServerValue(state.address, chinese)}}},
-              {"signedOutNote", service_text::SignedOutNote(chinese, state.address)},
+              {"server", {{"address", state.address}, {"isOfficial", page.IsOfficial()}, {"value", service_text::ServerValue(state.ShownAddress(), chinese)}}},
+              {"signedOutNote", service_text::SignedOutNote(chinese, state.ShownAddress())},
               {"ai", Json()}};
     // Nothing of 犀术AI on a server of the user's own: a page draws what it finds here.
     if (!state.ai_checked || !state.is_official) return json;

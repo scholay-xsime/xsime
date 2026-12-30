@@ -126,7 +126,9 @@ TEST(bridge, TheServerAddress) {
         CHECK_MSG(words.value(name, "").size() > 3, name);
     auto account = page.State()["account"];
     CHECK(account["server"]["isOfficial"] == true && account["server"]["address"] == "https://svc.test");
-    CHECK_EQ(account["signedOutNote"], service_text::SignedOutNote(true, "https://svc.test"));
+    // The stand-in plays the official service: the page says of it what it says of that, in every text.
+    CHECK_EQ(account["signedOutNote"], service_text::SignedOutNote(true));
+    CHECK_EQ(account["server"]["value"], service_text::ServerValue(service_address::kOfficial, true));
     page.SignIn();
     CHECK(page.State()["account"]["membership"].is_string());
     page.Get("load");
