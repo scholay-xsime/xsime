@@ -46,10 +46,10 @@ final class KeyboardDevicePanel extends LinearLayout {
         list=new ListView(context); list.setDivider(null); list.setAdapter(adapter); list.setTag("keyboard.devices.list"); addView(list,new LayoutParams(-1,0,1));
     }
     void inbox(DeviceInbox source,Set<String> isNew,String line,KeyboardTheme theme) {
-        inbox=source; draw("信箱",line,source.items(),isNew,null,theme);
+        inbox=source; draw("收件",line,source.items(),isNew,null,theme);
     }
     /** @param line what stands in the way of sending, or nothing */
-    void computers(List<DeviceState.Device> computers,DeviceState.Device used,String line,KeyboardTheme theme) { draw("发送到",line,computers,Collections.emptySet(),used==null?null:used.id,theme); }
+    void computers(List<DeviceState.Device> computers,DeviceState.Device used,String line,KeyboardTheme theme) { draw("电脑",line,computers,Collections.emptySet(),used==null?null:used.id,theme); }
     private void draw(String title,String line,List<?> next,Set<String> isNew,String used,KeyboardTheme colors) {
         heading.setText(title); if(!line.equals(shownNote)) { shownNote=line; note.setText(line); } note.setVisibility(line.isEmpty()?GONE:VISIBLE);
         if(next.equals(rows) && colors==theme && java.util.Objects.equals(used,direct) && isNew.size()==freshShown) return;

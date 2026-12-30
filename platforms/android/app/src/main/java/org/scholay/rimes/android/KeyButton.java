@@ -186,7 +186,7 @@ final class KeyButton extends Button {
             paint.setColor(pressed || selected?palette.accent:(palette.ink&0xffffff)|(palette.dark?0x1a000000:0x10000000));
             if(!isEnabled()) paint.setAlpha(Math.round(paint.getAlpha()*0.4f));
             canvas.drawRoundRect(cap,7*density,7*density,paint);
-            if(dot) { paint.setColor(pressed || selected?palette.accentInk:palette.accentText); canvas.drawCircle(x+width-7*density,y+7*density,3*density,paint); }
+            if(dot) { paint.setColor(palette.dark?0xFFFF453A:0xFFFF3B30); canvas.drawCircle(x+width-7*density,y+7*density,3*density,paint); }
         } else if(plain) {
             if(pressed || selected) {
                 cap.set(x,y,x+width,y+height); paint.setColor(palette.accent); paint.setAlpha(alpha);

@@ -87,7 +87,7 @@ All devices belong to one account. What leaves is encrypted on the device.
   listens for that only while one waits.
 - A text that arrives is kept by [DeviceInbox](app/src/main/java/org/scholay/rimes/android/DeviceInbox.java)
   in `no_backup`, one file each, until the user deletes it. In the keyboard the
-  entry 信箱 shows a dot while one was not seen, and a tap on a text of its page 收件
+  entry 信箱 shows a red dot while one was not seen, and a tap on a text of its page 收件
   puts it into the Buffer; it never goes into an app by itself. The same text
   delivered twice is kept once.
 - [SyncedSettings](app/src/main/java/org/scholay/rimes/android/SyncedSettings.java)
@@ -183,6 +183,8 @@ with the pet at its left and the mark of the Buffer at its right.
   and left empty is closed with it.
 - The keyboard's settings have the pages 宠物与皮肤, 键位与方案, 打字统计 and 更多操作
   (emoji, Insert all, Clear Buffer, paste the clipboard into Buffer, the system keyboard picker).
+- While a panel of 键盘, 胶囊 or 信箱 is open over an open Buffer, the Buffer's lower row
+  is hidden and the panel has its height.
 - Buffer keeps the keys, so it has no ribbon. The button at the left of its lower row
   shows the tool in use: the plain Buffer or a plug-in. A tap unfolds the user's tools
   beside it, with 插件 at the right end for the settings of all of them; picking the

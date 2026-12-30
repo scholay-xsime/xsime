@@ -951,7 +951,7 @@ public final class RimesInputMethodService extends InputMethodService {
         mailboxRibbon.setVisibility(deviceList==DeviceList.NONE?View.GONE:View.VISIBLE); if(deviceList==DeviceList.NONE) return;
         mailboxRibbon.render(theme,deviceList==DeviceList.COMPUTERS?"computers":"inbox");
         if(deviceList==DeviceList.COMPUTERS) devicePanel.computers(now.computers,now.direct,ready?now.computers.isEmpty()?KeyboardDevices.READING:"":now.kind==KeyboardDevices.Sending.Kind.HIDDEN?KeyboardDevices.SIGN_IN_FIRST:now.reason,theme);
-        else { String trouble=devices().trouble(); boolean empty=devices().account().inbox().items().isEmpty(); devicePanel.inbox(devices().account().inbox(),freshTexts,trouble!=null?trouble:empty?devices().empty():"点一条加入缓冲区，不会自动上屏。",theme); }
+        else { String trouble=devices().trouble(); boolean empty=devices().account().inbox().items().isEmpty(); devicePanel.inbox(devices().account().inbox(),freshTexts,trouble!=null?trouble:empty?devices().empty():"",theme); }
     }
     /** A computer picked on the page 电脑. Held from the plane key, the list is only there with something to send. */
     private void sendFromList(DeviceState.Device computer) {
@@ -1711,7 +1711,7 @@ public final class RimesInputMethodService extends InputMethodService {
         // The unfolded tools take the place of whatever stands between their button and 插件.
         metrics.setVisibility(toolListOpen?View.GONE:View.VISIBLE); bufferRail.setVisibility(toolListOpen && plugin?View.GONE:View.VISIBLE); toolList.setVisibility(toolListOpen?View.VISIBLE:View.GONE);
         toolButton.icon(plugin?PluginShortcutBar.icon(activePlugin):KeyboardIcon.STACK_LAYERS); toolButton.setSelected(plugin || toolListOpen);
-        String tool=plugin?activePlugin:""; if(!tool.equals(shownTool)) { shownTool=tool; toolButton.setContentDescription("缓冲区工具："+(plugin?pluginName(activePlugin):"普通缓冲区")); }
+        String tool=plugin?activePlugin:""; if(!tool.equals(shownTool)) { shownTool=tool; toolButton.setContentDescription("缓冲区工具："+(plugin?pluginName(activePlugin):"缓冲区")); }
         toolButton.setEnabled(!busyVisible() && pluginSelectableWhenIdle());
         if(buffer.isEnabled()) {
             bufferRail.placeholder(plugin?pluginPlaceholder(activePlugin):"输入内容暂存于此");
@@ -1740,6 +1740,10 @@ public final class RimesInputMethodService extends InputMethodService {
         float width=(keyboard.getWidth()>0?keyboard.getWidth():getResources().getDisplayMetrics().widthPixels)-keyboard.getPaddingLeft()-keyboard.getPaddingRight();
         float surfaceHeight=chord?chords.height(Math.max(1,width/getResources().getDisplayMetrics().density),"splitOrthogonal".equals(layout)):keys.desiredHeight(visibleMode());
         if(chord && panelOpen) surfaceHeight+=landscape()?35:41;
+        // A panel of the keyboard, of 胶囊 or of 信箱 takes the room of the Buffer's lower row for as long as it is open.
+        boolean wide=buffer.isEnabled() && (appearanceOpen || statsOpen || clipboardOpen || deviceList!=DeviceList.NONE); int rail=landscape()?28:36,bufferHeight=dp(wide?rail:2*rail+4);
+        bufferBottom.setVisibility(wide?View.GONE:View.VISIBLE); if(wide) surfaceHeight+=rail+4;
+        if(bufferRow.getLayoutParams().height!=bufferHeight) { bufferRow.getLayoutParams().height=bufferHeight; bufferRow.requestLayout(); }
         int desiredHeight=Math.round(surfaceHeight*getResources().getDisplayMetrics().density);
         if(surfaceContainer.getLayoutParams().height!=desiredHeight) { surfaceContainer.getLayoutParams().height=desiredHeight; surfaceContainer.requestLayout(); }
         keys.render(visibleMode(),chinesePages(),theme); keys.setVisibility(panelOpen || chord?View.GONE:View.VISIBLE);
@@ -1832,7 +1836,7 @@ public final class RimesInputMethodService extends InputMethodService {
     /** The column of the plug-in settings holds the plain Buffer and the user's tools, in the order of their list. */
     private void ribbonTools() {
         String now=String.join(" ",pluginShortcuts.entries()); if(now.equals(ribbonTools)) return; ribbonTools=now; pluginRibbon.clearItems();
-        pluginRibbon.item("",KeyboardIcon.STACK_LAYERS,"普通缓冲区",this::plainBuffer);
+        pluginRibbon.item("",KeyboardIcon.STACK_LAYERS,"缓冲区",this::plainBuffer);
         for(String id:pluginShortcuts.entries()) pluginRibbon.item(id,PluginShortcutBar.icon(id),"缓冲区插件："+pluginName(id),() -> openPluginSettings(id));
     }
     private static void hideShortcuts(View view) {

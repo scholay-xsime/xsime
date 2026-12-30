@@ -11,7 +11,7 @@ import org.scholay.rimes.core.TextClipboardHistory;
 /** Explicit collection and local management, drawn inside the existing key surface. */
 final class TextClipboardPanel extends LinearLayout {
     private final LinearLayout entries;
-    private final TextView heading,note;
+    private final TextView heading;
     private final KeyButton collect,clear,close;
     private List<TextClipboardHistory.Entry> shown=java.util.Collections.emptyList();
     private KeyboardTheme shownTheme;
@@ -25,13 +25,11 @@ final class TextClipboardPanel extends LinearLayout {
         collect=button(actions,getResources().getString(R.string.clipboard_collect),capture,2);
         clear=button(actions,getResources().getString(R.string.clipboard_clear),clearAction,1);
         close=button(actions,getResources().getString(R.string.clipboard_close),closeAction,1);
-        note=new TextView(context); note.setTextSize(12); note.setPadding(dp(8),dp(4),dp(8),dp(4)); addView(note);
-        ScrollView scroll=new ScrollView(context); scroll.setFillViewport(true); addView(scroll,new LayoutParams(-1,0,1));
+                ScrollView scroll=new ScrollView(context); scroll.setFillViewport(true); addView(scroll,new LayoutParams(-1,0,1));
         entries=new LinearLayout(context); entries.setOrientation(VERTICAL); scroll.addView(entries);
     }
     void render(List<TextClipboardHistory.Entry> values,KeyboardTheme theme,boolean enabled) {
-        setBackgroundColor(theme.palette(getContext()).background); heading.setTextColor(theme.palette(getContext()).ink); note.setTextColor(theme.palette(getContext()).ink);
-        note.setText(values.isEmpty()?getResources().getString(R.string.clipboard_history_empty):getResources().getString(R.string.clipboard_history_hint));
+        setBackgroundColor(theme.palette(getContext()).background); heading.setTextColor(theme.palette(getContext()).ink);
         collect.theme(theme); clear.theme(theme); close.theme(theme); collect.setEnabled(enabled); clear.setEnabled(enabled && !values.isEmpty());
         boolean unchanged=theme==shownTheme && enabled==wasEnabled && values.size()==shown.size();
         for(int i=0;unchanged && i<values.size();i++) unchanged=values.get(i).id.equals(shown.get(i).id) && values.get(i).text.equals(shown.get(i).text);
@@ -47,7 +45,7 @@ final class TextClipboardPanel extends LinearLayout {
             delete.setContentDescription(getResources().getString(R.string.clipboard_delete)); delete.theme(theme); delete.setEnabled(enabled);
         }
     }
-    void redact() { presentation++; wasEnabled=false; entries.removeAllViews(); shown=java.util.Collections.emptyList(); note.setText(""); }
+    void redact() { presentation++; wasEnabled=false; entries.removeAllViews(); shown=java.util.Collections.emptyList(); }
     private KeyButton button(LinearLayout row,String text,Runnable action,float weight) {
         KeyButton button=new KeyButton(getContext()); button.setText(text); button.font(13); button.setContentDescription(text);
         button.setOnClickListener(v -> action.run()); row.addView(button,new LayoutParams(weight==0?dp(44):0,-1,weight)); return button;

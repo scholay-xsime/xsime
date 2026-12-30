@@ -577,7 +577,7 @@ final class ServiceDeliveryContract {
             check(root.findViewWithTag("keyboard.inbox")==null && root.findViewWithTag("keyboard.action.inbox")==null && root.findViewWithTag("keyboard.action.send")==null,"the old 信箱 button and the two actions of the pet's panel are gone");
             // The fixture starts with an open Buffer that holds a sentence.
             check(shown(bar) && bufferEntry.isSelected() && !keyboard.isSelected() && !shown(pet) && !shown(tools) && shown(toolButton),"an open Buffer selects 缓冲区; the idle row is the four entries alone");
-            check("缓冲区工具：普通缓冲区".contentEquals(toolButton.getContentDescription()) && !toolButton.isSelected(),"the tool button names the plain Buffer");
+            check("缓冲区工具：缓冲区".contentEquals(toolButton.getContentDescription()) && !toolButton.isSelected(),"the tool button names the plain Buffer");
             keyboard.performClick();
             check(!fixture.buffer.isEnabled() && keyboard.isSelected() && !bufferEntry.isSelected() && !shown(settings) && shown(keys),"键盘 is plain typing: Buffer off, nothing over the keys");
             keyboard.performClick();
@@ -609,7 +609,8 @@ final class ServiceDeliveryContract {
             root.findViewWithTag("keyboard.plugin.item.art").performClick(); check("art".equals(get(service,"activePlugin")) && shown(plugin) && root.findViewWithTag("keyboard.plugin.item.art").isSelected(),"the ribbon changes the tool whose settings are shown");
             bufferEntry.performClick(); check(!shown(plugin) && shown(keys) && "art".equals(get(service,"activePlugin")),"缓冲区 closes the settings and keeps the tool");
             keyboard.performLongClick(); check(shown(settings) && keyboard.isSelected() && fixture.buffer.isEnabled(),"the keyboard's settings open over an open Buffer");
-            keyboard.performClick(); check(!shown(settings) && fixture.buffer.isEnabled() && bufferEntry.isSelected(),"and leave it open when they close");
+            check(!shown(toolButton),"an open panel takes the room of the Buffer's lower row");
+            keyboard.performClick(); check(!shown(settings) && fixture.buffer.isEnabled() && bufferEntry.isSelected() && shown(toolButton),"and leave it open, with its lower row, when they close");
             // Candidates take the row over, as before.
             set(service,"activePlugin",null); fixture.buffer.setEnabled(false);
             set(service,"snapshot",new RimeEngine.Snapshot(true,"ni","ni",2,"",new String[]{"你"},new String[]{"ni"},0,0,true)); invoke(service,"render",new Class<?>[0]);

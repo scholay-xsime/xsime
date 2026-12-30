@@ -88,7 +88,7 @@ final class KeyboardAppearancePanel extends ScrollView {
         LinearLayout row=new LinearLayout(getContext()); column.addView(row,new LinearLayout.LayoutParams(-1,dp(height))); return row;
     }
     private KeyButton button(LinearLayout row,String text,Runnable action) {
-        KeyButton button=new KeyButton(getContext()); button.setText(text); button.font(14);
+        KeyButton button=new KeyButton(getContext()); button.setText(text); button.font(14); button.appearance(false,false,true);
         button.setOnClickListener(v -> action.run()); row.addView(button,new LinearLayout.LayoutParams(0,-1,1)); return button;
     }
     private int dp(int value) { return Math.round(value*getResources().getDisplayMetrics().density); }

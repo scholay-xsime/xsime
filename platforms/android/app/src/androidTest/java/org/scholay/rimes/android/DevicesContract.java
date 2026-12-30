@@ -264,7 +264,7 @@ class DevicesContract extends UserAccountContract {
             check(key("keyboard.action.inbox")==null && key("keyboard.action.send")==null && key(context.getString(R.string.clipboard_history))==null,"信箱, sending and the clipboard have left the settings");
             press("keyboard.entry.keyboard"); until("back at the keys",() -> key("keyboard.settings")==null && key("q")!=null && selected("keyboard.entry.keyboard"));
             // 缓冲区 keeps the keys; its tools unfold beside their button.
-            press("keyboard.entry.buffer"); until("the Buffer",() -> selected("keyboard.entry.buffer") && key("缓冲区工具：普通缓冲区")!=null && key("q")!=null);
+            press("keyboard.entry.buffer"); until("the Buffer",() -> selected("keyboard.entry.buffer") && key("缓冲区工具：缓冲区")!=null && key("q")!=null);
             press("keyboard.buffer.tool"); until("the tools",() -> key("keyboard.buffer.tools")!=null && key("缓冲区插件：翻译")!=null); picture("16-keyboard-buffer-tools"); check(key("q")!=null,"the keys stay under the unfolded tools");
             press("缓冲区插件：翻译"); until("the tool in use",() -> key("keyboard.buffer.tools")==null && selected("缓冲区工具：翻译")); picture("16-keyboard-buffer-tool");
             press("keyboard.entry.keyboard"); until("plain typing",() -> selected("keyboard.entry.keyboard") && key("keyboard.buffer.tool")==null);
