@@ -11,42 +11,15 @@ namespace xsime::service {
 namespace {
 using Codewords = std::vector<std::uint8_t>;
 
-constexpr int kVersions = 40;
-// Error correction M, for versions 1 to 40: correction codewords in each block, and blocks.
-constexpr std::array<int, kVersions> kCorrection = {10, 16, 26, 18, 24, 16, 18, 22, 22, 26, 30, 22, 22, 24, 24, 28, 28, 26, 26, 26,
-                                                    26, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28};
-constexpr std::array<int, kVersions> kBlocks = {1,  1,  1,  2,  2,  4,  4,  4,  5,  5,  5,  8,  9,  9,  10, 10, 11, 13, 14, 16,
-                                                17, 17, 18, 20, 21, 23, 25, 26, 28, 29, 31, 33, 35, 37, 38, 40, 43, 45, 47, 49};
-
-int Correction(int version) { return kCorrection[static_cast<std::size_t>(version - 1)]; }
-int Blocks(int version) { return kBlocks[static_cast<std::size_t>(version - 1)]; }
-int SizeOf(int version) { return 17 + 4 * version; }
-
-/// Where the small squares have their centres, in both directions.
-std::vector<int> SmallSquares(int version) {
-    if (version == 1) return {};
-    const int count = version / 7 + 2;
-    const int step = version == 32 ? 26 : (version * 4 + count * 2 + 1) / (count * 2 - 2) * 2;
-    std::vector<int> centres(static_cast<std::size_t>(count), 6);
-    int centre = SizeOf(version) - 7;
-    for (auto one = centres.rbegin(); one + 1 != centres.rend(); ++one, centre -= step) *one = centre;
-    return centres;
-}
-
-/// All codewords of a version: what its fixed patterns leave free, in whole bytes.
-int AllCodewords(int version) {
-    int modules = (16 * version + 128) * version + 64;
-    if (version >= 2) {
-        const int count = version / 7 + 2;
-        modules -= (25 * count - 10) * count - 55;
-    }
-    if (version >= 7) modules -= 36;
-    return modules / 8;
-}
-int DataCodewords(int version) { return AllCodewords(version) - Correction(version) * Blocks(version); }
-
-/// How many bits say how long the text is.
-int LengthBits(int version) { return version < 10 ? 8 : 16; }
+/// How a version divides its codewords, with error correction M.
+struct Version {
+    std::size_t blocks;
+    /// In each block.
+    std::size_t data, correction;
+};
+// Versions 1 to 6. A pairing code takes the fifth. From the seventh on a code also says its
+// version and has more small squares, which nothing here needs.
+constexpr std::array<Version, 6> kVersions = {{{1, 16, 10}, {1, 28, 16}, {1, 44, 26}, {2, 32, 18}, {2, 43, 24}, {4, 27, 16}}};
 
 /// The remainder of a division of polynomials over two elements, put after the value.
 int WithRemainder(int value, int divisor, int bits) {
@@ -67,11 +40,11 @@ std::uint8_t Product(std::uint8_t a, std::uint8_t b) {
 }
 
 /// The divisor of Reed and Solomon's correction, without its leading 1.
-Codewords Divisor(int degree) {
-    Codewords divisor(static_cast<std::size_t>(degree), 0);
+Codewords Divisor(std::size_t degree) {
+    Codewords divisor(degree, 0);
     divisor.back() = 1;
     std::uint8_t root = 1;
-    for (int i = 0; i < degree; ++i) {
+    for (std::size_t i = 0; i < degree; ++i) {
         for (std::size_t j = 0; j < divisor.size(); ++j) {
             divisor[j] = Product(divisor[j], root);
             if (j + 1 < divisor.size()) divisor[j] ^= divisor[j + 1];
@@ -93,7 +66,7 @@ Codewords CorrectionFor(const Codewords& data, const Codewords& divisor) {
 }
 
 /// The text as bytes, with its length before it and filled up to what the version holds.
-Codewords DataFor(std::string_view text, int version) {
+Codewords DataFor(std::string_view text, std::size_t capacity) {
     Codewords data;
     int used = 0;
     const auto put = [&](std::size_t value, int bits) {
@@ -102,9 +75,8 @@ Codewords DataFor(std::string_view text, int version) {
             if ((value >> bit & 1) != 0) data.back() = static_cast<std::uint8_t>(data.back() | 0x80 >> used % 8);
         }
     };
-    const auto capacity = static_cast<std::size_t>(DataCodewords(version));
     put(0b0100, 4); // bytes
-    put(text.size(), LengthBits(version));
+    put(text.size(), 8);
     for (const char byte : text) put(static_cast<std::uint8_t>(byte), 8);
     put(0, 4); // the end; with it the bits fill whole bytes
     for (std::uint8_t filler = 0xEC; data.size() < capacity; filler ^= 0xEC ^ 0x11) data.push_back(filler);
@@ -112,24 +84,19 @@ Codewords DataFor(std::string_view text, int version) {
 }
 
 /// Splits the data into blocks, adds each one's correction, and mixes them, so that a
-/// stain takes a little from every block. The last blocks may hold one byte more.
-Codewords Mixed(const Codewords& data, int version) {
-    const auto count = static_cast<std::size_t>(Blocks(version));
-    const std::size_t length = data.size() / count, shorter = count - data.size() % count;
-    const Codewords divisor = Divisor(Correction(version));
-    std::vector<Codewords> blocks, corrections;
-    auto from = data.begin();
-    for (std::size_t i = 0; i < count; ++i) {
-        const auto to = from + static_cast<std::ptrdiff_t>(length + (i < shorter ? 0 : 1));
-        blocks.emplace_back(from, to);
-        corrections.push_back(CorrectionFor(blocks.back(), divisor));
-        from = to;
+/// stain takes a little from every block.
+Codewords Mixed(const Codewords& data, const Version& version) {
+    const Codewords divisor = Divisor(version.correction);
+    std::vector<Codewords> corrections;
+    for (std::size_t block = 0; block < version.blocks; ++block) {
+        const auto from = data.begin() + static_cast<std::ptrdiff_t>(block * version.data);
+        corrections.push_back(CorrectionFor(Codewords(from, from + static_cast<std::ptrdiff_t>(version.data)), divisor));
     }
     Codewords mixed;
-    for (const auto* all : {&blocks, &corrections})
-        for (std::size_t i = 0; i < all->back().size(); ++i)
-            for (const auto& block : *all)
-                if (i < block.size()) mixed.push_back(block[i]);
+    for (std::size_t i = 0; i < version.data; ++i)
+        for (std::size_t block = 0; block < version.blocks; ++block) mixed.push_back(data[block * version.data + i]);
+    for (std::size_t i = 0; i < version.correction; ++i)
+        for (const auto& correction : corrections) mixed.push_back(correction[i]);
     return mixed;
 }
 
@@ -148,7 +115,7 @@ bool IsTurned(int mask, int x, int y) {
 
 class Drawing {
   public:
-    explicit Drawing(int version) : version_(version), size_(SizeOf(version)) {
+    explicit Drawing(int size) : size_(size) {
         code_.size = size_;
         code_.modules.resize(static_cast<std::size_t>(size_ * size_));
         is_fixed_.resize(code_.modules.size());
@@ -157,13 +124,7 @@ class Drawing {
             Fix(i, 6, i % 2 == 0);
         }
         for (const auto& [x, y] : {std::pair(3, 3), std::pair(size_ - 4, 3), std::pair(3, size_ - 4)}) DrawSquare(x, y, 4);
-        const auto centres = SmallSquares(version);
-        for (const int x : centres)
-            for (const int y : centres) {
-                const bool is_in_a_corner = (x == 6 && y == 6) || (x == 6 && y == centres.back()) || (x == centres.back() && y == 6);
-                if (!is_in_a_corner) DrawSquare(x, y, 2);
-            }
-        DrawVersion();
+        if (size_ > 21) DrawSquare(size_ - 7, size_ - 7, 2);
         DrawFormat(0); // keeps its place free
     }
 
@@ -215,16 +176,6 @@ class Drawing {
                 const int ring = std::max(std::abs(x - centre_x), std::abs(y - centre_y));
                 Fix(x, y, radius == 4 ? ring != 2 && ring != 4 : ring != 1);
             }
-    }
-
-    void DrawVersion() {
-        if (version_ < 7) return;
-        const int bits = WithRemainder(version_, 0x1F25, 12);
-        for (int i = 0; i < 18; ++i) {
-            const int along = i / 3, across = size_ - 11 + i % 3;
-            Fix(across, along, (bits >> i & 1) != 0);
-            Fix(along, across, (bits >> i & 1) != 0);
-        }
     }
 
     /// The mask and the correction, twice. Correction M is written as 0.
@@ -281,20 +232,23 @@ class Drawing {
         return faults;
     }
 
-    int version_, size_;
+    int size_;
     QrCode code_;
     std::vector<bool> is_fixed_;
 };
 } // namespace
 
 std::optional<QrCode> MakeQrCode(std::string_view text) {
-    for (int version = 1; version <= kVersions; ++version) {
-        // Four bits say that these are bytes, and four end them.
-        const int room = DataCodewords(version) - (LengthBits(version) + 8) / 8;
-        if (text.size() > static_cast<std::size_t>(room)) continue;
-        Drawing drawing(version);
-        drawing.Fill(Mixed(DataFor(text, version), version));
-        return drawing.Best();
+    int size = 21;
+    for (const Version& version : kVersions) {
+        // Two bytes less than the data: that these are bytes, how many, and the end.
+        const std::size_t capacity = version.blocks * version.data;
+        if (text.size() + 2 <= capacity) {
+            Drawing drawing(size);
+            drawing.Fill(Mixed(DataFor(text, capacity), version));
+            return drawing.Best();
+        }
+        size += 4;
     }
     return std::nullopt;
 }
