@@ -14,6 +14,11 @@ if (updateFixtureCode != null) {
         }
     }
 }
+// A practice service on the developer's own machine, for debug builds alone: see the README.
+val practiceService = providers.gradleProperty("xsimePracticeService").orNull
+if (practiceService != null) {
+    require(Regex("http://127\\.0\\.0\\.1:[0-9]{2,5}").matches(practiceService)) { "A practice service answers on 127.0.0.1 only" }
+}
 val signingNames = listOf("RIMES_ANDROID_KEYSTORE", "RIMES_ANDROID_STORE_PASSWORD",
     "RIMES_ANDROID_KEY_ALIAS", "RIMES_ANDROID_KEY_PASSWORD")
 val releaseCredentials = signingNames.associateWith { providers.environmentVariable(it).orNull }
@@ -46,6 +51,8 @@ android {
         // One copy of the pet pictures for both phones; licence note in assets/licenses.
         assets.srcDir(rootProject.file("../ios/Resources/Pets"))
         jniLibs.srcDir("build/generated/rime/jniLibs")
+        // The Java side of libxsime_service.so.
+        java.srcDir(rootProject.file("../../Shared/ServiceCore/adapters/android/java"))
     }
     signingConfigs {
         if (hasReleaseSigning) {
@@ -59,9 +66,16 @@ android {
         }
     }
     buildTypes {
-        getByName("debug") { applicationIdSuffix = ".debug" }
+        getByName("debug") {
+            applicationIdSuffix = ".debug"
+            buildConfigField("String", "SERVICE_ADDRESS", if (practiceService == null) "null" else "\"$practiceService\"")
+        }
         getByName("release") {
+            // The official service.
+            buildConfigField("String", "SERVICE_ADDRESS", "null")
             isMinifyEnabled = false
+            // Not used until the code is minified; the library finds these classes by name.
+            proguardFile(rootProject.file("../../Shared/ServiceCore/adapters/android/consumer-rules.pro"))
             isDebuggable = false
             if (hasReleaseSigning) signingConfig = signingConfigs.getByName("rimesRelease")
         }

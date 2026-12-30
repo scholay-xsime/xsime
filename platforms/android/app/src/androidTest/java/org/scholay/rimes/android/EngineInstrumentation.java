@@ -17,6 +17,9 @@ public final class EngineInstrumentation extends Instrumentation {
             if(arguments!=null && "app-update".equals(arguments.getString("mode"))) {
                 AppUpdateContract.run(this); result.putString("stream", "PASS application update contracts and system installation cancellation\n"); finish(-1,result); return;
             }
+            if(arguments!=null && "account".equals(arguments.getString("mode"))) {
+                result.putString("stream","PASS account checks="+UserAccountContract.run(this,arguments.getString("pictures"))+"\n"); finish(-1,result); return;
+            }
             if(arguments!=null && "wubi".equals(arguments.getString("mode"))) {
                 result.putString("stream",WubiContract.run(this)); finish(-1,result); return;
             }

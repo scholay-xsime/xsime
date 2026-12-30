@@ -313,6 +313,62 @@ final class ServiceDeliveryContract {
         }
     }
 
+    private static final String OWN_KEY="synthetic-own-key";
+    /** 犀术AI in the Buffer: the keyboard's thread never waits for it, whatever the service does. */
+    static int builtInAi(Instrumentation instrumentation,PracticeSite site,String note) throws Exception {
+        ServiceDeliveryContract contract=new ServiceDeliveryContract(instrumentation.getTargetContext()); AtomicReference<Fixture> made=new AtomicReference<>();
+        contract.onMain(instrumentation,() -> { Fixture fixture=contract.new Fixture(false); made.set(fixture); fixture.preferences.edit().putString(BuiltInAi.KEY,note).apply(); new OpenAiSettings(fixture.preferences).save("https://127.0.0.1:1/v1","own-model",OWN_KEY,true,true); new BuiltInAi(fixture.preferences).choose(true); fixture.settings.setAiMockEnabled(false); set(fixture.service,"activePlugin","ask"); fixture.plugins.select("ask"); });
+        try { contract.builtInAi(instrumentation,site,made.get()); contract.ownTranslation(instrumentation,site,made.get()); contract.halfway(instrumentation,site,made.get(),note); return contract.checks; }
+        finally { contract.onMain(instrumentation,() -> made.get().close()); }
+    }
+    private void builtInAi(Instrumentation instrumentation,PracticeSite site,Fixture fixture) throws Exception {
+        onMain(instrumentation,() -> { check(((OpenAiSettings.Snapshot)get(fixture.service,"cometProfile")).builtIn,"the keyboard follows the account: "+fixture.preferences.getString(BuiltInAi.KEY,"nothing")); run(fixture); });
+        waitFor(instrumentation,fixture,PluginSession.Status.READY);
+        onMain(instrumentation,() -> {
+            check("第一句，第二句。".equals(fixture.plugins.snapshot(fixture.buffer).output) && get(fixture.service,"builtInJob")==null,"the answer is in the Buffer"); check(fixture.connection.attempts==0,"and goes nowhere by itself");
+            check((Boolean)invoke(fixture.service,"aiWrote",new Class<?>[]{PluginSession.Snapshot.class},fixture.plugins.snapshot(fixture.buffer)),"marked as written by AI"); });
+        check(site.headers.contains("Authorization: Bearer practice-access"),"the question is asked for the account");
+        for(String sent:site.headers) check(!sent.contains(OWN_KEY),"the user's own key goes nowhere else: header"); for(org.json.JSONObject sent:site.questions) check(!sent.toString().contains(OWN_KEY),"the user's own key goes nowhere else: question");
+        // The service does not answer at all.
+        java.util.concurrent.CountDownLatch hold=new java.util.concurrent.CountDownLatch(1); site.hold=hold;
+        onMain(instrumentation,() -> { long start=SystemClock.elapsedRealtime(); run(fixture); check(SystemClock.elapsedRealtime()-start<250,"asking does not wait"); fixture.connection.accept=true; });
+        check(EngineWorker.QUEUE.submit(() -> true).get(2,TimeUnit.SECONDS),"typing goes on meanwhile");
+        onMain(instrumentation,() -> { check(fixture.plugins.snapshot(fixture.buffer).status==PluginSession.Status.RUNNING && get(fixture.service,"builtInJob")!=null,"still asking"); long start=SystemClock.elapsedRealtime(); invoke(fixture.service,"cancelPlugin",new Class<?>[0]); check(SystemClock.elapsedRealtime()-start<250 && get(fixture.service,"builtInJob")==null,"calling it off does not wait"); });
+        site.hold=null; hold.countDown();
+        site.refusal="ai_daily_limit"; onMain(instrumentation,() -> { fixture.plugins.invalidate(); run(fixture); }); waitFor(instrumentation,fixture,PluginSession.Status.ERROR);
+        onMain(instrumentation,() -> check(fixture.plugins.snapshot(fixture.buffer).output.isEmpty() && fixture.plugins.snapshot(fixture.buffer).message.matches("(?s).*[\\u4e00-\\u9fff].*"),"a refusal is worded and shows no answer")); site.refusal=null;
+    }
+    /** The user's own service goes on translating while 犀术AI does the rest. */
+    private void ownTranslation(Instrumentation instrumentation,PracticeSite site,Fixture fixture) throws Exception {
+        int asked=site.questions.size();
+        onMain(instrumentation,() -> {
+            choose(fixture,"translate"); check(((String)invoke(fixture.service,"pluginStatus",new Class<?>[]{PluginSession.Snapshot.class},fixture.plugins.snapshot(fixture.buffer))).contains("own-model"),"translating is left to the user's own service"); run(fixture);
+            check(get(fixture.service,"pluginJob")!=null && get(fixture.service,"builtInJob")==null,"and asked of it"); });
+        waitFor(instrumentation,fixture,PluginSession.Status.ERROR); check(site.questions.size()==asked,"犀术AI gets nothing to translate"); onMain(instrumentation,() -> choose(fixture,"ask"));
+    }
+    private static void choose(Fixture fixture,String plugin) throws Exception { fixture.plugins.invalidate(); set(fixture.service,"activePlugin",plugin); fixture.plugins.select(plugin); }
+    private void halfway(Instrumentation instrumentation,PracticeSite site,Fixture fixture,String note) throws Exception {
+        java.util.concurrent.CountDownLatch refused=new java.util.concurrent.CountDownLatch(1); site.holdAnswer=refused; site.refusalHalfway="ai_request_rejected"; onMain(instrumentation,() -> run(fixture)); firstPiece(instrumentation,fixture); refused.countDown(); waitFor(instrumentation,fixture,PluginSession.Status.ERROR);
+        onMain(instrumentation,() -> check(fixture.plugins.snapshot(fixture.buffer).output.isEmpty() && fixture.plugins.snapshot(fixture.buffer).message.matches("(?s).*[\\u4e00-\\u9fff].*"),"a refusal halfway is worded and takes back what was shown")); site.refusalHalfway=null; site.holdAnswer=null;
+        // The account is gone: nothing is asked any more.
+        int asked=site.questions.size(); onMain(instrumentation,() -> { new OpenAiSettings(fixture.preferences).clear(); fixture.preferences.edit().remove(BuiltInAi.KEY).apply(); check(!((OpenAiSettings.Snapshot)get(fixture.service,"cometProfile")).enabled,"signing out reaches the keyboard"); run(fixture); }); SystemClock.sleep(200); check(site.questions.size()==asked,"and nothing is sent");
+        // Another field while the answer is still coming.
+        java.util.concurrent.CountDownLatch late=new java.util.concurrent.CountDownLatch(1); site.holdAnswer=late; Connection next=new Connection(context); int before=fixture.connection.attempts;
+        onMain(instrumentation,() -> { fixture.preferences.edit().putString(BuiltInAi.KEY,note).apply(); choose(fixture,"ask"); run(fixture); }); firstPiece(instrumentation,fixture);
+        onMain(instrumentation,() -> { invoke(fixture.service,"endTarget",new Class<?>[0]); check(get(fixture.service,"builtInJob")==null,"leaving the field calls the question off"); fixture.bind(next); set(fixture.service,"target",next); fixture.buffer.beginTarget(true); fixture.buffer.setEnabled(true); fixture.buffer.appendCommittedBlock(SOURCE); choose(fixture,"ask"); });
+        late.countDown(); SystemClock.sleep(500); onMain(instrumentation,() -> check(fixture.plugins.snapshot(fixture.buffer).output.isEmpty() && fixture.plugins.snapshot(fixture.buffer).status!=PluginSession.Status.READY && next.attempts==0 && fixture.connection.attempts==before,"nothing of the answer reaches the next field")); site.holdAnswer=null;
+    }
+    private void firstPiece(Instrumentation instrumentation,Fixture fixture) throws Exception {
+        long end=SystemClock.elapsedRealtime()+20000; AtomicReference<String> shown=new AtomicReference<>("");
+        while(!shown.get().equals("第一句，")) { if(SystemClock.elapsedRealtime()>end) throw new AssertionError("the first piece never came"); SystemClock.sleep(20); onMain(instrumentation,() -> shown.set(fixture.plugins.snapshot(fixture.buffer).output)); }
+    }
+    private static void run(Fixture fixture) throws Exception { invoke(fixture.service,"runPlugin",new Class<?>[0]); }
+    private void waitFor(Instrumentation instrumentation,Fixture fixture,PluginSession.Status status) throws Exception {
+        long end=SystemClock.elapsedRealtime()+20000; AtomicReference<PluginSession.Status> now=new AtomicReference<>();
+        do { onMain(instrumentation,() -> now.set(fixture.plugins.snapshot(fixture.buffer).status)); if(now.get()==status) return; SystemClock.sleep(20); } while(SystemClock.elapsedRealtime()<end);
+        throw new AssertionError("the plug-in never became "+status+", it is "+now.get());
+    }
+
     private void translationSurvivesMockPolicy() throws Exception {
         try(Fixture fixture=new Fixture(true)) {
             fixture.settings.setAiMockEnabled(false);

@@ -161,11 +161,13 @@ abstract class SettingsActivity extends Activity {
         LinearLayout.LayoutParams frame=new LinearLayout.LayoutParams(-1,-2); if(heading==null) frame.topMargin=dp(16);
         content.addView(group,frame); return group;
     }
-    void divider(LinearLayout group) {
+    void divider(LinearLayout group) { divider(group,true); }
+    /** @param icons the line begins where the words beside an icon do. */
+    void divider(LinearLayout group,boolean icons) {
         if(group.getChildCount()==0) return;
         View line=new View(this); line.setBackgroundColor(separator);
         LinearLayout.LayoutParams frame=new LinearLayout.LayoutParams(-1,Math.max(1,dp(0.5f)));
-        frame.setMarginStart(dp(56)); frame.setMarginEnd(dp(16)); group.addView(line,frame);
+        frame.setMarginStart(dp(icons?56:16)); frame.setMarginEnd(dp(16)); group.addView(line,frame);
     }
     void clickable(View view,Runnable action) {
         view.setFocusable(true); view.setClickable(true);
@@ -183,7 +185,7 @@ abstract class SettingsActivity extends Activity {
         view.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO); view.setLayoutParams(new LinearLayout.LayoutParams(dp(size),dp(size))); return view;
     }
     LinearLayout row(LinearLayout group,KeyboardIcon image,String label,String detail,String value,String tag,Runnable action) {
-        divider(group); LinearLayout row=new LinearLayout(this); row.setOrientation(LinearLayout.HORIZONTAL); row.setGravity(Gravity.CENTER_VERTICAL);
+        divider(group,image!=null); LinearLayout row=new LinearLayout(this); row.setOrientation(LinearLayout.HORIZONTAL); row.setGravity(Gravity.CENTER_VERTICAL);
         row.setMinimumHeight(dp(56)); row.setPadding(dp(16),dp(12),dp(16),dp(12)); row.setTag(tag);
         if(image!=null) { ImageView symbol=icon(image,accent,24); ((LinearLayout.LayoutParams)symbol.getLayoutParams()).setMarginEnd(dp(16)); row.addView(symbol); }
         LinearLayout labels=column(); labels.addView(text(label,17,ink,false));

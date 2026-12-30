@@ -44,6 +44,7 @@ assert hashlib.sha256(profile_source).hexdigest()==re.search(r'SOURCE_SHA256="([
 generated=re.findall(r'\{"([a-z,.]+)","([a-z]+)","([A-Za-z]+)"\}',chord_java)
 assert generated==[(m['keys'],m['output'],m['kind']) for m in profile['mappings']]
 assert len(generated)==427 and profile['leftKeys']=='qwertasdfgzxcvb' and profile['rightKeys']=='yuiophjklnm,.'
+assert (ROOT/'app/src/main/assets/licenses/libsodium-LICENSE.txt').is_file(), 'libsodium is in libxsime_service.so'
 for license in ('librime-BSD.txt','Boost-1.0.txt','leveldb-LICENSE.txt','marisa-trie-COPYING.md.txt',
                 'yaml-cpp-LICENSE.txt','opencc-LICENSE.txt','wubi86-LGPL-3.0.txt','pinyin_simp-APACHE-2.0.txt'):
     assert (assets/'licenses'/license).read_bytes()==(ROOT.parent/'ios/Licenses'/license).read_bytes(),license
@@ -51,17 +52,19 @@ assert (assets/'licenses/RIMES-Apache-2.0.txt').read_bytes()==(ROOT.parents[1]/'
 for source,name in [('NOTICE','RIMES-NOTICE.txt'),('OfficialPlugins/NOTICE','RIMES-Plugins-NOTICE.txt')]:
     assert (assets/'licenses'/name).read_bytes()==(ROOT.parents[1]/source).read_bytes(),name
 for abi in ('arm64-v8a','x86_64'):
-    lib=ROOT/'app/build/generated/rime/jniLibs'/abi/'librimes_jni.so'
-    assert hashlib.sha256(lib.read_bytes()).hexdigest()==receipt['libraries'][abi],abi
-    data=lib.read_bytes(); assert data[:6]==b'\x7fELF\x02\x01'
-    offset=struct.unpack_from('<Q',data,32)[0]
-    size,count=struct.unpack_from('<HH',data,54)
-    segments=[]
-    for i in range(count):
-        p=struct.unpack_from('<IIQQQQQQ',data,offset+i*size)
-        if p[0]==1:
-            assert p[7]>=16384 and p[2]%16384==p[3]%16384,(abi,p)
-            segments.append(p[7])
-    assert segments
-    print(abi,'ELF LOAD alignment:',segments)
+    for name in ('librimes_jni.so','libxsime_service.so'):
+        lib=ROOT/'app/build/generated/rime/jniLibs'/abi/name
+        data=lib.read_bytes()
+        assert hashlib.sha256(data).hexdigest()==receipt['libraries'][abi][name],(abi,name)
+        assert data[:6]==b'\x7fELF\x02\x01'
+        offset=struct.unpack_from('<Q',data,32)[0]
+        size,count=struct.unpack_from('<HH',data,54)
+        segments=[]
+        for i in range(count):
+            p=struct.unpack_from('<IIQQQQQQ',data,offset+i*size)
+            if p[0]==1:
+                assert p[7]>=16384 and p[2]%16384==p[3]%16384,(abi,name,p)
+                segments.append(p[7])
+        assert segments
+        print(abi,name,'ELF LOAD alignment:',segments)
 print('PASS: precompiled resources, schemas, licenses, ABI libraries and 16 KB ELF alignment')

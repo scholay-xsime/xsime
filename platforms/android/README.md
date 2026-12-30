@@ -24,12 +24,46 @@ Four pages sit at the bottom, as on the iPhone:
   and Capsule get their segments when they do something on Android.
 - **设置 (Settings)**: default scheme, Rime scheme import with per-scheme
   switches, typing habits, layouts and skins, AI services, data management.
-- **我的 (Me)**: updates, privacy and licenses. The place for the account.
+- **我的 (Me)**: the account, updates, privacy and licenses.
 
 The keyboard and main app share validated preferences. Nine-key selects Pinyin;
 another Chinese scheme returns it to QWERTY. Selecting a regular scheme exits
 chord mode. The demonstration AI (Mock) exists in debug builds only; a release
 without a configured AI service says so instead of answering.
+
+## Account and 犀术AI
+
+Signing in is optional. Typing, dictionaries and one's own AI service work without
+it, offline, and when the account's store cannot be opened. 服务与账号 shows the
+membership, what is left of 犀术AI, the switch 帮助改进犀术AI, signing out and
+deleting the account.
+
+- [Shared/ServiceCore](../../Shared/ServiceCore/README.md) does the work, as
+  `libxsime_service.so`. [UserAccount](app/src/main/java/org/scholay/rimes/android/UserAccount.java)
+  owns its one object, in the main process, which the app and the keyboard share.
+  It is loaded on a background thread when the app is opened or 犀术AI is asked,
+  never by the keyboard starting or by typing.
+- [BuiltInAi](app/src/main/java/org/scholay/rimes/android/BuiltInAi.java) is what
+  the keyboard reads: whether 犀术AI is there and whether it is the service in use.
+  It holds no name, address or token. A service with a key of one's own that was
+  enabled before signing in stays the one in use until the user chooses.
+- The browser returns through `xsime://sign-in`. An answer without a sign-in that
+  waits for it does nothing.
+- Translation uses the offline dictionary, or one's own service, which goes on translating while 犀术AI does the rest.
+- Tokens are in `no_backup/service/secrets`, encrypted with a Keystore key.
+
+A debug build can use a practice service on the developer's machine instead of the
+official one. A release build cannot, and only debug builds may use plain HTTP, to
+`127.0.0.1` alone:
+
+```sh
+./gradlew -PxsimePracticeService=http://127.0.0.1:18850 :app:assembleDebug
+adb reverse tcp:18850 tcp:18850
+```
+
+The instrumentation mode `account` needs no service: it brings an invented one
+along. With `-e pictures <folder>` it saves a picture of each page in the app's
+external files.
 
 ## Typing figures
 
@@ -278,8 +312,8 @@ Entries can be deleted or cleared and tapped into Buffer; no AI or host insertio
 runs automatically. Private fields cannot view, collect or insert the history.
 This is local explicit collection, not a background clipboard history or sync service.
 The INTERNET
-permission serves explicitly configured and invoked online AI and user-requested
-official plugin downloads.
+permission serves explicitly configured and invoked online AI, user-requested
+official plugin downloads, and the account of a user who has signed in.
 Turning learning off preserves existing data and uses precompiled schema variants
 with `enable_user_dict: false`. A live setting change settles unfinished raw code
 through the current route, preserves confirmed Buffer blocks, and switches the

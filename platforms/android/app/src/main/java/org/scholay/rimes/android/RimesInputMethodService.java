@@ -75,6 +75,7 @@ public final class RimesInputMethodService extends InputMethodService {
         resetEngine(); render();
     });
     private BufferPluginExecutor.Job pluginJob;
+    private org.scholay.xsime.service.ServiceCore.Cancellation builtInJob;
     private Runnable translationPending;
     private BufferSession.Capture translationSource;
     private String translationSourceDirection;
@@ -389,6 +390,11 @@ public final class RimesInputMethodService extends InputMethodService {
         if(AssistantSettings.KEY.equals(key)) { invalidatePlugin(); pluginResultAuthorization=null; if(AssistantSettings.isPreset(activePlugin) && assistants.snapshot().preset(activePlugin)==null) { activePlugin=null; pluginSession.clear(); } render(); return; }
         if(OpenAiSettings.KEY.equals(key)) {
             cometProfile=cometSettings.snapshot(); invalidatePlugin(); render(); return;
+        }
+        if(BuiltInAi.KEY.equals(key)) {
+            OpenAiSettings.Snapshot next=cometSettings.snapshot(); boolean same=next.builtIn==cometProfile.builtIn; cometProfile=next;
+            // What went wrong stays to be read; an answer or a question belongs to the service that was in use.
+            if(!same && pluginSession.snapshot(buffer).status!=PluginSession.Status.ERROR) invalidatePlugin(); render(); return;
         }
         if(KeyboardSettings.KEY_ASSOCIATIONS.equals(key)) { associationsEnabled=settings.associations(); breakAssociations(); render(); return; }
         if(KeyboardSettings.KEY_ASSOCIATION_RESET.equals(key)) {
@@ -1291,6 +1297,7 @@ public final class RimesInputMethodService extends InputMethodService {
     private void cancelPlugin() {
         if(translationPending!=null) { main.removeCallbacks(translationPending); translationPending=null; }
         if(pluginJob!=null) { pluginJob.cancel(); pluginJob=null; }
+        if(builtInJob!=null) { builtInJob.cancel(); builtInJob=null; }
     }
     private void invalidatePlugin() { cancelPlugin(); pluginSession.invalidate(); translationSource=null; }
     /** Debounce confirmed Buffer edits; the worker still checks source revision and editor lease. */
@@ -1326,12 +1333,13 @@ public final class RimesInputMethodService extends InputMethodService {
     }
     private String pluginStatus(PluginSession.Snapshot state) {
         if(cometProfile.remote(activePlugin)) {
+            OpenAiSettings.Snapshot profile=cometProfile.forPlugin(activePlugin);
             if(state.status==PluginSession.Status.ERROR) return state.message;
-            return state.status==PluginSession.Status.RUNNING?"AI 生成中… · 点停止可取消":"AI · "+cometProfile.model+("translate".equals(activePlugin)?" · 输入后自动翻译":" · 点执行");
+            return state.status==PluginSession.Status.RUNNING?"AI 生成中… · 点停止可取消":profile.builtIn?"犀术AI · 点执行":"AI · "+profile.model+("translate".equals(activePlugin)?" · 输入后自动翻译":" · 点执行");
         }
         if(state.status==PluginSession.Status.RUNNING) return activePlugin.equals("translate")?"本机词典查译中…":"Mock 生成中…";
         if(state.status==PluginSession.Status.ERROR) return state.message;
-        if(!"translate".equals(activePlugin) && !aiMockEnabled) return "还没有 AI 服务 · 在犀术IME 的“AI 服务”里填写";
+        if(!"translate".equals(activePlugin) && !aiMockEnabled) return cometSettings.account().signedIn?"在犀术IME 的“AI 服务”里添加后就能用":"登录后就能用 · 在犀术IME 首页登录";
         return activePlugin.equals("translate")?"本机中英词典 · 输入后自动翻译":"OpenAI 格式 Mock · 点执行生成";
     }
     private void runOrCancelPlugin() {
@@ -1359,19 +1367,24 @@ public final class RimesInputMethodService extends InputMethodService {
         } catch(Exception refused) { pluginSession.fail(request,buffer,refused.getMessage()==null?"插件内容不可用":refused.getMessage()); render(); return; }
         org.scholay.rimes.core.TextArt picture=online && "art".equals(request.plugin)?options.art():null;
         render();
-        pluginJob=pluginExecutor.run(AssistantSettings.basePlugin(request.plugin),request.source.text,translationDirection,cometProfile,own,new BufferPluginExecutor.Listener() {
+        BufferPluginExecutor.Listener listener=new BufferPluginExecutor.Listener() {
             public void onUpdate(String text,boolean complete) { main.post(() -> {
                 if(!epoch.current(ticket) || connection!=target || !ownsTarget() || privateField || !pluginAllowed()
                         || !authorization.equals(pluginGrant(request.plugin))) return;
-                if(pluginSession.update(request,buffer,complete && picture!=null?String.join("\n",picture.normalize(text)):text,complete)) { if(pluginSession.snapshot(buffer).status==PluginSession.Status.ERROR) cancelPlugin(); else if(complete) pluginJob=null; render(); }
+                if(pluginSession.update(request,buffer,complete && picture!=null?String.join("\n",picture.normalize(text)):text,complete)) { if(pluginSession.snapshot(buffer).status==PluginSession.Status.ERROR) cancelPlugin(); else if(complete) endJob(); render(); }
             }); }
             public void onFailure(String message) { main.post(() -> {
                 if(!epoch.current(ticket) || connection!=target || !ownsTarget() || privateField || !pluginAllowed()
                         || !authorization.equals(pluginGrant(request.plugin))) return;
-                if(pluginSession.fail(request,buffer,message)) { pluginJob=null; render(); }
+                if(pluginSession.fail(request,buffer,message)) { endJob(); render(); }
             }); }
-        });
+        };
+        String base=AssistantSettings.basePlugin(request.plugin),rules=own;
+        OpenAiSettings.Snapshot profile=cometProfile.forPlugin(base);
+        if(profile.builtIn && online) builtInJob=UserAccount.of(this).ask(request.source.text,() -> rules==null?officialPlugins.instruction(base):rules,listener);
+        else pluginJob=pluginExecutor.run(base,request.source.text,translationDirection,profile,own,listener);
     }
+    private void endJob() { pluginJob=null; builtInJob=null; }
     private boolean pluginInstalled(String id) { return officialPlugins.enabled(AssistantSettings.basePlugin(id)) && (!AssistantSettings.isPreset(id) || assistants.snapshot().preset(id)!=null); }
     private String pluginGrant(String id) { String grant=officialPlugins.grant(AssistantSettings.basePlugin(id)); return grant==null?null:grant+(AssistantSettings.isPreset(id)?":"+assistants.revision():""); }
     private boolean pluginAllowed() { return pluginInstalled(activePlugin) && ("translate".equals(activePlugin) || cometProfile.enabled || aiMockEnabled); }

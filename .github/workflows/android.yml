@@ -3,7 +3,7 @@ name: Android checks
 on:
   pull_request:
     branches: [main]
-    paths: ['OfficialPlugins', 'plugins.lock.json', 'scripts/prepare-official-plugins.py', 'LICENSE', 'Shared/InputHabits/**', 'Shared/AppUpdate/**', 'Shared/Tests/RimesCoreTests/Fixtures/punctuation-layout.tsv', 'platforms/android/**', 'scripts/input-schemes/repair-rime-table.py', 'platforms/ios/dependencies.lock.json', 'platforms/ios/scripts/pinned_download.py', 'platforms/ios/Resources/EngineData/**', 'platforms/ios/Licenses/**', '.github/workflows/android.yml']
+    paths: ['OfficialPlugins', 'plugins.lock.json', 'scripts/prepare-official-plugins.py', 'LICENSE', 'Shared/InputHabits/**', 'Shared/AppUpdate/**', 'Shared/ServiceCore/**', 'platforms/windows/native/third_party/**', 'Shared/Tests/RimesCoreTests/Fixtures/punctuation-layout.tsv', 'platforms/android/**', 'scripts/input-schemes/repair-rime-table.py', 'platforms/ios/dependencies.lock.json', 'platforms/ios/scripts/pinned_download.py', 'platforms/ios/Resources/EngineData/**', 'platforms/ios/Licenses/**', '.github/workflows/android.yml']
   push:
     branches: [main]
   workflow_call:
@@ -157,6 +157,10 @@ jobs:
           adb -s emulator-5554 shell am instrument -w -r -e mode official-plugins org.scholay.rimes.android.debug.test/org.scholay.rimes.android.EngineInstrumentation | tee .native/official-plugins.log
           grep -Fq 'PASS official plugin checks=' .native/official-plugins.log
           grep -Fq 'INSTRUMENTATION_CODE: -1' .native/official-plugins.log
+          # Signing in, the account's pages and 犀术AI against a service inside the test itself.
+          adb -s emulator-5554 shell am instrument -w -r -e mode account org.scholay.rimes.android.debug.test/org.scholay.rimes.android.EngineInstrumentation | tee .native/account.log
+          grep -Fq 'PASS account checks=' .native/account.log
+          grep -Fq 'INSTRUMENTATION_CODE: -1' .native/account.log
           python3 ../../scripts/input-schemes/fetch_fixture.py .native/wanxiang-original.zip
           adb -s emulator-5554 shell run-as org.scholay.rimes.android.debug mkdir -p cache
           # Stream the unchanged archive as the debuggable app's own UID;

@@ -233,7 +233,7 @@ final class AppSettingsContract {
         // Nothing that does not work on Android yet is offered.
         for(String name:new String[]{"hub","settings","me"}) {
             tab(name); String shown=main(() -> allText(activity.getWindow().getDecorView()));
-            for(String absent:new String[]{"登录","我的设备","同步","信箱","胶囊","RIMES"}) check(!shown.contains(absent),"page "+name+" does not offer "+absent);
+            for(String absent:new String[]{"我的设备","同步","信箱","胶囊","RIMES"}) check(!shown.contains(absent),"page "+name+" does not offer "+absent);
         }
         tab("home");
     }
