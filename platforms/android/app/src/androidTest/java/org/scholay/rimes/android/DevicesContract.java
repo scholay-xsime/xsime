@@ -182,7 +182,7 @@ class DevicesContract extends UserAccountContract {
             press("keyboard.inbox"); until("the texts",() -> keyText("keyboard.devices").contains("从电脑来的一句话")); until("seen",() -> account.inbox().unread()==0); picture("18-keyboard-inbox"); check(written().isEmpty(),"nor when the list is open");
             press("keyboard.devices.text"); until("the list is closed",() -> key("keyboard.devices")==null); check(written().isEmpty(),"picking it only fills the Buffer"); picture("19-keyboard-picked");
             // No computer to send to: the plane key inserts, as it always did.
-            press("插入"); until("now it is in the field",() -> written().equals("从电脑来的一句话")); check(account.devices().transfers.isEmpty(),"and nothing was sent");
+            press(context.getString(R.string.insert_next)); until("now it is in the field",() -> written().equals("从电脑来的一句话")); check(account.devices().transfers.isEmpty(),"and nothing was sent");
             // The service hangs. Every key goes on.
             CountDownLatch hold=new CountDownLatch(1); site.hold=hold; account.refreshDevices(); SystemClock.sleep(200); openInbox(); check(EngineWorker.QUEUE.submit(() -> true).get(2,TimeUnit.SECONDS),"typing goes on while the service does not answer"); press("keyboard.devices.close"); hold.countDown(); site.hold=null;
         } catch(AssertionError failed) { picture("failed"); throw failed; } finally { UserAccount open=UserAccount.of(context); finish(open); }

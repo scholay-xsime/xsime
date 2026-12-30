@@ -67,7 +67,7 @@ final class DeviceTransferContract extends DevicesContract {
     /** Through the app's own page, with the code as the camera would give it. */
     private void pair(String pictureName) throws Exception {
         tap("settings.tab.me"); if(find("devices.rename")==null) tap("me.devices"); until("can pair",() -> find("devices.pair")!=null && find("devices.pair").isEnabled()); tap("devices.pair"); DevicePages pages=devices(); String code=code(); instrumentation.runOnMainSync(() -> pages.ask(code));
-        eventually("the computer asks",() -> now().getJSONObject("pairing").getString("state").equals("asking")); until("the phone says what to do",() -> text().contains("请在电脑上点“允许”")); if(pictureName!=null) picture(pictureName+"-allow");
+        eventually("the computer asks",() -> now().getJSONObject("pairing").getString("state").equals("asking")); until("the phone says what to do",() -> (text().contains("请在电脑上点“允许”") || text().contains("Choose Allow on the computer"))); if(pictureName!=null) picture(pictureName+"-allow");
         computer("allow"); until("paired",() -> find("pairing.done")!=null); if(pictureName!=null) picture(pictureName+"-paired"); tap("pairing.done"); until("a computer to send to",() -> phone.devices().computers.size()==1); computer("close");
     }
 
@@ -79,7 +79,7 @@ final class DeviceTransferContract extends DevicesContract {
     private void codes() throws Exception {
         // The computer has closed it. Nobody answers, and after five minutes the phone says why.
         String old=code(); computer("close"); phone.scan(old,() -> {}); until("waiting for a computer that shows it no longer",() -> phone.devices().pairing.equals("waiting"));
-        if(slow) { long end=SystemClock.elapsedRealtime()+330_000; while(!phone.devices().pairing.equals("failed") && SystemClock.elapsedRealtime()<end) SystemClock.sleep(1000); check(phone.devices().pairing.equals("failed") && phone.devices().pairingFailure.contains("过期"),"an expired code is said to be: "+phone.devices().pairing+" "+phone.devices().pairingFailure); }
+        if(slow) { long end=SystemClock.elapsedRealtime()+330_000; while(!phone.devices().pairing.equals("failed") && SystemClock.elapsedRealtime()<end) SystemClock.sleep(1000); check(phone.devices().pairing.equals("failed") && (phone.devices().pairingFailure.contains("过期") || phone.devices().pairingFailure.contains("expired")),"an expired code is said to be: "+phone.devices().pairing+" "+phone.devices().pairingFailure); }
         check(phone.devices().recipients==0,"nobody is trusted"); phone.closePairing(); until("closed",() -> phone.devices().pairing.equals("idle"));
         // One character read wrongly.
         String wrong=code(); int at=wrong.length()-6; phone.scan(wrong.substring(0,at)+(wrong.charAt(at)=='A'?'B':'A')+wrong.substring(at+1),() -> {}); until("a code with a mistake",() -> !phone.devices().pairing.equals("idle")); SystemClock.sleep(2000); check(phone.devices().recipients==0 && !now().getJSONObject("pairing").getString("state").equals("asking"),"the computer asks nobody, the phone is "+phone.devices().pairing); phone.closePairing(); computer("close"); until("closed again",() -> phone.devices().pairing.equals("idle"));
