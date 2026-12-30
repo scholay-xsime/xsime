@@ -11,7 +11,7 @@ is no user interface here. This page is for whoever builds one.
 | The site: account, AI, the devices' routes | `service_client`, `service_ai`, `site_cloud` |
 | One sign-in shared by several processes | `service_account`, `file_lock`, `machine_store` |
 | This device's part: queue, stream, receipts, sync, storage | `device_link`, `device_link_sync`, `device_storage`, `private_file` |
-| What a page needs | `service_account_model`, `service_text`, `device_link_text` |
+| What a page needs | `service_account_model`, `service_text`, `device_link_text`, `qr_code` |
 | **All of it together: start here** | **`user_service`**, and `service_bridge` for a page in another language |
 | Systems | `adapters/` |
 
@@ -124,7 +124,7 @@ answer.
 | `pairing.kind` | On the computer | On the phone |
 | --- | --- | --- |
 | `Idle` | `PairingSteps`, a button for `ShowCode()` | a button for the camera, then `Scan(text)` |
-| `Showing` | `code` as a QR code until `until` | |
+| `Showing` | `MakeQrCode(code)` until `until` | |
 | `Asking` | `PairingQuestion` and `PairingConsequences`; `AllowPairing()` or `DeclinePairing()` | |
 | `Confirming` | 等待手机确认 | |
 | `Waiting` | | wait for the computer; `ClosePairing()` gives up |
@@ -132,6 +132,9 @@ answer.
 
 Call `ClosePairing()` when the page goes while it is `Showing` or `Asking`: a code that is not on
 the screen is void. 允许 must not be the button that Return presses.
+
+`MakeQrCode` gives the modules and draws nothing. Draw them black on white with four modules of white
+all round, whatever the theme, and each as a whole number of pixels.
 
 **Texts.** `Send(text, device, title)` for one of `State().Recipients()`. It throws
 `DeviceSendError`, worded by `Sending`, only for what cannot be sent at all. After that the text is
