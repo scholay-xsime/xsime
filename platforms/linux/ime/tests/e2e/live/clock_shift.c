@@ -1,5 +1,6 @@
 // Preloaded by a test into one program: moves its steady clock forward by the
 // milliseconds in a shared file, so that a 60 second limit needs no 60 seconds.
+// With XSIME_CLOCK_WALL its other clocks go along, as when the computer sleeps.
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <errno.h>
@@ -12,6 +13,7 @@
 #include <unistd.h>
 
 static const volatile long long *g_shift;
+static int g_wall;
 
 __attribute__((constructor)) static void Open(void) {
     const char *program = getenv("XSIME_CLOCK_PROGRAM");
@@ -22,6 +24,7 @@ __attribute__((constructor)) static void Open(void) {
     void *map = mmap(NULL, sizeof(long long), PROT_READ, MAP_SHARED, file, 0);
     close(file);
     if (map != MAP_FAILED) g_shift = map;
+    g_wall = getenv("XSIME_CLOCK_WALL") != NULL;
 }
 
 static void Move(struct timespec *time, long long milliseconds) {
@@ -35,7 +38,7 @@ int clock_gettime(clockid_t clock, struct timespec *time) {
     static int (*real)(clockid_t, struct timespec *);
     if (!real) real = dlsym(RTLD_NEXT, "clock_gettime");
     const int result = real(clock, time);
-    if (!result && clock == CLOCK_MONOTONIC && g_shift) Move(time, *g_shift);
+    if (!result && g_shift && (clock == CLOCK_MONOTONIC || (g_wall && (clock == CLOCK_REALTIME || clock == CLOCK_BOOTTIME)))) Move(time, *g_shift);
     return result;
 }
 

@@ -183,6 +183,7 @@ struct Settings {
                        auto *self = static_cast<Settings *>(p);
                        self->alive->store(false);
                        self->capsule_sync.reset();
+                       if (self->account_pane) self->account_pane->OutOfSight();
                        self->account_pane.reset();
                        self->chord_pane.reset();
                        self->statistics_pane.reset();
@@ -292,6 +293,9 @@ struct Settings {
     statistics_pane.reset();
     practice_pane.reset();
     capsule_sync.reset();
+    using rimes::account::AccountPane;
+    // The same page may only be drawn anew.
+    if (account_pane && (next != "core.account" || AccountPane::PageNamed(page) != account_pane->Shown())) account_pane->OutOfSight();
     account_pane.reset();
     lexicon_pane.reset();
     if (lexicon_review && !packages.Inspect(rimes::lexicon::kPluginID).enabled) lexicon_review.reset();
@@ -371,7 +375,7 @@ struct Settings {
       }, [this](const std::string& text) { Message(text); });
       Add(body, lexicon_pane->Widget());
     } else if (route == "core.account") {
-      account_pane = std::make_unique<rimes::account::AccountPane>(GTK_WINDOW(window), rimes::account::AccountPane::Host{
+      account_pane = std::make_unique<rimes::account::AccountPane>(GTK_WINDOW(window), rimes::account::AccountPane::PageNamed(subpage), rimes::account::AccountPane::Host{
           [this] { return UseOfBuiltInAI(saved, [this](const std::string& id) { return packages.Inspect(id).enabled; }); },
           [this] { Try([&] { auto next = saved; UseBuiltInAI(next); Save(next); }); },
           [this] { Select("core.plugins", "buffer-plugins"); },

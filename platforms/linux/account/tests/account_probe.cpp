@@ -3,6 +3,7 @@
 #include "account_client.hpp"
 #include "ai_plugins.hpp"
 #include "built_in_ai.hpp"
+#include "qr_code.hpp"
 #include <algorithm>
 #include <iostream>
 #include <poll.h>
@@ -22,8 +23,19 @@ int main(int count, char** words) {
         cancelled = true;
     }).detach();
     const auto& what = arguments.at(0);
+    if (what == "qr") { // the code of a text, row by row
+        const auto code = xsime::service::MakeQrCode(arguments.at(1));
+        Json rows = Json::array();
+        for (int y = 0; code && y < code->size; ++y) {
+            Json row = Json::array();
+            for (int x = 0; x < code->size; ++x) row.push_back(code->At(x, y));
+            rows.push_back(row);
+        }
+        Say(rows);
+        return 0;
+    }
     if (what == "watch") {
-        const bool is_there = account::Watch(cancelled, [](const Json& message) { Say(message); });
+        const bool is_there = account::Watch(cancelled, [](const Json& message) { Say(message); }, arguments.size() > 1 ? arguments[1] : "account");
         Say({{"ended", is_there}});
         return 0;
     }

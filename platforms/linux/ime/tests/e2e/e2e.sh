@@ -146,8 +146,11 @@ if command -v xvfb-run >/dev/null && command -v xfwm4 >/dev/null && command -v x
         echo "==> signing in, and 犀术AI in the real Buffer window"
         dbus-run-session --config-file="$IME_ROOT/tests/portal_fixture_bus.conf" -- \
             xvfb-run -a -s "-screen 0 1280x900x24" /usr/bin/python3 "$IME_ROOT/../account/tests/account_buffer_test.py" "$BUILD_DIR" "$STAGE_DIR/shared"
+        echo "==> texts between this computer and a phone: Buffer, Mailbox, Capsule"
+        dbus-run-session --config-file="$IME_ROOT/tests/portal_fixture_bus.conf" -- \
+            xvfb-run -a -s "-screen 0 1280x900x24" /usr/bin/python3 "$IME_ROOT/../account/tests/devices_desktop_test.py" "$BUILD_DIR" "$STAGE_DIR/shared"
     else
-        echo "skip: gnome-keyring-daemon not installed; 犀术AI was not tried in the Buffer window"
+        echo "skip: gnome-keyring-daemon not installed; 犀术AI and texts for a phone were not tried in the windows"
     fi
 else
     echo "skip: xvfb-run, xfwm4 or xdotool not installed; the Buffer window was not pressed"

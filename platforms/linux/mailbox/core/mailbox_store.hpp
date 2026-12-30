@@ -14,6 +14,7 @@ struct Snapshot {
     std::string revision;
 };
 std::string Module(const Json& thread);
+bool FromDevice(const Json& source); // a text from one of the user's own devices
 bool WrittenByAI(const Json& thread, const Json& message); // an answer of a connector, not a note or outside message
 std::string Title(const Json& thread);
 std::string Preview(const Json& thread);
@@ -38,6 +39,12 @@ class Store {
     Json ReceiveGateway(const Json& source, const std::string& title, const std::string& body,
                         const std::string& format, const std::string& nonce = "",
                         const std::string& digest = "");
+    // A text that one of the user's own devices sent. `id` names the thread, so that the same text
+    // arriving twice is one receipt. Where it does not fit, nothing is thrown and nothing changes.
+    // Many wait: there is room as soon as some were read. Full: only when something is deleted.
+    enum class DeviceReceipt { Stored, TooLarge, ManyWait, Full };
+    DeviceReceipt ReceiveDevice(const std::string& id, const std::string& device, const std::string& name,
+                                const std::string& title, const std::string& body);
     Json ImportTerminalResult(const std::string& session, const std::string& source,
                               const std::string& title, const std::string& body,
                               const std::string& png = "");
@@ -78,7 +85,8 @@ class Store {
   private:
     Json CreateReceipt(const Json& source, const std::string& title, const std::string& body,
                        const std::string& module, const std::string& png, const std::string& format,
-                       const Json& gateway, const std::string& terminal_session = "");
+                       const Json& gateway, const std::string& terminal_session = "",
+                       const std::string& id = "");
     Snapshot Load() const;
     void Save(Json document) const;
     Json Change(const std::string& id, const std::string& expected,

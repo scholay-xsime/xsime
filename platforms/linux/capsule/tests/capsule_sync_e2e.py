@@ -39,7 +39,15 @@ def alive(pid):
 
 
 def tree(path):
-    return {str(p.relative_to(path)): p.read_bytes() for p in sorted(Path(path).rglob("*")) if p.is_file()}
+    """What is there now. A helper may be at work: a file on its way gets its real name between the list and the reading."""
+    found = {}
+    for file in sorted(Path(path).rglob("*")):
+        try:
+            if file.is_file():
+                found[str(file.relative_to(path))] = file.read_bytes()
+        except FileNotFoundError:
+            pass
+    return found
 
 
 class Computer:
@@ -51,8 +59,7 @@ class Computer:
         self.env = {k: v for k, v in os.environ.items() if not k.startswith(("RIMES_", "XDG_"))}
         self.env.update(HOME=str(self.home), XDG_DATA_HOME=str(self.data), XDG_CONFIG_HOME=str(self.home / "config"),
                         XDG_CACHE_HOME=str(self.home / "cache"), XDG_RUNTIME_DIR=str(self.home / "run"),
-                        RIMES_CAPSULE_HEADLESS="1", RIMES_CAPSULE_SYNC=helper, RIMES_CAPSULE_SYNC_EVERY_MS="600",
-                        RIMES_CAPSULE_SYNC_QUIET_MS="1000", **more)
+                        RIMES_CAPSULE_HEADLESS="1", RIMES_CAPSULE_SYNC=helper, RIMES_CAPSULE_SYNC_EVERY_MS="600", **more)
         self.library = self.data / "rimes/capsule"
         self.settings = self.data / "rimes/capsule-sync"
         self.process = None
@@ -435,7 +442,9 @@ class CloudFolder(unittest.TestCase):
 
     def test_hanging_folder(self):
         flag = self.root / "hang"
-        a = self.computer("a", helper=HANGING, XSIME_TEST_HANG=str(flag))
+        a = self.computer("a", helper=HANGING, XSIME_TEST_HANG=str(flag),
+                          # Only here: a busy machine is silent for a second too.
+                          RIMES_CAPSULE_SYNC_QUIET_MS="1000")
         a.store("put", "一", "一")
         self.assertEqual(a.choose(self.cloud)["error"], "")
         a.synced_after()

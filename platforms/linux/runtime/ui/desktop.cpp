@@ -506,6 +506,13 @@ GtkWidget *Icon(const std::string &name, int size) {
           cairo_close_path(cr);
           cairo_fill(cr);
           line(10, 14, 18, 6);
+        } else if (icon == "iphone") {
+          constexpr double left = 6, top = 2, right = 18, bottom = 22, r = 3;
+          cairo_new_sub_path(cr);
+          cairo_arc(cr, right - r, top + r, r, -M_PI / 2, 0); cairo_arc(cr, right - r, bottom - r, r, 0, M_PI / 2);
+          cairo_arc(cr, left + r, bottom - r, r, M_PI / 2, M_PI); cairo_arc(cr, left + r, top + r, r, M_PI, 3 * M_PI / 2);
+          cairo_close_path(cr);
+          line(10, 18.5, 14, 18.5);
         } else if (icon == "sparkles") {
           line(12, 2, 14, 9);
           cairo_line_to(cr, 22, 12);
