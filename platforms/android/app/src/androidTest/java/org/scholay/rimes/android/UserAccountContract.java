@@ -85,9 +85,11 @@ class UserAccountContract {
         try(PracticeSite site=new PracticeSite()) {
             UserAccount account=account(site.address,folder()); account.load(); until("loaded",() -> account.state().loaded); AtomicInteger opened=new AtomicInteger(); UserAccount.Browser browser=page -> { opened.incrementAndGet(); return true; };
             account.signIn(browser); until("waiting",() -> account.state().signingIn() && opened.get()==1); account.signIn(browser); SystemClock.sleep(200); check(opened.get()==1,"a second tap opens no second page");
-            account.cancelSignIn(); until("called off",() -> !account.state().signingIn()); check(!account.state().signedIn() && account.state().error==null && site.requests.isEmpty(),"cancelling leaves no trace");
+            account.cancelSignIn(); until("called off",() -> !account.state().signingIn() && !account.state().busy); check(!account.state().signedIn() && account.state().error==null && site.requests.isEmpty(),"cancelling leaves no trace");
             // The user said no on the page itself.
-            account.signIn(page -> { account.answer("xsime://sign-in?state="+Uri.encode(Uri.parse(page).getQueryParameter("state"))+"&error=access_denied"); return true; });
+            // Only once the page is open: before that nobody is signing in either.
+            AtomicReference<String> refused=new AtomicReference<>(); account.signIn(page -> { refused.set(page); return true; }); until("the page is open",() -> refused.get()!=null && account.state().signingIn());
+            account.answer("xsime://sign-in?state="+Uri.encode(Uri.parse(refused.get()).getQueryParameter("state"))+"&error=access_denied");
             until("refused on the page",() -> !account.state().signingIn() && !account.state().busy); check(!account.state().signedIn() && !note().signedIn,"nobody is signed in after a no");
             account.signIn(page -> false); until("no browser",() -> account.state().error!=null); check(!account.state().signedIn(),"without a browser nobody is signed in"); signIn(account); check(account.state().error==null,"the next try works"); account.close(); reset();
         }
