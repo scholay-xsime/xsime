@@ -31,7 +31,7 @@ final class BufferPasteButton: UIControl {
         pasteConfiguration = UIPasteConfiguration(acceptableTypeIdentifiers: [UTType.text.identifier])
         native.target = self; native.isHidden = true
         native.accessibilityLabel = L("粘贴剪贴板文字", "Paste clipboard text")
-        native.accessibilityHint = L("插入 Buffer 当前光标位置", "Insert at the Buffer cursor")
+        native.accessibilityHint = L("插入缓冲区当前光标位置", "Insert at the Buffer cursor")
         access.setImage(UIImage(systemName: "doc.on.clipboard"), for: .normal)
         access.setPreferredSymbolConfiguration(UIImage.SymbolConfiguration(pointSize: 13, weight: .regular), forImageIn: .normal)
         access.accessibilityLabel = native.accessibilityLabel

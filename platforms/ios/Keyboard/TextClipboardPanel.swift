@@ -45,7 +45,7 @@ final class TextClipboardPanel: UIView, UITableViewDataSource, UITableViewDelega
         var content = cell.defaultContentConfiguration(); content.text = String(entry.text.prefix(140))
         content.textProperties.numberOfLines = 3; content.textProperties.font = .systemFont(ofSize: 13); cell.contentConfiguration = content
         cell.accessibilityIdentifier = "keyboard.clipboard.entry.\(entry.id)"
-        cell.accessibilityHint = L("点按加入 Buffer", "Tap to add to Buffer")
+        cell.accessibilityHint = L("点按加入缓冲区", "Tap to add to Buffer")
         let remove = UIButton(type: .system); remove.frame.size = CGSize(width: 36, height: 40)
         remove.setImage(UIImage(systemName: "trash"), for: .normal)
         remove.accessibilityLabel = L("删除剪贴板条目", "Delete clipboard entry")

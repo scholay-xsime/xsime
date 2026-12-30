@@ -136,6 +136,7 @@ struct RibbonItem: Equatable {
 /// An icon in the ribbon. Its name is what VoiceOver reads.
 final class RibbonButton: UIControl {
     let item: RibbonItem
+    var selectedInk: UIColor? { didSet { apply() } }
     private let icon = UIImageView()
     init(_ item: RibbonItem) {
         self.item = item
@@ -154,7 +155,7 @@ final class RibbonButton: UIControl {
     private func apply() {
         let accent = tintColor ?? .systemBlue
         backgroundColor = isSelected ? accent : .clear
-        icon.tintColor = isSelected ? KeyboardPalette.contrastingInk(on: accent) : .label
+        icon.tintColor = isSelected ? selectedInk ?? KeyboardPalette.contrastingInk(on: accent) : .label
         accessibilityTraits = isSelected ? [.button, .selected] : .button
     }
     override func layoutSubviews() { super.layoutSubviews(); icon.frame = bounds }
@@ -172,6 +173,7 @@ final class PanelRibbon: UIView {
     private(set) var settingsButton: RibbonButton?
     private var items: [RibbonItem] = [], settings: RibbonItem?
     private(set) var selected: String?
+    var selectedInk: UIColor? { didSet { (buttons + [settingsButton].compactMap { $0 }).forEach { $0.selectedInk = selectedInk } } }
     override init(frame: CGRect) {
         super.init(frame: frame)
         scroll.showsVerticalScrollIndicator = false; scroll.hideEdgeEffects()
@@ -185,7 +187,7 @@ final class PanelRibbon: UIView {
             self.items = items
             buttons.forEach { $0.removeFromSuperview() }
             buttons = items.map { item in
-                let button = RibbonButton(item)
+                let button = RibbonButton(item); button.selectedInk = selectedInk
                 button.accessibilityIdentifier = "keyboard.panel.ribbon.\(item.id)"
                 button.addAction(UIAction { [weak self] _ in self?.onPress?() }, for: .touchDown)
                 button.addAction(UIAction { [weak self] _ in self?.onSelect?(item.id) }, for: .touchUpInside)

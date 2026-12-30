@@ -486,8 +486,8 @@ final class KeyboardViewController: UIInputViewController {
         }
         configureLanguageRows()
         configure(settingsButton, "") { [weak self] in guard let self else { return }; self.panelOpen && self.selectedEntry == .buffer ? self.closePanel() : self.openSettings(for: self.selectedPlugin) }
-        settingsButton.symbol("slider.horizontal.3", label: L("插件与 Buffer 设置", "Plugin and Buffer settings"))
-        settingsButton.accessibilityHint = L("打开插件与 Buffer 设置", "Open plugin and Buffer settings")
+        settingsButton.symbol("slider.horizontal.3", label: L("插件与缓冲区设置", "Plugin and Buffer settings"))
+        settingsButton.accessibilityHint = L("打开插件与缓冲区设置", "Open plugin and Buffer settings")
         configure(runButton, "") { [weak self] in self?.runSelectedPlugin() }
         runButton.symbol("play.fill", label: L("执行插件", "Run plugin"))
         shortcuts.onPress = { [weak self] in self?.surface.feedback.send(.press) }
@@ -600,7 +600,7 @@ final class KeyboardViewController: UIInputViewController {
                 self.noteTypingKey(); self.space()
             }
             key.accessibilityLabel = L("空格", "Space")
-            key.accessibilityHint = L("点按输入空格；左右滑动选词，松手上屏；上下滑动换行；按住中间 1 秒移动光标；两指从两侧向中间合拢，直接把输入框文字放入 Buffer（覆盖原有内容）；两指同时上滑打开 Buffer，下滑关闭", "Tap for space. Slide sideways to pick a word and lift to commit. Slide up or down to turn candidate lines. Hold the middle for 1 second to move the cursor. Pinch two fingers from the sides to the middle to put the field's text straight into the Buffer, replacing what it holds. Slide two fingers up to open the Buffer and down to close it.")
+            key.accessibilityHint = L("点按输入空格；左右滑动选词，松手上屏；上下滑动换行；按住中间 1 秒移动光标；两指从两侧向中间合拢，直接把输入框文字放入缓冲区（覆盖原有内容）；两指同时上滑打开缓冲区，下滑关闭", "Tap for space. Slide sideways to pick a word and lift to commit. Slide up or down to turn candidate lines. Hold the middle for 1 second to move the cursor. Pinch two fingers from the sides to the middle to put the field's text straight into the Buffer, replacing what it holds. Slide two fingers up to open the Buffer and down to close it.")
             let m = key.machine
             m.onCursorBegan = { [weak self] in self?.beginCaretDrag() ?? false }
             m.onCursorMove = { [weak self] steps in self?.moveCaret(steps) }
@@ -668,7 +668,7 @@ final class KeyboardViewController: UIInputViewController {
         customEmojiKey.symbol("face.smiling", label: L("表情", "Emoji"))
         customEmojiKey.accessibilityIdentifier = "keyboard.custom.emoji"
         configure(customBufferKey, "") { [weak self] in self?.toggleBuffer() }
-        customBufferKey.symbol("square.stack.3d.up", label: L("Buffer 开关", "Toggle Buffer"))
+        customBufferKey.symbol("square.stack.3d.up", label: L("缓冲区开关", "Toggle Buffer"))
         customBufferKey.accessibilityIdentifier = "keyboard.custom.buffer"
         configure(symbolsKey, "#+=") { [weak self] in
             guard let self else { return }; self.settle()
@@ -1583,7 +1583,7 @@ final class KeyboardViewController: UIInputViewController {
             // The legacy keyboard sits on an opaque container; the flat one on the host's translucent glass.
             view.backgroundColor = legacy ? theme.palette.background : .clear; view.tintColor = theme.palette.accent
             gapPlaceholder.backgroundColor = .clear; gapPlaceholder.ink = theme.palette.ink
-            panel.backgroundColor = theme.palette.background
+            panel.backgroundColor = theme.palette.background; panel.selectedInk = theme.palette.accentInk
             handPreview.theme = theme
             punctuationList.theme = theme; punctuationList.legacyKey = legacy
             for (action, view) in standardFunctions {
@@ -1731,7 +1731,7 @@ final class KeyboardViewController: UIInputViewController {
     }
     private func renderBuffer() {
         bufferPanel.isHidden = !bufferEnabled
-        statusLight.isHidden = !bufferEnabled || !onscreen
+        statusLight.isHidden = !bufferEnabled || !onscreen || compactBuffer
         defer { refreshMoreMenu(); refreshDefaultBuffer(); renderPanel(); refreshReturnKey() }
         guard bufferEnabled else {
             hostSnapshot = nil; captureTimer?.invalidate(); captureTimer = nil
@@ -1897,15 +1897,20 @@ final class KeyboardViewController: UIInputViewController {
         var run: Bool
         var extra: ExtraScheme?
         var panel: Bool
+        var compact: Bool
         var skin: SkinState?
         /// The candidate row's corner keys are fitted to the container when words appear or go.
         var candidates: Bool
     }
     private var laidOutState: LayoutState?
+    /// 胶囊, 信箱 and the keyboard settings need the room more than the Buffer needs its second line:
+    /// while one of them is open the Buffer is its input line alone. Its own settings leave it whole,
+    /// because what they change shows in that line.
+    private var compactBuffer: Bool { bufferEnabled && panelOpen && (clipboardPresentation != nil || keyboardSettingsOpen) }
     private func layoutState(rows: [(UIView, CGFloat)]) -> LayoutState {
         LayoutState(rows: rows.map { "\(ObjectIdentifier($0.0).hashValue):\($0.1)" }, width: view.bounds.width,
                     status: status.text, buffer: bufferEnabled, defaultBuffer: isDefaultBuffer, run: runButton.isHidden,
-                    extra: activeExtra, panel: panelOpen, skin: skinState, candidates: candidateStrip.count > 0)
+                    extra: activeExtra, panel: panelOpen, compact: compactBuffer, skin: skinState, candidates: candidateStrip.count > 0)
     }
     private func resize() {
         updateHeight()
@@ -1984,6 +1989,12 @@ final class KeyboardViewController: UIInputViewController {
             let margin = item === surface ? keyMargin : 5
             y -= rowHeight; item.frame = CGRect(x: margin, y: y, width: max(0, view.bounds.width - 2 * margin), height: rowHeight); y -= item === bottom && compactTypingKeys ? 1 : 4
         }
+        let compact = compactBuffer, lift = compact ? topUnit + Self.topGap : 0
+        if compact {
+            // The rows keep their heights, so the keyboard does not: the Buffer gives up a line and what is under it moves up.
+            bufferPanel.frame.size.height = topUnit
+            for (item, _) in rows where item !== bufferPanel && item !== surface && item !== bottom { item.frame.origin.y -= lift }
+        }
         // The prompt floats over the middle of the keys; it owns no row.
         let promptWidth = view.bounds.width - 40
         let promptSize = status.sizeThatFits(CGSize(width: promptWidth, height: .greatestFiniteMagnitude))
@@ -2007,8 +2018,16 @@ final class KeyboardViewController: UIInputViewController {
             // Default sends what you type, so the input line sits beside Send and the typing
             // readout drops below it. Plugins send their output, which stays on top.
             if isDefaultBuffer { source.frame = topLine; result.frame = bottomLine } else { result.frame = topLine; source.frame = bottomLine }
+            result.isHidden = compact
+            if compact {
+                // One line: [tool] [input] [Run] [settings] [Send].
+                toolButton.frame = CGRect(x: 0, y: 0, width: unit, height: unit)
+                settingsButton.frame = insertionSlot.frame.offsetBy(dx: -side, dy: 0)
+                runButton.frame = settingsButton.frame.offsetBy(dx: -side, dy: 0)
+                source.frame = CGRect(x: side, y: 0, width: max(0, width - 3 * side - runWidth), height: unit)
+            }
             typingStats.frame = CGRect(x: 8, y: 0, width: max(0, result.bounds.width - 16), height: unit)
-            aiMark.frame = CGRect(x: result.frame.maxX - aiMark.reservedWidth, y: result.frame.minY, width: aiMark.reservedWidth, height: unit)
+            aiMark.frame = compact ? .zero : CGRect(x: result.frame.maxX - aiMark.reservedWidth, y: result.frame.minY, width: aiMark.reservedWidth, height: unit)
             // The hold line lives on the input box alone, clipped to its rounded corners.
             holdBar.frame = source.frame; holdBar.layer.cornerRadius = source.layer.cornerRadius
             holdBar.tintColor = preferences.resolvedTheme.palette.accent; bufferPanel.bringSubviewToFront(holdBar)
@@ -2026,7 +2045,11 @@ final class KeyboardViewController: UIInputViewController {
         for button in [insertButton, sendButton, stopButton] { button.frame = insertionSlot.bounds }
         fitCornerKeys(topRow: rows.first?.0)
         // Settings cover the keys only, so the Buffer lines stay visible while choosing.
+        let panelHeight = panel.bounds.height
         panel.frame = (bottom.isHidden ? surface.frame : surface.frame.union(bottom.frame)).insetBy(dx: -5, dy: 0)
+        panel.frame.origin.y -= lift; panel.frame.size.height += lift
+        // What a panel shows is cut to its height.
+        if panelOpen, panel.bounds.height != panelHeight { renderPanel() }
         for extra in extraPanels { extra.frame = bottom.isHidden ? surface.frame : surface.frame.union(bottom.frame) }
         applyExtraScheme()
         metrics.laidOut(width: view.bounds.width, height: view.bounds.height, requestedHeight: height.constant,
@@ -2067,6 +2090,7 @@ final class KeyboardViewController: UIInputViewController {
                                 right: fit(.topRight, entries.button(.mailbox), in: candidatePanel))
         candidateStrip.expandCap.outerCorner = fit(.topRight, candidateStrip.expandCap, in: candidatePanel)
         statusLight.outerCorner = fit(.topLeft, statusLight, in: bufferPanel)
+        toolButton.outerCorner = compactBuffer ? fit(.topLeft, toolButton, in: bufferPanel) : nil
         insertButton.outerCorner = fit(.topRight, insertButton, in: bufferPanel)
         sendButton.outerCorner = insertButton.outerCorner
         stopButton.outerCorner = fit(.topRight, stopButton, in: bufferPanel)
@@ -2170,7 +2194,7 @@ final class KeyboardViewController: UIInputViewController {
                 self.bufferPanel.alpha = 1; self.bufferPanel.transform = .identity
             }
         } else if bufferEnabled {
-            if buffer.generating { status.text = L("正在生成，Buffer 暂不关闭", "Still working; the Buffer stays open"); return }
+            if buffer.generating { status.text = L("正在生成，缓冲区暂不关闭", "Still working; the Buffer stays open"); return }
             // It sinks away first and the Buffer closes as it goes, so the slide reads as putting the Buffer down.
             closeBufferAnimated()
         }
@@ -2544,9 +2568,9 @@ final class KeyboardViewController: UIInputViewController {
             guard self.bufferImportEpoch == epoch else { return }
             self.hostImportTask = nil; self.autoSuspended = wasSuspended; self.snapshotHost()
             switch outcome {
-            case .moved: self.status.text = L("已移入 Buffer", "Moved into Buffer")
+            case .moved: self.status.text = L("已移入缓冲区", "Moved into Buffer")
             case .copied: self.status.text = L("已复制可读取的文字，输入框原文保留", "Readable text copied; the original stays in the input field")
-            case .retained: self.status.text = L("文字已存入 Buffer，输入框剩余文字保留", "Text saved in Buffer; remaining text stays in the input field")
+            case .retained: self.status.text = L("文字已存入缓冲区，输入框剩余文字保留", "Text saved in Buffer; remaining text stays in the input field")
             case .changed: self.status.text = L("输入框已变化，请重新点击导入", "The input field changed; tap to import again")
             }
             self.sourceChanged(); self.render()
@@ -2724,7 +2748,7 @@ final class KeyboardViewController: UIInputViewController {
             }
         })
         shortcuts.overflowSelected = selectedPlugin.map { !entrance.contains($0) } ?? false
-        toolButton.symbol(selectedPlugin?.symbol ?? "square.stack.3d.up", label: L("工具：\(selectedPlugin?.title ?? "Buffer")", "Tool: \(selectedPlugin?.title ?? "Buffer")"))
+        toolButton.symbol(selectedPlugin?.symbol ?? "square.stack.3d.up", label: L("工具：\(selectedPlugin?.title ?? KeyboardEntry.buffer.title)", "Tool: \(selectedPlugin?.title ?? KeyboardEntry.buffer.title)"))
         refreshMoreMenu()
     }
     private func selectPlugin(_ plugin: KeyboardPlugin?) {
@@ -2822,12 +2846,12 @@ final class KeyboardViewController: UIInputViewController {
     /// Adds a text the user picked at the cursor. Only they insert it into the app.
     private func addToBuffer(_ text: String) {
         guard buffer.source.utf8.count + text.utf8.count <= Self.maximumBufferBytes else {
-            clipboardMessage = L("Buffer 已满，请先插入或清空", "Buffer is full. Insert or clear it first."); render(); return
+            clipboardMessage = L("缓冲区已满，请先插入或清空", "Buffer is full. Insert or clear it first."); render(); return
         }
         cancelRequest(); stopDefaultAutoSend(); autoSuspended = true
         buffer.insert(text); buffer.invalidateResult()
         closeClipboard(); panelOpen = false
-        status.text = L("已加入 Buffer，确认后再上屏", "Added to Buffer. Insert when ready."); render()
+        status.text = L("已加入缓冲区，确认后再上屏", "Added to Buffer. Insert when ready."); render()
     }
     private func deleteClipboard(_ id: UUID, presentation: UUID) {
         guard isCurrentClipboard(presentation), pendingPaste == nil else { return }
@@ -2869,7 +2893,7 @@ final class KeyboardViewController: UIInputViewController {
             render(); return
         }
         guard text.utf8.count <= Self.maximumBufferBytes else {
-            clipboardMessage = L("这段有 \(text.count) 字，Buffer 放不下。可以在 App 的“插件 → 信箱”里打开，复制全文。",
+            clipboardMessage = L("这段有 \(text.count) 字，缓冲区放不下。可以在 App 的“插件 → 信箱”里打开，复制全文。",
                                  "This text has \(text.count) characters, more than the Buffer holds. Open it in the app under Plugins → Inbox to copy it.")
             render(); return
         }
@@ -2897,7 +2921,7 @@ final class KeyboardViewController: UIInputViewController {
     }
     /// 信箱 › 电脑: where the plane key sends, or else why it cannot.
     private func computerSections() -> [PanelSection] {
-        let title = L("发送到电脑", "Send to computer")
+        let title = ""
         switch computerSending {
         case .hidden: return [PanelSection(title: title, note: DeviceLinkText.signInFirst(chinese: showsChinese))]
         case .blocked(_, let full): return [PanelSection(title: title, note: full)]
@@ -2924,7 +2948,7 @@ final class KeyboardViewController: UIInputViewController {
         if devices.inbox.isFull(devices.items) { return L("信箱满了。删掉一些才能继续收。", "The inbox is full. Delete some to receive more.") }
         if !canUseDevices { return L("没开“完全访问”，这里只有 App 已经收下的文字。", "Without Full Access, this shows only what the app has already received.") }
         if let problem = devices.state.problem { return deviceNote(problem) }
-        return L("点一条加入 Buffer，不会自动上屏。", "Tap a text to add it to the Buffer. Nothing is inserted by itself.")
+        return ""
     }
     private var emptyInboxNote: String {
         if !offersDevices { return DeviceLinkText.signInFirst(chinese: showsChinese) }
@@ -3070,10 +3094,9 @@ final class KeyboardViewController: UIInputViewController {
             clipboardView.update(clipboardEntries, fullAccess: canReadClipboard, enabled: pendingPaste == nil)
             panel.setRibbon([.init(id: "clipboard", title: L("剪贴板", "Clipboard"), symbol: "doc.on.clipboard")], selected: "clipboard")
             panel.show(title: L("剪贴板", "Clipboard"), sections: [
-                PanelSection(title: L("文字历史", "Text history"),
-                    note: clipboardMessage.isEmpty ? L("仅显式收录；最多 40 条。点条目加入 Buffer，不会自动上屏或联网。", "Explicit collection only, up to 40 entries. Tap an entry to add to Buffer without automatic insertion or networking.") : clipboardMessage,
-                    custom: clipboardView, customHeight: max(110, min(220, panel.bounds.height - 92)),
-                    customKey: clipboard.id.uuidString + clipboardEntries.map { $0.id.uuidString }.joined() + "\(pendingPaste != nil)|\(canReadClipboard)")
+                PanelSection(title: "", note: clipboardMessage.isEmpty ? nil : clipboardMessage,
+                    custom: clipboardView, customHeight: max(110, min(260, panel.bounds.height - (clipboardMessage.isEmpty ? 56 : 92))),
+                    customKey: "\(panel.bounds.height)" + clipboard.id.uuidString + clipboardEntries.map { $0.id.uuidString }.joined() + "\(pendingPaste != nil)|\(canReadClipboard)")
             ])
             return
         }
@@ -3081,7 +3104,7 @@ final class KeyboardViewController: UIInputViewController {
             panel.setRibbon([], selected: nil)
             panel.show(title: L("发送到 AI 服务", "Send to AI service"), sections: [
                 PanelSection(title: pending.provider.name,
-                    note: pending.provider.consentIdentity + "\n\n" + L("仅发送当前 Buffer 原文，不读取宿主全文。接收方的数据政策适用。", "Only the current Buffer text will be sent. Host documents are not read. The recipient's data policy applies."),
+                    note: pending.provider.consentIdentity + "\n\n" + L("仅发送当前缓冲区原文，不读取宿主全文。接收方的数据政策适用。", "Only the current Buffer text will be sent. Host documents are not read. The recipient's data policy applies."),
                     items: [PanelItem(id: "cancel", title: L("取消", "Cancel"), symbol: "xmark"),
                             PanelItem(id: "agree", title: L("同意并发送", "Agree and send"), symbol: "paperplane")],
                     customKey: pending.id.uuidString, pinned: true) { [weak self] id in
@@ -3098,7 +3121,7 @@ final class KeyboardViewController: UIInputViewController {
             return
         }
         // The Buffer's settings: its tool now, every plugin, and the pets.
-        let tool = selectedPlugin?.title ?? "Buffer"
+        let tool = selectedPlugin?.title ?? KeyboardEntry.buffer.title
         let pages = [RibbonItem(id: "tool", title: tool, symbol: "slider.horizontal.3"),
                      RibbonItem(id: "plugins", title: L("插件", "Plugins"), symbol: "square.grid.2x2"),
                      RibbonItem(id: "pets", title: L("宠物与配色", "Pet & colors"), symbol: "pawprint")]
@@ -3109,7 +3132,7 @@ final class KeyboardViewController: UIInputViewController {
     private func panelSections(_ page: String) -> [PanelSection] {
         var sections: [PanelSection] = []
         if page == "plugins" {
-            let plugins = [PanelItem(id: "default", title: "Buffer", symbol: "square.stack.3d.up", selected: selectedPlugin == nil)]
+            let plugins = [PanelItem(id: "default", title: KeyboardEntry.buffer.title, symbol: "square.stack.3d.up", selected: selectedPlugin == nil)]
                 + allPlugins.map { PanelItem(id: $0.rawValue, title: $0.title, symbol: $0.symbol, selected: selectedPlugin == $0) }
             return [PanelSection(title: "", items: plugins) { [weak self] id in self?.selectPlugin(self?.allPlugins.first { $0.rawValue == id }) }]
         }
@@ -3161,9 +3184,9 @@ final class KeyboardViewController: UIInputViewController {
                 self.preferences.thinking = level; self.preferencesStore.save(self.preferences); self.render()
             })
         }
-        sections.append(PanelSection(title: L("Buffer", "Buffer"), items: [
+        sections.append(PanelSection(title: L("缓冲区", "Buffer"), items: [
             PanelItem(id: "source", title: L("插入原文", "Insert source"), role: .action, enabled: !buffer.source.isEmpty && !buffer.generating),
-            PanelItem(id: "clear", title: L("清空 Buffer", "Clear Buffer"), role: .destructive, enabled: !buffer.source.isEmpty || !buffer.pluginPending.isEmpty),
+            PanelItem(id: "clear", title: L("清空缓冲区", "Clear Buffer"), role: .destructive, enabled: !buffer.source.isEmpty || !buffer.pluginPending.isEmpty),
         ]) { [weak self] id in
             guard let self else { return }
             if id == "source" { self.deliverSource() }

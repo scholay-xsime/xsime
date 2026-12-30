@@ -198,6 +198,53 @@ import XCTest
         XCTAssertNil(controller.developmentSelectedPlugin)
     }
 
+    func testAnOpenPanelLeavesTheBufferItsInputLineAndGivesItBackAfterwards() throws {
+        let (window, controller) = host(); defer { window.isHidden = true }
+        let v = controller.layoutViews, controls = controller.developmentPluginControls, entries = controller.developmentEntries
+        func frame(_ view: UIView) -> CGRect { view.convert(view.bounds, to: controller.view) }
+        func tap(_ entry: KeyboardEntry) { entries.button(entry).sendActions(for: .touchUpInside); window.layoutIfNeeded() }
+        controller.developmentBuffer("草稿"); window.layoutIfNeeded()
+        let height = controller.view.bounds.height, whole = frame(v.buffer), keys = frame(v.keys), row = frame(entries)
+        XCTAssertFalse(v.result.isHidden)
+        for entry in [KeyboardEntry.capsule, .mailbox, .keyboard] {
+            entry == .keyboard ? entries.onHold?(.keyboard) : tap(entry); window.layoutIfNeeded()
+            let panel = try XCTUnwrap(controller.developmentPanel, "\(entry)")
+            // The keyboard is as tall as it was; the panel has the line the Buffer gave up.
+            XCTAssertEqual(controller.view.bounds.height, height, "\(entry)")
+            XCTAssertTrue(v.result.isHidden, "\(entry)"); XCTAssertFalse(v.source.isHidden)
+            XCTAssertEqual(frame(v.buffer).minY, whole.minY, accuracy: 0.5); XCTAssertLessThan(frame(v.buffer).height, whole.height)
+            XCTAssertLessThan(frame(entries).minY, row.minY); XCTAssertGreaterThanOrEqual(frame(entries).minY, frame(v.buffer).maxY)
+            XCTAssertLessThan(panel.frame.minY, keys.minY, "\(entry)"); XCTAssertGreaterThanOrEqual(panel.frame.minY, frame(entries).maxY)
+            XCTAssertEqual(panel.frame.maxY, controller.view.bounds.height, accuracy: 6)
+            // Tool, input, settings and Send share the one line, in that order, none over another.
+            let line = [controls.tool, v.source, controls.settings, controller.developmentSendKey.isHidden ? v.insert : controller.developmentSendKey].map(frame)
+            for (left, right) in zip(line, line.dropFirst()) { XCTAssertLessThanOrEqual(left.maxX, right.minX + 0.5, "\(entry)") }
+            XCTAssertTrue(line.allSatisfy { abs($0.minY - line[0].minY) < 0.5 }, "\(entry)")
+            controller.developmentClosePanel(); window.layoutIfNeeded()
+            XCTAssertFalse(v.result.isHidden, "\(entry)"); XCTAssertEqual(frame(v.buffer), whole, "\(entry)"); XCTAssertEqual(frame(entries), row, "\(entry)")
+            XCTAssertEqual(controller.developmentBufferSource.text, "草稿")
+        }
+        // Its own settings change what the second line shows, so that line stays.
+        controls.settings.sendActions(for: .touchUpInside); window.layoutIfNeeded()
+        XCTAssertFalse(v.result.isHidden); XCTAssertEqual(frame(v.buffer), whole)
+        XCTAssertEqual(try XCTUnwrap(controller.developmentPanel).frame.minY, keys.minY, accuracy: 0.5)
+    }
+
+    func testWhatIsSelectedLooksTheSameOnEntriesRibbonAndChips() throws {
+        let (window, controller) = host(); defer { window.isHidden = true }
+        let entry = controller.developmentEntries.button(.keyboard)
+        entry.sendActions(for: .touchUpInside); window.layoutIfNeeded()
+        let panel = try XCTUnwrap(controller.developmentPanel)
+        let chip = try XCTUnwrap(panel.chips.first { $0.item.selected }), icon = try XCTUnwrap(panel.ribbon.buttons.first { $0.isSelected })
+        func same(_ a: UIColor?, _ b: UIColor?) -> Bool {
+            guard let a = a?.resolvedColor(with: window.traitCollection), let b = b?.resolvedColor(with: window.traitCollection) else { return false }
+            return a == b
+        }
+        XCTAssertTrue(same(chip.label.textColor, entry.titleColor(for: .selected)))
+        XCTAssertTrue(same(icon.selectedInk, entry.titleColor(for: .selected)))
+        XCTAssertTrue(same(chip.backgroundColor, icon.backgroundColor))
+    }
+
     func testARibbonKeepsAHostsOwnSettingsAtItsFoot() {
         let ribbon = PanelRibbon(frame: CGRect(x: 0, y: 0, width: PanelRibbon.width, height: 216))
         var chosen: [String] = [], opened = 0

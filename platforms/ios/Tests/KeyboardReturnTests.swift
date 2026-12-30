@@ -381,12 +381,12 @@ import RimesCore
         }
         // The tool key left of the input line names the Buffer's tool, and the tool list starts with the plain Buffer.
         let toolButton = keyboard.developmentPluginControls.tool
-        XCTAssertEqual(toolButton.accessibilityLabel, L("工具：Buffer", "Tool: Buffer")); XCTAssertNotNil(toolButton.image(for: .normal))
+        XCTAssertEqual(toolButton.accessibilityLabel, L("工具：缓冲区", "Tool: Buffer")); XCTAssertNotNil(toolButton.image(for: .normal))
         let plain = keyboard.developmentShortcuts.plain
-        XCTAssertEqual(plain.title(for: .normal), "Buffer"); XCTAssertNotNil(plain.image(for: .normal)); XCTAssertEqual(plain.accessibilityLabel, "Buffer")
+        XCTAssertEqual(plain.title(for: .normal), L("缓冲区", "Buffer")); XCTAssertNotNil(plain.image(for: .normal)); XCTAssertEqual(plain.accessibilityLabel, L("缓冲区", "Buffer"))
         keyboard.developmentOpenSettings(); keyboard.developmentTurnRibbon("plugins")
         let chip = try XCTUnwrap(keyboard.developmentPanel?.chips.first { $0.item.id == "default" })
-        XCTAssertEqual(chip.accessibilityLabel, "Buffer"); XCTAssertNotNil(chip.icon.image)
+        XCTAssertEqual(chip.accessibilityLabel, L("缓冲区", "Buffer")); XCTAssertNotNil(chip.icon.image)
         XCTAssertEqual(keyboard.layoutViews.keys.chordLayout, originalLayout)
     }
 

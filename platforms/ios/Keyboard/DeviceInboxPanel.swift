@@ -68,14 +68,14 @@ final class DeviceInboxPanel: UIView, UITableViewDataSource, UITableViewDelegate
         words.append(NSAttributedString(string: excerpt, attributes: [.font: UIFont.systemFont(ofSize: 13), .foregroundColor: preview == nil ? UIColor.secondaryLabel : .label]))
         content.attributedText = words
         content.textProperties.numberOfLines = 2
-        content.secondaryText = preview.map { "\($0.deviceName) · \(item.receivedAt.formatted(.relative(presentation: .named))) · " + L("\($0.characters) 字", "\($0.characters) characters") }
+        content.secondaryText = preview.map { "\($0.deviceName) · \(item.receivedAt.formatted(.relative(presentation: .named).locale(Locale(identifier: L("zh-Hans", "en"))))) · " + L("\($0.characters) 字", "\($0.characters) characters") }
         content.secondaryTextProperties.font = .systemFont(ofSize: 11); content.secondaryTextProperties.color = .secondaryLabel
         content.secondaryTextProperties.numberOfLines = 1
         content.textToSecondaryTextVerticalPadding = 2
         cell.contentConfiguration = content
         cell.accessibilityIdentifier = "keyboard.inbox.text"
         cell.accessibilityLabel = [isFresh ? L("新", "New") : nil, words.string, content.secondaryText].compactMap { $0 }.joined(separator: "，")
-        cell.accessibilityHint = L("点按加入 Buffer", "Tap to add to Buffer")
+        cell.accessibilityHint = L("点按加入缓冲区", "Tap to add to Buffer")
         let remove = UIButton(type: .system); remove.frame.size = CGSize(width: 36, height: 40)
         remove.setImage(UIImage(systemName: "trash"), for: .normal)
         remove.accessibilityLabel = L("删除这条文字", "Delete this text")

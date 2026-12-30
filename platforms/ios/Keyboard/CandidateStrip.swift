@@ -604,8 +604,8 @@ final class PluginShortcutBar: UIView {
         overflow.addAction(UIAction { [weak self] _ in self?.onPress?() }, for: .touchDown)
         scroll.addSubview(overflow)
         plain.setImage(UIImage(systemName: "square.stack.3d.up"), for: .normal)
-        plain.setTitle("Buffer", for: .normal)
-        plain.accessibilityLabel = "Buffer"; plain.accessibilityIdentifier = "keyboard.shortcut.buffer"
+        plain.setTitle(KeyboardEntry.buffer.title, for: .normal)
+        plain.accessibilityLabel = KeyboardEntry.buffer.title; plain.accessibilityIdentifier = "keyboard.shortcut.buffer"
         plain.accentCap = true
         plain.addAction(UIAction { [weak self] _ in self?.onPress?() }, for: .touchDown)
         plain.addAction(UIAction { [weak self] _ in self?.onSelect?(nil) }, for: .touchUpInside)
@@ -722,8 +722,10 @@ final class PanelChip: UIControl {
     let label = UILabel()
     let icon = UIImageView()
     var item: PanelItem { didSet { apply() } }
-    init(_ item: PanelItem) {
-        self.item = item
+    /// What is selected is drawn as the entry row draws it. Without a theme, whichever of black and white reads better.
+    var selectedInk: UIColor? { didSet { apply() } }
+    init(_ item: PanelItem, selectedInk: UIColor? = nil) {
+        self.item = item; self.selectedInk = selectedInk
         super.init(frame: .zero)
         layer.cornerRadius = 9; layer.cornerCurve = .continuous
         label.textAlignment = .center; label.isUserInteractionEnabled = false
@@ -742,7 +744,7 @@ final class PanelChip: UIControl {
         label.text = item.title; label.font = Self.font
         icon.image = item.symbol.flatMap { UIImage(systemName: $0) }; icon.isHidden = item.symbol == nil
         let (fill, text, border): (UIColor, UIColor, UIColor?) = switch item.role {
-        case .choice: item.selected ? (tintColor ?? .systemBlue, KeyboardPalette.contrastingInk(on: tintColor ?? .systemBlue), nil) : (.secondarySystemGroupedBackground, .label, .separator)
+        case .choice: item.selected ? (tintColor ?? .systemBlue, selectedInk ?? KeyboardPalette.contrastingInk(on: tintColor ?? .systemBlue), nil) : (.secondarySystemGroupedBackground, .label, .separator)
         case .action: ((tintColor ?? .systemBlue).withAlphaComponent(0.14), .label, nil)
         case .destructive: (UIColor.systemRed.withAlphaComponent(0.12), .systemRed, nil)
         }
@@ -797,6 +799,7 @@ final class KeyboardPanel: UIView {
         let hidden = items.isEmpty && settings == nil
         if ribbon.isHidden != hidden { ribbon.isHidden = hidden; signature = ""; setNeedsLayout() }
     }
+    var selectedInk: UIColor? { didSet { ribbon.selectedInk = selectedInk; chips.forEach { $0.selectedInk = selectedInk } } }
     func show(title: String, sections: [PanelSection]) {
         titleLabel.text = title
         self.sections = sections
@@ -824,7 +827,7 @@ final class KeyboardPanel: UIView {
                 scroll.addSubview(label); note = label
             }
             let row = section.items.map { item -> PanelChip in
-                let chip = PanelChip(item)
+                let chip = PanelChip(item, selectedInk: selectedInk)
                 chip.accessibilityIdentifier = "keyboard.panel.\(index).\(item.id)"
                 chip.addAction(UIAction { [weak self] _ in self?.onPress?() }, for: .touchDown)
                 chip.addAction(UIAction { [weak self, weak chip] _ in
