@@ -429,6 +429,55 @@ class SignedIn(AccountTest):
         self.assertEqual(self.settings()["activeProvider"], "")
         self.assertIn("POST /api/account/token/revoke", self.site.paths)
 
+    def test_a_server_of_the_users_own(self):
+        own = Site()
+        self.addCleanup(own.server.server_close)
+        self.sign_in()
+        self.assertTrue(self.state()["server"]["isOfficial"])
+        # An address that cannot be used changes nothing, and says why.
+        self.assertFalse(self.result("useServer", address="http://example.org"))
+        state = self.state()
+        self.assertEqual((state["phase"], state["server"]["isOfficial"]), ("signedIn", True))
+        self.assertIn("https://", state["error"]["message"])
+        self.assertFalse((self.root / "data/service/server-address").exists())
+        self.result("clearError")
+
+        # Changing it signs out where the account was, and the address is kept for the next process.
+        self.assertTrue(self.result("useServer", address=own.address + "/"))
+        state = self.state()
+        self.assertEqual((state["phase"], state["server"]["isOfficial"], state["server"]["address"]), ("signedOut", False, own.address))
+        self.assertIn(own.address.removeprefix("http://"), state["signedOutNote"])
+        self.assertIn("POST /api/account/token/revoke", self.site.paths)
+        kept = self.root / "data/service/server-address"
+        self.assertEqual(kept.read_text(), own.address)
+        self.assertEqual(kept.stat().st_mode & 0o077, 0)
+        self.end_helper()
+        self.assertEqual(self.state()["server"]["address"], own.address)
+
+        # Signing in goes there. Nobody is a member there, and 犀术AI is not asked for.
+        asked = len(self.site.paths)
+        browser = self.probe("call", "signIn")
+        page = browser.next(lambda line: "open" in line)["open"]
+        self.assertTrue(page.startswith(own.address + "/account/authorize/?"), page)
+        self.assertTrue(self.result("answer", address=own.agree(page)))
+        self.assertEqual(browser.rest()[-1]["result"], True)
+        self.result("load")
+        state = self.state()
+        self.assertEqual((state["phase"], state["server"]["isOfficial"]), ("signedIn", False))
+        self.assertFalse(state.get("membership"))
+        self.assertIsNone(state["ai"])
+        self.assertIsNone(state["improvement"])
+        self.assertNotIn(BUILT_IN, self.providers())
+        self.assertFalse([path for path in own.paths if "/api/ai/" in path], own.paths)
+        self.assertEqual(len(self.site.paths), asked, "the official service heard of it")
+
+        # An empty field is the official service again.
+        self.assertTrue(self.result("useServer", address=" "))
+        state = self.state()
+        self.assertEqual((state["phase"], state["server"]["isOfficial"]), ("signedOut", True))
+        self.assertFalse(kept.exists())
+        self.assertIn("POST /api/account/token/revoke", own.paths)
+
     def test_the_window_is_closed_while_the_browser_is_open(self):
         browser = self.probe("call", "signIn")
         page = browser.next(lambda line: "open" in line)["open"]

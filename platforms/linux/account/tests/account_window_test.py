@@ -231,13 +231,56 @@ def deleting(account):
     account.picture("deleted")
 
 
+def a_server_of_the_users_own(account):
+    """服务器地址: an address that cannot be used is said; one that can is where signing in goes, without 犀术AI and members."""
+    desk = account.desk
+    own = Site()
+    desk.shows(APP, "官方服务")
+    desk.click(APP, "更改…")
+    desk.widget(APP, "使用这个地址")
+    account.picture("server-change")
+    desk.click(APP, "服务器地址", "text")
+    desk.type("http://example.org")
+    desk.click(APP, "使用这个地址")
+    desk.wait(lambda: any("这个地址不能用" in text for text in desk.texts(APP)), "nothing is said of an address that cannot be used")
+    account.picture("server-refused")
+    desk.click(APP, "取消")
+    desk.shows(APP, "官方服务")
+
+    desk.click(APP, "更改…")
+    desk.click(APP, "服务器地址", "text")
+    desk.type(own.address)
+    desk.click(APP, "使用这个地址")
+    shown = own.address.removeprefix("http://")
+    desk.shows(APP, shown)
+    desk.wait(lambda: any(f"你设置的服务器 {shown}" in text for text in desk.texts(APP)), "the page does not say whose server it is")
+    require(not any("犀术AI" in text or "会员" in text for text in desk.texts(APP)), "犀术AI or members on the user's own server")
+    account.picture("own-server-signed-out")
+
+    asked = len(account.site.paths)
+    page = account.begin()
+    require(page.startswith(own.address + "/account/authorize/?"), f"the sign-in went to {page}")
+    account.come_back(own.agree(page))
+    desk.shows(APP, "reader@example.test")
+    desk.shows(APP, "退出登录…")
+    require(not any("犀术AI" in text or "会员" in text for text in desk.texts(APP)), "犀术AI or members on the user's own server")
+    require(not account.saved()["providers"], "犀术AI is offered by the user's own server")
+    require(len(account.site.paths) == asked and not any("/api/ai/" in path for path in own.paths), "犀术AI was asked for")
+    account.picture("own-server-signed-in")
+
+    # Whoever is signed in is told what a change does. An empty field is the official service again.
+    desk.click(APP, "更改…")
+    desk.wait(lambda: any("更换服务器会退出当前账号" in text for text in desk.texts(APP)), "the change is not explained")
+    desk.click(APP, "取消")
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="xsime-account-window-") as directory:
         desk = Desktop(sys.argv[1], directory, sys.argv[2] if len(sys.argv) > 2 else None)
         try:
             desk.window_manager()
             account = Account(desk)
-            for part in (without_a_keyring, cancelled, signing_in, a_new_computer, a_foreign_address, the_connector, the_switch, the_conversations, signing_out, deleting):
+            for part in (without_a_keyring, cancelled, signing_in, a_new_computer, a_foreign_address, the_connector, the_switch, the_conversations, signing_out, deleting, a_server_of_the_users_own):
                 started = time.monotonic()
                 try:
                     part(account)
