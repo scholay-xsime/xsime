@@ -1460,6 +1460,46 @@ bool Runtime::SetTranslationLanguages(std::string source, std::string target) {
   Changed();
   return true;
 }
+std::optional<Settings> Runtime::StoredSettings() {
+  std::lock_guard lock(mutex_);
+  if (!settings_valid_) return std::nullopt;
+  return settings_;
+}
+bool Runtime::SettingsBusyLocked() const { return model_.Pending() || model_.busy || !model_.preedit.empty(); }
+bool Runtime::CanChangeSettings() { std::lock_guard lock(mutex_); return !stopping_ && settings_valid_ && !SettingsBusyLocked(); }
+Runtime::SettingsChange Runtime::ChangeSettings(const std::function<void(Settings&)>& change) {
+  std::lock_guard lock(mutex_);
+  if (stopping_ || !settings_valid_) return SettingsChange::kRefused;
+  auto next = settings_;
+  change(next);
+  const bool languages = next.source_language != settings_.source_language || next.target_language != settings_.target_language;
+  if (!languages && next.input_options == settings_.input_options && next.translation_speech == settings_.translation_speech)
+    return SettingsChange::kDone;
+  if (SettingsBusyLocked()) return SettingsChange::kBusy;
+  ++next.revision;
+  std::string error;
+  if (!SaveSettings(next, &error)) return SettingsChange::kRefused;
+  settings_ = std::move(next);
+  if (languages) {
+    model_.ResetTranslation(); api_job_.reset(); speech_request_ = {};
+    failed_translation_revision_ = 0; translation_waiting_since_ = 0;
+    edited_at_ = clock_(); auto_clock_.Reset();
+  }
+  if (!settings_.translation_speech) { speech_request_ = {}; speech_after_delivery_ = false; }
+  Changed();
+  return SettingsChange::kDone;
+}
+std::optional<Runtime::OutgoingText> Runtime::TextForPhone() {
+  std::lock_guard lock(mutex_);
+  if (!model_.visible || model_.busy || model_.Pending() || !model_.preedit.empty() || StreamSelected() || model_.status == "Protected") return std::nullopt;
+  const bool result = !model_.result.empty();
+  if (result && !model_.CompleteResult()) return std::nullopt;
+  const auto& blocks = result ? model_.result : model_.source;
+  OutgoingText outgoing{result ? model_.ResultText() : model_.SourceText(), false};
+  if (outgoing.text.empty()) return std::nullopt;
+  outgoing.by_ai = std::any_of(blocks.begin(), blocks.end(), [](const Block& block) { return block.by_ai; });
+  return outgoing;
+}
 bool Runtime::SetChatGPTInference(std::string model, std::string effort) {
   std::lock_guard lock(mutex_);
   if (stopping_ || !settings_valid_ || !ValidAIModel(model) || !ValidAIEffort(model, effort)) return false;

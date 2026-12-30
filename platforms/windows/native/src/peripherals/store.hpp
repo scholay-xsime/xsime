@@ -105,6 +105,7 @@ class Store {
   // ones are named in unreadable: they exist, they are not deleted.
   std::vector<Json> Everything(std::set<std::string>* unreadable) const;
   const std::filesystem::path& Root() const { return root_; }
+  bool Contains(const std::string& id) const;
 
  private:
   std::filesystem::path root_;

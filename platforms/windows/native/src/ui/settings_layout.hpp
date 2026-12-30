@@ -66,9 +66,9 @@ inline const wchar_t* const kSettingsSubpageLabels[][6] = {
     {L"文章跟打", L"成绩"},
     {L"每日", L"热力图"},
     {rimes::branding::Name(), L"README", L"License"},
-    {L"账号"},
+    {L"账号", L"我的设备", L"设置同步"},
 };
-inline int SettingsTabCount(SettingsPage page) { return page == SettingsPage::kCapsule || page == SettingsPage::kAccount ? 1 : page == SettingsPage::kHome ? 3 : page == SettingsPage::kPlugins ? 5 : page == SettingsPage::kBuffer ? 3 : 2; }
+inline int SettingsTabCount(SettingsPage page) { return page == SettingsPage::kCapsule ? 1 : page == SettingsPage::kHome || page == SettingsPage::kAccount ? 3 : page == SettingsPage::kPlugins ? 5 : page == SettingsPage::kBuffer ? 3 : 2; }
 
 struct SettingsHomeLink {
   const wchar_t* title;

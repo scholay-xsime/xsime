@@ -41,7 +41,8 @@ struct ClipboardActions {
 class ClipboardFeedback {
  public:
   ~ClipboardFeedback();
-  void Show(const std::wstring&, ui::ThemeId, HWND anchor);
+  enum class About { kClipboard, kPhone };
+  void Show(const std::wstring&, ui::ThemeId, HWND anchor, About about = About::kClipboard);
   void Hide();
  private:
   HWND hwnd_ = nullptr;

@@ -63,9 +63,10 @@ void SettingsUiHost::OpenInputHabits() {
   try {
     auto config = callbacks_.load();
     auto options = callbacks_.input_options(config.schema);
-    options.erase(std::remove_if(options.begin(), options.end(), [](const auto& option) {
-      return option.name == "ascii_punct"; // Existing native punctuation checkbox owns this choice.
-    }), options.end());
+    // The punctuation checkbox owns this choice, for all schemes at once. The two Wubi schemes have
+    // one of their own as well, which syncs with the user's other devices.
+    const bool wubi = config.input_scope == "builtin" && (config.schema == "wubi86" || config.schema == "lingxi_wubi");
+    if (!wubi) options.erase(std::remove_if(options.begin(), options.end(), [](const auto& option) { return option.name == "ascii_punct"; }), options.end());
     if (options.empty()) {
       MessageBoxW(hwnd_, L"当前方案未提供可配置的双状态开关；原方案文件保持不变。", L"输入习惯", MB_OK);
       return;
@@ -181,8 +182,18 @@ void SettingsUiHost::Toggle(HWND owner) {
 void SettingsUiHost::AccountChanged() {
   if (!hwnd_ || !ready_ || !account_) return;
   if (parity_ && callbacks_.load) {
+    const auto config = callbacks_.load();
     updating_controls_ = true;
-    const bool changed = parity_->Adopt(callbacks_.load());
+    const bool changed = parity_->Adopt(config);
+    // Another device, or the Buffer's own menu, may have chosen other languages. What is shown
+    // here would be written back with the next change.
+    if (!pending_save_) {
+      const auto show = [](HWND edit, const std::string& value) {
+        if (GetFocus() != edit && GetText(edit) != Wide(value)) SetWindowTextW(edit, Wide(value).c_str());
+      };
+      show(edit_lang_, config.target_language);
+      show(edit_source_lang_, config.source_language);
+    }
     updating_controls_ = false;
     if (changed) Relayout();
   }
@@ -900,7 +911,7 @@ void SettingsUiHost::Relayout() {
   }
   if (parity_) parity_->Layout(draft_.page, draft_.subpage, layout_.body, dpi_, fonts_.body);
   if (extensions_) extensions_->Layout(draft_.page, draft_.subpage, layout_.body, dpi_, draft_.preview_theme);
-  if (account_) account_->Layout(draft_.page == ui::SettingsPage::kAccount, layout_.body, dpi_, draft_.preview_theme);
+  if (account_) account_->Layout(draft_.page == ui::SettingsPage::kAccount, draft_.subpage, layout_.body, dpi_, draft_.preview_theme);
   // WS_CLIPCHILDREN excludes native labels/controls from the shell repaint.
   // They must also redraw after navigation, resizing or a theme preview.
   // Coalesce child layout/notification changes into the next complete frame.
@@ -1069,6 +1080,11 @@ bool SettingsUiHost::CommitSave() {
     }
     config.ascii = draft_.ascii;
     config.traditional = draft_.traditional;
+    if (config.ascii_punctuation != draft_.ascii_punctuation) {
+      // The checkbox means the scheme in use, also where that has a choice of its own.
+      const auto own = config.input_options.find(config.input_scope + ":" + config.schema);
+      if (own != config.input_options.end() && own->contains("ascii_punct")) (*own)["ascii_punct"] = draft_.ascii_punctuation;
+    }
     config.ascii_punctuation = draft_.ascii_punctuation;
     config.vertical_candidates = draft_.vertical_candidates;
     auto key = GetText(edit_key_);

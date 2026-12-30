@@ -215,6 +215,10 @@ inline void DrawBufferWorkbench(const BufferPaintContext& ctx,
         static_cast<UINT32>(std::size(core::kAIGeneratedLabel) - 1), label,
         D2D1::RectF(box.left, box.top, box.right, box.bottom), brush, D2D1_DRAW_TEXT_OPTIONS_CLIP);
   }
+  if (layout.phone.width() > 0) {
+    draw_control_bg(layout.phone, BufferHitKind::kPhone, state.phone_enabled, p.buffer);
+    icon(FluentIcon::kPhone, layout.phone, icon_color(BufferHitKind::kPhone, state.phone_enabled, p.text_secondary));
+  }
   if (layout.show_auto_send) {
     draw_control_bg(layout.auto_send, BufferHitKind::kAutoSend, true, state.auto_send_seconds ? p.accent : p.buffer);
     if (state.auto_send_seconds) {

@@ -6,6 +6,7 @@
 #include <chrono>
 
 #include "../../../../../Shared/ServiceCore/adapters/platform.hpp"
+#include "../../../../../Shared/ServiceCore/device_link_text.hpp"
 #include "../../../../../Shared/ServiceCore/machine_store.hpp"
 #include "../../../../../Shared/ServiceCore/service_ai.hpp"
 #include "../../../../../Shared/ServiceCore/service_text.hpp"
@@ -16,6 +17,10 @@ namespace service = xsime::service;
 using Phase = service::ServiceAccountState::Phase;
 namespace {
 constexpr auto kPollCancelled = std::chrono::milliseconds(50);
+// The settings lay themselves out anew now and then, and the page is gone for a moment.
+constexpr auto kPageGone = std::chrono::milliseconds(300);
+constexpr auto kSlow = std::chrono::seconds(1);
+using Pairing = service::DevicePairingState::Kind;
 
 std::string ComputerName() {
   wchar_t name[256]{};
@@ -88,6 +93,11 @@ std::shared_ptr<service::UserService> AccountService::User() {
   try {
     auto parts = parts_.make(parts_.folder);
     parts.folder = parts_.folder;
+    {
+      std::lock_guard lock(mutex_);
+      if (inbox_) parts.inbox = inbox_;
+      if (settings_) parts.settings = settings_;
+    }
     made = std::make_shared<service::UserService>(std::move(parts));
   } catch (...) {}
   {
@@ -116,6 +126,11 @@ bool AccountService::Work(std::function<void()> work) {
     });
   } catch (...) { workers_.pop_back(); return false; }
   return true;
+}
+
+void AccountService::Provide(std::shared_ptr<service::DeviceTextInbox> inbox, std::shared_ptr<service::SyncedSettingsSource> settings, std::function<void()> stop) {
+  std::lock_guard lock(mutex_);
+  inbox_ = std::move(inbox); settings_ = std::move(settings); stop_providing_ = std::move(stop);
 }
 
 void AccountService::Resume() {
@@ -157,6 +172,7 @@ AccountView AccountService::View() const {
   view.account_page = user->page().AccountPage();
   view.privacy_page = user->page().PrivacyPage();
   view.host = HostOf(view.account_page);
+  view.devices = user->devices().State();
   return view;
 }
 
@@ -281,6 +297,142 @@ bool AccountService::ForgetConversations() {
     std::lock_guard lock(mutex_); outcomes_.push_back(std::move(outcome));
   });
 }
+// Nothing here is worth making the service for: whoever has none has no devices either.
+bool AccountService::Devices(std::function<void(service::UserService&)> work) {
+  if (!Existing()) return false;
+  return Work([this, work = std::move(work)] { if (const auto user = Existing()) work(*user); });
+}
+
+void AccountService::ShowDevices() {
+  {
+    std::lock_guard lock(mutex_);
+    devices_shown_ = true; ++devices_visit_;
+    if (showing_devices_) return;
+    showing_devices_ = true;
+  }
+  const bool began = Work([this] {
+    if (const auto user = User()) {
+      // How the last pairing went has been read.
+      const auto kind = user->devices().State().pairing.kind;
+      if (kind == Pairing::Paired || kind == Pairing::Failed) user->devices().ClosePairing();
+      user->ShowDevices();
+    }
+    std::lock_guard lock(mutex_);
+    showing_devices_ = false;
+  });
+  if (!began) { std::lock_guard lock(mutex_); showing_devices_ = false; }
+}
+
+void AccountService::HideDevices() {
+  std::uint64_t visit = 0;
+  {
+    std::lock_guard lock(mutex_);
+    if (!devices_shown_) return;
+    devices_shown_ = false; visit = ++devices_visit_;
+  }
+  Devices([this, visit](service::UserService& user) {
+    {
+      std::unique_lock lock(mutex_);
+      if (wake_.wait_for(lock, kPageGone, [&] { return closing_ || devices_visit_ != visit; })) return;
+    }
+    const auto kind = user.devices().State().pairing.kind;
+    if (kind == Pairing::Showing || kind == Pairing::Asking) user.devices().ClosePairing();
+  });
+}
+
+service::DeviceLinkState AccountService::DeviceState() const {
+  const auto user = Existing();
+  return user ? user->devices().State() : service::DeviceLinkState{};
+}
+
+bool AccountService::ShowCode() {
+  return Do(AccountAction::kPair, true, [this](service::UserService& user) {
+    user.devices().ShowCode();
+    // Whoever left the page meanwhile has not seen it. One that is only laid out anew is back at once.
+    std::unique_lock lock(mutex_);
+    const bool shown = wake_.wait_for(lock, kPageGone, [&] { return closing_ || devices_shown_; }) && devices_shown_;
+    lock.unlock();
+    if (!shown) user.devices().ClosePairing();
+  });
+}
+void AccountService::AllowPairing() {
+  Devices([](service::UserService& user) { user.devices().AllowPairing(); user.devices().LoadDevices(); });
+}
+void AccountService::DeclinePairing() { Devices([](service::UserService& user) { user.devices().DeclinePairing(); }); }
+void AccountService::ClosePairing() { Devices([](service::UserService& user) { user.devices().ClosePairing(); }); }
+bool AccountService::Rename(std::string name) {
+  return Do(AccountAction::kRename, true, [name = std::move(name)](service::UserService& user) { user.devices().Rename(name); });
+}
+bool AccountService::RemoveDevice(service::DeviceId device) {
+  return Do(AccountAction::kRemoveDevice, true, [device = std::move(device)](service::UserService& user) { user.devices().Remove(device); });
+}
+bool AccountService::SetSync(bool on) {
+  return Do(AccountAction::kSetSync, on, [on](service::UserService& user) { user.devices().SetSync(on); });
+}
+bool AccountService::ResetSync() {
+  return Do(AccountAction::kResetSync, true, [](service::UserService& user) { user.devices().ResetSync(); });
+}
+bool AccountService::ClearSync() {
+  return Do(AccountAction::kClearSync, true, [this](service::UserService& user) {
+    AccountOutcome outcome{AccountAction::kClearSync, true, false, "请稍后再试。"};
+    try { user.devices().ClearSync(); outcome.done = true; outcome.message.clear(); }
+    catch (const service::CloudError& error) { outcome.message = service::device_link_text::Service(error, true, false); }
+    catch (...) {}
+    std::lock_guard lock(mutex_); outcomes_.push_back(std::move(outcome));
+  });
+}
+void AccountService::SettingsChanged() { if (const auto user = Existing()) user->devices().SettingsChanged(); }
+void AccountService::InboxHasRoom() { Devices([](service::UserService& user) { user.devices().InboxHasRoom(); }); }
+void AccountService::Refresh() { Devices([](service::UserService& user) { if (user.WasUsed()) user.devices().Refresh(); }); }
+
+std::uint64_t AccountService::SendText(std::string text, std::string title, service::DeviceId to, std::string name) {
+  const auto now = std::chrono::steady_clock::now();
+  const auto mark = std::hash<std::string>{}(to.text() + "\n" + text);
+  std::uint64_t id = 0;
+  {
+    std::lock_guard lock(mutex_);
+    if (closing_ || (mark == last_sent_ && now - last_sent_at_ < kSlow)) return 0;
+    last_sent_ = mark; last_sent_at_ = now;
+    id = ++last_sending_;
+    sendings_.push_back({id, std::move(name), now, false, {}});
+  }
+  const auto finish = [this, id](std::string message, bool problem) {
+    {
+      std::lock_guard lock(mutex_);
+      for (auto& sending : sendings_) if (sending.id == id) sending.note = SendNote{id, std::move(message), problem, true};
+    }
+    Changed();
+  };
+  const bool began = Work([this, finish, text = std::move(text), title = std::move(title), to = std::move(to)] {
+    using State = service::DeviceTransfer::State;
+    auto trouble = service::DeviceSendError::Kind::Storage;
+    try {
+      if (const auto user = User()) {
+        const auto transfer = user->devices().Send(text, to, title);
+        const bool fine = transfer.state == State::Waiting || transfer.state == State::Sent || transfer.state == State::Delivered;
+        return finish(service::device_link_text::Transfer(transfer, true), !fine);
+      }
+    } catch (const service::DeviceSendError& error) { trouble = error.kind; } catch (...) {}
+    finish(service::device_link_text::Sending(trouble, true), true);
+  });
+  if (!began) finish(service::device_link_text::Sending(service::DeviceSendError::Kind::Storage, true), true);
+  return id;
+}
+
+std::vector<SendNote> AccountService::TakeSendNotes() {
+  std::vector<SendNote> notes;
+  std::lock_guard lock(mutex_);
+  for (auto at = sendings_.begin(); at != sendings_.end();) {
+    if (at->note) { notes.push_back(std::move(*at->note)); at = sendings_.erase(at); continue; }
+    if (!at->told && std::chrono::steady_clock::now() - at->began >= kSlow) {
+      at->told = true;
+      notes.push_back({at->id, "正在发送到“" + at->name + "”…", false, false});
+    }
+    ++at;
+  }
+  return notes;
+}
+
 std::vector<AccountOutcome> AccountService::TakeOutcomes() {
   std::lock_guard lock(mutex_);
   std::vector<AccountOutcome> taken(outcomes_.begin(), outcomes_.end());
@@ -365,11 +517,15 @@ void AccountService::Close() {
   std::lock_guard ending(ending_);
   std::shared_ptr<service::UserService> user;
   std::list<Worker> workers;
+  std::function<void()> stop;
   {
     std::lock_guard lock(mutex_);
     closing_ = true;
     handler_ = {}; offer_handler_ = {};
+    stop = std::exchange(stop_providing_, {});
+    wake_.notify_all();
   }
+  if (stop) stop();
   sign_in_.Close();
   {
     // One that is being made is waited for, and finds out that it is not wanted.

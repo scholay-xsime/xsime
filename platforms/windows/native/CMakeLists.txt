@@ -167,6 +167,9 @@ add_library(RimesWorkbench STATIC
     src/workbench/metrics_ui.cpp
     src/workbench/account_service.cpp
     src/workbench/account_page.cpp
+    src/workbench/device_inbox.cpp
+    src/workbench/phone_sending.cpp
+    src/workbench/synced_values.cpp
     src/workbench/window.cpp
     src/workbench/local_gateway.cpp
     src/workbench/buffer_anchor.cpp
@@ -436,6 +439,8 @@ if(RIMES_BUILD_TESTS)
     rimes_harden_target(RimesPeripheralTests)
     rimes_use_unicode_console_entrypoint(RimesPeripheralTests)
     add_test(NAME RimesPeripherals COMMAND RimesPeripheralTests)
+    add_test(NAME RimesMailboxSelection COMMAND RimesPeripheralTests --selection)
+    set_tests_properties(RimesMailboxSelection PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE)
     add_test(NAME RimesCapture COMMAND RimesPeripheralTests --capture-ui)
     set_tests_properties(RimesCapture PROPERTIES TIMEOUT 45 RUN_SERIAL TRUE)
     add_test(NAME RimesCaptureTools COMMAND RimesPeripheralTests --capture-tools)
@@ -512,6 +517,7 @@ if(RIMES_BUILD_TESTS)
     # Against ServiceCore's own stand-ins: no network, no browser, no user's data.
     add_executable(RimesAccountTests
         src/workbench/account_tests.cpp
+        src/workbench/device_tests.cpp
         ../../../Shared/ServiceCore/tests/harness.cpp
     )
     target_link_libraries(RimesAccountTests PRIVATE RimesWorkbench ws2_32)

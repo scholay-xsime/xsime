@@ -5,6 +5,9 @@
 #include "rimes_version.hpp"
 #include "window.hpp"
 #include "account_service.hpp"
+#include "device_inbox.hpp"
+#include "phone_sending.hpp"
+#include "synced_values.hpp"
 
 #include <commctrl.h>
 #include <d2d1.h>
@@ -37,6 +40,7 @@
 #include "instruments.hpp"
 #include "lexicon_review.hpp"
 #include "translation_speech.hpp"
+#include "../peripherals/media.hpp"
 #include "../peripherals/window.hpp"
 
 #pragma comment(lib, "comctl32.lib")
@@ -115,6 +119,14 @@ struct Window {
   std::function<void()> stop, deploy;
   UiCommands* commands = nullptr;
   AccountService* account = nullptr;
+  DeviceParts devices;
+  // As they were when the account last changed: drawing asks nobody.
+  PhoneOffer phones;
+  peripherals::ClipboardFeedback phone_note;
+  HWND phone_from = nullptr;
+  std::uint64_t phone_sending = 0;
+  bool balloon_opens_mailbox = false;
+  ULONGLONG device_tick = 0, settings_tick = 0;
   UINT taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
   HWND window = nullptr;
   bool destroying = false;
@@ -190,9 +202,15 @@ struct Window {
   bool SaveWithGlobalHotkeys(const Settings&, const std::function<bool()>&, std::string*);
   void MoveBufferToCurrentScreen();
   void OpenSettings();
+  void AccountUpdated();
+  void OfferPhonesElsewhere();
+  void DeviceTick();
+  void SendToPhone();
+  void SendToPhone(HWND from, std::string text, std::string title, const Phone& phone);
+  peripherals::Windows& Peripherals();
   void OpenPeripheral(bool mailbox, bool toggle = false) {
     try {
-      if (!peripherals) peripherals = std::make_unique<peripherals::Windows>(runtime, peripherals::DefaultRoot(), runtime.Generator());
+      Peripherals();
       if (toggle) peripherals->Toggle(mailbox);
       else peripherals->Open(mailbox);
       UpdateBufferZOrder();
@@ -281,6 +299,9 @@ ui::BufferPaintState Window::MakePaintState(const core::Json& state) const {
   paint.spinner_phase = static_cast<float>(GetTickCount64() % 1000) * 0.006283f;
   paint.send_hold_progress = state.value("send_hold_progress", -1.0f);
   paint.busy = state.value("busy", false);
+  // Not for 意识流输入: nothing new is connected to it.
+  paint.show_phone = !phones.phones.empty() && !state.contains("stream");
+  paint.phone_enabled = paint.show_phone && phones.allowed && runtime.TextForPhone().has_value();
   paint.translate = state.value("translate", false);
   paint.capturing = state.value("capture", false);
   paint.bound = state.value("target_pid", 0) != 0;
@@ -398,6 +419,18 @@ void Window::EnsureSettings() {
     page.improve = [this](bool agree) { account->Improve(agree); };
     page.use_service_ai = [this] { if (!runtime.UseServiceAi()) MessageBeep(MB_OK); };
     page.outcomes = [this] { return account->TakeOutcomes(); };
+    page.locked = [] { return !peripherals::InteractiveDesktop(); };
+    page.devices_shown = [this] { account->ShowDevices(); };
+    page.devices_hidden = [this] { account->HideDevices(); };
+    page.show_code = [this] { account->ShowCode(); };
+    page.close_pairing = [this] { account->ClosePairing(); };
+    page.allow_pairing = [this] { account->AllowPairing(); };
+    page.decline_pairing = [this] { account->DeclinePairing(); };
+    page.rename = [this](std::string name) { account->Rename(std::move(name)); };
+    page.remove_device = [this](xsime::service::DeviceId device) { account->RemoveDevice(std::move(device)); };
+    page.set_sync = [this](bool on) { account->SetSync(on); };
+    page.reset_sync = [this] { account->ResetSync(); };
+    page.clear_sync = [this] { account->ClearSync(); };
     page.open = [this](const std::string& address) {
       if (!address.starts_with("mailto:")) return account->OpenInBrowser(address);
       return reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", Wide(address).c_str(), nullptr, nullptr, SW_SHOWNORMAL)) > 32;
@@ -410,8 +443,7 @@ void Window::EnsureSettings() {
   };
   cb.save_clipboard_recording = [this](bool enabled, std::string* error) {
     try {
-      if (!peripherals) peripherals = std::make_unique<peripherals::Windows>(runtime, peripherals::DefaultRoot(), runtime.Generator());
-      peripherals->SetCollectClipboard(enabled);
+      Peripherals().SetCollectClipboard(enabled);
       return true;
     } catch (const std::exception& failure) { if (error) *error = failure.what(); return false; }
   };
@@ -555,6 +587,90 @@ void Window::OpenSettings() {
   // The host retains Settings' lifetime; this HWND is only a placement anchor.
   settings->Open(window);
   UpdateBufferZOrder();
+}
+
+peripherals::Windows& Window::Peripherals() {
+  if (!peripherals) {
+    peripherals = std::make_unique<peripherals::Windows>(runtime, peripherals::DefaultRoot(), runtime.Generator());
+    OfferPhonesElsewhere();
+  }
+  return *peripherals;
+}
+
+// What the account knows about the user's devices, for everything that offers to send.
+void Window::AccountUpdated() {
+  if (!account) return;
+  const auto state = account->DeviceState();
+  auto next = OfferPhones(state);
+  if (next == phones) return;
+  phones = std::move(next);
+  InvalidateRect(window, nullptr, FALSE);
+  OfferPhonesElsewhere();
+}
+
+void Window::OfferPhonesElsewhere() {
+  if (!account || !peripherals) return;
+  PhoneSending sending;
+  sending.offer = [state = account->DeviceState()](const std::string& except) { return OfferPhones(state, except); };
+  sending.send = [this](HWND from, std::string text, std::string title, const Phone& phone) {
+    SendToPhone(from, std::move(text), std::move(title), phone);
+  };
+  peripherals->SetPhoneSending(std::move(sending));
+}
+
+void Window::SendToPhone(HWND from, std::string text, std::string title, const Phone& phone) {
+  const auto device = xsime::service::DeviceId::FromText(phone.id);
+  if (!account || !device) return;
+  if (const auto id = account->SendText(std::move(text), std::move(title), *device, phone.name)) {
+    phone_sending = id;
+    phone_from = from;
+  }
+}
+
+// The Buffer keeps its text and stays open: a copy goes out.
+void Window::SendToPhone() {
+  auto outgoing = runtime.TextForPhone();
+  const auto offer = phones;
+  if (!outgoing || !offer.allowed || offer.phones.empty()) return;
+  std::size_t chosen = 0;
+  if (offer.phones.size() > 1) {
+    std::vector<ui::OwnerMenuItem> items;
+    for (std::size_t i = 0; i < offer.phones.size(); ++i) items.push_back({static_cast<UINT>(3300 + i), Wide(offer.phones[i].name)});
+    const auto menu = BuildOwnerMenu(items);
+    POINT cursor{}; GetCursorPos(&cursor);
+    const auto command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, cursor.x, cursor.y, 0, window, nullptr);
+    DestroyMenu(menu);
+    if (command < 3300 || static_cast<std::size_t>(command - 3300) >= offer.phones.size()) return;
+    chosen = static_cast<std::size_t>(command - 3300);
+  }
+  SendToPhone(window, std::move(outgoing->text), PhoneTitle({}, outgoing->by_ai), offer.phones[chosen]);
+}
+
+// Nothing here waits: whatever takes time runs on the account's own threads.
+void Window::DeviceTick() {
+  if (!account || GetTickCount64() < device_tick) return;
+  device_tick = GetTickCount64() + 250;
+  for (const auto& note : account->TakeSendNotes()) {
+    // Only what the user did last is worth a word on the screen; 我的设备 lists the others.
+    if (note.id != phone_sending) continue;
+    phone_note.Show(Wide(note.text), theme, IsWindow(phone_from) ? phone_from : window, peripherals::ClipboardFeedback::About::kPhone);
+    if (note.problem) MessageBeep(MB_OK);
+  }
+  if (devices.settings && GetTickCount64() >= settings_tick) {
+    settings_tick = GetTickCount64() + 1000;
+    if (devices.settings->Changed()) account->SettingsChanged();
+  }
+  if (!devices.inbox) return;
+  if (devices.inbox->HasRoomAgain()) account->InboxHasRoom();
+  const auto name = devices.inbox->TakeArrival();
+  if (!name) return;
+  if (peripherals) peripherals->InboxChanged();
+  // Who it is from, and nothing of what it says. Mailbox opens when the user asks for it.
+  wcscpy_s(tray.szInfoTitle, L"Mailbox");
+  wcsncpy_s(tray.szInfo, (L"收到来自“" + Wide(*name) + L"”的文字 · 点击查看").c_str(), _TRUNCATE);
+  tray.dwInfoFlags = NIIF_INFO; tray.uFlags |= NIF_INFO;
+  Shell_NotifyIconW(NIM_MODIFY, &tray); tray.uFlags &= ~NIF_INFO;
+  balloon_opens_mailbox = true;
 }
 
 void Window::UpdateBufferZOrder() {
@@ -815,6 +931,7 @@ void Window::UpdateTooltip(int hit) {
       break;
     }
     case ui::BufferHitKind::kEdit: text = L"返回编辑，放弃当前生成结果"; break;
+    case ui::BufferHitKind::kPhone: text = phones.help; break;
     case ui::BufferHitKind::kAutoSend: text = L"自动发送：手动 / 1 / 2 / 3 / 5 秒"; break;
     case ui::BufferHitKind::kCloseAfter: text = L"发送最后一块后关闭 Buffer"; break;
     case ui::BufferHitKind::kSourceLanguage: text = L"原文语言"; break;
@@ -940,6 +1057,9 @@ void Window::ApplyHit(ui::BufferHitKind hit) {
       break;
     case ui::BufferHitKind::kEdit:
       runtime.ReturnToEdit();
+      break;
+    case ui::BufferHitKind::kPhone:
+      SendToPhone();
       break;
     case ui::BufferHitKind::kAutoSend: {
       if (state.mode != ui::BufferMode::kInput) break;
@@ -1305,6 +1425,8 @@ LRESULT CALLBACK Window::Procedure(HWND hwnd, UINT message, WPARAM wparam,
         self->OpenSettings();
         return 0;
       case kAccountChanged:
+        self->AccountUpdated();
+        self->DeviceTick();
         if (self->settings) self->settings->AccountChanged();
         return 0;
       case kMaintenanceExit:
@@ -1332,6 +1454,7 @@ LRESULT CALLBACK Window::Procedure(HWND hwnd, UINT message, WPARAM wparam,
             InvalidateRect(hwnd, nullptr, FALSE);
         }
         self->runtime.Tick();
+        self->DeviceTick();
         return 0;
       case WM_CLIPBOARDUPDATE:
         if (self->peripherals) { try { self->peripherals->ClipboardChanged(); } catch (...) {} }
@@ -1549,6 +1672,12 @@ LRESULT CALLBACK Window::Procedure(HWND hwnd, UINT message, WPARAM wparam,
           self->PopupTrayMenu();
           return 0;
         }
+        if (lparam == NIN_BALLOONUSERCLICK && std::exchange(self->balloon_opens_mailbox, false)) {
+          self->Peripherals().Open(peripherals::Module::Inbox);
+          self->UpdateBufferZOrder();
+          return 0;
+        }
+        if (lparam == NIN_BALLOONTIMEOUT) self->balloon_opens_mailbox = false;
         break;
       case WM_COMMAND:
         switch (LOWORD(wparam)) {
@@ -1614,6 +1743,7 @@ LRESULT CALLBACK Window::Procedure(HWND hwnd, UINT message, WPARAM wparam,
         if (wparam == PBT_APMSUSPEND) { self->runtime.Protect(); if (self->peripherals) self->peripherals->Protect(); }
         else if (wparam == PBT_APMRESUMESUSPEND || wparam == PBT_APMRESUMEAUTOMATIC) {
           if (self->peripherals) self->peripherals->Resume();
+          if (self->account && wparam == PBT_APMRESUMEAUTOMATIC) self->account->Refresh();
         }
         return TRUE;
       case WM_CLOSE:
@@ -1670,7 +1800,7 @@ bool UiCommands::RequestExit() {
 
 void RunWindow(Runtime& runtime, const std::function<void()>& stop,
                const std::function<void()>& deploy, UiCommands* commands,
-               bool open_settings, AccountService* account) {
+               bool open_settings, AccountService* account, DeviceParts devices) {
   CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
   struct Apartment {
     ~Apartment() { CoUninitialize(); }
@@ -1680,6 +1810,7 @@ void RunWindow(Runtime& runtime, const std::function<void()>& stop,
   InitCommonControlsEx(&icc);
   Window ui(runtime, stop, deploy, commands);
   ui.account = account;
+  ui.devices = std::move(devices);
   // Ends the wait for a sign-in as well; nobody calls this window after it.
   struct AccountEnd {
     AccountService* account;
@@ -1760,7 +1891,7 @@ void RunWindow(Runtime& runtime, const std::function<void()>& stop,
     }
   }
   RegisterHotKey(window, 22, MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, 'M');
-  try { ui.peripherals = std::make_unique<peripherals::Windows>(runtime, peripherals::DefaultRoot(), runtime.Generator()); AddClipboardFormatListener(window); } catch (...) {}
+  try { ui.Peripherals(); AddClipboardFormatListener(window); } catch (...) {}
   ui.product_icon = ui::CreateTrayIcon(GetSystemMetrics(SM_CXSMICON));
   ui.tray.cbSize = sizeof(ui.tray);
   ui.tray.hWnd = window;

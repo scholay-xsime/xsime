@@ -2,6 +2,7 @@
 #include <memory>
 
 #include "../ui/theme.hpp"
+#include "../workbench/phone_sending.hpp"
 #include "../workbench/runtime.hpp"
 #include "store.hpp"
 #include "media.hpp"
@@ -26,6 +27,9 @@ class Windows {
   void Resume();
   void PreviewTheme(std::optional<ui::ThemeId>);
   void ClipboardChanged();
+  // Where a text can be sent to one of the user's phones. Again whenever that changes.
+  void SetPhoneSending(workbench::PhoneSending);
+  void InboxChanged();  // something has arrived
   bool CollectClipboard() const;
   void SetCollectClipboard(bool);
   void CaptureArea();

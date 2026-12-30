@@ -58,6 +58,7 @@ enum class FluentIcon : wchar_t {
   kArrowDown = 61776, // ic_fluent_arrow_download_20_regular (bundled font map)
   kPin = 62977, // ic_fluent_pin_20_regular
   kPerson = 62909, // ic_fluent_person_20_regular
+  kPhone = 0xF5E0,
 };
 inline bool EnsureFluentIcons() {
   struct Resource {

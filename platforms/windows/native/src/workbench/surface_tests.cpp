@@ -121,7 +121,7 @@ int wmain(int argc, wchar_t** argv) {
             ui::FluentIcon::kSwap, ui::FluentIcon::kSpeakerOn, ui::FluentIcon::kSpeakerOff,
             ui::FluentIcon::kArrowLeft, ui::FluentIcon::kTimerOff, ui::FluentIcon::kClose,
             ui::FluentIcon::kPaste, ui::FluentIcon::kCopy, ui::FluentIcon::kSparkle,
-            ui::FluentIcon::kSend, ui::FluentIcon::kSpinner}) {
+            ui::FluentIcon::kSend, ui::FluentIcon::kSpinner, ui::FluentIcon::kPhone}) {
           target->BeginDraw(); target->Clear(D2D1::ColorF(0,0));
           target->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
           Check(ui::DrawFluentIcon(target.Get(), write.Get(), brush.Get(), glyph,

@@ -216,6 +216,16 @@ int main() {
       const auto shown=LayoutBuffer(labelled,width);
       Check(shown.show_ai_label && BufferLayoutFullyContained(shown) && shown.ai_label.width() == 78,
           "the AI label fits whole beside every toolbar, also in the narrowest window");
+      auto phone=labelled; phone.show_phone=true;
+      const auto sending=LayoutBuffer(phone,width);
+      Check(BufferLayoutFullyContained(sending) && sending.show_ai_label && sending.ai_label.width() == 78,
+          "the phone button never takes the place of the AI label");
+      Check(sending.phone.width() == 22 && rimes::windows::ui::HitTestBuffer(sending,
+              (sending.phone.left+sending.phone.right)/2,(sending.phone.top+sending.phone.bottom)/2) == rimes::windows::ui::BufferHitKind::kPhone,
+          "the phone button is there beside every toolbar and can be pressed");
+      Check(shown.phone.width() == 0, "no phone, no button");
+      phone.plugin_name=L"一个名字特别特别特别长的翻译插件";
+      Check(BufferLayoutFullyContained(LayoutBuffer(phone,width)), "a long plug-in name pushes nothing out of the window");
       labelled.folded=true;
       Check(!LayoutBuffer(labelled,width).show_ai_label, "a folded Buffer shows no text and no label");
       labelled.folded=labelled.ai_text=false;
