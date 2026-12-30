@@ -21,7 +21,7 @@ struct QrCode {
 };
 
 /// The smallest QR code (ISO/IEC 18004) that holds these bytes, with error correction M as
-/// on the Mac. Made for a pairing code, which has 79: nothing for more than 106.
+/// on the Mac. Made for a pairing code, which has 77: nothing for more than 106.
 std::optional<QrCode> MakeQrCode(std::string_view text);
 
 } // namespace xsime::service

@@ -95,11 +95,11 @@ TEST(qr_code, APairingCodeFits) {
     Bytes bytes;
     for (char i = 2; i < 50; ++i) bytes += i;
     const PairingCode code(*DeviceId::FromBytes(bytes.substr(PairingCode::kSecretLength)), bytes.substr(0, PairingCode::kSecretLength));
-    CHECK_EQ(code.text(), std::string("XSIME-PAIR:AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8wMQ=="));
+    CHECK_EQ(code.text(), std::string("XSIME-PAIR:AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8wMQ"));
     const auto picture = MakeQrCode(code.text());
     REQUIRE(picture.has_value());
     CHECK_EQ(picture->size, 37);
-    CHECK_EQ(Fingerprint(picture), std::string("12d39e7bfe8dd69b"));
+    CHECK_EQ(Fingerprint(picture), std::string("9abbd3cfaf4dc3fe"));
 }
 
 TEST(qr_code, AllIsLightOutside) {
