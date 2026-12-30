@@ -15,7 +15,7 @@ enum class AccountCommand {
   kSignIn, kCancelSignIn, kRetry, kManage, kPrivacy, kUseServiceAi, kImprove,
   kForgetConversations, kReport, kSignOut, kDeleteAccount,
   kRename, kRemoveDevice, kShowCode, kClosePairing, kAllowPairing, kDeclinePairing, kProtection,
-  kSetSync, kExplainSync, kResetSync, kClearSync, kCount
+  kSetSync, kExplainSync, kResetSync, kClearSync, kChangeServer, kCount
 };
 enum class AccountTab { kAccount, kDevices, kSync };
 
@@ -47,6 +47,7 @@ struct AccountPageActions {
   std::function<void(bool)> improve;
   std::function<void()> devices_shown, devices_hidden, show_code, close_pairing, allow_pairing, decline_pairing, reset_sync, clear_sync;
   std::function<void(std::string name)> rename;
+  std::function<void(std::string address)> use_server;  // empty: the official service
   std::function<void(xsime::service::DeviceId)> remove_device;
   std::function<void(bool)> set_sync;
   std::function<std::vector<AccountOutcome>()> outcomes;

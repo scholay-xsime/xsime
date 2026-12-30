@@ -8,6 +8,7 @@
 #include "../../../../../Shared/ServiceCore/adapters/platform.hpp"
 #include "../../../../../Shared/ServiceCore/device_link_text.hpp"
 #include "../../../../../Shared/ServiceCore/machine_store.hpp"
+#include "../../../../../Shared/ServiceCore/service_address.hpp"
 #include "../../../../../Shared/ServiceCore/service_ai.hpp"
 #include "../../../../../Shared/ServiceCore/service_text.hpp"
 #include "../../../../../Shared/ServiceCore/text.hpp"
@@ -30,8 +31,7 @@ std::string ComputerName() {
 }
 
 bool OpenBrowser(const std::string& address) {
-  // Only pages of the web: the shell would run anything else.
-  if (!address.starts_with("https://")) return false;
+  if (!MayOpenInBrowser(address)) return false;
   try {
     const auto wide = Wide(address);
     const bool initialized = SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE));
@@ -72,6 +72,16 @@ AccountService::Parts AccountService::SystemParts(std::filesystem::path folder) 
     return made;
   };
   return parts;
+}
+
+bool MayOpenInBrowser(const std::string& address) {
+  if (address.starts_with("https://")) return true;
+  constexpr std::string_view kPlain = "http://";
+  if (!address.starts_with(kPlain)) return false;
+  // What 服务器地址 takes over plain HTTP, and nothing else: a name before an @ is no host.
+  try {
+    return service::service_address::Normalize(address.substr(0, address.find_first_of("/?#", kPlain.size()))).starts_with(kPlain);
+  } catch (...) { return false; }
 }
 
 AccountService::AccountService(Parts parts) : parts_(std::move(parts)), sign_in_(parts_.open) {}
@@ -268,6 +278,19 @@ AccountOutcome Outcome(service::UserService& user, AccountAction action, bool wa
 }
 }  // namespace
 
+bool AccountService::UseServer(std::string address) {
+  return Do(AccountAction::kUseServer, true, [this, address = std::move(address)](service::UserService& user) {
+    // Whoever is quick meets a store that nobody has read yet.
+    if (!user.page().state().loaded) user.page().Load();
+    AccountOutcome outcome{AccountAction::kUseServer, true, user.page().UseServer(address), {}};
+    // Said where it was asked for, whether or not somebody is signed in.
+    if (const auto state = user.page().state(); !outcome.done && state.error) {
+      outcome.message = service::service_text::Message(*state.error, true);
+      user.page().ClearError();
+    }
+    std::lock_guard lock(mutex_); outcomes_.push_back(std::move(outcome));
+  });
+}
 bool AccountService::DeleteAccount(std::string password) {
   return Do(AccountAction::kDeleteAccount, true, [this, password = std::move(password)](service::UserService& user) mutable {
     const bool done = user.page().DeleteAccount(password);
