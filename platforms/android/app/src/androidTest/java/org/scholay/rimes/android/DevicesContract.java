@@ -1,0 +1,179 @@
+package org.scholay.rimes.android;
+
+import android.app.Instrumentation;
+import android.content.Context;
+import android.os.Build;
+import android.os.SystemClock;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.EditText;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.Collections;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import org.json.JSONObject;
+import org.scholay.xsime.service.ServiceCore;
+
+/**
+ * 我的设备, 信箱 and 设置同步 as far as one phone can show them, against {@link PracticeSite}. What
+ * takes a second device is in {@link DeviceTransferContract}.
+ */
+class DevicesContract extends UserAccountContract {
+    private static final String IME="/org.scholay.rimes.android.RimesInputMethodService";
+    private static final String[] KEYS={BuiltInAi.KEY,OpenAiSettings.KEY,KeyboardSettings.KEY_INPUT_HABITS,KeyboardSettings.KEY_TRANSLATION_DIRECTION,SyncedSettings.KEY_OTHER_LANGUAGES,"devices_could_send_v1","devices_last_computer_v1"};
+    private final JSONObject before=new JSONObject();
+    private String keyboardBefore;
+    EditText editor;
+
+    DevicesContract(Instrumentation instrumentation,String pictures) { super(instrumentation,pictures); }
+    interface Work { void run() throws Exception; }
+    static int run(Instrumentation instrumentation,String pictures) throws Exception {
+        DevicesContract contract=new DevicesContract(instrumentation,pictures);
+        return contract.guarded(() -> { contract.inboxStore(); contract.settings(); contract.signedOut(); contract.notMember(); contract.unpaired(); contract.offline(); contract.brokenStore(); contract.keyboard(); });
+    }
+    /** Leaves the app's own settings and keyboard as they were. */
+    int guarded(Work work) throws Exception {
+        for(String key:KEYS) if(preferences.contains(key)) before.put(key,preferences.getAll().get(key));
+        UserAccount account=UserAccount.replace(null);
+        try { clear(); work.run(); return checks; }
+        finally {
+            if(keyboardBefore!=null) shell("ime set "+keyboardBefore); UserAccount.replace(account); if(activity!=null) instrumentation.runOnMainSync(activity::finish);
+            clear(); android.content.SharedPreferences.Editor edit=preferences.edit();
+            for(String key:KEYS) if(before.has(key)) { Object value=before.get(key); if(value instanceof Boolean) edit.putBoolean(key,(Boolean)value); else edit.putString(key,(String)value); }
+            edit.commit(); for(File folder:folders) { delete(folder); delete(new File(folder.getParentFile(),folder.getName()+"-inbox")); }
+        }
+    }
+    void clear() { android.content.SharedPreferences.Editor edit=preferences.edit(); for(String key:KEYS) edit.remove(key); edit.commit(); }
+
+    // Without the service
+
+    static String letter(String id,String text,String title) throws Exception { return new JSONObject().put("id",id).put("text",text).put("title",title).put("device","d").put("deviceName","书房的电脑").put("platform","linux").put("sentAt",1.7e9).toString(); }
+    private void inboxStore() throws Exception {
+        File folder=folder(); int[] told={0}; DeviceInbox inbox=new DeviceInbox(folder,3,() -> told[0]++); inbox.reload(); check(inbox.items().isEmpty() && inbox.unread()==0 && !inbox.isFull() && told[0]==0,"an inbox starts empty");
+        String odd="第一行\n\t第二行\u202E 藏\u2067 起\u0007来 😀"; check(inbox.receive(letter("one",odd,"标题\n两行"))==ServiceCore.Host.ACCEPTED,"a text is taken in"); DeviceInbox.Item item=inbox.items().get(0);
+        check(odd.equals(inbox.text(item)) && item.fresh && inbox.unread()==1 && told[0]==1,"exactly as it was sent"); DeviceInbox.Preview preview=inbox.preview(item);
+        check(preview.title.equals("标题 两行") && preview.excerpt.equals("第一行 第二行 藏 起来 😀") && preview.deviceName.equals("书房的电脑") && preview.characters==odd.codePointCount(0,odd.length()),"a list shows one harmless line: "+preview.excerpt);
+        // The process ended before it could tell the service that it has it.
+        check(inbox.receive(letter("one",odd,""))==ServiceCore.Host.ACCEPTED && inbox.items().size()==1,"the same text twice is there once");
+        inbox.markSeen(inbox.items()); check(inbox.unread()==0 && inbox.items().size()==1 && odd.equals(inbox.text(item)),"seen, and still readable from an older list"); check(inbox.receive(letter("one",odd,""))==ServiceCore.Host.ACCEPTED && inbox.unread()==0,"and it does not become new again");
+        DeviceInbox later=new DeviceInbox(folder,3,() -> {}); later.reload(); check(later.items().size()==1 && later.unread()==0 && odd.equals(later.text(later.items().get(0))),"another start of the app finds it");
+        StringBuilder big=new StringBuilder(); while(big.length()<DeviceInbox.MAX_TEXT_BYTES) big.append('a'); check(inbox.receive(letter("big",big.toString(),""))==ServiceCore.Host.ACCEPTED && inbox.text(inbox.items().get(0)).length()==DeviceInbox.MAX_TEXT_BYTES,"the longest text"); check(inbox.receive(letter("bigger",big+"a",""))==ServiceCore.Host.TOO_LARGE,"one that is longer");
+        check(inbox.preview(inbox.items().get(0)).excerpt.endsWith("…"),"a long text is cut in the list"); check(inbox.receive(letter("three","",""))==ServiceCore.Host.ACCEPTED && inbox.isFull(),"an empty text, and full"); check(inbox.receive(letter("four","four",""))==ServiceCore.Host.LATER,"what does not fit waits at the service"); check(inbox.receive("not a letter")==ServiceCore.Host.LATER,"nonsense is not taken for received");
+        check(inbox.remove(Collections.singletonList(item)) && inbox.items().size()==2 && inbox.text(item)==null && !inbox.isFull(),"deleted"); check(inbox.receive(letter("four","four",""))==ServiceCore.Host.ACCEPTED,"and there is room again");
+        // Left over from a process that ended, a damaged one, and something else entirely.
+        for(String name:new String[]{"x.part","0000000000001-00000000000000000000000000000000-5.new","notes.txt"}) try(FileOutputStream output=new FileOutputStream(new File(folder,name))) { output.write("{\n".getBytes(StandardCharsets.UTF_8)); }
+        inbox.remove(inbox.items().subList(0,1)); inbox.reload(); DeviceInbox.Item damaged=inbox.items().get(inbox.items().size()-1); check(inbox.preview(damaged)==null && inbox.text(damaged)==null,"a damaged one is said to be unreadable"); inbox.remove(inbox.items()); check(inbox.receive(letter("five","five",""))==ServiceCore.Host.ACCEPTED && !new File(folder,"x.part").exists() && new File(folder,"notes.txt").exists(),"half a file is cleaned up");
+        File real=folder(); real.mkdirs(); File link=new File(real.getParentFile(),real.getName()+"-link"); folders.add(link); android.system.Os.symlink(real.getPath(),link.getPath()); check(new DeviceInbox(link,3,() -> {}).receive(letter("six","six",""))==ServiceCore.Host.LATER && real.list().length==0,"nothing goes through a link");
+    }
+    private void settings() throws Exception {
+        SyncedSettings synced=new SyncedSettings(preferences); KeyboardSettings here=new KeyboardSettings(preferences); String width="habit/wubi86/full_shape",mark="habit/lingxi_wubi/ascii_punct"; clear();
+        JSONObject now=synced.read(); check(now.length()==11 && now.isNull(width) && now.isNull(SyncedSettings.LANGUAGES) && !now.has("translation/speak"),"nothing chosen is said as nothing chosen, and what Android lacks is not named");
+        synced.apply(new JSONObject().put(width,true).put(mark,false)); now=synced.read(); check(now.getBoolean(width) && !now.getBoolean(mark) && now.isNull("habit/lingxi_wubi/full_shape"),"only what was named has changed");
+        check(preferences.getString(KeyboardSettings.KEY_INPUT_HABITS,"").contains("builtin:rimes_wubi"),"the keyboard reads the same settings"); synced.apply(new JSONObject().put(width,JSONObject.NULL)); check(synced.read().isNull(width) && !synced.read().getBoolean(mark),"taken back");
+        synced.apply(new JSONObject().put(SyncedSettings.LANGUAGES,"en>zh-Hans")); check(here.getTranslationDirection().equals("en-zh") && "en>zh-Hans".equals(synced.read().getString(SyncedSettings.LANGUAGES)),"the direction");
+        // Japanese on the Mac: this phone cannot do it, and must not take it away from the others.
+        synced.apply(new JSONObject().put(SyncedSettings.LANGUAGES,"ja>zh-Hans")); check(here.getTranslationDirection().equals("en-zh") && "ja>zh-Hans".equals(synced.read().getString(SyncedSettings.LANGUAGES)),"languages this phone has no word for are kept"); here.setTranslationDirection("zh-en"); synced.directionChosen(); check("zh-Hans>en".equals(synced.read().getString(SyncedSettings.LANGUAGES)),"until the user chooses here"); here.setTranslationDirection("en-zh"); check("en>zh-Hans".equals(synced.read().getString(SyncedSettings.LANGUAGES)),"and for good");
+        synced.apply(new JSONObject().put(SyncedSettings.LANGUAGES,"zh-Hans>en")); check(synced.read().isNull(SyncedSettings.LANGUAGES) || "zh-Hans>en".equals(synced.read().getString(SyncedSettings.LANGUAGES)),"the usual languages"); check(!here.getTranslationDirection().equals("en-zh"),"are the usual direction");
+        String kept=synced.read().toString(); try { synced.apply(new JSONObject().put(mark,true).put("habit/unknown/full_shape",true)); check(false,"an unknown setting is refused"); } catch(org.json.JSONException refused) { check(kept.equals(synced.read().toString()),"and nothing of it was applied"); }
+        preferences.edit().putString(KeyboardSettings.KEY_INPUT_HABITS,"{broken").commit(); try { synced.read(); check(false,"damaged settings must not look like none"); } catch(org.json.JSONException damaged) { check(true,"damaged settings are not synced"); } clear();
+    }
+
+    // The pages
+
+    UserAccount fresh(PracticeSite site) { return account(site.address,folder()); }
+    void go(String page) { instrumentation.runOnMainSync(() -> activity.navigate(page)); instrumentation.waitForIdleSync(); }
+    void inboxPage() { tap("settings.tab.hub"); tap("settings.segment.inbox"); }
+    private void signedOut() throws Exception {
+        try(PracticeSite site=new PracticeSite()) {
+            UserAccount account=fresh(site); show(account); tap("settings.tab.me"); picture("01-me-signed-out"); tap("me.devices"); until("sign in first",() -> find("devices.signIn")!=null); check(find("devices.pair")==null && find("devices.rename")==null,"no devices without an account"); picture("02-devices-signed-out");
+            tap("settings.back"); tap("settings.tab.hub"); check(find("settings.segment.inbox")==null,"no inbox without an account or a text"); picture("03-hub-signed-out"); tap("settings.tab.settings"); tap("settings.open.sync"); until("and so does the sync",() -> find("devices.signIn")!=null && find("sync.group")!=null); check(find("sync.switch")==null && !text().contains("朗读"),"no switch, and nothing this phone does not have"); picture("04-sync-signed-out");
+            KeyboardDevices keyboard=new KeyboardDevices(context); check(keyboard.sending().kind==KeyboardDevices.Sending.Kind.HIDDEN && !keyboard.offersInbox(),"the keyboard does not bring it up"); check(site.requests.isEmpty(),"somebody signed out sends nothing"); finish(account);
+        }
+    }
+    void finish(UserAccount account) { if(activity!=null) { SetupActivity shown=activity; activity=null; instrumentation.runOnMainSync(shown::finish); instrumentation.waitForIdleSync(); } account.close(); UserAccount.replace(null); clear(); }
+    private void notMember() throws Exception {
+        try(PracticeSite site=new PracticeSite()) {
+            site.member=false; UserAccount account=fresh(site); signIn(account); show(account); tap("settings.tab.me"); tap("me.devices"); until("this phone",() -> find("devices.rename")!=null && account.devices().loaded && account.devices().signedIn); check(!find("devices.pair").isEnabled(),"no pairing without a membership"); String only=account.words().optString("membersOnly"); until("in words",() -> text().contains(only)); picture("05-devices-not-member");
+            for(String word:new String[]{"购买","付费","订阅","价格"}) check(!text().contains(word),"nothing sounds like a purchase");
+            tap("settings.tab.settings"); tap("settings.open.sync"); until("the switch",() -> find("sync.switch")!=null); check(!switchOf("sync.switch").isEnabled() && text().contains(only),"no sync without a membership"); picture("06-sync-not-member");
+            KeyboardDevices keyboard=new KeyboardDevices(context); check(keyboard.sending().kind==KeyboardDevices.Sending.Kind.BLOCKED && keyboard.sending().reason.equals(only),"the keyboard gives the same reason"); finish(account);
+        }
+    }
+    View switchOf(String tag) { return find(tag); }
+    private void unpaired() throws Exception {
+        try(PracticeSite site=new PracticeSite()) {
+            UserAccount account=fresh(site); signIn(account); show(account); until("one of the account's devices",() -> site.record!=null); tap("settings.tab.me"); tap("me.devices"); until("can pair",() -> find("devices.pair")!=null && find("devices.pair").isEnabled()); picture("07-devices-unpaired"); tap("devices.protection"); check(text().contains(account.words().optString("protection")),"how text is protected, in the service's words"); tap("settings.back");
+            KeyboardDevices keyboard=new KeyboardDevices(context); check(keyboard.sending().brief.equals("先在 App 里配对电脑") && keyboard.sending().reason.equals(KeyboardDevices.PAIR_FIRST),"the keyboard says how to go on"); check(!account.couldSend(),"and will know it before the devices are read");
+            // A code of something else entirely, and one nobody could have made.
+            for(String wrong:new String[]{"https://example.test/","xsime://pair?code=00"}) { account.scan(wrong,() -> {}); until("a wrong code is refused",() -> account.devices().pairing.equals("failed")); check(!account.devices().pairingFailure.isEmpty() && account.devices().recipients==0,"in words, and nobody is trusted"); account.closePairing(); until("closed",() -> account.devices().pairing.equals("idle")); }
+            tap("devices.pair"); allowCamera(); until("the scanner, or why there is none",() -> find("pairing.camera")!=null || find("pairing.title")!=null); picture("08-pairing"); DevicePages pages=devices(); instrumentation.runOnMainSync(() -> pages.ask("https://example.test/")); until("no pairing",() -> find("pairing.again")!=null); picture("09-pairing-wrong-code"); tap("pairing.again"); until("from the start",() -> find("pairing.again")==null); tap("settings.back"); until("back",() -> find("devices.rename")!=null);
+            inboxPage(); until("how it gets filled",() -> find("inbox.pair")!=null); picture("10-inbox-unpaired");
+            // Texts, as the service core hands them over.
+            account.receive(letter("a","会议改到周五下午三点，地点不变。\n请转告小组。","")); account.receive(letter("b","参考链接和第二段草稿","草稿")); until("two rows",() -> find("inbox.item")!=null && text().contains("草稿") && text().contains("会议改到周五")); until("seen because they are on the screen",() -> account.inbox().unread()==0); picture("11-inbox"); tap("inbox.item"); until("the text",() -> find("inbox.text")!=null); picture("12-inbox-text"); tap("inbox.text.delete"); until("deleted",() -> account.inbox().items().size()==1);
+            tap("settings.tab.me"); account.receive(letter("c","新的一条","")); until("the number on the tab",() -> find("settings.tab.unread")!=null && text().contains("插件")); picture("13-unread");
+            tap("settings.tab.settings"); tap("settings.open.sync"); until("the switch",() -> find("sync.switch")!=null && switchOf("sync.switch").isEnabled()); check(text().contains(account.words().optString("syncNote")),"what sync means"); picture("14-sync-off");
+            tap("sync.explanation"); check(text().contains("这部手机在打开 App 时同步"),"how"); tap("settings.back");
+            // Received texts belong to the user: signing out leaves them, and takes the devices away.
+            account.signOut(); until("signed out",() -> !account.state().signedIn() && account.devices().loaded && !account.devices().signedIn); check(account.inbox().items().size()==2 && new KeyboardDevices(context).offersInbox(),"signing out keeps what was received"); check(new KeyboardDevices(context).sending().kind==KeyboardDevices.Sending.Kind.HIDDEN,"and nothing can be sent"); finish(account);
+        }
+    }
+    DevicePages devices() throws Exception { java.lang.reflect.Field field=SetupActivity.class.getDeclaredField("devices"); field.setAccessible(true); DevicePages pages=(DevicePages)field.get(activity); return pages; }
+    void allowCamera() { instrumentation.getUiAutomation().grantRuntimePermission(context.getPackageName(),android.Manifest.permission.CAMERA); }
+    private void offline() throws Exception {
+        PracticeSite site=new PracticeSite(); UserAccount account=fresh(site); signIn(account); until("a device",() -> site.record!=null && account.devices().loaded); site.close(); show(account); tap("settings.tab.me"); tap("me.devices"); until("this phone, without the service",() -> find("devices.rename")!=null); SystemClock.sleep(1500); picture("15-devices-offline");
+        AtomicReference<String> said=new AtomicReference<>(); account.send("一句话","","nobody",(outcome,message) -> said.set(outcome+" "+message)); until("a text to nobody is refused",() -> said.get()!=null); check(said.get().startsWith("REFUSED ") && said.get().length()>9,"in words: "+said.get()); finish(account);
+    }
+    private void brokenStore() throws Exception {
+        File folder=folder(); folder.getParentFile().mkdirs(); try(FileOutputStream output=new FileOutputStream(folder)) { output.write(1); }
+        UserAccount account=account("http://127.0.0.1:9",folder); show(account); tap("settings.tab.me"); tap("me.devices"); account.refreshDevices(); account.lookAtInbox(); SystemClock.sleep(500); KeyboardDevices keyboard=new KeyboardDevices(context); check(keyboard.sending().kind==KeyboardDevices.Sending.Kind.HIDDEN && !keyboard.offersInbox(),"a store that cannot be opened leaves the keyboard as it was");
+        AtomicReference<UserAccount.Outcome> outcome=new AtomicReference<>(); account.send("一句话","","nobody",(result,message) -> outcome.set(result)); until("and refuses to send",() -> outcome.get()==UserAccount.Outcome.REFUSED); finish(account); folder.delete();
+    }
+
+    // The real keyboard
+
+    String shell(String command) throws Exception { try(java.io.InputStream input=new android.os.ParcelFileDescriptor.AutoCloseInputStream(instrumentation.getUiAutomation().executeShellCommand(command)); java.io.ByteArrayOutputStream all=new java.io.ByteArrayOutputStream()) { byte[] block=new byte[4096]; int count; while((count=input.read(block))!=-1) all.write(block,0,count); return new String(all.toByteArray(),StandardCharsets.UTF_8).trim(); } }
+    /** Brings the keyboard up over an empty field of the app. */
+    void keyboardUp() throws Exception {
+        String own=context.getPackageName()+IME; if(keyboardBefore==null) { keyboardBefore=shell("settings get secure default_input_method"); shell("ime enable "+own); } shell("settings put secure show_ime_with_hard_keyboard 1");
+        // A keyboard of its own for this account: the running one may have been made with another.
+        shell("ime set com.android.inputmethod.latin/.LatinIME"); shell("ime set "+own);
+        instrumentation.runOnMainSync(() -> { editor=new EditText(activity); editor.setGravity(android.view.Gravity.TOP); editor.setPadding(40,200,40,40); editor.setHint("这里是别的 App 的输入框"); activity.setContentView(editor); editor.requestFocus(); });
+        long end=SystemClock.elapsedRealtime()+40000;
+        while(key("keyboard.pet.candidate")==null && key("keyboard.pet.buffer")==null) { if(SystemClock.elapsedRealtime()>end) throw new AssertionError("the keyboard never came up"); instrumentation.runOnMainSync(() -> context.getSystemService(InputMethodManager.class).showSoftInput(editor,0)); SystemClock.sleep(500); }
+        checks++; instrumentation.waitForIdleSync();
+    }
+    /** A shown view of the keyboard's window, by its tag or by what it is called. */
+    View key(String name) {
+        AtomicReference<View> found=new AtomicReference<>();
+        instrumentation.runOnMainSync(() -> { for(View root:android.view.inspector.WindowInspector.getGlobalWindowViews()) if(root!=activity.getWindow().getDecorView()) { View one=search(root,name); if(one!=null) found.set(one); } }); return found.get();
+    }
+    private static View search(View view,String name) {
+        if(view.getVisibility()!=View.VISIBLE) return null; if((name.equals(view.getTag()) || view.getContentDescription()!=null && name.contentEquals(view.getContentDescription())) && view.isShown()) return view;
+        if(view instanceof ViewGroup) for(int i=0;i<((ViewGroup)view).getChildCount();i++) { View one=search(((ViewGroup)view).getChildAt(i),name); if(one!=null) return one; } return null;
+    }
+    /** Taps a key, which never takes the main thread long. */
+    void press(String name) { until("the key "+name,() -> key(name)!=null && key(name).isEnabled()); View view=key(name); long[] took={0}; instrumentation.runOnMainSync(() -> { long start=SystemClock.elapsedRealtime(); view.performClick(); took[0]=SystemClock.elapsedRealtime()-start; }); check(took[0]<400,"a key never waits: "+name+" took "+took[0]+" ms"); instrumentation.waitForIdleSync(); }
+    /** Through the pet's panel, where 信箱 always is. */
+    void openInbox() { hold(key("keyboard.pet.candidate")!=null?"keyboard.pet.candidate":"keyboard.pet.buffer"); until("the panel",() -> key("keyboard.action.inbox")!=null || key("信箱")!=null); press("keyboard.action.inbox"); until("the list",() -> key("keyboard.devices")!=null); }
+    void hold(String name) { until("the key "+name,() -> key(name)!=null && key(name).isEnabled()); View view=key(name); instrumentation.runOnMainSync(view::performLongClick); instrumentation.waitForIdleSync(); }
+    String written() { AtomicReference<String> text=new AtomicReference<>(); instrumentation.runOnMainSync(() -> text.set(editor.getText().toString())); return text.get(); }
+    String keyText(String name) { View view=key(name); if(view==null) return ""; StringBuilder all=new StringBuilder(); instrumentation.runOnMainSync(() -> collect(view,all)); return all.toString(); }
+    boolean hasKeyboardTests() { return Build.VERSION.SDK_INT>=29; }
+    private void keyboard() throws Exception {
+        if(!hasKeyboardTests()) return;
+        try(PracticeSite site=new PracticeSite()) {
+            UserAccount account=fresh(site); signIn(account); until("a device",() -> site.record!=null && account.devices().loaded && account.devices().signedIn); show(account); keyboardUp(); picture("16-keyboard");
+            account.receive(letter("k1","从电脑来的一句话","")); until("the number beside the plug-ins",() -> key("keyboard.inbox")!=null); picture("17-keyboard-unread"); check(written().isEmpty(),"a text that comes is not typed");
+            press("keyboard.inbox"); until("the texts",() -> keyText("keyboard.devices").contains("从电脑来的一句话")); until("seen",() -> account.inbox().unread()==0); picture("18-keyboard-inbox"); check(written().isEmpty(),"nor when the list is open");
+            press("keyboard.devices.text"); until("the list is closed",() -> key("keyboard.devices")==null); check(written().isEmpty(),"picking it only fills the Buffer"); picture("19-keyboard-picked");
+            // No computer to send to: the plane key inserts, as it always did.
+            press("插入"); until("now it is in the field",() -> written().equals("从电脑来的一句话")); check(account.devices().transfers.isEmpty(),"and nothing was sent");
+            // The service hangs. Every key goes on.
+            CountDownLatch hold=new CountDownLatch(1); site.hold=hold; account.refreshDevices(); SystemClock.sleep(200); openInbox(); check(EngineWorker.QUEUE.submit(() -> true).get(2,TimeUnit.SECONDS),"typing goes on while the service does not answer"); press("keyboard.devices.close"); hold.countDown(); site.hold=null;
+        } catch(AssertionError failed) { picture("failed"); throw failed; } finally { UserAccount open=UserAccount.of(context); finish(open); }
+    }
+}

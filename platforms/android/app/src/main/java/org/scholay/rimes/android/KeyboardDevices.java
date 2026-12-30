@@ -36,29 +36,30 @@ final class KeyboardDevices {
     }
     static final String READING="正在读取设备…",PAIR_FIRST="还没有配对电脑。打开 犀术IME App，在“我的 → 我的设备”里扫码配对。";
 
-    final UserAccount account; private final BuiltInAi note;
+    private final Context context; private final BuiltInAi note;
     private Sending known;
-    KeyboardDevices(Context context) { account=UserAccount.of(context); note=new BuiltInAi(context); }
+    KeyboardDevices(Context context) { this.context=context; note=new BuiltInAi(context); }
+    UserAccount account() { return UserAccount.of(context); }
 
     /** Whether somebody is signed in, from the keyboard's own note. */
     boolean signedIn() { return note.note().signedIn; }
     /** 信箱 is there with the account, and as long as it holds something. */
-    boolean offersInbox() { return !account.inbox().items().isEmpty() || signedIn(); }
+    boolean offersInbox() { return !account().inbox().items().isEmpty() || signedIn(); }
     /** The same object as long as nothing about it has changed. */
     Sending sending() { Sending now=look(); if(known==null || !known.same(now)) known=now; return known; }
     private Sending look() {
         if(!signedIn()) return new Sending(Sending.Kind.HIDDEN,Collections.emptyList(),null,"","");
-        DeviceState state=account.devices();
-        if(!state.loaded) return account.couldSend()?new Sending(Sending.Kind.READY,Collections.emptyList(),null,"",""):Sending.blocked(READING);
+        DeviceState state=account().devices();
+        if(!state.loaded) return account().couldSend()?new Sending(Sending.Kind.READY,Collections.emptyList(),null,"",""):Sending.blocked(READING);
         if(!state.signedIn) return Sending.blocked("登录已失效，请重新登录。");
-        if(!state.canSend) return Sending.blocked(account.words().optString("membersOnly"));
+        if(!state.canSend) return Sending.blocked(account().words().optString("membersOnly"));
         if(state.computers.isEmpty()) return state.problem!=null?Sending.blocked(state.problem):Sending.blocked("先在 App 里配对电脑",PAIR_FIRST);
-        return new Sending(Sending.Kind.READY,state.computers,state.computers.size()==1?state.computers.get(0):account.lastComputer(),"","");
+        return new Sending(Sending.Kind.READY,state.computers,state.computers.size()==1?state.computers.get(0):account().lastComputer(),"","");
     }
     /** What stands above the texts: that no more come in, or what is wrong. Null when nothing is. */
-    String trouble() { return account.inbox().isFull()?"信箱满了。删掉一些才能继续收。":signedIn()?account.devices().problem:null; }
+    String trouble() { return account().inbox().isFull()?"信箱满了。删掉一些才能继续收。":signedIn()?account().devices().problem:null; }
     String empty() {
-        DeviceState state=account.devices(); if(state.loaded && state.signedIn && state.computers.isEmpty()) return PAIR_FIRST;
+        DeviceState state=account().devices(); if(state.loaded && state.signedIn && state.computers.isEmpty()) return PAIR_FIRST;
         return "还没有收到文字。在电脑的缓冲区里点“发送到手机”，文字就会出现在这里。";
     }
 }

@@ -92,6 +92,7 @@ public final class RimesInputMethodService extends InputMethodService {
     private boolean clipboardOpen;
     /** The user's own devices: the plane key sends to their computers, and 信箱 holds what came from them. */
     private KeyboardDevices devices;
+    private KeyboardDevices devices() { if(devices==null) devices=new KeyboardDevices(this); return devices; }
     private KeyboardDevicePanel devicePanel;
     private enum DeviceList { NONE,INBOX,COMPUTERS }
     private DeviceList deviceList=DeviceList.NONE;
@@ -203,7 +204,7 @@ public final class RimesInputMethodService extends InputMethodService {
         restoreSettings();
         pluginExecutor=new BufferPluginExecutor(getApplicationContext());
         clipboardStore=new TextClipboardStore(getApplicationContext());
-        devices=new KeyboardDevices(this); devices.account.observe(deviceListener); devices.account.lookAtInbox();
+        devices().account().observe(deviceListener); devices().account().lookAtInbox();
         initialize();
     }
     private void initialize() {
@@ -334,7 +335,7 @@ public final class RimesInputMethodService extends InputMethodService {
     @Override public void onDestroy() {
         preferences.unregisterOnSharedPreferenceChangeListener(preferenceListener);
         officialPluginPreferences.unregisterOnSharedPreferenceChangeListener(officialPluginListener);
-        devices.account.forget(deviceListener); main.removeCallbacks(endSentMark);
+        devices().account().forget(deviceListener); main.removeCallbacks(endSentMark);
         endTarget(); destroyed=true; pluginExecutor.close(); super.onDestroy();
     }
     private void restoreSettings() {
@@ -846,7 +847,7 @@ public final class RimesInputMethodService extends InputMethodService {
     private void refreshDevices() {
         if(!isInputViewShown() || privateField || directOnly) return; long now=android.os.SystemClock.elapsedRealtime();
         if(refreshedAt!=0 && now-refreshedAt<5_000) return;
-        refreshedAt=now; if(devices.signedIn()) devices.account.refreshDevices(); else devices.account.lookAtInbox();
+        refreshedAt=now; if(devices().signedIn()) devices().account().refreshDevices(); else devices().account().lookAtInbox();
     }
     private void openDevices(DeviceList list) {
         if(!isInputViewShown() || !canSelectPlugin() || privateField || directOnly) return;
@@ -862,29 +863,29 @@ public final class RimesInputMethodService extends InputMethodService {
     /** Whatever the open list shows has been seen. The dots stay until it is closed. */
     private void seeTexts() {
         if(deviceList!=DeviceList.INBOX) return; List<DeviceInbox.Item> shown=new ArrayList<>();
-        for(DeviceInbox.Item item:devices.account.inbox().items()) if(item.fresh) { shown.add(item); freshTexts.add(item.id); }
-        if(!shown.isEmpty()) devices.account.markSeen(shown);
+        for(DeviceInbox.Item item:devices().account().inbox().items()) if(item.fresh) { shown.add(item); freshTexts.add(item.id); }
+        if(!shown.isEmpty()) devices().account().markSeen(shown);
     }
     private void selectText(DeviceInbox.Item item) {
         if(!isInputViewShown() || !devicesCurrent()) return;
-        if(devices.account.inbox().find(item.id)==null) { notice("这条已经删除了。"); return; }
-        String text=devices.account.inbox().text(item); if(text==null) { notice("这条读不出来。"); return; }
+        if(devices().account().inbox().find(item.id)==null) { notice("这条已经删除了。"); return; }
+        String text=devices().account().inbox().text(item); if(text==null) { notice("这条读不出来。"); return; }
         ExplicitClipboardImport.Outcome outcome=ExplicitClipboardImport.read(buffer,this::devicesCurrent,() -> text);
         if(outcome==ExplicitClipboardImport.Outcome.IMPORTED) { invalidatePlugin(); closeDevices(); notice("已加入缓冲区，确认后再上屏"); }
         else if(outcome==ExplicitClipboardImport.Outcome.TOO_LARGE) notice(text.length()>BufferSession.MAX_CHARACTERS?"这段有 "+text.codePointCount(0,text.length())+" 字，缓冲区放不下。可以在 App 的“插件 → 信箱”里打开，复制全文。":getString(R.string.buffer_limit));
         render();
     }
-    private void deleteText(DeviceInbox.Item item) { if(isInputViewShown() && devicesCurrent()) devices.account.delete(java.util.Collections.singletonList(item),done -> { if(!done) notice("删除未完成，请重试"); }); }
+    private void deleteText(DeviceInbox.Item item) { if(isInputViewShown() && devicesCurrent()) devices().account().delete(java.util.Collections.singletonList(item),done -> { if(!done) notice("删除未完成，请重试"); }); }
 
     /** The plane key: all of the Buffer to the user's computer. Without one to send to it inserts, as before. */
     private void planeTapped() {
-        KeyboardDevices.Sending now=devices.sending(); if(!now.ready()) { insert(false); return; }
+        KeyboardDevices.Sending now=devices().sending(); if(!now.ready()) { insert(false); return; }
         if(sending) return;
         if(now.computers.isEmpty()) { notice(KeyboardDevices.READING); refreshedAt=0; refreshDevices(); }
         else if(now.direct==null) openDevices(DeviceList.COMPUTERS); else sendTo(now.direct);
     }
     private void planeHeld() {
-        KeyboardDevices.Sending now=devices.sending(); if(!now.ready()) insert(true); else if(now.computers.isEmpty()) planeTapped(); else openDevices(DeviceList.COMPUTERS);
+        KeyboardDevices.Sending now=devices().sending(); if(!now.ready()) insert(true); else if(now.computers.isEmpty()) planeTapped(); else openDevices(DeviceList.COMPUTERS);
     }
     private void sendTo(DeviceState.Device computer) {
         if(!isInputViewShown() || sending || !canPasteClipboard()) return;
@@ -893,7 +894,7 @@ public final class RimesInputMethodService extends InputMethodService {
         final String text=answer?result.output:source.text,plugin=activePlugin; if(text.isEmpty()) return;
         closeDevices(); cancelChord(); appearanceOpen=false; sending=true;
         final Runnable slow=() -> { if(sending && isInputViewShown()) notice("正在发送到“"+computer.name+"”…"); }; main.postDelayed(slow,1_000);
-        devices.account.send(text,answer && aiWrote(result)?"AI 生成":"",computer.id,(outcome,message) -> {
+        devices().account().send(text,answer && aiWrote(result)?"AI 生成":"",computer.id,(outcome,message) -> {
             main.removeCallbacks(slow); sending=false; if(destroyed) return;
             // The Buffer lets go of it only once it has been handed over, and not if the user has gone on writing. It stays open: another sentence often follows.
             if(outcome!=UserAccount.Outcome.REFUSED && buffer.isCurrent(source) && java.util.Objects.equals(plugin,activePlugin) && (!answer || text.equals(pluginSession.snapshot(buffer).output))) { buffer.acknowledge(source); invalidatePlugin(); }
@@ -904,20 +905,20 @@ public final class RimesInputMethodService extends InputMethodService {
         render();
     }
     private void renderDevices() {
-        KeyboardDevices.Sending now=devices.sending(); boolean ready=now.ready(),usable=!privateField && !directOnly; KeyButton plane=(KeyButton)insertNext;
+        KeyboardDevices.Sending now=devices().sending(); boolean ready=now.ready(),usable=!privateField && !directOnly; KeyButton plane=(KeyButton)insertNext;
         plane.icon(sentMark?KeyboardIcon.CHECK:KeyboardIcon.PAPER_PLANE); if(ready && sending) plane.setEnabled(false);
         plane.setContentDescription(!ready?getString(R.string.insert_next):now.direct==null?"发送到电脑":"发送到“"+now.direct.name+"”");
-        int unread=devices.account.inbox().unread(); boolean offers=usable && devices.offersInbox(); String count=unread==0?"":unread>99?"99+":String.valueOf(unread);
+        int unread=devices().account().inbox().unread(); boolean offers=usable && devices().offersInbox(); String count=unread==0?"":unread>99?"99+":String.valueOf(unread);
         inboxButton.setVisibility(offers && (unread>0 || deviceList==DeviceList.INBOX) && pluginShortcuts.getVisibility()==View.VISIBLE?View.VISIBLE:View.GONE); setText(inboxButton,count); inboxButton.setSelected(deviceList==DeviceList.INBOX); inboxButton.setContentDescription(unread==0?"信箱":"信箱，"+unread+" 条新的"); inboxButton.setEnabled(!busyVisible() && pluginSelectableWhenIdle());
         ((View)inboxAction.getParent()).setVisibility(offers?View.VISIBLE:View.GONE); setText(inboxAction,count.isEmpty()?"信箱":"信箱 "+count);
         ((View)sendAction.getParent()).setVisibility(usable && now.kind!=KeyboardDevices.Sending.Kind.HIDDEN?View.VISIBLE:View.GONE); setText(sendAction,ready?"发送到电脑":"发送到电脑 · "+now.brief);
         devicePanel.setVisibility(deviceList==DeviceList.NONE?View.GONE:View.VISIBLE); if(deviceList==DeviceList.NONE) return;
         if(deviceList==DeviceList.COMPUTERS) devicePanel.computers(now.computers,now.direct,theme);
-        else { String trouble=devices.trouble(); boolean empty=devices.account.inbox().items().isEmpty(); devicePanel.inbox(devices.account.inbox(),freshTexts,trouble!=null?trouble:empty?devices.empty():"点一条加入缓冲区，不会自动上屏。",theme); }
+        else { String trouble=devices().trouble(); boolean empty=devices().account().inbox().items().isEmpty(); devicePanel.inbox(devices().account().inbox(),freshTexts,trouble!=null?trouble:empty?devices().empty():"点一条加入缓冲区，不会自动上屏。",theme); }
         devicePanel.bringToFront();
     }
     private void sendActionTapped() {
-        KeyboardDevices.Sending now=devices.sending(); if(!now.ready()) { notice(now.reason); return; }
+        KeyboardDevices.Sending now=devices().sending(); if(!now.ready()) { notice(now.reason); return; }
         if(buffer.blockCount()==0) { notice("先在缓冲区里写好字，再发送。"); return; } if(!insertNext.isEnabled()) return;
         if(now.computers.isEmpty()) planeTapped(); else openDevices(DeviceList.COMPUTERS);
     }
@@ -1270,7 +1271,7 @@ public final class RimesInputMethodService extends InputMethodService {
         bufferRail=new BufferRail(this); input.addView(bufferRail,new LinearLayout.LayoutParams(0,-1,1));
         insertNext=button(input,"↑",this::planeTapped,0); fixedWidth(insertNext,32); gapLeft(insertNext,4);
         ((KeyButton)insertNext).icon(KeyboardIcon.PAPER_PLANE); ((KeyButton)insertNext).appearance(false,false,true); insertNext.setContentDescription(getString(R.string.insert_next)); insertNext.setOnLongClickListener(v -> { planeHeld(); return true; });
-        bufferSendTouch=new BufferSendTouch(insertNext,value -> bufferRail.sendProgress(devices.sending().ready()?0:value),() -> {
+        bufferSendTouch=new BufferSendTouch(insertNext,value -> bufferRail.sendProgress(devices().sending().ready()?0:value),() -> {
             final InputConnection connection=target;final InputEpoch.Ticket ticket=epoch.issue();final BufferSession.Capture captured=buffer.capture();
             return () -> { if(connection==target && epoch.current(ticket) && ownsTarget() && buffer.isCurrent(captured) && pending==0 && !snapshot.composing()) planeHeld(); };
         });

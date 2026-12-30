@@ -17,6 +17,12 @@ public final class EngineInstrumentation extends Instrumentation {
             if(arguments!=null && "app-update".equals(arguments.getString("mode"))) {
                 AppUpdateContract.run(this); result.putString("stream", "PASS application update contracts and system installation cancellation\n"); finish(-1,result); return;
             }
+            if(arguments!=null && "devices".equals(arguments.getString("mode"))) {
+                result.putString("stream","PASS device checks="+DevicesContract.run(this,arguments.getString("pictures"))+"\n"); finish(-1,result); return;
+            }
+            if(arguments!=null && "device-transfer".equals(arguments.getString("mode"))) {
+                result.putString("stream","PASS device transfer checks="+DeviceTransferContract.run(this,arguments.getString("pictures"),arguments.getString("service"),Integer.parseInt(arguments.getString("computer")))+"\n"); finish(-1,result); return;
+            }
             if(arguments!=null && "account".equals(arguments.getString("mode"))) {
                 result.putString("stream","PASS account checks="+UserAccountContract.run(this,arguments.getString("pictures"))+"\n"); finish(-1,result); return;
             }

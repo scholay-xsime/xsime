@@ -47,6 +47,7 @@ final class DevicePages implements UserAccount.Listener {
     /** The beginnings of the texts whose rows were on the screen. */
     private final Map<String,DeviceInbox.Preview> previews=new HashMap<>();
     private int rows=ROWS;
+    private boolean offered;
     private boolean visible,asking,refused,clearing;
     private Boolean wanted;
 
@@ -65,7 +66,7 @@ final class DevicePages implements UserAccount.Listener {
     private JSONObject words() { return account.words(); }
     private int orange() { return AccountPages.orange(page.dark()); }
 
-    @Override public void accountChanged() {}
+    @Override public void accountChanged() { if(page.shownPage().equals("hub") && offered!=(account.state().signedIn() || !inbox.items().isEmpty())) page.redraw(); }
     @Override public void devicesChanged() {
         String shown=page.shownPage();
         // The camera and what it waits for stay where they are until the pairing is a step further.
@@ -76,7 +77,7 @@ final class DevicePages implements UserAccount.Listener {
         String shown=page.shownPage(); listed=inbox.items();
         if(shown.equals(PAIR) || shown.equals(TEXT)) return;
         // The number on the tab 插件 is on every page, but none is drawn anew while the user may be typing in it.
-        if(page.showsInbox()) page.redraw(); else page.countUnread();
+        if(page.showsInbox() || shown.equals("hub") && offered!=(account.state().signedIn() || !listed.isEmpty())) page.redraw(); else page.countUnread();
     }
 
     // 我的 and 设置
@@ -200,7 +201,7 @@ final class DevicePages implements UserAccount.Listener {
     // 信箱
 
     /** 信箱 is there with the account, and as long as it holds something. */
-    static String title(SettingsActivity page) { return page.t("信箱","Inbox"); }
+    boolean offersInbox() { return offered=account.state().signedIn() || !inbox.items().isEmpty(); }
     int unread() { return inbox.unread(); }
     void inbox() {
         DeviceState state=drawn=account.devices(); List<DeviceInbox.Item> items=listed=inbox.items(); boolean signedOut=(state.loaded || account.state().loaded) && !state.signedIn && !account.state().signedIn();

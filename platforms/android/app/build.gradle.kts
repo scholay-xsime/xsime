@@ -1,3 +1,5 @@
+import java.security.MessageDigest
+
 plugins { id("com.android.application") }
 
 val rimesVersion = rootProject.file("VERSION").readText().trim()
@@ -85,7 +87,23 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 }
-dependencies { implementation(project(":core")) }
+// Reads the code a computer shows when the user pairs it. Only what stands here goes into the app.
+val codeReader = "com.google.zxing:core:3.5.4"
+val codeReaderSha256 = "71de5d89341b5fcf5dd89da7f44e84d825d0e084cdf3ec77c9abe26b0f0ceb13"
+dependencies {
+    implementation(project(":core"))
+    implementation(codeReader) { isTransitive = false }
+}
+val codeReaderFile = configurations.detachedConfiguration(dependencies.create(codeReader)).apply { isTransitive = false }
+val verifyCodeReader = tasks.register("verifyCodeReader") {
+    val file: FileCollection = codeReaderFile
+    val expected = codeReaderSha256
+    inputs.files(file)
+    doLast {
+        val actual = MessageDigest.getInstance("SHA-256").digest(file.singleFile.readBytes()).joinToString("") { "%02x".format(it) }
+        if (actual != expected) throw GradleException("ZXing Core is not the pinned file: $actual")
+    }
+}
 
 tasks.named("preBuild") { dependsOn(rootProject.tasks.named("prepareOfficialPlugins")) }
 
@@ -96,4 +114,4 @@ tasks.register("verifyEngineResources", Exec::class) {
 tasks.register("verifyOfflineDictionary", Exec::class) {
     commandLine("python3", "../resources/dictionary/verify-dictionary.py", "--check")
 }
-tasks.named("preBuild") { dependsOn("verifyEngineResources", "verifyOfflineDictionary") }
+tasks.named("preBuild") { dependsOn("verifyEngineResources", "verifyOfflineDictionary", verifyCodeReader) }

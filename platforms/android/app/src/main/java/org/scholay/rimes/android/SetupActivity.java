@@ -253,7 +253,8 @@ public final class SetupActivity extends SettingsActivity {
     }
     /** 插件: one page for every host, and only the hosts that hold something on Android. */
     private void hub() {
-        String[] ids={"buffer","inbox","extensions"},labels={t("缓冲区","Buffer"),DevicePages.title(this),t("内置扩展","Extensions")};
+        boolean inbox=devices.offersInbox(); if(!inbox && segment.equals("inbox")) segment="buffer";
+        String[] ids=inbox?new String[]{"buffer","inbox","extensions"}:new String[]{"buffer","extensions"},labels=inbox?new String[]{t("缓冲区","Buffer"),t("信箱","Inbox"),t("内置扩展","Extensions")}:new String[]{t("缓冲区","Buffer"),t("内置扩展","Extensions")};
         java.util.function.Consumer<String> choose=id -> { segment=id; render(); };
         LinearLayout bar=column(); content.addView(bar); segments(bar,ids,labels,segment,"settings.segment.",choose);
         ((LinearLayout.LayoutParams)bar.getChildAt(0).getLayoutParams()).setMargins(0,0,0,0);
