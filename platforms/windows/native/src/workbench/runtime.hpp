@@ -131,6 +131,17 @@ class Runtime {
   std::vector<PluginView> Instruments();  // buffer plug-ins with a window of their own
   bool SelectBufferPlugin(const std::string& id);
   bool SetTranslationLanguages(std::string source, std::string target);
+  // The settings as they are stored; nothing while they cannot be read.
+  std::optional<Settings> StoredSettings();
+  // For a change that comes from elsewhere. It has to wait while the user is typing a word into
+  // the Buffer, text is on its way out, or an answer is being written.
+  enum class SettingsChange { kDone, kBusy, kRefused };
+  SettingsChange ChangeSettings(const std::function<void(Settings&)>& change);
+  bool CanChangeSettings();
+  // What the Buffer would send to a phone: the finished result, or what was typed. Nothing while
+  // there is none, or it is protected.
+  struct OutgoingText { std::string text; bool by_ai = false; };
+  std::optional<OutgoingText> TextForPhone();
   bool SetChatGPTInference(std::string model, std::string effort);
   bool SetClaudeInference(std::string model, std::string effort);
   bool SetPluginConnector(const std::string& plugin, const std::string& kind);
@@ -198,6 +209,7 @@ class Runtime {
   std::optional<ServiceAiWish> service_ai_wish_;
   void ApplyServiceAiLocked();
   void AdoptLocked(Settings next);
+  bool SettingsBusyLocked() const;
   Readiness GenerationReadinessLocked(bool translation);
   void RefreshReadinessLocked(bool translation);
   std::uint64_t generation_started_ = 0, generation_elapsed_second_ = 0;

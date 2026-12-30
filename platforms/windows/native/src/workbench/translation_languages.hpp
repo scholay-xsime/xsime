@@ -22,7 +22,10 @@ inline constexpr std::array kTranslationLanguages{
     TranslationLanguage{"es", "Spanish", L"西班牙语", L"es-ES"},
     TranslationLanguage{"it", "Italian", L"意大利语", L"it-IT"},
     TranslationLanguage{"pt", "Portuguese", L"葡萄牙语", L"pt-BR"},
-    TranslationLanguage{"ru", "Russian", L"俄语", L"ru-RU"}};
+    TranslationLanguage{"ru", "Russian", L"俄语", L"ru-RU"},
+    TranslationLanguage{"zh-hant", "Traditional Chinese", L"繁体中文", L"zh-TW"},
+    TranslationLanguage{"ar", "Arabic", L"阿拉伯语", L"ar-SA"},
+    TranslationLanguage{"nl", "Dutch", L"荷兰语", L"nl-NL"}};
 inline std::string TranslationLanguageID(std::string value) {
   std::transform(value.begin(), value.end(), value.begin(),
       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -30,6 +33,7 @@ inline std::string TranslationLanguageID(std::string value) {
   if (first == std::string::npos) return {};
   value = value.substr(first, value.find_last_not_of(" \t\r\n") - first + 1);
   if (value == "中文" || value == "简体中文" || value == "zh-cn" || value == "zh-hans") return "zh";
+  if (value == "繁体中文" || value == "zh-hant" || value == "zh-tw" || value == "zh-hk") return "zh-hant";
   if (value == "英语" || value == "英文") return "en";
   for (const auto& language : kTranslationLanguages) {
     auto name = std::string(language.name);
@@ -55,7 +59,7 @@ inline std::string NormalizeTranslation(const std::string& output, const std::st
   if (end != std::string::npos && end + 1 < source.size()) text += source.substr(end + 1);
   else {
     const auto id = TranslationLanguageID(language);
-    if (id != "zh" && id != "ja" && id != "th" && id != "lo" && id != "km" && id != "my") text += ' ';
+    if (id != "zh" && id != "zh-hant" && id != "ja" && id != "th" && id != "lo" && id != "km" && id != "my") text += ' ';
   }
   return text;
 }
