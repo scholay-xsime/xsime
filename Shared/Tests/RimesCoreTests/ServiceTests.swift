@@ -1568,6 +1568,22 @@ final class ServiceAccountTests: XCTestCase {
         XCTAssertNil(stored)
     }
 
+    func testAnAddressSetInTheAppIsNeverTheOfficialService() {
+        let suite = "service-address-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        XCTAssertEqual(ServiceFeature.address(defaults: defaults), "https://xsime.com")
+        ServiceFeature.setAddress("https://own.example", defaults: defaults)
+        XCTAssertEqual(ServiceFeature.address(defaults: defaults), "https://own.example")
+        // Only a practice service named in the launch arguments plays the official one.
+        XCTAssertEqual(ServiceFeature.official(defaults: defaults), "https://xsime.com")
+        ServiceFeature.setAddress("https://xsime.com", defaults: defaults)
+        XCTAssertNil(defaults.object(forKey: ServiceFeature.addressKey))
+        ServiceFeature.setAddress("https://own.example", defaults: defaults)
+        ServiceFeature.setAddress(nil, defaults: defaults)
+        XCTAssertNil(defaults.object(forKey: ServiceFeature.addressKey))
+    }
+
     func testTheServerTextsNameTheServer() {
         for chinese in [true, false] {
             XCTAssertEqual(ServiceText.signedOutNote(chinese: chinese, address: "https://xsime.com/"), ServiceText.signedOutNote(chinese: chinese))

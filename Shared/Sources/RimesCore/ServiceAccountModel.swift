@@ -20,6 +20,14 @@ public enum ServiceFeature {
         defaults.string(forKey: addressKey).flatMap { $0.isEmpty ? nil : $0 } ?? ServiceClient.officialAddress
     }
 
+    /// The service that counts as the official one. A practice service named in the launch
+    /// arguments (`-ServiceAccountAddress`) plays it, as the tests and the tools for trying the
+    /// app on a developer's machine do; an address the user set in the app never does.
+    public static func official(defaults: UserDefaults = .standard) -> String {
+        let named = defaults.volatileDomain(forName: UserDefaults.argumentDomain)[addressKey] as? String
+        return named.flatMap { try? ServiceAddress.normalize($0) } ?? ServiceAddress.official
+    }
+
     /// Keeps the address for the next start. Nil, and the official address, keep nothing.
     public static func setAddress(_ address: String?, defaults: UserDefaults = .standard) {
         if let address, !ServiceAddress.isOfficial(address) { defaults.set(address, forKey: addressKey) } else { defaults.removeObject(forKey: addressKey) }
@@ -82,7 +90,7 @@ public final class ServiceAccountModel: ObservableObject {
     /// `saveAddress` keeps an address the user changed to, nil for the official one. `official`
     /// is the official service's address: another only where a stand-in plays its part.
     public init(account: ServiceAccount, address: String = ServiceFeature.address(), deviceName: String?,
-                official: String = ServiceAddress.official,
+                official: String = ServiceFeature.official(),
                 saveAddress: @escaping (String?) -> Void = { ServiceFeature.setAddress($0) },
                 now: @escaping () -> Date = Date.init) {
         self.account = account
