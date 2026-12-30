@@ -5,6 +5,9 @@ import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -108,6 +111,9 @@ final class UserAccount implements ServiceCore.Host {
     /** What the settings that sync were when the core last heard of them. */
     private volatile String told="";
     private final Object attending=new Object();
+    /** Held while listening for the network begins or ends. The callback is there only while a text waits for a connection. */
+    private final Object watching=new Object();
+    private volatile ConnectivityManager.NetworkCallback network;
     /** On the main thread: texts that were refused after their field had been left, for the next field with a Buffer. */
     final java.util.ArrayDeque<KeyboardDevices.Unsent> unsent=new java.util.ArrayDeque<>();
     private volatile JSONObject words=new JSONObject();
@@ -162,7 +168,7 @@ final class UserAccount implements ServiceCore.Host {
     /** Connects this phone to the user's others while the app is in front, if it ever was one of them. */
     private void attend() {
         work.execute(() -> { synchronized(attending) {
-            if(!front) { ServiceCore open=core; if(open!=null) call(open,"stop",new JSONObject()); return; }
+            if(!front) { ServiceCore open=core; if(open!=null) call(open,"stop",new JSONObject()); watchNetwork(); return; }
             ServiceCore open=wasDevice()?open():null; if(open!=null) call(open,"start",new JSONObject());
         } });
     }
@@ -245,7 +251,33 @@ final class UserAccount implements ServiceCore.Host {
 
     private static final String COULD_SEND="devices_could_send_v1",LAST_COMPUTER="devices_last_computer_v1";
     /** One round with the service: takes in what waits there and sends what could not be sent before. */
-    void refreshDevices() { work.execute(() -> { inbox.reload(); ServiceCore open=open(); if(open!=null) call(open,"refresh",new JSONObject()); }); }
+    void refreshDevices() { work.execute(() -> { inbox.reload(); ServiceCore open=open(); if(open!=null) call(open,"refresh",new JSONObject()); watchNetwork(); }); }
+    /**
+     * Listens for the network while a text waits for it, and only then. Without the app in front the core
+     * does nothing by itself. Once this process is gone, the keyboard sends the text when it next appears.
+     */
+    private void watchNetwork() {
+        synchronized(watching) {
+            boolean waits=!closed && devices.waits(); if(waits==(network!=null)) return;
+            ConnectivityManager networks=context.getSystemService(ConnectivityManager.class);
+            try {
+                if(waits) { ConnectivityManager.NetworkCallback next=new Returning(); networks.registerDefaultNetworkCallback(next); network=next; }
+                else { ConnectivityManager.NetworkCallback last=network; network=null; networks.unregisterNetworkCallback(last); }
+            } catch(RuntimeException refused) { /* The next opening of the keyboard sends it. */ }
+        }
+    }
+    /** Called on a thread of the system's, never the main one. */
+    private final class Returning extends ConnectivityManager.NetworkCallback {
+        private Network checked; private boolean busy,again;
+        @Override public void onAvailable(Network network) { sendWaiting(); }
+        /** A network that asks for a sign-in first is there before anything gets through. */
+        @Override public void onCapabilitiesChanged(Network network,NetworkCapabilities can) { if(can.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) && !network.equals(checked)) { checked=network; sendWaiting(); } }
+        private synchronized void sendWaiting() {
+            if(busy) { again=true; return; } busy=true;
+            work.execute(() -> { do { ServiceCore open=core; if(open!=null && devices.waits()) call(open,"refresh",new JSONObject()); } while(more()); watchNetwork(); });
+        }
+        private synchronized boolean more() { boolean once=again && devices.waits(); again=false; busy=once; return once; }
+    }
     /** Whether a text could be sent to a computer when that was last known: what the plane key does has to be clear before the devices have been read. */
     boolean couldSend() { return preferences.getBoolean(COULD_SEND,false); }
     /** The one a text went to last. Null before that, or once that computer has gone. */
@@ -261,6 +293,7 @@ final class UserAccount implements ServiceCore.Host {
             ServiceCore open=open(); JSONObject answer=open==null?json("error",json("message",state.error)):call(open,"send",letter),failure=answer.optJSONObject("error"); DeviceState.Transfer transfer=new DeviceState.Transfer(failure==null?answer.optJSONObject("result"):new JSONObject());
             Outcome outcome=transfer.isSent()?Outcome.SENT:transfer.isWaiting()?Outcome.WAITING:Outcome.REFUSED; if(outcome!=Outcome.REFUSED) preferences.edit().putString(LAST_COMPUTER,computer).apply();
             main.post(() -> sent.done(outcome,failure==null?transfer.text:failure.optString("message")));
+            if(outcome==Outcome.WAITING) watchNetwork();
         });
     }
 
@@ -321,6 +354,7 @@ final class UserAccount implements ServiceCore.Host {
     /** For a test: ends everything that is under way. */
     void close() {
         preferences.unregisterOnSharedPreferenceChangeListener(chosen); ServiceCore open; synchronized(this) { synchronized(reading) { closed=true; } open=core; core=null; } if(open!=null) { call(open,"cancelSignIn",new JSONObject()); open.close(); }
+        watchNetwork();
     }
 
     @Override public boolean openPage(String url) { return browser.open(url); }
@@ -343,6 +377,7 @@ final class UserAccount implements ServiceCore.Host {
             devices=next; boolean can=next.signedIn && next.canSend && !next.computers.isEmpty();
             if(next.loaded && can!=couldSend()) preferences.edit().putBoolean(COULD_SEND,can).apply();
         }
+        if(network!=null && !next.waits()) work.execute(this::watchNetwork);
         tell(Listener::devicesChanged);
     }
     private void take(JSONObject json) {

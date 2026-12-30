@@ -82,6 +82,8 @@ All devices belong to one account. What leaves is encrypted on the device.
   stays, and so does everything if the text was edited. A text that is refused after
   its field was left comes back into the empty Buffer of the next field that may have
   one. Until then it is in memory only.
+- A text that waits for a connection goes out when the network returns. `UserAccount`
+  listens for that only while one waits.
 - A text that arrives is kept by [DeviceInbox](app/src/main/java/org/scholay/rimes/android/DeviceInbox.java)
   in `no_backup`, one file each, until the user deletes it. In the keyboard a tap
   puts it into the Buffer; it never goes into an app by itself. The same text
@@ -347,7 +349,8 @@ This is local explicit collection, not a background clipboard history or sync se
 The INTERNET
 permission serves explicitly configured and invoked online AI, user-requested
 official plugin downloads, and the account and own devices of a user who has
-signed in. The CAMERA permission serves the pairing scan alone.
+signed in. The CAMERA permission serves the pairing scan alone, and
+ACCESS_NETWORK_STATE a text that waits for a connection.
 Turning learning off preserves existing data and uses precompiled schema variants
 with `enable_user_dict: false`. A live setting change settles unfinished raw code
 through the current route, preserves confirmed Buffer blocks, and switches the

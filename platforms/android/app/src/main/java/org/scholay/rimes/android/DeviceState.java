@@ -47,6 +47,8 @@ final class DeviceState {
         // The revision counts looks as well as changes.
         JSONObject compared=copy(json); compared.remove("revision"); source=compared.toString();
     }
+    /** Whether a text is kept here until there is a connection. */
+    boolean waits() { for(Transfer transfer:transfers) if(transfer.isWaiting()) return signedIn; return false; }
     Device device(String id) { for(Device device:devices) if(device.id.equals(id)) return device; for(Device device:unpaired) if(device.id.equals(id)) return device; return null; }
     @Override public boolean equals(Object other) { return other instanceof DeviceState && ((DeviceState)other).source.equals(source); }
     @Override public int hashCode() { return source.hashCode(); }
