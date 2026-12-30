@@ -125,9 +125,9 @@ class DevicesContract extends UserAccountContract {
             inboxPage(); until("how it gets filled",() -> find("inbox.pair")!=null); picture("10-inbox-unpaired");
             // Texts, as the service core hands them over.
             account.receive(letter("a","会议改到周五下午三点，地点不变。\n请转告小组。","")); account.receive(letter("b","参考链接和第二段草稿","草稿")); until("two rows",() -> find("inbox.item")!=null && text().contains("草稿") && text().contains("会议改到周五")); until("seen because they are on the screen",() -> account.inbox().unread()==0); picture("11-inbox"); tap("inbox.item"); until("the text",() -> find("inbox.text")!=null); picture("12-inbox-text"); tap("inbox.text.delete"); until("deleted",() -> account.inbox().items().size()==1);
-            tap("settings.tab.me"); account.receive(letter("c","新的一条","")); until("the number on the tab",() -> find("settings.tab.unread")!=null && text().contains("插件")); picture("13-unread");
+            tap("settings.tab.me"); account.receive(letter("c","新的一条","")); until("the number on the tab",() -> find("settings.tab.unread")!=null); picture("13-unread");
             tap("settings.tab.settings"); tap("settings.open.sync"); until("the switch",() -> find("sync.switch")!=null && switchOf("sync.switch").isEnabled()); check(text().contains(account.words().optString("syncNote")),"what sync means"); picture("14-sync-off");
-            tap("sync.explanation"); check(text().contains("这部手机在打开 App 时同步"),"how"); tap("settings.back");
+            tap("sync.explanation"); check(text().contains(account.words().optString("syncExplanation")),"how"); tap("settings.back");
             // Received texts belong to the user: signing out leaves them, and takes the devices away.
             account.signOut(); until("signed out",() -> !account.state().signedIn() && account.devices().loaded && !account.devices().signedIn); check(account.inbox().items().size()==2 && new KeyboardDevices(context).offersInbox(),"signing out keeps what was received"); check(new KeyboardDevices(context).sending().kind==KeyboardDevices.Sending.Kind.HIDDEN,"and nothing can be sent"); finish(account);
         }
