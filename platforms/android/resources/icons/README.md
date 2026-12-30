@@ -18,7 +18,7 @@ equivalent arcs, and separates SVG's compact arc flags for Android's PathParser.
 the closed `book-text`; `SMILE` uses the current `face-slightly-smiling` name.
 `WRITE` uses `square-pen` for the input experience entry.
 
-`HOME`, `PUZZLE`, `PERSON`, `SHARE`, `SAVE`, `PLUS`, `TRASH` and `PAW` are XSIME's own
+`HOME`, `PUZZLE`, `PERSON`, `SHARE`, `SAVE`, `PLUS`, `TRASH`, `PAW`, `CHART` and `CLIPBOARD` are XSIME's own
 drawings on the same grid. They are not Lucide files and have no entry in the lock.
 
 From the repository root:

@@ -70,6 +70,9 @@ final class KeyButton extends Button {
     /** A short word painted over the key while a gesture waits for its release; null removes it. */
     void notice(String value) { if(!java.util.Objects.equals(notice,value)) { notice=value; if(value!=null) announceForAccessibility(value); invalidate(); } }
     private String notice;
+    /** A small mark in the corner of a flat entry: something there was not seen yet. */
+    void dot(boolean value) { if(dot!=value) { dot=value; invalidate(); } }
+    private boolean dot;
     /** A moving picture in place of the label; the text stays for accessibility and as the still fallback. */
     void picture(android.graphics.drawable.Drawable value) {
         if(picture==value) return; if(picture!=null) { picture.setVisible(false,false); picture.setCallback(null); }
@@ -183,6 +186,7 @@ final class KeyButton extends Button {
             paint.setColor(pressed || selected?palette.accent:(palette.ink&0xffffff)|(palette.dark?0x1a000000:0x10000000));
             if(!isEnabled()) paint.setAlpha(Math.round(paint.getAlpha()*0.4f));
             canvas.drawRoundRect(cap,7*density,7*density,paint);
+            if(dot) { paint.setColor(pressed || selected?palette.accentInk:palette.accentText); canvas.drawCircle(x+width-7*density,y+7*density,3*density,paint); }
         } else if(plain) {
             if(pressed || selected) {
                 cap.set(x,y,x+width,y+height); paint.setColor(palette.accent); paint.setAlpha(alpha);

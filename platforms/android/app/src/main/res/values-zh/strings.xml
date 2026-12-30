@@ -36,6 +36,13 @@
     <string name="engine_failed">中文暂不可用，点重试；仍可输入英文</string>
     <string name="delivery_pending">文字已保留，请腾出缓冲区空间或重试插入</string>
     <string name="retry">重试</string>
+    <string name="entry_keyboard">键盘</string>
+    <string name="entry_buffer">缓冲区</string>
+    <string name="entry_capsule">胶囊</string>
+    <string name="entry_mailbox">信箱</string>
+    <string name="entry_mailbox_unread">%1$s，%2$d 条新的</string>
+    <string name="entry_keyboard_settings">再点一次或长按，打开键盘设置</string>
+    <string name="entry_buffer_tools">再点一次或长按，选择缓冲区工具</string>
     <string name="typing_stats_empty">先在缓冲区打几个字，再点这里</string>
     <string name="typing_stats_failed">图片生成失败，请重试</string>
 </resources>

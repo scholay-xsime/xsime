@@ -36,6 +36,13 @@
     <string name="engine_failed">Chinese unavailable. Tap Retry; English is available.</string>
     <string name="delivery_pending">Text is retained. Free Buffer space or retry insertion.</string>
     <string name="retry">Retry</string>
+    <string name="entry_keyboard">Keyboard</string>
+    <string name="entry_buffer">Buffer</string>
+    <string name="entry_capsule">Capsule</string>
+    <string name="entry_mailbox">Mailbox</string>
+    <string name="entry_mailbox_unread">%1$s, %2$d new</string>
+    <string name="entry_keyboard_settings">Tap again or hold for keyboard settings</string>
+    <string name="entry_buffer_tools">Tap again or hold for Buffer tools</string>
     <string name="typing_stats_empty">Type a little in Buffer first</string>
     <string name="typing_stats_failed">Could not create the picture</string>
 </resources>

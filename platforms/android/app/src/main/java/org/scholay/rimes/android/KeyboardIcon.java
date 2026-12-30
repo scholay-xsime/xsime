@@ -46,7 +46,9 @@ enum KeyboardIcon {
     SYNC(R.drawable.rimes_icon_sync),
     CAMERA(R.drawable.rimes_icon_camera),
     WARNING(R.drawable.rimes_icon_warning),
-    PAW(R.drawable.rimes_icon_paw);
+    PAW(R.drawable.rimes_icon_paw),
+    CHART(R.drawable.rimes_icon_chart),
+    CLIPBOARD(R.drawable.rimes_icon_clipboard);
 
     private final int resource;
     KeyboardIcon(int resource) { this.resource=resource; }
