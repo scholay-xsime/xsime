@@ -51,6 +51,7 @@ struct AccountPageActions {
   std::function<void(bool)> set_sync;
   std::function<std::vector<AccountOutcome>()> outcomes;
   std::function<bool(const std::string& address)> open;
+  std::function<bool()> locked;  // whether the screen is; not set: never
   // How the user is asked and told. The page brings its own.
   std::function<bool(HWND, const std::string& title, const std::string& text)> ask;
   std::function<void(HWND, const std::string& title, const std::string& text)> tell;

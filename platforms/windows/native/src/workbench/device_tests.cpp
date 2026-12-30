@@ -802,6 +802,7 @@ wb::AccountView View() {
 struct Shown {
   explicit Shown(wb::AccountView first, AccountTab start, unsigned dpi = 96) : view(std::move(first)), tab(start), dpi(dpi) {
     parent = CreateWindowExW(0, L"STATIC", L"", WS_OVERLAPPEDWINDOW, 0, 0, 900, 700, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+    ShowWindow(parent, SW_SHOWNOACTIVATE);
     wb::AccountPageActions actions;
     actions.view = [this] { return view; };
     const auto says = [this](const char* what) { return [this, what] { done.push_back(what); }; };
@@ -812,6 +813,7 @@ struct Shown {
     actions.remove_device = [this](DeviceId id) { done.push_back("remove " + id.text()); };
     actions.set_sync = [this](bool on) { done.push_back(on ? "sync" : "do not sync"); };
     actions.outcomes = [this] { return std::exchange(outcomes, {}); };
+    actions.locked = [this] { return locked; };
     actions.ask = [this](HWND, const std::string& title, const std::string& text) { done.push_back("ask " + title + " " + text); return agrees; };
     actions.tell = [this](HWND, const std::string& title, const std::string& text) { done.push_back("tell " + title + " " + text); };
     page = std::make_unique<wb::AccountPage>(parent, std::move(actions));
@@ -839,7 +841,7 @@ struct Shown {
   AccountTab tab;
   unsigned dpi;
   std::vector<wb::AccountOutcome> outcomes;
-  bool agrees = false;
+  bool agrees = false, locked = false;
   std::vector<std::string> done;
   std::unique_ptr<wb::AccountPage> page;
 };
@@ -895,6 +897,54 @@ TEST(devices_page, APhoneIsLetInOnlyOnPurpose) {
   CHECK_EQ(shown.Last(), "allow");
   shown.Press(L"不允许");
   CHECK_EQ(shown.Last(), "decline");
+}
+
+TEST(devices_page, WhatNobodyCanSeeIsNeitherShownNorAnswered) {
+  Shown shown(View(), AccountTab::kDevices);
+  const auto tick = [&] { SendMessageW(shown.page->window(), WM_TIMER, 1, 0); };
+  const auto away = [&](bool gone, bool lock) {
+    if (lock) shown.locked = gone;
+    else ShowWindow(shown.parent, gone ? SW_SHOWMINNOACTIVE : SW_SHOWNOACTIVATE);
+  };
+  for (const bool lock : {false, true}) {
+    shown.view.devices.pairing = DevicePairingState::Showing(std::string(79, 'a'), Now() + 120);
+    shown.page->Refresh();
+    away(true, lock);
+    tick();
+    CHECK_MSG(shown.Last() == "devices hidden", lock ? "locked" : "minimised");
+    away(false, lock);
+    tick();
+    CHECK_EQ(shown.Last(), "devices shown");
+    // The time in which nobody could read the question does not count.
+    shown.view.devices.pairing = DevicePairingState::Asking("口袋里的手机", Platform::Ios);
+    shown.page->Refresh();
+    away(true, lock);
+    tick();
+    ::Sleep(1050);
+    tick();
+    away(false, lock);
+    tick();
+    CHECK_MSG(shown.Named(L"允许") && !shown.Offers(L"允许"), lock ? "locked" : "minimised");
+    ::Sleep(1050);
+    tick();
+    CHECK(shown.Offers(L"允许"));
+    shown.view.devices.pairing = {};
+    shown.page->Refresh();
+  }
+  // Below the end of a small window.
+  shown.view.devices.pairing = DevicePairingState::Asking("口袋里的手机", Platform::Ios);
+  shown.page->Layout(true, 1, {0, 0, 650, 150}, 96, rimes::windows::ui::DefaultThemeId());
+  ::Sleep(1050);
+  tick();
+  CHECK(!shown.Offers(L"允许"));
+  SendMessageW(shown.page->window(), WM_VSCROLL, SB_BOTTOM, 0);
+  for (int up = 0; up < 40 && !shown.Offers(L"允许"); ++up) {
+    tick();
+    ::Sleep(1050);
+    tick();
+    if (!shown.Offers(L"允许")) SendMessageW(shown.page->window(), WM_VSCROLL, SB_LINEUP, 0);
+  }
+  CHECK(shown.Offers(L"允许"));
 }
 
 TEST(devices_page, ThisComputerCanBeRenamed) {

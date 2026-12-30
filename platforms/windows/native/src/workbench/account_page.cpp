@@ -387,7 +387,7 @@ struct AccountPage::Impl : std::enable_shared_from_this<AccountPage::Impl> {
   bool visible = false, stale = true;
   AccountTab tab = AccountTab::kAccount;
   bool devices_visible = false, seen = false;
-  std::optional<std::string> asking;  // who, and since when the question is on the screen
+  std::optional<std::string> asking;  // who, and since when the question can be read
   std::chrono::steady_clock::time_point asked_at;
   float width = 650, height = 480, total = 0, scroll = 0;
   unsigned dpi = 96;
@@ -587,15 +587,21 @@ struct AccountPage::Impl : std::enable_shared_from_this<AccountPage::Impl> {
     InvalidateRect(hwnd, nullptr, FALSE);
   }
 
-  // A question that has just come up can cover what somebody was about to click.
+  // Not in a minimised window, which counts as visible, and not behind the lock screen.
+  bool OnScreen() const { return IsWindowVisible(hwnd) && !IsIconic(Owner()) && !(actions.locked && actions.locked()); }
+  // A question that has just come up can cover what somebody was about to click. So its answer
+  // waits until it could be read for a moment, and again whenever it was out of sight.
   bool MayAllow(const service::DevicePairingState& pairing) {
-    if (pairing.kind != service::DevicePairingState::Kind::Asking) { asking.reset(); return false; }
+    const auto button = positions.find(ControlId(AccountCommand::kAllowPairing));
+    const bool readable = pairing.kind == service::DevicePairingState::Kind::Asking && OnScreen() && button != positions.end() &&
+        button->second.top >= scroll && button->second.bottom <= scroll + height;
+    if (!readable) { asking.reset(); return false; }
     if (asking != pairing.name) { asking = pairing.name; asked_at = std::chrono::steady_clock::now(); }
     return std::chrono::steady_clock::now() - asked_at >= kLookFirst;
   }
   void Refresh() {
     // The settings window can be put away with this page open. A code on it is void then as well.
-    const bool on_screen = IsWindowVisible(hwnd) != FALSE;
+    const bool on_screen = OnScreen();
     seen = visible && (seen || on_screen);
     if (seen) ShowDevices(tab == AccountTab::kDevices && on_screen);
     const auto deletion = OpenDeletion();
@@ -607,7 +613,9 @@ struct AccountPage::Impl : std::enable_shared_from_this<AccountPage::Impl> {
       auto next = AccountItems(view, service::Now(), tab);
       if (stale || next != items) { items = std::move(next); Build(); }
       const bool counts = std::any_of(items.begin(), items.end(), [](const auto& item) { return item.kind == Kind::kCode; });
-      if (counts || (asking && !view.may_allow)) SetTimer(hwnd, kTimer, 200, nullptr); else KillTimer(hwnd, kTimer);
+      const bool asks = tab == AccountTab::kDevices && view.devices.pairing.kind == service::DevicePairingState::Kind::Asking;
+      if (asks) MayAllow(view.devices.pairing);  // from now on it is there to be read
+      if (counts || asks) SetTimer(hwnd, kTimer, 200, nullptr); else KillTimer(hwnd, kTimer);
     }
     if (deletion) deletion->Update(view);
     if (const auto name = OpenName(); name && name->window() && view.state.phase != Phase::SignedIn) DestroyWindow(name->window());
@@ -694,7 +702,7 @@ struct AccountPage::Impl : std::enable_shared_from_this<AccountPage::Impl> {
       case AccountCommand::kDeclinePairing: call(actions.decline_pairing); break;
       case AccountCommand::kAllowPairing:
         // Another phone may have asked since the button was drawn.
-        if (asking == view.devices.pairing.name && MayAllow(view.devices.pairing)) call(actions.allow_pairing);
+        if (MayAllow(view.devices.pairing)) call(actions.allow_pairing);
         break;
       case AccountCommand::kProtection: Tell("文字怎样保护", link::Protection(true)); break;
       case AccountCommand::kSetSync:

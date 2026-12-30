@@ -40,6 +40,7 @@
 #include "instruments.hpp"
 #include "lexicon_review.hpp"
 #include "translation_speech.hpp"
+#include "../peripherals/media.hpp"
 #include "../peripherals/window.hpp"
 
 #pragma comment(lib, "comctl32.lib")
@@ -418,6 +419,7 @@ void Window::EnsureSettings() {
     page.improve = [this](bool agree) { account->Improve(agree); };
     page.use_service_ai = [this] { if (!runtime.UseServiceAi()) MessageBeep(MB_OK); };
     page.outcomes = [this] { return account->TakeOutcomes(); };
+    page.locked = [] { return !peripherals::InteractiveDesktop(); };
     page.devices_shown = [this] { account->ShowDevices(); };
     page.devices_hidden = [this] { account->HideDevices(); };
     page.show_code = [this] { account->ShowCode(); };
