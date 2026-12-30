@@ -17,7 +17,7 @@
 
 Both are for the devices of one account, and for members. What they are allowed to do and say is in ServiceCore; nothing is encrypted, paired or merged here.
 
-- **Pairing.** The page shows a QR code (`qr_code.cpp`, version 5 with correction M, for the 77 characters of a pairing code) for five minutes. The code is void as soon as the page is gone. 允许 cannot be pressed in its first second, and Return is never an answer to it.
+- **Pairing.** The page shows a QR code (made by ServiceCore, black on white in every theme) for five minutes. The code is void as soon as the page is gone. 允许 cannot be pressed in its first second, and Return is never an answer to it.
 - **Sending.** `phone_sending.cpp` is the one button 发送到手机 in the Buffer, Mailbox and Capsule. It appears when a phone is paired and sends what the user points at: one phone gets it at once, of several one is picked. Passwords are never offered, and a text is not offered to the device it came from. A text of an AI says so on the phone, too.
 - **Receiving.** A text goes into Mailbox and is announced (`device_inbox.cpp`). It is never typed, copied or put into the Buffer by itself. The service forgets it after it is safely stored here; one that comes twice is stored once.
 - **Settings.** `device_settings.cpp` gives ServiceCore the settings that all platforms share and writes what comes back into `preferences.json`, with every other setting untouched. A change in the settings window is noticed by itself.

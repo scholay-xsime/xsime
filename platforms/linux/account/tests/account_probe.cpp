@@ -24,9 +24,13 @@ int main(int count, char** words) {
     }).detach();
     const auto& what = arguments.at(0);
     if (what == "qr") { // the code of a text, row by row
-        const auto code = account::MakeQrCode(arguments.at(1));
+        const auto code = xsime::service::MakeQrCode(arguments.at(1));
         Json rows = Json::array();
-        if (code) for (const auto& row : *code) rows.push_back(row);
+        for (int y = 0; code && y < code->size; ++y) {
+            Json row = Json::array();
+            for (int x = 0; x < code->size; ++x) row.push_back(code->At(x, y));
+            rows.push_back(row);
+        }
         Say(rows);
         return 0;
     }

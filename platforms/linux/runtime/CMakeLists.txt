@@ -378,8 +378,8 @@ add_library(RimesAccountUI STATIC ../account/account_widgets.cpp ../account/phon
 target_link_libraries(RimesAccountUI PUBLIC RimesAccountClient RimesDesktopUI)
 target_compile_options(RimesAccountUI PRIVATE -Wall -Wextra -Wpedantic -Werror)
 add_executable(rimes-settings ui/settings.cpp ui/application_update.cpp
-    ../account/account_pane.cpp ../account/device_pages.cpp ../account/qr_code.cpp)
-target_link_libraries(rimes-settings PRIVATE RimesAccountUI RimesProductDocuments PkgConfig::RuntimeCurl RimesDesktopUI RimesSharedPlugins RimesCodex RimesClaude RimesChordUI RimesStatisticsUI RimesPracticeUI RimesLexiconUI RimesSchemeImport yaml-cpp::yaml-cpp)
+    ../account/account_pane.cpp ../account/device_pages.cpp)
+target_link_libraries(rimes-settings PRIVATE RimesAccountUI XsimeServiceCore RimesProductDocuments PkgConfig::RuntimeCurl RimesDesktopUI RimesSharedPlugins RimesCodex RimesClaude RimesChordUI RimesStatisticsUI RimesPracticeUI RimesLexiconUI RimesSchemeImport yaml-cpp::yaml-cpp)
 target_compile_definitions(rimes-settings PRIVATE RIMES_PRODUCT_VERSION="${RIMES_PRODUCT_VERSION}")
 add_dependencies(rimes-settings rimes-translation)
 target_compile_options(rimes-settings PRIVATE -Wall -Wextra -Wpedantic -Werror)

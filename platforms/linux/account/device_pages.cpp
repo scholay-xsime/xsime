@@ -24,28 +24,29 @@ std::string When(double at) {
 }
 // Black on white with a wide edge, whatever the theme: a phone has to read it.
 GtkWidget* Picture(const std::string& text) {
-    constexpr int kUnit = 4, kEdge = 4, kSide = kUnit * (kQrSide + 2 * kEdge);
+    constexpr int kUnit = 4, kEdge = 4;
+    using xsime::service::QrCode;
+    auto code = xsime::service::MakeQrCode(text).value_or(QrCode{});
+    const int side = kUnit * (code.size + 2 * kEdge);
     auto* area = gtk_drawing_area_new();
-    gtk_widget_set_size_request(area, kSide, kSide);
+    gtk_widget_set_size_request(area, side, side);
     gtk_widget_set_halign(area, GTK_ALIGN_START);
     gtk_widget_set_valign(area, GTK_ALIGN_START);
     auto* accessible = gtk_widget_get_accessible(area);
     atk_object_set_role(accessible, ATK_ROLE_IMAGE);
     atk_object_set_name(accessible, "配对二维码");
     g_signal_connect_data(area, "draw", G_CALLBACK((+[](GtkWidget*, cairo_t* cairo, gpointer data) -> gboolean {
-        const auto& code = *static_cast<std::optional<QrCode>*>(data);
+        const auto& code = *static_cast<QrCode*>(data);
         cairo_set_source_rgb(cairo, 1, 1, 1);
-        cairo_rectangle(cairo, 0, 0, kSide, kSide);
-        cairo_fill(cairo);
-        if (!code) return TRUE;
+        cairo_paint(cairo);
         cairo_set_antialias(cairo, CAIRO_ANTIALIAS_NONE);
         cairo_set_source_rgb(cairo, 0, 0, 0);
-        for (int row = 0; row < kQrSide; ++row)
-            for (int column = 0; column < kQrSide; ++column)
-                if ((*code)[row][column]) cairo_rectangle(cairo, (column + kEdge) * kUnit, (row + kEdge) * kUnit, kUnit, kUnit);
+        for (int y = 0; y < code.size; ++y)
+            for (int x = 0; x < code.size; ++x)
+                if (code.At(x, y)) cairo_rectangle(cairo, (x + kEdge) * kUnit, (y + kEdge) * kUnit, kUnit, kUnit);
         cairo_fill(cairo);
         return TRUE;
-    })), new std::optional<QrCode>(MakeQrCode(text)), +[](gpointer data, GClosure*) { delete static_cast<std::optional<QrCode>*>(data); }, GConnectFlags(0));
+    })), new QrCode(std::move(code)), +[](gpointer data, GClosure*) { delete static_cast<QrCode*>(data); }, GConnectFlags(0));
     return area;
 }
 // Calls `tick` now and every `milliseconds`, for as long as the widget is there and it says so.
