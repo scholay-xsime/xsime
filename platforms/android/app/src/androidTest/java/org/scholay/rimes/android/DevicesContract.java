@@ -33,7 +33,7 @@ class DevicesContract extends UserAccountContract {
     interface Work { void run() throws Exception; }
     static int run(Instrumentation instrumentation,String pictures) throws Exception {
         DevicesContract contract=new DevicesContract(instrumentation,pictures);
-        return contract.guarded(() -> { contract.inboxStore(); contract.settings(); contract.signedOut(); contract.notMember(); contract.unpaired(); contract.offline(); contract.brokenStore(); contract.keyboard(); });
+        return contract.guarded(() -> { contract.codes(); contract.inboxStore(); contract.settings(); contract.signedOut(); contract.notMember(); contract.unpaired(); contract.offline(); contract.brokenStore(); contract.keyboard(); });
     }
     /** Leaves the app's own settings and keyboard as they were. */
     int guarded(Work work) throws Exception {
@@ -68,6 +68,17 @@ class DevicesContract extends UserAccountContract {
         for(String name:new String[]{"x.part","0000000000001-00000000000000000000000000000000-5.new","notes.txt"}) try(FileOutputStream output=new FileOutputStream(new File(folder,name))) { output.write("{\n".getBytes(StandardCharsets.UTF_8)); }
         inbox.remove(inbox.items().subList(0,1)); inbox.reload(); DeviceInbox.Item damaged=inbox.items().get(inbox.items().size()-1); check(inbox.preview(damaged)==null && inbox.text(damaged)==null,"a damaged one is said to be unreadable"); inbox.remove(inbox.items()); check(inbox.receive(letter("five","five",""))==ServiceCore.Host.ACCEPTED && !new File(folder,"x.part").exists() && new File(folder,"notes.txt").exists(),"half a file is cleaned up");
         File real=folder(); real.mkdirs(); File link=new File(real.getParentFile(),real.getName()+"-link"); folders.add(link); android.system.Os.symlink(real.getPath(),link.getPath()); check(new DeviceInbox(link,3,() -> {}).receive(letter("six","six",""))==ServiceCore.Host.LATER && real.list().length==0,"nothing goes through a link");
+    }
+    /** Codes as a camera sees them: small, tilted, light on dark, with noise, in rows wider than the picture. */
+    private void codes() throws Exception {
+        String code="xsime://pair?practice="+new String(new char[180]).replace('\0','A'); com.google.zxing.common.BitMatrix matrix=new com.google.zxing.qrcode.QRCodeWriter().encode(code,com.google.zxing.BarcodeFormat.QR_CODE,0,0); int modules=matrix.getWidth(),width=1280,height=960,stride=1344; java.util.Random noise=new java.util.Random(7);
+        for(double angle:new double[]{0,8,20,90,173,270}) for(double module:new double[]{4,8}) for(boolean inverted:new boolean[]{false,true}) {
+            byte[] light=new byte[stride*height]; double cos=Math.cos(Math.toRadians(angle)),sin=Math.sin(Math.toRadians(angle));
+            for(int y=0;y<height;y++) for(int x=0;x<stride;x++) { double dx=x-width/2.0,dy=y-height/2.0; int mx=(int)Math.floor((dx*cos+dy*sin)/module+modules/2.0),my=(int)Math.floor((dy*cos-dx*sin)/module+modules/2.0); boolean dark=mx>=0 && my>=0 && mx<modules && my<modules && matrix.get(mx,my); light[y*stride+x]=(byte)((dark!=inverted?50:200)+noise.nextInt(30)); }
+            CodeReader reader=new CodeReader(); String read=null; long start=SystemClock.elapsedRealtime(); int looks=0; while(read==null && looks++<4) read=reader.read(light,stride,width,height);
+            check(code.equals(read),"a code at "+angle+" degrees, "+module+" pixels, inverted "+inverted); check(SystemClock.elapsedRealtime()-start<6000,"in time");
+        }
+        check(new CodeReader().read(new byte[640*480],640,640,480)==null,"nothing in an empty picture"); check(new CodeReader().read(new byte[10],640,640,480)==null,"nor in half of one");
     }
     private void settings() throws Exception {
         SyncedSettings synced=new SyncedSettings(preferences); KeyboardSettings here=new KeyboardSettings(preferences); String width="habit/wubi86/full_shape",mark="habit/lingxi_wubi/ascii_punct"; clear();

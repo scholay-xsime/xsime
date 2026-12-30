@@ -61,7 +61,8 @@ class UserAccountContract {
     }
     void reset() { preferences.edit().remove(BuiltInAi.KEY).remove(OpenAiSettings.KEY).commit(); }
     File folder() { File folder=new File(context.getNoBackupFilesDir(),"practice-"+java.util.UUID.randomUUID()); folders.add(folder); return folder; }
-    UserAccount account(String address,File folder) { return new UserAccount(context,folder,address,new UrlHttpClient(),new KeystoreSecrets(new File(folder,"secrets"))); }
+    org.scholay.xsime.service.HttpClient http() { return new UrlHttpClient(); }
+    UserAccount account(String address,File folder) { return new UserAccount(context,folder,address,http(),new KeystoreSecrets(new File(folder,"secrets"))); }
     BuiltInAi.Note note() { return new BuiltInAi(preferences).note(); }
     private OpenAiSettings.Snapshot service() { return new OpenAiSettings(preferences).snapshot(); }
 

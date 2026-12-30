@@ -12,9 +12,11 @@ import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.json.JSONArray;
 import org.json.JSONObject;
+import org.scholay.xsime.service.HttpClient;
 
 /**
  * This phone and a computer of the same account, through a practice service on the developer's
@@ -23,14 +25,26 @@ import org.json.JSONObject;
 final class DeviceTransferContract extends DevicesContract {
     private static final String COMPUTER="书房的电脑",WIDTH="habit/wubi86/full_shape",MARK="habit/wubi86/ascii_punct";
     private final String service; private final Socket socket; private final BufferedReader answers;
-    private UserAccount phone; private File home;
+    private UserAccount phone; private File home; private boolean slow;
 
     private DeviceTransferContract(Instrumentation instrumentation,String pictures,String service,int port) throws Exception {
         super(instrumentation,pictures); this.service=service; if(!service.startsWith("http://127.0.0.1:")) throw new IllegalArgumentException("a practice service only");
         socket=new Socket(InetAddress.getByName("127.0.0.1"),port); socket.setSoTimeout(60_000); answers=new BufferedReader(new InputStreamReader(socket.getInputStream(),StandardCharsets.UTF_8));
     }
-    static int run(Instrumentation instrumentation,String pictures,String service,int port) throws Exception {
-        DeviceTransferContract contract=new DeviceTransferContract(instrumentation,pictures,service,port);
+    private volatile boolean losesReceipts; private final AtomicInteger lost=new AtomicInteger(),receipts=new AtomicInteger();
+    /** A connection that can break when this phone says what it has taken in. */
+    @Override HttpClient http() {
+        HttpClient real=super.http();
+        return (method,url,headers,body,idle,total) -> {
+            boolean receipt=url.endsWith("/api/relay/ack"); HttpClient.Exchange exchange=real.exchange(method,url,headers,body,idle,total); if(!receipt) return exchange;
+            return new HttpClient.Exchange() {
+                @Override public void run(HttpClient.Answer answer) throws java.io.IOException { if(losesReceipts) { lost.incrementAndGet(); throw new java.io.IOException("lost"); } exchange.run(answer); receipts.incrementAndGet(); }
+                @Override public void cancel() { exchange.cancel(); }
+            };
+        };
+    }
+    static int run(Instrumentation instrumentation,String pictures,String service,int port,boolean slow) throws Exception {
+        DeviceTransferContract contract=new DeviceTransferContract(instrumentation,pictures,service,port); contract.slow=slow;
         try { return contract.guarded(contract::all); } catch(Throwable failed) { if(contract.activity!=null) contract.picture("failed"); throw failed; } finally { contract.socket.close(); }
     }
     private Object ask(JSONObject question) throws Exception {
@@ -63,10 +77,12 @@ final class DeviceTransferContract extends DevicesContract {
         codes(); pair("20-pairing"); devicesPage(); texts(); keyboardSends(); offline(); settingsBothWays(); removedWhileSending(); goodbye();
     }
     private void codes() throws Exception {
-        String old=code(); computer("close");
-        // The computer has closed it, or shows another by now.
-        phone.scan(old,() -> {}); until("a code that is over is refused",() -> phone.devices().pairing.equals("failed")); check(!phone.devices().pairingFailure.isEmpty() && phone.devices().recipients==0,"in words: "+phone.devices().pairingFailure); phone.closePairing(); until("closed",() -> phone.devices().pairing.equals("idle"));
-        String wrong=code(); char last=wrong.charAt(wrong.length()-2); String changed=wrong.substring(0,wrong.length()-2)+(last=='A'?'B':'A')+wrong.substring(wrong.length()-1); phone.scan(changed,() -> {}); until("a code with a mistake is refused",() -> phone.devices().pairing.equals("failed")); check(phone.devices().recipients==0 && !now().getJSONObject("pairing").getString("state").equals("asking"),"and the computer asks nobody"); phone.closePairing(); until("closed again",() -> phone.devices().pairing.equals("idle"));
+        // The computer has closed it. Nobody answers, and after five minutes the phone says why.
+        String old=code(); computer("close"); phone.scan(old,() -> {}); until("waiting for a computer that shows it no longer",() -> phone.devices().pairing.equals("waiting"));
+        if(slow) { long end=SystemClock.elapsedRealtime()+330_000; while(!phone.devices().pairing.equals("failed") && SystemClock.elapsedRealtime()<end) SystemClock.sleep(1000); check(phone.devices().pairing.equals("failed") && phone.devices().pairingFailure.contains("过期"),"an expired code is said to be: "+phone.devices().pairing+" "+phone.devices().pairingFailure); }
+        check(phone.devices().recipients==0,"nobody is trusted"); phone.closePairing(); until("closed",() -> phone.devices().pairing.equals("idle"));
+        // One character read wrongly.
+        String wrong=code(); int at=wrong.length()-6; phone.scan(wrong.substring(0,at)+(wrong.charAt(at)=='A'?'B':'A')+wrong.substring(at+1),() -> {}); until("a code with a mistake",() -> !phone.devices().pairing.equals("idle")); SystemClock.sleep(2000); check(phone.devices().recipients==0 && !now().getJSONObject("pairing").getString("state").equals("asking"),"the computer asks nobody, the phone is "+phone.devices().pairing); phone.closePairing(); computer("close"); until("closed again",() -> phone.devices().pairing.equals("idle"));
         String refused=code(); phone.scan(refused,() -> {}); eventually("the computer asks",() -> now().getJSONObject("pairing").getString("state").equals("asking")); computer("decline"); until("a no on the computer is said on the phone",() -> phone.devices().pairing.equals("failed")); check(phone.devices().recipients==0,"nobody is trusted after a no"); phone.closePairing(); computer("close"); until("closed once more",() -> phone.devices().pairing.equals("idle"));
     }
     private void devicesPage() throws Exception {
@@ -76,8 +92,8 @@ final class DeviceTransferContract extends DevicesContract {
         String[] said={""}; String long_=new String(new char[19_000]).replace('\0','长');
         for(String text:new String[]{"你好，世界 🙂","第二条\u3000有\"引号\"和\\反斜线",long_}) { check(send(text,said)==UserAccount.Outcome.SENT,"sent: "+said[0]); computer("send "+text); }
         eventually("all on the computer",() -> computerTexts().size()==3 && computerTexts().contains(long_)); until("all on the phone",() -> phoneHas("你好，世界 🙂")==1 && phoneHas(long_)==1 && phone.inbox().items().size()==3); eventually("the phone's receipts",() -> { for(DeviceState.Transfer one:phone.devices().transfers) if(!one.state.equals("delivered")) return false; return phone.devices().transfers.size()==3; });
-        // This phone took a text in and ended before it could say so: the service brings it again.
-        UserAccount first=phone; DeviceInbox.Item item=phone.inbox().items().get(0); int count=phone.inbox().items().size(); JSONObject again=null; for(DeviceInbox.Item one:phone.inbox().items()) if("你好，世界 🙂".equals(phone.inbox().text(one))) item=one; check(item!=null && first.inbox().items().size()==count,"nothing came twice");
+        // This phone has a text, but the service never hears that it has: it brings the text again.
+        int before=phone.inbox().items().size(); losesReceipts=true; lost.set(0); computer("send 收据丢了"); until("taken in, and the receipt is lost",() -> phoneHas("收据丢了")==1 && lost.get()>0); phone.rest(); SystemClock.sleep(500); losesReceipts=false; int had=receipts.get(); phone.arrive(); until("the service brought it again, and hears now",() -> receipts.get()>had); SystemClock.sleep(500); check(phoneHas("收据丢了")==1 && phone.inbox().items().size()==before+1,"the same text twice is there once"); eventually("and the computer knows",() -> { JSONArray rows=now().getJSONArray("transfers"); for(int n=0;n<rows.length();n++) if(!rows.getString(n).equals("delivered")) return false; return rows.length()==4; });
         inboxPage(); until("the texts on their page",() -> find("inbox.item")!=null && text().contains("你好，世界")); picture("24-inbox-received"); tap("settings.tab.me"); tap("me.devices"); until("what was sent",() -> find("devices.transfer")!=null); picture("25-devices-sent");
     }
     private void keyboardSends() throws Exception {
@@ -89,8 +105,6 @@ final class DeviceTransferContract extends DevicesContract {
         ask(new JSONObject().put("what","stop").put("name",COMPUTER)); String[] said={""}; check(send("它不在的时候",said)==UserAccount.Outcome.SENT,"a computer that is off: "+said[0]); check(phone.devices().transfers.get(0).state.equals("sent"),"sent, not delivered"); ask(new JSONObject().put("what","start").put("name",COMPUTER)); eventually("it gets it later",() -> computerTexts().contains("它不在的时候")); until("and then the phone knows",() -> phone.devices().transfers.get(0).state.equals("delivered"));
         // The other way round: this app is not running.
         int had=phone.inbox().items().size(); instrumentation.runOnMainSync(activity::finish); instrumentation.waitForIdleSync(); phone.close(); UserAccount.replace(null); computer("send 手机不在的时候"); phone=account(service,home); show(phone); until("what was sent meanwhile",() -> phoneHas("手机不在的时候")==1 && phone.inbox().items().size()==had+1);
-        // Twice from the service, once in 信箱: only the note that it was taken in was lost.
-        check(phone.inbox().items().size()==had+1,"and nothing twice");
     }
     private void settingsBothWays() throws Exception {
         SyncedSettings here=new SyncedSettings(preferences); computer("set "+WIDTH+" on"); computer("sync on"); tap("settings.tab.settings"); tap("settings.open.sync"); until("the switch",() -> find("sync.switch")!=null && switchOf("sync.switch").isEnabled()); tap("sync.switch"); until("up to date",() -> phone.devices().sync.equals("upToDate")); eventually("the computer's setting is here",() -> here.read().optBoolean(WIDTH)); picture("31-sync-on");
