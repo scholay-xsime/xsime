@@ -63,6 +63,26 @@ inline void PrintAccountPage(HWND page, HDC dc) {
     RestoreDC(dc, saved);
   }
 }
+// The settings window with the page in it, and once more from its end where it is longer.
+inline HWND SaveAccountPage(HWND settings, const std::filesystem::path& directory, const std::wstring& name, IWICImagingFactory* imaging) {
+  const auto page = FindWindowExW(settings, nullptr, L"Rimes.AccountPage", nullptr);
+  if (!page) throw std::runtime_error("account page missing");
+  for (const bool end : {false, true}) {
+    SCROLLINFO info{sizeof(info), SIF_RANGE | SIF_PAGE};
+    const auto bar = GetDlgItem(page, 7200);
+    GetScrollInfo(bar, SB_CTL, &info);
+    if (end && info.nMax < static_cast<int>(info.nPage)) break;
+    if (end) SendMessageW(page, WM_VSCROLL, SB_BOTTOM, 0);
+    RECT rect{}; GetClientRect(settings, &rect); Canvas canvas(rect.right, rect.bottom);
+    SendMessageW(settings, WM_PRINTCLIENT, reinterpret_cast<WPARAM>(canvas.dc), PRF_CLIENT);
+    RECT box{}; GetWindowRect(page, &box); MapWindowPoints(nullptr, settings, reinterpret_cast<POINT*>(&box), 2);
+    const int saved = SaveDC(canvas.dc); SetViewportOrgEx(canvas.dc, box.left, box.top, nullptr);
+    PrintAccountPage(page, canvas.dc);
+    RestoreDC(canvas.dc, saved);
+    canvas.Save(directory / (name + (end ? L"-end" : L"") + L".png"), imaging);
+  }
+  return page;
+}
 // 设置 > 账号 with an invented account, in every state a user can meet.
 inline void ExportAccount(const std::filesystem::path& directory, IWICImagingFactory* imaging) {
   using namespace rimes::windows;
@@ -105,22 +125,7 @@ inline void ExportAccount(const std::filesystem::path& directory, IWICImagingFac
     RECT place{0, 0, outer.right - outer.left, outer.bottom - outer.top};
     settings.FixScale(dpi);
     SetWindowPos(settings.hwnd(), nullptr, 0, 0, place.right, place.bottom, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
-    const auto page = FindWindowExW(settings.hwnd(), nullptr, L"Rimes.AccountPage", nullptr);
-    if (!page) throw std::runtime_error("account page missing");
-    for (const bool end : {false, true}) {
-      SCROLLINFO info{sizeof(info), SIF_RANGE | SIF_PAGE};
-      const auto bar = GetDlgItem(page, 7200);
-      GetScrollInfo(bar, SB_CTL, &info);
-      if (end && info.nMax < static_cast<int>(info.nPage)) break;
-      if (end) SendMessageW(page, WM_VSCROLL, SB_BOTTOM, 0);
-      RECT rect{}; GetClientRect(settings.hwnd(), &rect); Canvas canvas(rect.right, rect.bottom);
-      SendMessageW(settings.hwnd(), WM_PRINTCLIENT, reinterpret_cast<WPARAM>(canvas.dc), PRF_CLIENT);
-      RECT box{}; GetWindowRect(page, &box); MapWindowPoints(nullptr, settings.hwnd(), reinterpret_cast<POINT*>(&box), 2);
-      const int saved = SaveDC(canvas.dc); SetViewportOrgEx(canvas.dc, box.left, box.top, nullptr);
-      PrintAccountPage(page, canvas.dc);
-      RestoreDC(canvas.dc, saved);
-      canvas.Save(directory / (L"account-" + std::wstring(name) + (theme ? L"-day" : L"-night") + (dpi == 96 ? L"-100" : L"-150") + (end ? L"-end" : L"") + L".png"), imaging);
-    }
+    const auto page = SaveAccountPage(settings.hwnd(), directory, L"account-" + std::wstring(name) + (theme ? L"-day" : L"-night") + (dpi == 96 ? L"-100" : L"-150"), imaging);
     if (view.state.phase != Phase::SignedIn) continue;
     // Deleting the account, with a password to type and without one.
     const int button = workbench::AccountPage::ControlId(workbench::AccountCommand::kDeleteAccount);
@@ -139,6 +144,54 @@ inline void ExportAccount(const std::filesystem::path& directory, IWICImagingFac
     workbench::SaveWindowPicture(window, directory / (L"account-delete-" + std::wstring(view.state.credentials->HasPassword() ? L"password" : L"on-site") +
                                                       (theme ? L"-day" : L"-night") + (dpi == 96 ? L"-100" : L"-150") + L".png"));
     DestroyWindow(window);
+  }
+}
+// 设置 > 账号 > 我的设备 and 设置同步, with invented devices.
+inline void ExportDevices(const std::filesystem::path& directory, IWICImagingFactory* imaging) {
+  using namespace rimes::windows;
+  namespace service = xsime::service;
+  using Pairing = service::DevicePairingState;
+  using Failure = service::DevicePairingFailure;
+  const auto now = service::Now();
+  workbench::AccountView paired;
+  paired.state.loaded = true;
+  paired.state.phase = service::ServiceAccountState::Phase::SignedIn;
+  auto& own = paired.devices;
+  own.is_loaded = own.is_signed_in = own.can_send = own.can_sync = true;
+  own.name = "书房的电脑";
+  const auto phone = service::DeviceIdentity::Create().id();
+  own.devices = {{phone, "口袋里的手机", service::Platform::Ios, service::LinkedDevice::Status::Paired, now - 20 * 86400, now - 300},
+                 {service::DeviceIdentity::Create().id(), "办公室的电脑", service::Platform::MacOs, service::LinkedDevice::Status::Away, now - 60 * 86400, now - 5 * 86400}};
+  own.unpaired = {{service::DeviceIdentity::Create().id(), "平板", service::Platform::Android, service::LinkedDevice::Status::Unpaired}};
+  own.sync.kind = service::SettingsSyncState::Kind::UpToDate;
+  own.sync.at = now - 120;
+  auto alone = paired;
+  alone.devices.devices.clear(); alone.devices.unpaired.clear(); alone.devices.sync = {};
+  auto plain = alone;
+  plain.devices.can_send = plain.devices.can_sync = false;
+  auto code = paired;
+  // Nothing that could let anybody in: it only has the length of a real one.
+  code.devices.pairing = Pairing::Showing("preview:" + std::string(71, 'x'), now + 108);
+  auto asking = paired;
+  asking.devices.pairing = Pairing::Asking("新的手机", service::Platform::Ios); asking.may_allow = true;
+  auto expired = alone;
+  expired.devices.pairing = Pairing::Failed(Failure::Kind::Expired);
+  auto no_key = paired;
+  no_key.devices.sync.kind = service::SettingsSyncState::Kind::WaitingForKey;
+  const std::tuple<const wchar_t*, int, workbench::AccountView> states[] = {
+      {L"devices-paired", 1, paired}, {L"devices-none", 1, alone}, {L"devices-no-member", 1, plain}, {L"devices-code", 1, code},
+      {L"devices-asking", 1, asking}, {L"devices-expired", 1, expired}, {L"sync-on", 2, paired}, {L"sync-off", 2, alone}, {L"sync-no-key", 2, no_key}, {L"sync-no-member", 2, plain}};
+  for (const unsigned dpi : {96U, 144U}) for (const int theme : {0, 1}) for (const auto& [name, tab, view] : states) {
+    workbench::SettingsUiCallbacks callbacks;
+    callbacks.load = [theme] { workbench::Settings s; s.theme = ui::ThemeIdString(static_cast<ui::ThemeId>(theme)); return s; };
+    callbacks.account.view = [&view = view] { return view; };
+    workbench::SettingsUiHost settings(callbacks);
+    settings.OpenPage(nullptr, ui::SettingsPage::kAccount, tab, false);
+    RECT outer{0, 0, MulDiv(980, dpi, 96), MulDiv(680, dpi, 96)};
+    AdjustWindowRectExForDpi(&outer, WS_OVERLAPPEDWINDOW, FALSE, 0, dpi);
+    settings.FixScale(dpi);
+    SetWindowPos(settings.hwnd(), nullptr, 0, 0, outer.right - outer.left, outer.bottom - outer.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    SaveAccountPage(settings.hwnd(), directory, std::wstring(name) + (theme ? L"-day" : L"-night") + (dpi == 96 ? L"-100" : L"-150"), imaging);
   }
 }
 inline int Export(const std::filesystem::path& directory) {
@@ -197,6 +250,7 @@ inline int Export(const std::filesystem::path& directory) {
             if (state.busy) { state.preview = L"正在整理你的想法…"; state.status = L"生成中…"; }
             else { state.result_blocks = {{L"这是生成的结果。", false}, {L"按快捷键逐块发送。", false}}; state.status = L"结果就绪"; }
           }
+          state.show_phone = scenario == 0 || scenario == 2 || scenario == 3; state.phone_enabled = scenario != 0;
           if (scenario == 3) { state.mode = ui::BufferMode::kTranslate; state.translate = true;
             state.result_blocks = {{L"You can now insert ", false}, {L"text between blocks. ", false}};
             state.translation_speech = true;
@@ -219,7 +273,7 @@ inline int Export(const std::filesystem::path& directory) {
           state.mode = ui::BufferMode::kTranslate; state.translate = true;
           state.bound = state.capturing = state.translation_speech = true;
           state.source_blocks = {{L"我们下午去公园散步。", false}};
-          state.ai_text = true;
+          state.ai_text = state.show_phone = state.phone_enabled = true;
           state.result_blocks = {{L"Let's take a walk ", false}, {L"in the park this ", false}, {L"afternoon. ", false}};
           state.status = L"结果就绪";
           ui::DrawBufferWorkbench({target.Get(), write.Get(), body.Get(), label.Get(), brush.Get(), static_cast<float>(dpi)},
@@ -280,6 +334,7 @@ inline int Export(const std::filesystem::path& directory) {
       }
     }
     ExportAccount(directory, imaging.Get());
+    ExportDevices(directory, imaging.Get());
     return 0;
   } catch (...) { return 1; }
 }

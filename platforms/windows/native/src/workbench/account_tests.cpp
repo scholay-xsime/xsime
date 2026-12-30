@@ -148,7 +148,7 @@ TEST(account, NothingHappensForWhoeverNeverSignsIn) {
   const auto items = program.Items();
   REQUIRE(items.size() == 1);
   CHECK_EQ(items.at(0).title, "登录犀术IME 账号");
-  CHECK_EQ(items.at(0).text, "登录后直接能用犀术AI，不用填 API Key。\n\n" + service_text::SignedOutNote(true));
+  CHECK_EQ(items.at(0).text, "登录后直接能用犀术AI，不用填 API Key。会员还可以在自己的手机和电脑之间传文字、同步设置。\n\n" + service_text::SignedOutNote(true));
   CHECK_EQ(items.at(0).buttons.at(0).title, "登录或注册…");
   CheckWords(items);
   CHECK_MSG(program.site->devices->paths().empty(), "nothing was asked");
@@ -768,7 +768,7 @@ struct Shown {
     actions.ask = [this](HWND, const std::string& title, const std::string&) { done.push_back("ask " + title); return agrees; };
     actions.tell = [this](HWND, const std::string& title, const std::string& text) { done.push_back("tell " + title + " " + text); };
     page = std::make_unique<wb::AccountPage>(parent, std::move(actions));
-    page->Layout(true, {0, 0, 650, 600}, dpi, rimes::windows::ui::DefaultThemeId());
+    page->Layout(true, 0, {0, 0, 650, 600}, dpi, rimes::windows::ui::DefaultThemeId());
   }
   ~Shown() { page.reset(); DestroyWindow(parent); }
   HWND Button(AccountCommand command) { return GetDlgItem(page->window(), wb::AccountPage::ControlId(command)); }
@@ -889,7 +889,7 @@ TEST(account_page, DeletingAsksForThePasswordOnceMore) {
 TEST(account_page, EverythingCanBeReachedAtEveryScale) {
   for (const unsigned dpi : {96U, 144U, 192U}) {
     Shown shown(SignedIn(), dpi);
-    shown.page->Layout(true, {0, 0, 620, 300}, dpi, rimes::windows::ui::DefaultThemeId());
+    shown.page->Layout(true, 0, {0, 0, 620, 300}, dpi, rimes::windows::ui::DefaultThemeId());
     RECT page{}; GetClientRect(shown.page->window(), &page);
     const auto inside = [&](AccountCommand command) {
       RECT box{}; GetWindowRect(shown.Button(command), &box);
