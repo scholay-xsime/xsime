@@ -136,7 +136,8 @@ final class KeyboardViewController: UIInputViewController {
     private var clipboardEntries: [TextClipboardStore.Entry] = []
     private struct ClipboardPresentation {
         let id = UUID(), target: UUID, revision: UUID
-        let plugin: KeyboardPlugin?
+        /// The Buffer's switch may change this while the panel stays open.
+        var plugin: KeyboardPlugin?
         let wasAutoSuspended: Bool, fullAccess: Bool
         let autoDelay: Double
         var mayResumeAuto = true
@@ -144,6 +145,14 @@ final class KeyboardViewController: UIInputViewController {
         var showsInbox = false
     }
     private var clipboardPresentation: ClipboardPresentation?
+    /// 胶囊 › 笔记: texts kept on this phone to use again. The list is read when its page shows.
+    private var noteStore = CapsuleNoteStore()
+    private let notesView = CapsuleNotesPanel()
+    private var notes: [CapsuleNoteStore.Item] = []
+    private enum CapsulePage: String { case clipboard, notes }
+    private var capsulePage = CapsulePage.clipboard
+    /// The note whose text was put into the Buffer to be edited; saving the Buffer's text writes it back.
+    private var editingNote: UUID?
     private var clipboardMessage = ""
     /// Text from and to the user's other devices.
     private var devices = KeyboardDevices.shared
@@ -205,11 +214,9 @@ final class KeyboardViewController: UIInputViewController {
     private var lastTool: String? = UserDefaults.standard.string(forKey: "buffer.lastTool")
     /// Buffer, plugin and keyboard settings, 胶囊 and 信箱, drawn over the keys.
     private let panel = KeyboardPanel()
-    private var panelOpen = false { didSet { if !panelOpen { keyboardSettingsOpen = false; panelCameFromTyping = false } } }
+    private var panelOpen = false { didSet { if !panelOpen { keyboardSettingsOpen = false } } }
     /// The open panel is the keyboard's own settings. They do not need the Buffer.
     private var keyboardSettingsOpen = false
-    /// 胶囊 or 信箱 was opened from plain typing: closing it unused goes back there.
-    private var panelCameFromTyping = false
     /// The ribbon's choice in each panel that has more than one page.
     private var keyboardSettingsPage = "scheme", bufferSettingsPage = "tool"
     private enum MailboxPage: String { case inbox, computers }
@@ -225,12 +232,11 @@ final class KeyboardViewController: UIInputViewController {
     private var closingSettingActions = Set<ObjectIdentifier>()
     /// Entries that do something once, as opposed to a choice that stays on.
     private var oneShotSettingActions = Set<ObjectIdentifier>()
+    /// What fills the lower area: the keys (and their settings, or the Buffer's, over them), 胶囊 or 信箱.
+    /// The Buffer is a layer above any of the three, with its own switch.
     private var selectedEntry: KeyboardEntry {
-        if panelOpen {
-            if let browser = clipboardPresentation { return browser.showsInbox ? .mailbox : .capsule }
-            if keyboardSettingsOpen { return .keyboard }
-        }
-        return bufferEnabled ? .buffer : .keyboard
+        if panelOpen, let browser = clipboardPresentation { return browser.showsInbox ? .mailbox : .capsule }
+        return .keyboard
     }
     private var needsPluginResult: Bool { selectedPlugin != nil }
     private var realtime: Bool { selectedPlugin == .translate }
@@ -675,7 +681,7 @@ final class KeyboardViewController: UIInputViewController {
         configure(customEmojiKey, "") { [weak self] in self?.surface.showEmoji() }
         customEmojiKey.symbol("face.smiling", label: L("表情", "Emoji"))
         customEmojiKey.accessibilityIdentifier = "keyboard.custom.emoji"
-        configure(customBufferKey, "") { [weak self] in self?.toggleBuffer() }
+        configure(customBufferKey, "") { [weak self] in self?.switchBuffer() }
         customBufferKey.symbol("square.stack.3d.up", label: L("缓冲区开关", "Toggle Buffer"))
         customBufferKey.accessibilityIdentifier = "keyboard.custom.buffer"
         configure(symbolsKey, "#+=") { [weak self] in
@@ -1416,7 +1422,7 @@ final class KeyboardViewController: UIInputViewController {
         UIView.animate(withDuration: 0.2, delay: 0, options: [.curveEaseIn, .allowUserInteraction], animations: {
             self.bufferPanel.alpha = 0; self.bufferPanel.transform = CGAffineTransform(translationX: 0, y: 16)
         }, completion: { _ in
-            if self.bufferEnabled, !self.buffer.generating { self.toggleBuffer() }
+            if self.bufferEnabled, !self.buffer.generating { self.switchBuffer() }
             self.bufferPanel.alpha = 1; self.bufferPanel.transform = .identity
         })
     }
@@ -1477,7 +1483,7 @@ final class KeyboardViewController: UIInputViewController {
         }
         else if let target = currentDocument { _ = delivery.deleteBackward(target:target) }
     }
-    private func toggleBuffer() { closeClipboard(); cancelBufferImport(); pendingPaste = nil; breakAssociationChain(); stopDefaultAutoSend(); autoSuspended = false; autoAwaitingOrdinaryEdit = false; liveTyping.reset(); cancelDeletes(); surface.cancel(); settle(); bufferEnabled.toggle(); panelOpen = false
+    private func toggleBuffer(keepingPanel: Bool = false) { if !keepingPanel { closeClipboard() }; cancelBufferImport(); pendingPaste = nil; breakAssociationChain(); stopDefaultAutoSend(); autoSuspended = false; autoAwaitingOrdinaryEdit = false; liveTyping.reset(); cancelDeletes(); surface.cancel(); settle(); bufferEnabled.toggle(); if !keepingPanel { panelOpen = false }
         if !bufferEnabled { cancelRequest(); selectedPlugin = nil; refreshPluginMenu() }
         // The Buffer opens with the tool it had when it was last used.
         else if let tool = toolToRestore {
@@ -1485,6 +1491,8 @@ final class KeyboardViewController: UIInputViewController {
             status.text = tool.isAI ? aiReadinessHint() ?? "" : ""
             refreshPluginMenu(); sourceChanged()
         }
+        // A panel kept open is still the user's, under the Buffer as it is now.
+        if keepingPanel { clipboardPresentation?.plugin = selectedPlugin; clipboardPresentation?.mayResumeAuto = false }
         render()
     }
     private func render() {
@@ -1646,7 +1654,7 @@ final class KeyboardViewController: UIInputViewController {
         if entries.isHidden == showsEntries { entries.isHidden = !showsEntries }
         if backButton.isHidden == showsBack { backButton.isHidden = !showsBack }
         candidateStrip.controlInsets = showsBack ? .init(top: 0, left: topUnit + Self.topGap, bottom: 0, right: 0) : .zero
-        entries.selected = selectedEntry; entries.unread = devices.unread
+        entries.selected = selectedEntry; entries.bufferOn = bufferEnabled; entries.unread = devices.unread
         entries.tool = bufferEnabled ? selectedPlugin.map { .init(symbol: $0.symbol, title: $0.title) } : nil
         bufferRibbon.show(bufferTools, selected: selectedPlugin?.rawValue ?? Self.plainToolID,
                           settings: RibbonItem(id: "settings", title: L("\(selectedPlugin?.title ?? KeyboardEntry.buffer.title) 设置", "\(selectedPlugin?.title ?? KeyboardEntry.buffer.title) settings"), symbol: "gearshape"))
@@ -1659,29 +1667,34 @@ final class KeyboardViewController: UIInputViewController {
         let current = selectedEntry
         surface.cancel(); settle(); collapseCandidates()
         switch entry {
-        case .keyboard:
-            // The selected 键盘 opens its settings, and puts them away again.
-            if current == .keyboard { panelOpen ? closePanel() : openKeyboardSettings(); return }
-            // From anywhere else it is plain typing: no panel, no Buffer.
-            if bufferEnabled { toggleBuffer() } else { closePanel() }
         case .buffer:
-            // The selected 缓冲区 has its tools beside the keys; a tap only puts a panel away.
-            if current == .buffer { if panelOpen { closePanel() }; return }
-            panelCameFromTyping = false
-            if panelOpen { closePanel() }
-            if !bufferEnabled { toggleBuffer() }
+            // The switch turns the Buffer's lines on or off, and leaves what is below as it is.
+            switchBuffer()
+        case .keyboard:
+            // From 胶囊 or 信箱 it is the keys again. Already on the keys, it opens their settings, and puts
+            // them (or the Buffer's) away again.
+            if current != .keyboard || panelOpen { closePanel() } else { openKeyboardSettings() }
         case .capsule, .mailbox:
             if current == entry { closePanel(); return }
-            let fromTyping = panelCameFromTyping || !bufferEnabled
             mailboxPage = .inbox
             if panelOpen && clipboardPresentation == nil { closePanel() }
             entry == .mailbox ? openInbox() : openClipboard()
-            panelCameFromTyping = fromTyping && clipboardPresentation != nil
         }
     }
     private func holdEntry(_ entry: KeyboardEntry) {
-        guard onscreen, entry == .keyboard else { return }
-        surface.feedback.send(.press); openKeyboardSettings()
+        guard onscreen else { return }
+        surface.feedback.send(.press)
+        if entry == .keyboard { openKeyboardSettings() } else if entry == .buffer { openSettings(for: selectedPlugin) }
+    }
+    /// The Buffer's switch, the two-finger slide and the custom Buffer key. 胶囊, 信箱 and the keyboard
+    /// settings stay open over the keys; the Buffer's own settings go with it.
+    private func switchBuffer() {
+        guard onscreen else { return }
+        if bufferEnabled, buffer.generating { status.text = L("正在生成，缓冲区暂不关闭", "Still working; the Buffer stays open"); view.setNeedsLayout(); return }
+        guard panelOpen, clipboardPresentation != nil || keyboardSettingsOpen else { toggleBuffer(); return }
+        toggleBuffer(keepingPanel: true)
+        // Nothing in the Buffer goes into the app by itself while the user is in a list.
+        if clipboardPresentation != nil { stopDefaultAutoSend(); autoSuspended = true }
     }
     /// What the Buffer's column shows: the plain Buffer, the quick entrance in the user's order, and the
     /// tool in use when it is not on that list (every plugin is in the settings behind the gear).
@@ -1699,7 +1712,7 @@ final class KeyboardViewController: UIInputViewController {
         guard onscreen, bufferEnabled else { return }
         surface.cancel(); settle(); cancelDeletes(); insertButton.cancelPress(); collapseCandidates()
         // The key is on the one-line Buffer under a panel too: the column shows once the panel is away.
-        if panelOpen { panelCameFromTyping = false; closePanel() }
+        if panelOpen { closePanel() }
         guard expanded != toolsExpanded else { return }
         toolsExpanded = expanded
         #if KEYBOARD_LAYOUT_TESTS
@@ -1741,6 +1754,8 @@ final class KeyboardViewController: UIInputViewController {
     }
     private func renderBuffer() {
         bufferPanel.isHidden = !bufferEnabled
+        // Editing a note ends with its text: what is typed afterwards is not that note.
+        if editingNote != nil, !bufferEnabled || buffer.source.isEmpty { editingNote = nil }
         if bufferRibbon.isHidden == showsBufferRibbon { bufferRibbon.isHidden = !showsBufferRibbon }
         statusLight.isHidden = !bufferEnabled || !onscreen || compactBuffer
         defer { refreshMoreMenu(); refreshDefaultBuffer(); renderPanel(); refreshReturnKey() }
@@ -1814,7 +1829,9 @@ final class KeyboardViewController: UIInputViewController {
         let written = selectedPlugin?.isAI == true && (buffer.generating || !buffer.pluginPending.isEmpty)
         aiMark.isHidden = !written
         result.trailingAccessoryWidth = written ? aiMark.reservedWidth : 0
-        if toolButton.isHidden != (!bufferEnabled || toolsExpanded) { toolButton.isHidden = !bufferEnabled || toolsExpanded }
+        // The tool key goes with the keys: not on the one line the Buffer keeps under 胶囊, 信箱 or the keyboard settings.
+        let hidesTool = !bufferEnabled || toolsExpanded || compactBuffer
+        if toolButton.isHidden != hidesTool { toolButton.isHidden = hidesTool }
         insertionSlot.isHidden = !bufferEnabled
         statusLight.skin = preferences.resolvedTheme
         statusLight.set(outputState)
@@ -2047,9 +2064,9 @@ final class KeyboardViewController: UIInputViewController {
             // the whole width, less the tool key while the column of tools is put away, and Run for an AI plugin.
             statusLight.frame = CGRect(x: 0, y: 0, width: unit, height: unit)
             insertionSlot.frame = CGRect(x: width - unit, y: 0, width: unit, height: unit)
-            // With a panel over the keys the Buffer is one line: [tool] [input] [Run] [Send].
-            toolButton.frame = CGRect(x: 0, y: compact ? 0 : side, width: unit, height: unit)
-            let toolWidth: CGFloat = toolsExpanded ? 0 : side
+            // With 胶囊, 信箱 or the keyboard settings over the keys the Buffer is one line: [input] [Run] [Send].
+            toolButton.frame = CGRect(x: 0, y: side, width: unit, height: unit)
+            let toolWidth: CGFloat = toolsExpanded || compact ? 0 : side
             runButton.frame = compact ? CGRect(x: width - unit - side, y: 0, width: unit, height: unit) : CGRect(x: width - unit, y: side, width: unit, height: unit)
             let runWidth: CGFloat = runButton.isHidden ? 0 : side
             let bottomLine = CGRect(x: toolWidth, y: side, width: max(0, width - toolWidth - runWidth), height: unit)
@@ -2119,11 +2136,9 @@ final class KeyboardViewController: UIInputViewController {
         }
         backButton.outerCorner = fit(.topLeft, backButton, in: candidatePanel)
         entries.layoutIfNeeded()
-        entries.setOuterCorners(left: fit(.topLeft, entries.button(.keyboard), in: candidatePanel),
-                                right: fit(.topRight, entries.button(.mailbox), in: candidatePanel))
+        entries.setOuterCorner(right: fit(.topRight, entries.button(.mailbox), in: candidatePanel))
         candidateStrip.expandCap.outerCorner = fit(.topRight, candidateStrip.expandCap, in: candidatePanel)
         statusLight.outerCorner = fit(.topLeft, statusLight, in: bufferPanel)
-        toolButton.outerCorner = compactBuffer ? fit(.topLeft, toolButton, in: bufferPanel) : nil
         insertButton.outerCorner = fit(.topRight, insertButton, in: bufferPanel)
         sendButton.outerCorner = insertButton.outerCorner
         stopButton.outerCorner = fit(.topRight, stopButton, in: bufferPanel)
@@ -2219,7 +2234,7 @@ final class KeyboardViewController: UIInputViewController {
         guard onscreen else { return }
         if open {
             guard !bufferEnabled else { return }
-            toggleBuffer()
+            switchBuffer()
             // It rises into place, so the slide reads as bringing the Buffer up.
             bufferPanel.layoutIfNeeded()
             bufferPanel.alpha = 0; bufferPanel.transform = CGAffineTransform(translationX: 0, y: 22)
@@ -2805,7 +2820,7 @@ final class KeyboardViewController: UIInputViewController {
     // MARK: Settings panel
     private func isCurrentClipboard(_ id: UUID) -> Bool {
         guard let current = clipboardPresentation, current.id == id else { return false }
-        return onscreen && bufferEnabled && currentDocument == current.target
+        return onscreen && currentDocument == current.target
             && DocumentIdentity.read(textDocumentProxy) == current.target && selectedPlugin == current.plugin
     }
     private func openClipboard() { openBrowser(inbox: false) }
@@ -2823,9 +2838,15 @@ final class KeyboardViewController: UIInputViewController {
             wasAutoSuspended: autoSuspended, fullAccess: canReadClipboard, autoDelay: defaultDelay, showsInbox: inbox)
         collapseCandidates(); stopDefaultAutoSend(); autoSuspended = true
         keyboardSettingsOpen = false
-        if !bufferEnabled { liveTyping.reset(); bufferEnabled = true }
         clipboardPresentation = presentation; clipboardMessage = ""
         if inbox {
+            inboxView.onOther = { [weak self] id in self?.selectInboxText(id, presentation: presentation.id, other: true) }
+            inboxView.onKeep = { [weak self] id in
+                guard let self, self.isCurrentClipboard(presentation.id), let item = self.devices.items.first(where: { $0.id == id }) else { return }
+                guard let text = self.devices.inbox.text(item) else { self.clipboardMessage = L("这条读不出来。", "This one cannot be read."); self.render(); return }
+                self.keepAsNote(text)
+            }
+            inboxView.bufferOn = { [weak self] in self?.bufferEnabled == true }
             inboxView.onSelect = { [weak self] id in self?.selectInboxText(id, presentation: presentation.id) }
             inboxView.onDelete = { [weak self] id in self?.deleteInboxText(id, presentation: presentation.id) }
             // The app may have taken texts in, or deleted some, since the keyboard came up.
@@ -2844,6 +2865,19 @@ final class KeyboardViewController: UIInputViewController {
             self.render()
         }
         clipboardView.onSelect = { [weak self] id in self?.selectClipboard(id, presentation: presentation.id) }
+        clipboardView.onOther = { [weak self] id in self?.selectClipboard(id, presentation: presentation.id, other: true) }
+        clipboardView.onKeep = { [weak self] id in
+            guard let self, self.isCurrentClipboard(presentation.id), let entry = self.clipboardEntries.first(where: { $0.id == id }) else { return }
+            self.keepAsNote(entry.text)
+        }
+        clipboardView.bufferOn = { [weak self] in self?.bufferEnabled == true }
+        notesView.bufferOn = { [weak self] in self?.bufferEnabled == true }
+        notesView.onSelect = { [weak self] id in self?.selectNote(id, presentation: presentation.id) }
+        notesView.onOther = { [weak self] id in self?.selectNote(id, presentation: presentation.id, other: true) }
+        notesView.onEdit = { [weak self] id in self?.editNote(id, presentation: presentation.id) }
+        notesView.onDelete = { [weak self] id in self?.deleteNote(id, presentation: presentation.id) }
+        notesView.onSave = { [weak self] in guard let self, self.isCurrentClipboard(presentation.id) else { return }; self.saveBufferAsNote() }
+        if capsulePage == .notes { notes = noteStore.items() }
         clipboardView.onDelete = { [weak self] id in self?.deleteClipboard(id, presentation: presentation.id) }
         clipboardView.onClear = { [weak self] in self?.clearClipboard(presentation: presentation.id) }
         panelOpen = true; render()
@@ -2858,24 +2892,116 @@ final class KeyboardViewController: UIInputViewController {
             autoAwaitingOrdinaryEdit = true
         }
         clipboardPresentation = nil; clipboardEntries = []; clipboardMessage = ""; clipboardView.redact()
+        notes = []; notesView.redact()
         freshTexts = []; inboxView.redact()
         if pendingPaste?.collectOnly == true { pendingPaste = nil }
     }
-    private func selectClipboard(_ id: UUID, presentation: UUID) {
+    /// A tap on a text of 胶囊 or 信箱 follows the Buffer's switch: into the Buffer while it is on, straight
+    /// into the app while it is off. `other` is the item's menu asking for the one a tap would not do.
+    private func selectClipboard(_ id: UUID, presentation: UUID, other: Bool = false) {
         guard isCurrentClipboard(presentation), pendingPaste == nil,
               let entry = clipboardEntries.first(where: { $0.id == id }) else { return }
-        addToBuffer(entry.text)
+        take(entry.text, intoBuffer: bufferEnabled != other)
+    }
+    @discardableResult private func take(_ text: String, intoBuffer: Bool) -> Bool {
+        guard intoBuffer else { return insertIntoApp(text) }
+        guard text.utf8.count <= Self.maximumBufferBytes else {
+            clipboardMessage = L("这段有 \(text.count) 字，缓冲区放不下。", "This text has \(text.count) characters, more than the Buffer holds.")
+            render(); return false
+        }
+        if !bufferEnabled { switchBuffer() }
+        guard bufferEnabled else { return false }
+        return addToBuffer(text)
+    }
+    /// The user's own tap on a text, with the Buffer off: it goes into the app once, as typed text does.
+    /// The panel stays, for the next one.
+    private func insertIntoApp(_ text: String) -> Bool {
+        guard onscreen, !hasComposition, let target = currentDocument, DocumentIdentity.read(textDocumentProxy) == target else { return false }
+        guard delivery.insert(text, target: target) else {
+            clipboardMessage = L("没能上屏，请重试", "Could not insert; try again"); render(); return false
+        }
+        surface.feedback.send(.press); clipboardMessage = ""
+        UIAccessibility.post(notification: .announcement, argument: L("已上屏", "Inserted"))
+        render(); return true
     }
     private static let maximumBufferBytes = 16 * 1024
     /// Adds a text the user picked at the cursor. Only they insert it into the app.
-    private func addToBuffer(_ text: String) {
+    @discardableResult private func addToBuffer(_ text: String) -> Bool {
         guard buffer.source.utf8.count + text.utf8.count <= Self.maximumBufferBytes else {
-            clipboardMessage = L("缓冲区已满，请先插入或清空", "Buffer is full. Insert or clear it first."); render(); return
+            clipboardMessage = L("缓冲区已满，请先插入或清空", "Buffer is full. Insert or clear it first."); render(); return false
         }
         cancelRequest(); stopDefaultAutoSend(); autoSuspended = true
         buffer.insert(text); buffer.invalidateResult()
         closeClipboard(); panelOpen = false
         status.text = L("已加入缓冲区，确认后再上屏", "Added to Buffer. Insert when ready."); render()
+        return true
+    }
+    // MARK: 胶囊 › 笔记
+    private func selectNote(_ id: UUID, presentation: UUID, other: Bool = false) {
+        guard isCurrentClipboard(presentation), pendingPaste == nil else { return }
+        guard let note = noteStore.note(id) else {
+            notes = noteStore.items(); clipboardMessage = L("这条读不出来。", "This one cannot be read."); render(); return
+        }
+        take(note.text, intoBuffer: bufferEnabled != other)
+    }
+    private func deleteNote(_ id: UUID, presentation: UUID) {
+        guard isCurrentClipboard(presentation) else { return }
+        do { try noteStore.remove(id); clipboardMessage = ""; if editingNote == id { editingNote = nil } }
+        catch { clipboardMessage = L("删除未完成，请重试", "Could not delete; try again") }
+        notes = noteStore.items(); render()
+    }
+    /// A note is edited where everything is typed on this keyboard: in the Buffer. Saving the Buffer's
+    /// text then writes the note back. The Buffer must be empty first, so that nothing in it is lost.
+    private func editNote(_ id: UUID, presentation: UUID) {
+        guard isCurrentClipboard(presentation), pendingPaste == nil else { return }
+        guard let note = noteStore.note(id) else {
+            notes = noteStore.items(); clipboardMessage = L("这条读不出来。", "This one cannot be read."); render(); return
+        }
+        guard buffer.source.isEmpty, !buffer.generating else {
+            clipboardMessage = L("缓冲区里有文字，先上屏或清空再编辑。", "The Buffer has text. Insert or clear it first."); render(); return
+        }
+        if !bufferEnabled { switchBuffer() }
+        guard bufferEnabled else { return }
+        // Plain text is edited plainly; the tool is the user's again next time.
+        if let tool = selectedPlugin { selectPlugin(nil); rememberTool(tool) }
+        guard selectedPlugin == nil, addToBuffer(note.text) else { return }
+        editingNote = id
+        status.text = L("改好后按住“缓冲区”，选“存回笔记”", "When done, hold Buffer and choose Save back to note"); render()
+    }
+    private var noteSaveTitle: String { editingNote == nil ? L("存当前缓冲区文字", "Keep the Buffer's text") : L("存回笔记", "Save back to note") }
+    /// Keeps what is in the Buffer: as a new note, or back into the one being edited, which also ends the editing.
+    private func saveBufferAsNote() {
+        let text = buffer.source
+        guard !text.isEmpty else { return }
+        if let id = editingNote {
+            do {
+                let old = noteStore.note(id)
+                try noteStore.update(id, text: text, title: old?.title ?? "")
+                editingNote = nil; cancelRequest(); buffer = .init(); sourceChanged()
+                noteSaved(L("已存回笔记", "Saved back to the note"))
+            } catch CapsuleNoteStore.Failure.missing { editingNote = nil; keepAsNote(text) }
+            catch { noteFailed(error) }
+            return
+        }
+        keepAsNote(text)
+    }
+    private func keepAsNote(_ text: String) {
+        do { try noteStore.add(text); noteSaved(L("已存进胶囊", "Kept in Capsule")) } catch { noteFailed(error) }
+    }
+    private func noteSaved(_ message: String) {
+        surface.feedback.send(.press); clipboardMessage = ""
+        if clipboardPresentation != nil { notes = noteStore.items() }
+        status.text = message; UIAccessibility.post(notification: .announcement, argument: message); render()
+    }
+    private func noteFailed(_ error: Error) {
+        let message: String
+        switch error as? CapsuleNoteStore.Failure {
+        case .full: message = L("笔记满了（\(CapsuleNoteStore.maximumNotes) 条），删掉一些再存。", "Notes are full (\(CapsuleNoteStore.maximumNotes)). Delete some first.")
+        case .invalidText: message = L("这段太长或是空的，存不进笔记。", "This text is too long or empty to keep.")
+        default: message = hasFullAccess ? L("没能存下，请重试", "Could not keep it; try again") : L("存笔记需要开启“完全访问”。", "Keeping notes needs Full Access.")
+        }
+        if clipboardPresentation != nil { clipboardMessage = message } else { status.text = message }
+        render()
     }
     private func deleteClipboard(_ id: UUID, presentation: UUID) {
         guard isCurrentClipboard(presentation), pendingPaste == nil else { return }
@@ -2909,19 +3035,21 @@ final class KeyboardViewController: UIInputViewController {
         guard clipboardPresentation?.showsInbox == true, mailboxPage == .inbox else { return }
         freshTexts.formUnion(devices.markSeen(isAllowed: canUseDevices))
     }
-    private func selectInboxText(_ id: String, presentation: UUID) {
+    private func selectInboxText(_ id: String, presentation: UUID, other: Bool = false) {
         guard isCurrentClipboard(presentation), let item = devices.items.first(where: { $0.id == id }) else { return }
         guard let text = devices.inbox.text(item) else {
             devices.reload()
             clipboardMessage = devices.items.contains(item) ? L("这条读不出来。", "This one cannot be read.") : L("这条已经删除了。", "This one has been deleted.")
             render(); return
         }
-        guard text.utf8.count <= Self.maximumBufferBytes else {
+        let intoBuffer = bufferEnabled != other
+        guard !intoBuffer || text.utf8.count <= Self.maximumBufferBytes else {
             clipboardMessage = L("这段有 \(text.count) 字，缓冲区放不下。可以在 App 的“插件 → 信箱”里打开，复制全文。",
                                  "This text has \(text.count) characters, more than the Buffer holds. Open it in the app under Plugins → Inbox to copy it.")
             render(); return
         }
-        addToBuffer(text)
+        // Taken, it is no longer new.
+        if take(text, intoBuffer: intoBuffer), freshTexts.remove(id) != nil { renderPanel() }
     }
     private func deleteInboxText(_ id: String, presentation: UUID) {
         guard isCurrentClipboard(presentation) else { return }
@@ -2955,6 +3083,8 @@ final class KeyboardViewController: UIInputViewController {
             let items = computers.map { PanelItem(id: $0.id.text, title: $0.name, symbol: DevicePlatform.macos.symbol, selected: $0 == direct, enabled: !devices.isSending) }
             return [PanelSection(title: title, items: items) { [weak self] id in
                 guard let self, let computer = computers.first(where: { $0.id.text == id }) else { return }
+                // With the Buffer off there is nothing to send yet: it opens, for the text to be written.
+                guard self.bufferEnabled else { self.closePanel(); self.switchBuffer(); return }
                 guard !self.textForComputer.isEmpty else {
                     self.status.text = L("缓冲区里还没有要发的文字", "Nothing in the Buffer to send yet"); self.view.setNeedsLayout(); return
                 }
@@ -3049,7 +3179,7 @@ final class KeyboardViewController: UIInputViewController {
         dismissAIConsent()
         closeClipboard(restoringAuto: plugin == selectedPlugin)
         surface.cancel(); settle(); cancelDeletes(); insertButton.cancelPress(); collapseCandidates()
-        keyboardSettingsOpen = false; panelCameFromTyping = false
+        keyboardSettingsOpen = false
         if !bufferEnabled { stopDefaultAutoSend(); autoSuspended = false; liveTyping.reset(); bufferEnabled = true }
         if plugin != selectedPlugin { selectPlugin(plugin) }
         // Only if the plugin opened: a prompt says why when it did not.
@@ -3059,23 +3189,28 @@ final class KeyboardViewController: UIInputViewController {
     /// The keyboard's own settings: what the gear menu held. Plain typing stays plain underneath.
     private func openKeyboardSettings() {
         guard onscreen else { return }
-        if panelOpen { panelCameFromTyping = false; closePanel() }
+        if panelOpen { closePanel() }
         surface.cancel(); settle(); cancelDeletes(); insertButton.cancelPress(); collapseCandidates(); breakAssociationChain()
         guard !hasComposition else { return }
         refreshMoreMenu()
         panelOpen = true; keyboardSettingsOpen = true; render()
     }
-    /// Puts the panel away. 胶囊 or 信箱 opened from plain typing and left unused goes back to plain typing.
+    /// Puts the panel away: the keys are back, and the Buffer is as it was.
     private func closePanel() {
-        let backToTyping = panelCameFromTyping && clipboardPresentation != nil
         closeClipboard(restoringAuto: true); dismissAIConsent(); panelOpen = false
-        if backToTyping, bufferEnabled, bufferIsEmpty { toggleBuffer() } else { render() }
+        render()
     }
     private func turnRibbon(to id: String) {
         guard panelOpen else { return }
         if let browser = clipboardPresentation {
-            guard browser.showsInbox, let page = MailboxPage(rawValue: id) else { return }
-            mailboxPage = page; clipboardMessage = ""; seeInbox()
+            if browser.showsInbox {
+                guard let page = MailboxPage(rawValue: id) else { return }
+                mailboxPage = page; clipboardMessage = ""; seeInbox()
+            } else {
+                guard let page = CapsulePage(rawValue: id) else { return }
+                capsulePage = page; clipboardMessage = ""
+                if page == .notes { notes = noteStore.items() }
+            }
         } else if keyboardSettingsOpen { keyboardSettingsPage = id } else { bufferSettingsPage = id }
         render()
     }
@@ -3116,7 +3251,18 @@ final class KeyboardViewController: UIInputViewController {
             if clipboard.showsInbox { renderInbox(clipboard); return }
             if canReadClipboard != clipboard.fullAccess { clipboardPresentation?.mayResumeAuto = false }
             clipboardView.update(clipboardEntries, fullAccess: canReadClipboard, enabled: pendingPaste == nil)
-            panel.setRibbon([.init(id: "clipboard", title: L("剪贴板", "Clipboard"), symbol: "doc.on.clipboard")], selected: "clipboard")
+            panel.setRibbon([.init(id: CapsulePage.clipboard.rawValue, title: L("剪贴板", "Clipboard"), symbol: "doc.on.clipboard"),
+                             .init(id: CapsulePage.notes.rawValue, title: L("笔记", "Notes"), symbol: "note.text")], selected: capsulePage.rawValue)
+            if capsulePage == .notes {
+                let canSave = !buffer.source.isEmpty && bufferEnabled
+                notesView.update(notes, saveTitle: canSave || notes.isEmpty ? noteSaveTitle : nil, saveEnabled: canSave, empty: L("还没有笔记", "No notes yet"))
+                panel.show(title: L("笔记", "Notes"), sections: [
+                    PanelSection(title: "", note: clipboardMessage.isEmpty ? nil : clipboardMessage,
+                        custom: notesView, customHeight: max(110, min(260, panel.bounds.height - (clipboardMessage.isEmpty ? 56 : 92))),
+                        customKey: "notes\(panel.bounds.height)" + clipboard.id.uuidString)
+                ])
+                return
+            }
             panel.show(title: L("剪贴板", "Clipboard"), sections: [
                 PanelSection(title: "", note: clipboardMessage.isEmpty ? nil : clipboardMessage,
                     custom: clipboardView, customHeight: max(110, min(260, panel.bounds.height - (clipboardMessage.isEmpty ? 56 : 92))),
@@ -3210,10 +3356,12 @@ final class KeyboardViewController: UIInputViewController {
         }
         sections.append(PanelSection(title: L("缓冲区", "Buffer"), items: [
             PanelItem(id: "source", title: L("插入原文", "Insert source"), role: .action, enabled: !buffer.source.isEmpty && !buffer.generating),
+            PanelItem(id: "note", title: editingNote == nil ? TakenTextMenu.keepTitle : L("存回笔记", "Save back to note"), symbol: "square.and.arrow.down", role: .action, enabled: !buffer.source.isEmpty && !buffer.generating),
             PanelItem(id: "clear", title: L("清空缓冲区", "Clear Buffer"), role: .destructive, enabled: !buffer.source.isEmpty || !buffer.pluginPending.isEmpty),
         ]) { [weak self] id in
             guard let self else { return }
             if id == "source" { self.deliverSource() }
+            else if id == "note" { self.saveBufferAsNote() }
             else { self.surface.cancel(); self.cancelRequest(); self.engine.clear(); self.snapshot = .init(); self.buffer = .init(); self.status.text = ""; self.render() }
         })
         return sections
@@ -3461,6 +3609,8 @@ final class KeyboardViewController: UIInputViewController {
             }
         }
         config = .init(); preferences = .init(); engine.traditional = false; lastTool = nil; toolsExpanded = false
+        capsulePage = .clipboard; editingNote = nil
+        noteStore = CapsuleNoteStore(root: FileManager.default.temporaryDirectory.appendingPathComponent("Keyboard-Notes-\(UUID())"))
         importedSchemeSelection = nil; importedSchemeEnglish = false; importedSchemeLibrary = .init(); customLayoutSnapshot = nil
         refreshPluginMenu(); choose(.pinyin); render()
     }
@@ -3489,6 +3639,14 @@ final class KeyboardViewController: UIInputViewController {
     var developmentBufferRibbon: PanelRibbon { bufferRibbon }
     var developmentSelectedPlugin: KeyboardPlugin? { selectedPlugin }
     var developmentRunKey: KeycapButton { runButton }
+    var developmentBufferOn: Bool { bufferEnabled }
+    /// The received texts that 信箱 marks as new while it shows.
+    var developmentFreshTexts: Set<String> { freshTexts }
+    /// 胶囊 › 笔记 while it shows.
+    var developmentNotesPanel: CapsuleNotesPanel? { clipboardPresentation?.showsInbox == false && capsulePage == .notes ? notesView : nil }
+    func developmentNotes(_ store: CapsuleNoteStore) { noteStore = store; notes = clipboardPresentation == nil ? [] : store.items() }
+    var developmentEditingNote: UUID? { editingNote }
+    func developmentSaveBufferAsNote() { saveBufferAsNote() }
     var developmentToolKey: KeycapButton { toolButton }
     var developmentToolsExpanded: Bool { toolsExpanded }
     var developmentEntries: KeyboardEntryBar { entries }

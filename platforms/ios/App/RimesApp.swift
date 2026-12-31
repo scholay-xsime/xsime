@@ -225,7 +225,7 @@ private struct StartPage: View {
 /// The hosts that plugins belong to, in the order the 插件 page shows them. A host that comes to this phone
 /// later is one more case here, and so one more segment on the page, not one more page in the bar.
 private enum PluginHost: String, CaseIterable {
-    case buffer, inbox, extensions
+    case buffer, capsule, inbox, extensions
 
     /// 信箱 is there with the account, and as long as it holds something.
     static func shown(hasTexts: Bool) -> [PluginHost] { allCases.filter { $0 != .inbox || hasTexts || ServiceFeature.isEnabled() } }
@@ -233,6 +233,7 @@ private enum PluginHost: String, CaseIterable {
     var title: String {
         switch self {
         case .buffer: return L("缓冲区", "Buffer")
+        case .capsule: return L("胶囊", "Capsule")
         case .inbox: return L("信箱", "Inbox")
         // The longest name sets the width of all segments, and the button that empties the inbox stands beside them.
         case .extensions: return L("内置扩展", "Extensions")
@@ -255,6 +256,7 @@ private struct PluginsPage: View {
         ZStack {
             switch host {
             case .buffer: BufferHostPage().transition(arrival)
+            case .capsule: CapsuleHostPage().transition(arrival)
             case .inbox: InboxHostPage().transition(arrival)
             case .extensions: ExtensionsHostPage().transition(arrival)
             }
