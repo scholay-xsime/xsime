@@ -1888,8 +1888,8 @@ void TestGlobalShortcutsAndWindowPreferences() {
   SendMessageW(GetDlgItem(host.hwnd(), 438), BM_CLICK, 0, 0); host.RecordShortcut(VK_DELETE, 0);
   Check(current.capture_key == '4' && current.settings_key == VK_F9 && saves == 6, "reset one global action preserves other choices");
   host.OpenPage(nullptr, ui::SettingsPage::kCapsule, 1);
-  Check(ui::SettingsTabCount(ui::SettingsPage::kCapsule) == 1 && ui::SettingsTabCount(ui::SettingsPage::kMailbox) == 2,
-        "Capsule duplicate route removed while Mailbox remains unchanged");
+  Check(ui::SettingsTabCount(ui::SettingsPage::kCapsule) == 1 && ui::SettingsTabCount(ui::SettingsPage::kMailbox) == 1,
+        "胶囊 and 信箱 each have one page: neither has a tab that only explains");
   host.OpenPage(nullptr, ui::SettingsPage::kAbout, 0);
   Check(IsVisibleWithinFixture(GetDlgItem(host.hwnd(), 453), host.hwnd()) && !IsWindowEnabled(GetDlgItem(host.hwnd(), 454)), "maintenance exposes restart and explicitly disables reinstall");
   SendMessageW(GetDlgItem(host.hwnd(), 453), BM_CLICK, 0, 0);
