@@ -51,6 +51,8 @@ final class UserAccount implements ServiceCore.Host {
     static final class State {
         final boolean loaded,busy,deleted,hasPassword,member,aiKnown,aiOffered;
         final String phase,error,name,membership,benefit,accountPage,privacyPage,allowanceNote,none,model;
+        /** 服务器地址: whether it is the official service; where a sign-in goes; how the page names it; what the signed-out page says of it. */
+        final boolean official; final String serverAddress,serverValue,signedOutNote;
         /** Null when there is no choice to show. */
         final Boolean improvement;
         final List<Allowance> allowance=new ArrayList<>();
@@ -60,6 +62,7 @@ final class UserAccount implements ServiceCore.Host {
             phase=json.optString("phase","signedOut"); JSONObject failure=json.optJSONObject("error"); error=failure==null?null:text(failure,"message");
             String called=text(json,"name"); name=called==null?"":called.trim(); membership=text(json,"membership"); member=membership!=null; benefit=text(json,"aiBenefit");
             accountPage=text(json,"accountPage"); privacyPage=text(json,"privacyPage"); improvement=json.isNull("improvement")?null:(Boolean)json.optBoolean("improvement");
+            JSONObject server=json.optJSONObject("server"); official=server==null || server.optBoolean("isOfficial",true); serverAddress=server==null?"":server.optString("address"); serverValue=server==null?"":server.optString("value"); signedOutNote=text(json,"signedOutNote");
             JSONObject ai=json.optJSONObject("ai"); aiKnown=ai!=null; aiOffered=ai!=null && ai.optBoolean("isOffered");
             allowanceNote=ai==null?null:text(ai,"note"); none=ai==null?null:text(ai,"none"); String notice=ai==null?null:text(ai,"model"); model=notice==null?"":notice;
             JSONArray rows=ai==null?null:ai.optJSONArray("allowance");
@@ -158,7 +161,7 @@ final class UserAccount implements ServiceCore.Host {
      */
     void come() {
         State now=state;
-        if(askedAt==0 || now.error!=null || now.signedIn() && !now.aiKnown || SystemClock.elapsedRealtime()-askedAt>STALE_MILLIS) load();
+        if(askedAt==0 || now.error!=null || now.signedIn() && !now.aiKnown && now.official || SystemClock.elapsedRealtime()-askedAt>STALE_MILLIS) load();
     }
     void load() { askedAt=Math.max(1,SystemClock.elapsedRealtime()); run("load"); }
     /** The page 服务与账号 has come into view. */
@@ -181,6 +184,8 @@ final class UserAccount implements ServiceCore.Host {
     void confirmDeleted(Consumer<Boolean> done) { ask("confirmDeletedOnSite",new JSONObject(),done); }
     void improve(boolean on,Consumer<Boolean> done) { ask("setImprovement",json("on",on),done); }
     void forgetConversations(Consumer<Boolean> done) { ask("forgetConversations",new JSONObject(),done); }
+    /** The official service, or a server of the user's own; nothing typed is the official one. Signs out first where someone is signed in. */
+    void useServer(String address,Consumer<Boolean> done) { ask("useServer",json("address",address),done); }
 
     /** The sign-in page opens over this activity; the answer comes through {@link SignInActivity}. */
     void signIn(Activity activity) {
