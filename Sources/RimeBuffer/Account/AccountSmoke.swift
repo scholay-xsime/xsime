@@ -7,7 +7,7 @@ import RimesCore
 @MainActor
 func runAccountSmokeTest() async -> Bool {
     let checks: [(String, @MainActor () async throws -> String?)] = [
-        ("place", checkAccountPlace), ("machine", checkMachine), ("account", checkAccountPage), ("text AI", checkTextAI),
+        ("place", checkAccountPlace), ("machine", checkMachine), ("account", checkAccountPage), ("server", checkServerAddress), ("text AI", checkTextAI),
         ("improvement", checkImprovement), ("questions", checkQuestions), ("devices", checkAccountDevices),
         ("question", checkPairingQuestion), ("ended", checkEndedSignIn),
         ("inbox", checkDeviceInbox), ("settings", checkSyncedSettings), ("sync", checkAccountSync), ("sync-key", checkSyncKey),
@@ -122,7 +122,7 @@ private func checkMachine() async throws -> String? {
     guard site.requestCount == 0 else { return "the service heard of a copied sign-in" }
 
     // Signing in there works as anywhere, and signing out leaves nothing.
-    let model = ServiceAccountModel(account: copy, address: AccountPreviewSite.address, deviceName: "新的 Mac")
+    let model = ServiceAccountModel(account: copy, address: AccountPreviewSite.address, deviceName: "新的 Mac", saveAddress: { _ in })
     await model.signIn { page, _ in
         let state = URLComponents(url: page, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "state" }?.value ?? ""
         return URL(string: "xsime://sign-in?code=preview&state=\(state)")!
@@ -147,7 +147,8 @@ private func checkAccountPage() async throws -> String? {
     preview.site.setLocked(false)
     await source.perform(.retry, ask: no.ask)
     for each in AccountPage.allCases {
-        guard page.items(each).count == 1, page.button(each, .signIn)?.isEnabled == true,
+        // The account page also says which service it is.
+        guard page.items(each).count == (each == .account ? 3 : 1), page.button(each, .signIn)?.isEnabled == true,
               page.shows(each, "不登录也能正常打字。登录和注册在 xsime.com 进行，犀术AI 的回答由阿里云生成。")
         else { return "\(each.rawValue) does not offer to sign in" }
     }
@@ -219,6 +220,57 @@ private func checkAccountPage() async throws -> String? {
 }
 
 /// Signing in is all it takes to use 犀术AI. Whoever uses another text AI keeps that one.
+/// 服务器地址: the official service by default, the user's own server when they set one.
+@MainActor
+private func checkServerAddress() async throws -> String? {
+    let preview = AccountPreview(isMember: true)
+    defer { preview.remove() }
+    let source = preview.source, page = AccountReader(source: source), no = AccountAnswers(nil), kept = { preview.surroundings.keptAddresses }
+    await source.load()
+    guard page.row(.account, "服务器地址")?.value == "官方服务", page.button(.account, .changeServer)?.isEnabled == true else { return "signed out, the service is not named" }
+    guard page.button(.devices, .changeServer) == nil, page.button(.sync, .changeServer) == nil else { return "the address is on a page it does not belong to" }
+    await source.perform(.signIn, ask: no.ask)
+    guard source.account.phase == .signedIn, page.row(.account, "会员") != nil, page.row(.account, "服务器地址")?.value == "官方服务" else { return "signed in at the official service, the page is not as before" }
+
+    // Nothing changes without a yes, and whoever is signed in is told what a change does.
+    await source.perform(.changeServer, ask: no.ask)
+    guard source.account.phase == .signedIn, kept().isEmpty, no.asked.last?.field == "", no.asked.last?.text.contains(ServiceText.serverChangeWarning(chinese: true)) == true
+    else { return "the question is \(String(describing: no.asked.last))" }
+    // An address that cannot be used changes nothing either, and says why.
+    let bad = AccountAnswers("http://example.org")
+    await source.perform(.changeServer, ask: bad.ask)
+    guard source.account.phase == .signedIn, kept().isEmpty, source.account.error == nil,
+          bad.asked.last?.title == "没有更改", bad.asked.last?.text == ServiceText.serverInvalid(chinese: true), bad.asked.last?.cancel == nil
+    else { return "an address that cannot be used: \(String(describing: bad.asked.last))" }
+
+    let own = AccountAnswers("192.168.1.20:8443")
+    await source.perform(.changeServer, ask: own.ask)
+    guard source.account.phase == .signedOut, kept() == ["https://192.168.1.20:8443"], preview.site.stored.isEmpty else { return "the old sign-in is still there, or the address was not kept" }
+    guard await AccountPreview.wait(until: { !source.devices.state.isSignedIn }) else { return "this Mac is still a device of the old account" }
+    guard page.row(.account, "服务器地址")?.value == "192.168.1.20:8443", page.shows(.account, "你设置的服务器 192.168.1.20:8443"),
+          !page.shows(.account, "犀术AI"), !page.shows(.account, "阿里云") else { return "the page does not say whose server it is" }
+    if let word = page.forbidden { return "on the user's own server, \(word)" }
+
+    // There nobody is called a member, whatever the server answers.
+    await source.perform(.signIn, ask: no.ask)
+    guard source.account.phase == .signedIn, source.account.credentials?.address == "https://192.168.1.20:8443" else { return "signing in did not go to the user's server" }
+    guard source.account.credentials?.membership != nil, page.row(.account, "会员") == nil else { return "a membership shows on the user's own server" }
+    guard page.row(.account, "服务器地址")?.value == "192.168.1.20:8443" else { return "signed in, the server is not named" }
+    // Nor is there 犀术AI there: nothing of it on the page, and nothing that types with it.
+    await source.account.refresh()
+    guard source.account.error == nil, !page.shows(.account, "犀术AI"), !page.shows(.account, "备案号"), !page.shows(.account, ServiceText.improveName(chinese: true)), !source.usesBuiltInAI
+    else { return "犀术AI shows on the user's own server" }
+    // The field holds the address in use, for a change of one digit.
+    await source.perform(.changeServer, ask: no.ask)
+    guard no.asked.last?.field == "https://192.168.1.20:8443" else { return "the field is \(String(describing: no.asked.last?.field))" }
+
+    // An empty field is the official service again.
+    await source.perform(.changeServer, ask: AccountAnswers("").ask)
+    guard source.account.phase == .signedOut, kept() == ["https://192.168.1.20:8443", nil], page.row(.account, "服务器地址")?.value == "官方服务",
+          page.shows(.account, "登录和注册在 xsime.com 进行") else { return "the official service did not come back" }
+    return nil
+}
+
 @MainActor
 private func checkTextAI() async throws -> String? {
     let answers = AccountAnswers(nil)

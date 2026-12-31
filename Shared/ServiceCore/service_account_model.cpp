@@ -1,4 +1,5 @@
 #include "service_account_model.hpp"
+#include "text.hpp"
 #include "url.hpp"
 #include <future>
 
@@ -83,8 +84,24 @@ void SignInPage::Close() {
 
 // The page
 
-ServiceAccountModel::ServiceAccountModel(std::shared_ptr<ServiceAccount> account, std::string address, std::string device_name, Listener listener, WallClock now)
-    : account_(std::move(account)), address_(std::move(address)), device_name_(std::move(device_name)), listener_(std::move(listener)), now_(std::move(now)) {}
+namespace {
+/// As it is kept and compared. One that cannot be used stays as it was written, and is refused
+/// when a sign-in goes there.
+std::string Kept(const std::string& address) {
+    try {
+        return service_address::Normalize(address);
+    } catch (const ServiceError&) {
+        return address;
+    }
+}
+} // namespace
+
+ServiceAccountModel::ServiceAccountModel(std::shared_ptr<ServiceAccount> account, std::string address, std::string device_name, Listener listener, WallClock now,
+                                         std::string official, service_address::PlainHttp plain)
+    : account_(std::move(account)), device_name_(std::move(device_name)), official_(Kept(official)), plain_(plain), listener_(std::move(listener)), now_(std::move(now)) {
+    state_.address = Kept(address);
+    state_.is_official = state_.address == official_;
+}
 
 ServiceAccountState ServiceAccountModel::state() const {
     const std::lock_guard<std::mutex> lock(mutex_);
@@ -93,24 +110,30 @@ ServiceAccountState ServiceAccountModel::state() const {
 
 std::optional<ServiceMembership> ServiceAccountModel::Membership() const {
     const auto shown = state();
+    if (!shown.is_official) return std::nullopt;
     if (!shown.credentials || !shown.credentials->membership || !shown.credentials->membership->IsActive(now_())) return std::nullopt;
     return shown.credentials->membership;
 }
 
+bool ServiceAccountModel::IsOfficial() const {
+    return state().is_official;
+}
+
 std::string ServiceAccountModel::AccountPage() const {
     const auto shown = state();
-    return ServiceClient::Normalize(shown.credentials ? shown.credentials->address : address_) + "/account/";
+    return ServiceClient::Normalize(shown.credentials ? shown.credentials->address : shown.address) + "/account/";
 }
 
 std::string ServiceAccountModel::PrivacyPage() const {
     const auto shown = state();
-    return ServiceClient::Normalize(shown.credentials ? shown.credentials->address : address_) + "/privacy/";
+    return ServiceClient::Normalize(shown.credentials ? shown.credentials->address : shown.address) + "/privacy/";
 }
 
 void ServiceAccountModel::Change(const std::function<void(ServiceAccountState&)>& change) {
     {
         const std::lock_guard<std::mutex> lock(mutex_);
         change(state_);
+        state_.is_official = Kept(state_.credentials ? state_.credentials->address : state_.address) == official_;
     }
     if (listener_.changed) listener_.changed();
 }
@@ -159,6 +182,7 @@ void ServiceAccountModel::ShowSignedOut(ServiceAccountState& state) {
     next.error = state.error;
     next.account_deleted = state.account_deleted;
     next.sign_ins = state.sign_ins;
+    next.address = state.address;
     next.ai_checked = true;
     next.loaded = true;
     state = std::move(next);
@@ -268,7 +292,9 @@ bool ServiceAccountModel::Ask(bool is_last, const CancelToken& cancel) {
     try {
         // Asked together: neither answer waits for the other, and the screen shows both at once.
         CancelSource together({cancel});
-        auto offered = std::async(std::launch::async, [&] { return account_->AiStatus(together.token()); });
+        // 犀术AI is the official service's: a server of the user's own is not asked for it, and need not know the question.
+        const bool has_ai = !before || Kept(before->address) == official_;
+        auto offered = std::async(std::launch::async, [&] { return has_ai ? account_->AiStatus(together.token()) : ServiceAiStatus{}; });
         try {
             (void)account_->RefreshAccount(together.token());
         } catch (...) {
@@ -324,7 +350,8 @@ void ServiceAccountModel::SignIn(const ServiceBrowser& browser) {
     const Visits::Visit visit(visits_);
     bool is_done = false;
     Run([&] {
-        const auto request = account_->BeginSignIn(address_);
+        const std::string address = state().address;
+        const auto request = account_->BeginSignIn(address);
         Change([](ServiceAccountState& state) { state.phase = Phase::SigningIn; });
         std::optional<ServiceCredentials> credentials;
         try {
@@ -416,6 +443,45 @@ bool ServiceAccountModel::ForgetConversations() {
         is_gone = true;
     });
     return is_gone;
+}
+
+bool ServiceAccountModel::UseServer(const std::string& text) {
+    const Visits::Visit visit(visits_);
+    std::string next;
+    try {
+        next = Trimmed(text).empty() ? official_ : service_address::Normalize(text, plain_);
+    } catch (const ServiceError& refusal) {
+        Change([&](ServiceAccountState& state) {
+            if (!state.busy) state.error = refusal;
+        });
+        return false;
+    }
+    bool is_same = false, has_left = false, is_done = false;
+    Run([&] {
+        if (next == state().address) {
+            is_same = true;
+            return;
+        }
+        // Throws while the store does not open: a sign-in may be there unseen, and it would
+        // come back later as a session at the old address.
+        if (account_->Stored()) {
+            account_->SignOut();
+            has_left = true;
+        }
+        if (listener_.save_address) listener_.save_address(next == official_ ? std::nullopt : std::optional<std::string>(next));
+        is_done = true;
+    });
+    if (is_same) return true;
+    if (has_left || is_done) {
+        Change([&](ServiceAccountState& state) {
+            ShowSignedOut(state);
+            if (!is_done) return;
+            state.address = next;
+            state.account_deleted = false;
+        });
+    }
+    if (has_left) Left();
+    return is_done;
 }
 
 void ServiceAccountModel::SignOut() {

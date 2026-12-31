@@ -3,6 +3,7 @@
 // rssd/SITE-SERVICES.md, section "Clients".
 #include "clock.hpp"
 #include "http.hpp"
+#include "service_address.hpp"
 #include "service_error.hpp"
 #include <memory>
 #include <optional>
@@ -130,14 +131,15 @@ struct ServiceAiSession {
 class ServiceClient {
   public:
     /// The official service. Accounts and 犀术AI are this site's.
-    static constexpr const char* kOfficialAddress = "https://xsime.com";
+    static constexpr const char* kOfficialAddress = service_address::kOfficial;
     /// How the site knows this application. The site's owner lists the client and its
     /// redirect address; a sign-in for any other pair is refused before the user is asked.
     static constexpr const char* kClientId = "xsime";
     static constexpr const char* kRedirectUri = "xsime://sign-in";
     static constexpr const char* kCallbackScheme = "xsime";
 
-    /// `address` must be an HTTPS origin. Plain HTTP is accepted only for loopback, for development.
+    /// `address` must be one `service_address::Normalize` takes: HTTPS, or plain HTTP on the
+    /// user's own device or network.
     ServiceClient(std::string_view address, std::shared_ptr<Transport> transport);
 
     const std::string& origin() const { return origin_; }

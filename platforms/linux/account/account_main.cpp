@@ -146,7 +146,8 @@ int main(int argc, char** arguments) {
         mine.machine = machine;
         mine.platform = service::Platform::Linux;
         mine.device_name = ComputerName();
-        if (!practice.empty()) mine.address = practice;
+        // A practice service plays the official one.
+        if (!practice.empty()) mine.official = *(mine.address = practice);
         service::MakePrivateFolder(mine.folder);
         // It ends with the session, when its bus goes away.
         auto* bus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr);

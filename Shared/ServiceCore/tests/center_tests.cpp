@@ -648,6 +648,7 @@ TEST(center, TheAccountOfAProgram) {
     parts.platform = Platform::Linux;
     parts.device_name = "书房的电脑";
     parts.address = pages.address();
+    parts.official = pages.address(); // the stand-in plays the official service
     parts.pace = kPace;
     UserService service(parts);
     const ServiceBrowser browser = [&](const std::string& page) { return pages.Agree(page); };
