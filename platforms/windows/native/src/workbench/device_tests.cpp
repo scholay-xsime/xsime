@@ -3,18 +3,24 @@
 #include <Windows.h>
 #include <commctrl.h>
 
+#include <algorithm>
 #include <atomic>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <memory>
+#include <regex>
 
 #include "../../../../../Shared/ServiceCore/device_link_text.hpp"
 #include "../../../../../Shared/ServiceCore/service_text.hpp"
 #include "../../../../../Shared/ServiceCore/tests/whole_site.hpp"
+#include "../peripherals/media.hpp"
 #include "../peripherals/store.hpp"
 #include "account_page.hpp"
 #include "account_service.hpp"
 #include "device_inbox.hpp"
+#include "phone_clipboard.hpp"
 #include "phone_sending.hpp"
 #include "runtime.hpp"
 #include "synced_values.hpp"
@@ -49,6 +55,51 @@ double Took(const std::function<void()>& work) {
   work();
   return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
 }
+
+// The clipboard, as the formats a program put on it. Nothing here touches the real one.
+class Board {
+ public:
+  using Formats = std::map<std::string, std::string>;
+  static std::string Unicode(const std::string& text) {
+    const auto wide = wb::Wide(text);
+    return std::string(reinterpret_cast<const char*>(wide.c_str()), (wide.size() + 1) * sizeof(wchar_t));
+  }
+  static std::string Number(DWORD value) { return std::string(reinterpret_cast<const char*>(&value), sizeof(value)); }
+  // What Capsule puts beside a password it copies, and password managers beside theirs.
+  static Formats Secret() {
+    return {{"ExcludeClipboardContentFromMonitorProcessing", Number(0)}, {"CanIncludeInClipboardHistory", Number(0)}, {"CanUploadToCloudClipboard", Number(0)}};
+  }
+  void Copy(const std::string& text, Formats beside = {}) {
+    const std::lock_guard lock(mutex_);
+    formats_ = std::move(beside);
+    if (!text.empty()) formats_["CF_UNICODETEXT"] = Unicode(text);
+  }
+  void Put(Formats formats) { const std::lock_guard lock(mutex_); formats_ = std::move(formats); }
+  int reads() const { return reads_; }
+  std::atomic_bool interactive = true, held = false;
+  store::ClipboardSource Source() {
+    store::ClipboardSource source;
+    source.sequence = [] { return DWORD{1}; };
+    source.interactive = [this] { return interactive.load(); };
+    source.read = [this](HWND) {
+      ++reads_;
+      if (held) return store::ClipboardContent{};
+      Formats now;
+      { const std::lock_guard lock(mutex_); now = formats_; }
+      return store::ReadClipboardSnapshot({[&](const std::string& name) { return now.contains(name); },
+                                           [&](const std::string& name, std::size_t limit) {
+                                             if (now.at(name).size() > limit) throw std::runtime_error("too large");
+                                             return now.at(name);
+                                           }});
+    };
+    return source;
+  }
+
+ private:
+  std::mutex mutex_;
+  Formats formats_;
+  std::atomic_int reads_ = 0;
+};
 
 // The way to the service, on which the word that a text has arrived can get lost.
 class Way final : public Transport {
@@ -94,8 +145,9 @@ struct Computer {
     };
     inbox = std::make_shared<wb::DeviceInbox>(folder / "Library");
     settings = std::make_shared<wb::SyncedSettings>(*runtime, patience);
+    clipboard = std::make_shared<wb::PhoneClipboard>(wb::PhoneClipboard::Parts{folder / "Library", folder / "logs" / "clipboard-fetch.log", board.Source()});
     service = std::make_unique<wb::AccountService>(std::move(parts));
-    service->Provide(inbox, settings, [settings = settings] { settings->Stop(); });
+    service->Provide(inbox, settings, [settings = settings] { settings->Stop(); }, clipboard);
   }
   void Settled() { EVENTUALLY(service->View().action == AccountAction::kNone && !service->View().state.busy); }
   void SignIn() {
@@ -141,6 +193,8 @@ struct Computer {
   std::unique_ptr<wb::Runtime> runtime;
   std::shared_ptr<wb::DeviceInbox> inbox;
   std::shared_ptr<wb::SyncedSettings> settings;
+  Board board;
+  std::shared_ptr<wb::PhoneClipboard> clipboard;
   std::unique_ptr<wb::AccountService> service;
 };
 
@@ -223,6 +277,36 @@ void CheckWords(const std::vector<AccountItem>& items) {
   const auto all = All(items);
   for (const auto* word : {"购买", "开通", "升级", "续费", "订阅", "兑换", "RIMES", "Center", "香港", "这台 Mac"}) CHECK_MSG(all.find(word) == std::string::npos, word);
 }
+// What a phone gets when its user taps 取剪贴板 for the one computer it is paired with.
+struct Fetched {
+  std::vector<DeviceClipboardItem> items;
+  std::optional<DeviceClipboardError::Kind> failure;
+  std::vector<std::string> texts() const {
+    std::vector<std::string> all;
+    for (const auto& item : items) all.push_back(item.text);
+    return all;
+  }
+};
+Fetched Fetch(PhoneProgram& phone, std::size_t limit = device_clipboard::kMaximumItems) {
+  const auto computers = phone.link().State().Computers();
+  REQUIRE(computers.size() == 1);
+  try {
+    return {phone.link().RequestClipboard(computers.at(0).id, limit), {}};
+  } catch (const DeviceClipboardError& error) {
+    return {{}, error.kind};
+  }
+}
+std::string Whole(const std::filesystem::path& file) {
+  std::ifstream in(file, std::ios::binary);
+  return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+std::vector<std::string> Lines(const std::filesystem::path& file) {
+  std::vector<std::string> lines;
+  std::ifstream in(file);
+  for (std::string line; std::getline(in, line);) lines.push_back(line);
+  return lines;
+}
+wb::PhoneClipboard::Parts Alone(const std::filesystem::path& folder, Board& board) { return {folder / "Library", {}, board.Source()}; }
 ReceivedDeviceText Text(const std::string& id, const std::string& text, const std::string& title = {}) {
   return {id, text, title, DeviceIdentity::Create().id(), "口袋里的手机", Platform::Ios, Now()};
 }
@@ -789,6 +873,235 @@ TEST(devices, NobodyWaitsForThem) {
   phone.inbox->Release();
 }
 
+using Failure = DeviceClipboardError::Kind;
+
+TEST(devices, APhoneFetchesTheClipboardOnlyAfterTheUserAllowedIt) {
+  const auto devices = std::make_shared<ContractSite>();
+  Computer computer(devices);
+  computer.SignIn();
+  PhoneProgram phone(devices);
+  Pair(computer, phone);
+  store::Store library(computer.folder / "Library");
+  library.RecordClipboardText("较早复制的一句");
+  library.RecordClipboardText("后来复制的一句");
+  library.Save({{"module", "passwords"}, {"title", "网银"}, {"body", "PASSWORD-IN-THE-VAULT"}});
+  library.Save({{"module", "notes"}, {"title", "便签"}, {"body", "A-NOTE-THAT-WAS-NEVER-COPIED"}});
+  computer.board.Copy("现在的剪贴板");
+  const auto log = computer.folder / "logs" / "clipboard-fetch.log";
+
+  // Off until the user turns it on. The clipboard is not even looked at.
+  CHECK(!computer.clipboard->Allowed());
+  CHECK(Find(computer.Items(AccountTab::kDevices), words::ClipboardSwitch(true)));
+  CHECK_EQ(Fetch(phone).failure, std::optional(Failure::Off));
+  CHECK_EQ(computer.board.reads(), 0);
+  CHECK(!computer.clipboard->TakeNotice());
+
+  // On: what is on the clipboard now, then the history, the newest first.
+  REQUIRE(computer.clipboard->Allow(true));
+  auto got = Fetch(phone);
+  CHECK(!got.failure);
+  REQUIRE(got.texts() == (std::vector<std::string>{"现在的剪贴板", "后来复制的一句", "较早复制的一句"}));
+  CHECK(got.items[0].copied_at == 0);
+  CHECK(got.items[1].copied_at > 1'700'000'000 && got.items[1].copied_at >= got.items[2].copied_at);
+  CHECK_EQ(computer.board.reads(), 1);
+  // The user of the computer is told which phone it was, afterwards and once.
+  std::optional<std::string> notice;
+  EVENTUALLY((notice = computer.clipboard->TakeNotice()).has_value());
+  CHECK_EQ(*notice, "手机「口袋里的手机」取了剪贴板");
+  CHECK(!computer.clipboard->TakeNotice());
+  // It is no text that was sent: neither side has anything in its inbox or its list.
+  CHECK(phone.inbox->texts().empty() && computer.Mail().empty());
+  CHECK(computer.service->DeviceState().transfers.empty());
+
+  // Not twice within two seconds.
+  CHECK_EQ(Fetch(phone).failure, std::optional(Failure::Busy));
+  CHECK_EQ(computer.board.reads(), 1);
+  CHECK(!computer.clipboard->TakeNotice());
+
+  // A password that was copied, from Capsule or from a password manager, stays here. So does
+  // everything that was never copied.
+  Sleep(2.1);
+  computer.board.Copy("PASSWORD-ON-THE-CLIPBOARD", Board::Secret());
+  got = Fetch(phone, 1);
+  CHECK(got.texts() == std::vector<std::string>{"后来复制的一句"});
+  got = {};
+  EVENTUALLY(computer.clipboard->TakeNotice().has_value());
+
+  // Behind the lock screen nothing is read.
+  Sleep(2.1);
+  computer.board.Copy("现在的剪贴板");
+  computer.board.interactive = false;
+  const int before = computer.board.reads();
+  CHECK_EQ(Fetch(phone).failure, std::optional(Failure::Unavailable));
+  CHECK_EQ(computer.board.reads(), before);
+  computer.board.interactive = true;
+
+  // 剪贴板 switched off in Capsule: no history. Files are no text. Nothing to give is an answer,
+  // and nobody is told.
+  Sleep(2.1);
+  library.Enable(store::Module::Temporary, false);
+  computer.board.Put({{"CF_UNICODETEXT", Board::Unicode("report.docx")}, {"CF_HDROP", store::ClipboardFileDrop({computer.folder.path() / "report.docx"})}});
+  got = Fetch(phone);
+  CHECK(!got.failure && got.items.empty());
+  CHECK(!computer.clipboard->TakeNotice());
+
+  // A phone of the same account that was never paired cannot ask at all. (What a computer does
+  // with a request that comes all the same is in ServiceCore's own tests: nothing.)
+  PhoneProgram stranger(devices, "没有配对的手机");
+  const auto reads = computer.board.reads();
+  try {
+    stranger.link().RequestClipboard(phone.link().State().Computers().at(0).id);
+    CHECK_MSG(false, "asked a computer it is not paired with");
+  } catch (const DeviceClipboardError& error) {
+    CHECK_EQ(error.kind, Failure::UnknownComputer);
+  }
+  CHECK_EQ(computer.board.reads(), reads);
+
+  // The log: one line for each request, with its number and how many or why not.
+  EVENTUALLY(Lines(log).size() == 6);
+  const std::regex line("^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ clipboard-fetch id=[A-Za-z0-9_-]{8} (count=\\d+|refused=[a-z_]+)$");
+  const char* ends[] = {"refused=off", "count=3", "refused=busy", "count=1", "refused=unavailable", "count=0"};
+  const auto lines = Lines(log);
+  for (std::size_t i = 0; i < lines.size(); ++i) {
+    CHECK_MSG(std::regex_match(lines[i], line), lines[i]);
+    CHECK_MSG(lines[i].ends_with(std::string(" ") + ends[i]), lines[i]);
+  }
+  // Nothing of any text, of a length or of the phone's name is written, there or anywhere else
+  // outside the history the user keeps anyway.
+  CHECK(Whole(log).find("手机") == std::string::npos);
+  for (const auto& folder : {computer.folder.path() / "logs", computer.folder.path() / "Service"}) {
+    for (const auto& file : std::filesystem::recursive_directory_iterator(folder)) {
+      if (!file.is_regular_file()) continue;
+      const auto all = Whole(file.path());
+      for (const auto* word : {"现在的剪贴板", "复制的一句", "PASSWORD", "A-NOTE", "report.docx"})
+        CHECK_MSG(all.find(word) == std::string::npos, file.path().filename().string() + ": " + word);
+    }
+  }
+}
+
+TEST(phone_clipboard, TheSwitchIsOffUntilTurnedOnAndIsKeptOnThisComputer) {
+  const TemporaryFolder folder;
+  Board board;
+  const auto preferences = folder.path() / "Library" / "preferences.json";
+  {
+    wb::PhoneClipboard clipboard(Alone(folder.path(), board));
+    CHECK(!clipboard.Allowed() && !clipboard.IsAllowed());
+    REQUIRE(clipboard.Allow(true));
+    CHECK(clipboard.Allowed() && clipboard.IsAllowed());
+  }
+  {
+    wb::PhoneClipboard clipboard(Alone(folder.path(), board));
+    CHECK_MSG(clipboard.IsAllowed(), "kept");
+    // Capsule's own switches are where they were.
+    const store::Store library(folder.path() / "Library");
+    CHECK(library.CollectClipboard() && library.Enabled(store::Module::Temporary));
+    REQUIRE(clipboard.Allow(false));
+    CHECK(!clipboard.IsAllowed());
+  }
+  CHECK(!wb::PhoneClipboard(Alone(folder.path(), board)).IsAllowed());
+  // Only a plain yes turns it on, and what cannot be read or kept is off.
+  for (const auto* content : {"{\"phones_fetch_clipboard\": \"true\"}", "{\"phones_fetch_clipboard\": 1}", "{\"clipboard\": true}", "{", ""}) {
+    store::AtomicWrite(preferences, content);
+    wb::PhoneClipboard clipboard(Alone(folder.path(), board));
+    CHECK_MSG(!clipboard.IsAllowed(), content);
+  }
+  wb::PhoneClipboard broken(Alone(folder.path(), board));
+  CHECK(!broken.Allow(true) && !broken.IsAllowed());
+  CHECK_EQ(board.reads(), 0);
+}
+
+TEST(phone_clipboard, WhatIsMarkedAsNotToBeKeptIsNotGiven) {
+  const TemporaryFolder folder;
+  Board board;
+  wb::PhoneClipboard clipboard(Alone(folder.path(), board));
+  const auto texts = [&] {
+    std::vector<std::string> all;
+    const auto read = clipboard.Read(10);
+    REQUIRE(read.has_value());
+    for (const auto& item : *read) all.push_back(item.text);
+    return all;
+  };
+  const std::vector<std::string> one{"一句话"}, none;
+  board.Copy("一句话");
+  CHECK(texts() == one);
+  // Text that comes with a picture or with its HTML is text.
+  board.Copy("一句话", {{"HTML Format", "Version:1.0\r\nStartHTML:0000000105\r\n<b>x</b>"}});
+  CHECK(texts() == one);
+  // The three marks Windows has for what a clipboard history must not take.
+  board.Copy("一句话", {{"ExcludeClipboardContentFromMonitorProcessing", ""}});
+  CHECK(texts() == none);
+  for (const auto* mark : {"CanIncludeInClipboardHistory", "CanUploadToCloudClipboard"}) {
+    board.Copy("一句话", {{mark, Board::Number(0)}});
+    CHECK_MSG(texts() == none, mark);
+    board.Copy("一句话", {{mark, Board::Number(1)}});
+    CHECK_MSG(texts() == one, mark);
+    // A mark that makes no sense is taken for a no.
+    board.Copy("一句话", {{mark, "x"}});
+    CHECK_MSG(texts() == none, mark);
+  }
+  board.Copy("一句话", Board::Secret());
+  CHECK(texts() == none);
+  // Files, and nothing at all.
+  board.Put({{"CF_UNICODETEXT", Board::Unicode("a.txt")}, {"CF_HDROP", store::ClipboardFileDrop({folder.path() / "a.txt"})}});
+  CHECK(texts() == none);
+  board.Put({});
+  CHECK(texts() == none);
+
+  // A clipboard another program does not let go of, and a screen that is locked: no value,
+  // which is another thing than nothing to give.
+  board.Copy("一句话");
+  board.held = true;
+  CHECK(!clipboard.Read(10).has_value());
+  board.held = false;
+  board.interactive = false;
+  const int reads = board.reads();
+  CHECK(!clipboard.Read(10).has_value());
+  CHECK_EQ(board.reads(), reads);
+  board.interactive = true;
+
+  // The history: texts only, the newest first, and no more than are of use.
+  store::Store library(folder.path() / "Library");
+  library.Save({{"module", "passwords"}, {"title", "网银"}, {"body", "PASSWORD-IN-THE-VAULT"}});
+  library.Save({{"module", "notes"}, {"title", "便签"}, {"body", "便签里的字"}});
+  library.ImportData(store::Module::Temporary, "剪贴板图片", ".png", "not really a picture");
+  for (int i = 1; i <= 40; ++i) library.RecordClipboardText("第 " + std::to_string(i) + " 句");
+  library.RecordClipboardText("一句话");
+  auto read = clipboard.Read(10);
+  REQUIRE(read.has_value() && read->size() == 30);
+  CHECK(read->at(0).text == "一句话" && read->at(0).copied_at > 1'700'000'000);
+  CHECK(read->at(1).text == "第 40 句" && read->at(2).text == "第 39 句");
+  for (const auto& item : *read) CHECK(item.text.find("PASSWORD") == std::string::npos && item.text != "便签里的字" && !item.text.empty());
+  board.Copy("PASSWORD-ON-THE-CLIPBOARD", Board::Secret());
+  read = clipboard.Read(1);
+  REQUIRE(read.has_value() && !read->empty());
+  CHECK_EQ(read->at(0).text, "一句话");
+  library.Enable(store::Module::Temporary, false);
+  CHECK(texts() == none);
+}
+
+TEST(phone_clipboard, TheLogSaysWhichRequestAndNothingOfTheTexts) {
+  const TemporaryFolder folder;
+  Board board;
+  const auto log = folder.path() / "logs" / "clipboard-fetch.log";
+  wb::PhoneClipboard clipboard({folder.path() / "Library", log, board.Source()});
+  clipboard.Note({"Ab3dE9xQ", 3, {}});
+  clipboard.Note({"Zz3dE9xQ", 0, DeviceClipboardRefusal::Off});
+  auto lines = Lines(log);
+  REQUIRE(lines.size() == 2);
+  CHECK(lines[0].ends_with("Z clipboard-fetch id=Ab3dE9xQ count=3") && lines[1].ends_with("Z clipboard-fetch id=Zz3dE9xQ refused=off"));
+  // It does not grow for ever.
+  for (int i = 0; i < 2000; ++i) clipboard.Note({"Ab3dE9xQ", 1, {}});
+  CHECK(std::filesystem::file_size(log) <= wb::PhoneClipboard::kLargestLog + 128);
+  CHECK(!Lines(log).empty());
+  // Without a place for it nothing is written, and the notice is one sentence.
+  wb::PhoneClipboard quiet(Alone(folder.path(), board));
+  quiet.Note({"Ab3dE9xQ", 3, {}});
+  quiet.Gave("口袋里的手机", 3);
+  quiet.Gave("另一台手机", 1);
+  CHECK(quiet.TakeNotice() == std::optional<std::string>(words::ClipboardTaken("另一台手机", true)));
+  CHECK(!quiet.TakeNotice());
+}
+
 namespace {
 wb::AccountView View() {
   wb::AccountView view;
@@ -814,6 +1127,7 @@ struct Shown {
     actions.rename = [this](std::string name) { done.push_back("rename " + name); };
     actions.remove_device = [this](DeviceId id) { done.push_back("remove " + id.text()); };
     actions.set_sync = [this](bool on) { done.push_back(on ? "sync" : "do not sync"); };
+    actions.set_clipboard = [this](bool on) { done.push_back(on ? "give clipboard" : "do not give clipboard"); };
     actions.outcomes = [this] { return std::exchange(outcomes, {}); };
     actions.locked = [this] { return locked; };
     actions.ask = [this](HWND, const std::string& title, const std::string& text) { done.push_back("ask " + title + " " + text); return agrees; };
@@ -1016,6 +1330,46 @@ TEST(sync_page, ResetIsOfferedOnlyWhereItHelps) {
   }
 }
 
+TEST(devices_page, OneSwitchLetsPhonesFetchTheClipboard) {
+  const auto name = words::ClipboardSwitch(true);
+  CHECK_EQ(name, "允许我的手机取这台电脑的剪贴板");
+  auto view = View();
+  auto items = wb::AccountItems(view, Now(), AccountTab::kDevices);
+  const auto* row = Find(items, name);
+  REQUIRE(row);
+  // Off unless somebody turned it on, one row in 传文字, and not a word of explanation.
+  CHECK(row->on == false);
+  CHECK(row->text.empty() && row->detail.empty() && !row->link && !row->problem);
+  REQUIRE(row->buttons.size() == 1);
+  CHECK(row->buttons[0].command == AccountCommand::kSetClipboard && row->buttons[0].enabled);
+  REQUIRE(row != &items.front());
+  CHECK((row - 1)->kind == AccountItem::Kind::kHeading && (row - 1)->title == "传文字");
+  CHECK(std::count_if(items.begin(), items.end(), [&](const auto& item) { return item.title == name; }) == 1);
+  for (const auto tab : {AccountTab::kAccount, AccountTab::kSync}) CHECK(!Find(wb::AccountItems(view, Now(), tab), name));
+  CheckWords(items);
+  view.gives_clipboard = true;
+  items = wb::AccountItems(view, Now(), AccountTab::kDevices);
+  CHECK(Find(items, name)->on == true);
+  // It is this computer's own: it can be turned off whatever the account is doing.
+  view.action = AccountAction::kSetSync;
+  CHECK(Find(wb::AccountItems(view, Now(), AccountTab::kDevices), name)->buttons[0].enabled);
+  // Nobody who is signed out has the page.
+  view.state.phase = Phase::SignedOut;
+  view.devices = {};
+  CHECK(!Find(wb::AccountItems(view, Now(), AccountTab::kDevices), name));
+
+  Shown shown(View(), AccountTab::kDevices);
+  const auto wide = wb::Wide(name);
+  REQUIRE(shown.Offers(wide + L"，已关闭"));
+  shown.Press(wide + L"，已关闭");
+  CHECK_EQ(shown.Last(), "give clipboard");
+  shown.view.gives_clipboard = true;
+  shown.page->Refresh();
+  REQUIRE(shown.Offers(wide + L"，已打开"));
+  shown.Press(wide + L"，已打开");
+  CHECK_EQ(shown.Last(), "do not give clipboard");
+}
+
 TEST(devices_page, EverythingCanBeReachedAtEveryScale) {
   for (const unsigned dpi : {96U, 144U, 192U}) {
     Shown shown(View(), AccountTab::kDevices, dpi);
@@ -1032,6 +1386,16 @@ TEST(devices_page, EverythingCanBeReachedAtEveryScale) {
     CHECK(inside(L"改名…"));
     SendMessageW(shown.page->window(), WM_VSCROLL, SB_BOTTOM, 0);
     CHECK(inside(L"查看说明…"));
+    // The switch and the row below it do not sit on each other, and the switch has its size.
+    const auto fetch = shown.Named(wb::Wide(words::ClipboardSwitch(true)) + L"，已关闭");
+    REQUIRE(fetch);
+    CHECK(inside(wb::Wide(words::ClipboardSwitch(true)) + L"，已关闭"));
+    RECT above{}, below{};
+    GetWindowRect(fetch, &above);
+    GetWindowRect(shown.Named(L"查看说明…"), &below);
+    CHECK(above.bottom <= below.top);
+    CHECK(std::abs((above.right - above.left) - MulDiv(40, dpi, 96)) <= 1);
+    CHECK(above.bottom - above.top >= MulDiv(20, dpi, 96));
   }
 }
 }  // namespace xsime::service::testing

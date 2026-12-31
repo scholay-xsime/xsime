@@ -6,6 +6,7 @@
 #include "window.hpp"
 #include "account_service.hpp"
 #include "device_inbox.hpp"
+#include "phone_clipboard.hpp"
 #include "phone_sending.hpp"
 #include "synced_values.hpp"
 
@@ -415,6 +416,7 @@ void Window::EnsureSettings() {
     page.view = [this] {
       auto view = account->View();
       view.uses_service_ai = AsksServiceAi(runtime.Configuration());
+      view.gives_clipboard = devices.clipboard && devices.clipboard->Allowed();
       return view;
     };
     page.shown = [this] { account->Show(); };
@@ -438,6 +440,7 @@ void Window::EnsureSettings() {
     page.rename = [this](std::string name) { account->Rename(std::move(name)); };
     page.remove_device = [this](xsime::service::DeviceId device) { account->RemoveDevice(std::move(device)); };
     page.set_sync = [this](bool on) { account->SetSync(on); };
+    page.set_clipboard = [this](bool on) { if (!devices.clipboard || !devices.clipboard->Allow(on)) MessageBeep(MB_OK); };
     page.reset_sync = [this] { account->ResetSync(); };
     page.clear_sync = [this] { account->ClearSync(); };
     page.open = [this](const std::string& address) {
@@ -669,6 +672,9 @@ void Window::DeviceTick() {
     if (peripherals) peripherals->PhoneNote(phone_from, Wide(note.text));
     if (note.problem) MessageBeep(MB_OK);
   }
+  // Afterwards, and without getting in the way: which phone it was, and nothing of the texts.
+  if (devices.clipboard)
+    if (const auto taken = devices.clipboard->TakeNotice()) phone_note.Show(Wide(*taken), theme, window, peripherals::ClipboardFeedback::About::kPhone);
   if (devices.settings && GetTickCount64() >= settings_tick) {
     settings_tick = GetTickCount64() + 1000;
     if (devices.settings->Changed()) account->SettingsChanged();

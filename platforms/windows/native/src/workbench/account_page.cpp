@@ -143,6 +143,10 @@ void DeviceItems(const AccountView& view, bool working, service::WallTime now, s
   for (std::size_t i = 0; i < state.transfers.size() && i < 5; ++i)
     items->push_back({Kind::kRow, When(state.transfers[i].created_at, now), link::Transfer(state.transfers[i], true)});
   items->push_back(Heading("传文字"));
+  // One row and no more words: what it does is what it says. It is this computer's own, so it
+  // can be moved whatever else is under way.
+  const auto fetch = link::ClipboardSwitch(true);
+  items->push_back({Kind::kRow, fetch, {}, {}, false, {}, {{AccountCommand::kSetClipboard, fetch}}, view.gives_clipboard});
   items->push_back({Kind::kRow, "文字怎样保护", {}, {}, false, {}, {{AccountCommand::kProtection, "查看说明…"}}});
 }
 
@@ -707,6 +711,9 @@ struct AccountPage::Impl : std::enable_shared_from_this<AccountPage::Impl> {
       case AccountCommand::kProtection: Tell("文字怎样保护", link::Protection(true)); break;
       case AccountCommand::kSetSync:
         if (actions.set_sync) actions.set_sync(view.devices.sync.kind == service::SettingsSyncState::Kind::Off);
+        break;
+      case AccountCommand::kSetClipboard:
+        if (actions.set_clipboard) actions.set_clipboard(!view.gives_clipboard);
         break;
       case AccountCommand::kExplainSync: Tell("怎样同步和保护", link::SyncExplanation(true)); break;
       case AccountCommand::kResetSync:

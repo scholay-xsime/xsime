@@ -7,6 +7,7 @@
 namespace rimes::windows::workbench {
 class AccountService;
 class DeviceInbox;
+class PhoneClipboard;
 class SyncedSettings;
 // Broker-owned dispatcher. IPC workers only post commands; all settings UI
 // work remains on the window thread. Detaching retires the destination before
@@ -27,6 +28,7 @@ class UiCommands {
 struct DeviceParts {
   std::shared_ptr<DeviceInbox> inbox;
   std::shared_ptr<SyncedSettings> settings;
+  std::shared_ptr<PhoneClipboard> clipboard;
 };
 void RunWindow(Runtime& runtime, const std::function<void()>& stop,
                const std::function<void()>& deploy,

@@ -949,6 +949,17 @@ void Store::SetCollectClipboard(bool enabled) {
   value["clipboard"] = enabled;
   Preferences(value);
 }
+bool Store::PhonesFetchClipboard() const {
+  const auto prefs = Preferences();
+  const auto saved = prefs.find("phones_fetch_clipboard");
+  // Only a plain yes turns it on.
+  return saved != prefs.end() && saved->is_boolean() && saved->get<bool>();
+}
+void Store::SetPhonesFetchClipboard(bool allowed) {
+  auto value = Preferences();
+  value["phones_fetch_clipboard"] = allowed;
+  Preferences(value);
+}
 RevealGate::RevealGate(const std::filesystem::path& root) : root_(root) {}
 void RevealGate::Reset() {
   held_.clear();

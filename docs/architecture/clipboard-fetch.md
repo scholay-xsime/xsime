@@ -195,12 +195,53 @@ DeviceLinkText.clipboardEmpty(chinese: Bool) -> String
 - 用户离开页面时不用取消，结果到了丢掉就行；键盘被系统收起时调用会随进程结束。
 - 界面不要自己重试，也不要在出现、刷新、定时的时候调用。
 
-Android 的同名入口由 C++ 一侧的实现给出，行为和上面相同。
+### Android 调什么
+
+Android 的 App 和键盘是一个进程，共用 `UserAccount` 里那一个 `ServiceCore`，所以没有 iPhone 那份 `clipboard-asks-v1.json`。入口是 `ServiceCore.call`，和别的调用一样收发 JSON，行为和上面的 Swift 方法相同：
+
+```java
+// 不要在主线程调：8 秒左右一定返回。只在用户点了以后调。
+String answer = core.call("requestClipboard", "{\"device\":\"<电脑的设备号>\",\"limit\":10}");
+```
+
+| | JSON |
+|---|---|
+| 参数 | `device`：`state` 里 `devices.computers` 中的一个设备号；`limit`：可省，1 以上，超过 10 按 10；`chinese`：可省，默认 `true` |
+| 给了内容 | `{"result":{"items":[{"text":"…","copiedAt":1800000000},{"text":"…","copiedAt":null}],"empty":null}}`，`copiedAt` 是 1970 年起的秒数，不知道时是 `null` |
+| 给了 0 条 | `{"result":{"items":[],"empty":"电脑的剪贴板里没有文字"}}` |
+| 没有取到 | `{"error":{"kind":"clipboard","code":"<名称>","message":"<可以直接显示的那句话>"}}` |
+| 参数不对 | `{"error":{"kind":"argument",…}}`，是界面的错，不显示给用户 |
+
+`code` 和 Swift 的 `DeviceClipboardFailure` 同名：`off`、`notPaired`、`busy`、`stale`、`unavailable`、`refused`、`needsUpdate`、`noAnswer`、`signedOut`、`membership`、`unknownComputer`、`pending`、`storage`、`service`。`message` 已经是[手机上的说法](#手机上的说法)里的那句，界面不用自己拼。
+
+- **哪些电脑有按钮**：`state` 的 `devices.computers`（设备号的数组，是 `devices.recipients` 里平台为电脑的那些；名称在 `devices.devices` 里按 `id` 找）。
+- 等待时再调同一台电脑得到 `pending`；要画的状态和上面的表相同。
+- 取回的文字只在这次调用的返回值里，库不保存、不进 `state`、不进收件。
+- 开关的名称在 `words` 的 `clipboardSwitch` 里（手机上用不到，给电脑的页面用）。
 
 ## 电脑界面
 
 - macOS：设置 › 我的设备 页，“传文字”一组里一行开关 **允许我的手机取这台电脑的剪贴板**，默认关，没有另外的说明段落。存在这台 Mac 的偏好里（`account.devices.allowsClipboardFetch`），不同步。
 - Windows、Linux：放在各自“我的设备”页的同一组里，同样一行、默认关、每台电脑各存各的。
+
+## C++ 一侧（Windows、Linux、Android）
+
+`Shared/ServiceCore` 里公开的只有这些，都在 `device_clipboard.hpp`、`device_link.hpp` 和 `device_link_text.hpp`：
+
+| 给谁 | 名称 | 作用 |
+|---|---|---|
+| 电脑 | `DeviceClipboardSource`，经 `UserServiceParts::clipboard` 交给库 | `IsAllowed()` 开关；`Read(limit)` 在第 6 步那一刻读剪贴板和历史，读不了时返回空值；`Gave(手机名称, 条数)` 给了内容并且 Center 收下以后调，用来提示；`Note(事件)` 每条请求调一次，`事件.Line()` 就是可以写进日志的那一行 |
+| 手机 | `DeviceLink::RequestClipboard(computer, limit = 10)` | 返回文字，或者抛出 `DeviceClipboardError`（`kind` 和 Swift 的同名，`Name()` 给出上面的 `code`） |
+| 页面 | `ServiceBridge` 的 `requestClipboard`，`state` 的 `devices.computers` | 给 Java 等另一种语言写的界面 |
+| 文字 | `device_link_text::ClipboardSwitch`、`ClipboardTaken`、`ClipboardEmpty`、`Clipboard(error)` | 和 `DeviceLinkText` 逐字相同 |
+
+- 不提供 `DeviceClipboardSource` 的进程，和所有手机，对请求一律答 `not_paired`。判断顺序、重放记录、2 秒间隔、120 秒、只发一次、不留存，都在库里；平台只管开关、读剪贴板、提示和日志。
+- `Read` 给出候选就行（现在的剪贴板在前，历史由新到旧，比 `limit` 多一些无妨）；空白、过长、重复和装不下的由库按[取法](#电脑给什么)去掉，超过 20,000 字的也在库里去掉（按 Unicode 码位数）。
+- 库调用 `DeviceClipboardSource` 时不拿着自己的锁，同一时刻只调一个；抛出的异常按“读不了”处理。
+
+**Windows。** 开关存在本机胶囊的 `preferences.json`（`phones_fetch_clipboard`，只有 `true` 算开），不同步。读剪贴板用胶囊收集历史时的同一个读取步骤，所以排除的标记和历史相同：有 `ExcludeClipboardContentFromMonitorProcessing`，或者 `CanIncludeInClipboardHistory`、`CanUploadToCloudClipboard` 的值是 0（或者读不懂）的，整份不给；胶囊密码模块复制时三种都带。剪贴板上有文件（`CF_HDROP`）时不给。历史取胶囊“剪贴板”模块里的文字条目，模块关着就没有。锁屏、安全桌面、会话不在前台（输入桌面不是 `Default`），或者别的程序占着剪贴板打不开时答 `unavailable`。提示用“发送到手机”的那种底部短提示；日志在 `%LOCALAPPDATA%\RIMES\logs\clipboard-fetch.log`，一条请求一行，超过 64 KiB 从头再写。
+
+**Linux。** 还没有接。`rimes-account` 在组装 `UserServiceParts` 的地方给出一个 `DeviceClipboardSource` 就行（见上表），标记用 `x-kde-passwordManagerHint`；它的调用名单里不需要加 `requestClipboard`，电脑不取别人的剪贴板。
 
 ## 边界
 

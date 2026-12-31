@@ -178,10 +178,15 @@ inline void ExportDevices(const std::filesystem::path& directory, IWICImagingFac
   expired.devices.pairing = Pairing::Failed(Failure::Kind::Expired);
   auto no_key = paired;
   no_key.devices.sync.kind = service::SettingsSyncState::Kind::WaitingForKey;
+  // The switch for the phones, turned on, with few rows above it so that it is in the picture.
+  auto giving = alone;
+  giving.gives_clipboard = true;
   const std::tuple<const wchar_t*, int, workbench::AccountView> states[] = {
       {L"devices-paired", 1, paired}, {L"devices-none", 1, alone}, {L"devices-no-member", 1, plain}, {L"devices-code", 1, code},
-      {L"devices-asking", 1, asking}, {L"devices-expired", 1, expired}, {L"sync-on", 2, paired}, {L"sync-off", 2, alone}, {L"sync-no-key", 2, no_key}, {L"sync-no-member", 2, plain}};
-  for (const unsigned dpi : {96U, 144U}) for (const int theme : {0, 1}) for (const auto& [name, tab, view] : states) {
+      {L"devices-asking", 1, asking}, {L"devices-expired", 1, expired}, {L"devices-clipboard-on", 1, giving}, {L"sync-on", 2, paired}, {L"sync-off", 2, alone}, {L"sync-no-key", 2, no_key}, {L"sync-no-member", 2, plain}};
+  for (const unsigned dpi : {96U, 144U, 192U}) for (const int theme : {0, 1}) for (const auto& [name, tab, view] : states) {
+    // At 200% the rows that are new: the page without a phone, with the switch off and on.
+    if (dpi == 192 && std::wstring_view(name) != L"devices-none" && std::wstring_view(name) != L"devices-clipboard-on") continue;
     workbench::SettingsUiCallbacks callbacks;
     callbacks.load = [theme] { workbench::Settings s; s.theme = ui::ThemeIdString(static_cast<ui::ThemeId>(theme)); return s; };
     callbacks.account.view = [&view = view] { return view; };
@@ -191,7 +196,7 @@ inline void ExportDevices(const std::filesystem::path& directory, IWICImagingFac
     AdjustWindowRectExForDpi(&outer, WS_OVERLAPPEDWINDOW, FALSE, 0, dpi);
     settings.FixScale(dpi);
     SetWindowPos(settings.hwnd(), nullptr, 0, 0, outer.right - outer.left, outer.bottom - outer.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
-    SaveAccountPage(settings.hwnd(), directory, std::wstring(name) + (theme ? L"-day" : L"-night") + (dpi == 96 ? L"-100" : L"-150"), imaging);
+    SaveAccountPage(settings.hwnd(), directory, std::wstring(name) + (theme ? L"-day" : L"-night") + (dpi == 96 ? L"-100" : dpi == 144 ? L"-150" : L"-200"), imaging);
   }
 }
 inline int Export(const std::filesystem::path& directory) {
