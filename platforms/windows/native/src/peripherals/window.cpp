@@ -609,7 +609,8 @@ void Windows::Impl::Pane::Create() {
     make(HostNav + i, L"BUTTON", ui::kHostNames[i], BS_OWNERDRAW);
   if (mail) {
     make(PhoneNav, L"BUTTON", L"手机", BS_OWNERDRAW);
-    make(PhoneList, L"LISTBOX", L"", LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_VSCROLL);
+    make(PhoneList, L"LISTBOX", L"",
+         LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS | WS_VSCROLL);
     make(PhoneField, L"EDIT", L"", ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | WS_VSCROLL);
     SendMessageW(C(PhoneField), EM_SETLIMITTEXT, 256 * 1024, 0);
     make(PhoneTake, L"BUTTON", L"取缓冲区的文字", BS_OWNERDRAW);
@@ -714,6 +715,7 @@ void Windows::Impl::Pane::Theme() {
     SendMessageW(C(Body), WM_SETFONT, reinterpret_cast<WPARAM>(body_font),
                  FALSE);
   SendMessageW(C(List), LB_SETITEMHEIGHT, 0, MulDiv(mail ? 84 : 57, dpi, 96));
+  if (mail) SendMessageW(C(PhoneList), LB_SETITEMHEIGHT, 0, MulDiv(52, dpi, 96));
   if (background) DeleteObject(background);
   if (surface) DeleteObject(surface);
   const auto colors = appearance::Palette(theme, mail);
@@ -3479,6 +3481,10 @@ LRESULT CALLBACK Windows::Impl::Pane::Proc(HWND hwnd, UINT message, WPARAM wp,
               MulDiv(self->mail ? 84 : 57, self->dpi, 96);
           return TRUE;
         }
+        if (wp == PhoneList) {
+          reinterpret_cast<MEASUREITEMSTRUCT*>(lp)->itemHeight = MulDiv(52, self->dpi, 96);
+          return TRUE;
+        }
         break;
       case WM_DRAWITEM: {
         auto* d = reinterpret_cast<DRAWITEMSTRUCT*>(lp);
@@ -3486,6 +3492,23 @@ LRESULT CALLBACK Windows::Impl::Pane::Proc(HWND hwnd, UINT message, WPARAM wp,
         appearance::Paint p(d->hDC, self->dpi);
         if (d->CtlID == List) {
           self->DrawList(d);
+          return TRUE;
+        }
+        if (d->CtlID == PhoneList) {
+          // A paired phone reads as the other rows of this window do: its name,
+          // and under it what it is and whether it is paired.
+          p.Fill(d->rcItem, c.field);
+          if (d->itemID < self->phone_rows.size()) {
+            RECT chosen_rect = d->rcItem;
+            InflateRect(&chosen_rect, -p.S(4), -p.S(3));
+            if (d->itemState & ODS_SELECTED) p.Fill(chosen_rect, c.selection, 7);
+            const int left = MulDiv(d->rcItem.left, 96, self->dpi),
+                      above = MulDiv(d->rcItem.top, 96, self->dpi),
+                      across = MulDiv(d->rcItem.right - d->rcItem.left, 96, self->dpi);
+            const auto& phone = self->phone_rows[d->itemID];
+            p.Text(Wide(phone.name), p.R(left + 16, above + 7, across - 32, 20), 12, c.text, FW_SEMIBOLD);
+            p.Text(Wide(phone.detail), p.R(left + 16, above + 27, across - 32, 18), 10, c.secondary);
+          }
           return TRUE;
         }
         if (d->CtlID == Cards) {

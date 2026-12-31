@@ -256,11 +256,12 @@ void MessageView::Impl::Format(Panel& p) {
   SendMessageW(p.body, EM_EXSETSEL, 0, reinterpret_cast<LPARAM>(&all));
   PARAFORMAT2 pf{sizeof(pf)};
   pf.dwMask = PFM_SPACEAFTER | PFM_LINESPACING | PFM_TABSTOPS;
-  pf.dySpaceAfter = 60;
+  // The line is as tall as its text is large, or the text is cut.
+  pf.dySpaceAfter = MulDiv(60, base, 180);
   pf.bLineSpacingRule = 4;
-  pf.dyLineSpacing = 270;
+  pf.dyLineSpacing = MulDiv(270, base, 180);
   pf.cTabCount = 12;
-  for (int i = 0; i < 12; ++i) pf.rgxTabs[i] = (i + 1) * 1500;
+  for (int i = 0; i < 12; ++i) pf.rgxTabs[i] = MulDiv((i + 1) * 1500, base, 180);
   SendMessageW(p.body, EM_SETPARAFORMAT, 0, reinterpret_cast<LPARAM>(&pf));
   SendMessageW(p.body, EM_EXSETSEL, 0, reinterpret_cast<LPARAM>(&selection));
   SendMessageW(p.body, WM_SETREDRAW, TRUE, 0);
