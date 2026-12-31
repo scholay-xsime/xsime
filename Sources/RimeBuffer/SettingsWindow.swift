@@ -80,121 +80,6 @@ private final class SettingsThemeDetailsButton: SettingsPointingButton {
 /// learning actions.
 private final class SettingsLexiconLearningLinkButton: SettingsPointingButton {}
 
-private final class SettingsRouteButton: SettingsPointingButton {
-    var routeID = SettingsCoreRoute.inputMethod.id
-    var isRouteSelected = false {
-        didSet { updateVisualState() }
-    }
-    private var pointerInside = false
-    private let rowContent = NSView()
-    private let routeIcon = NSImageView()
-    private let routeLabel = NSTextField(labelWithString: "")
-
-    func configure(title: String, symbolName: String) {
-        // The button owns interaction and accessibility; its decorative views
-        // use fixed slots instead of NSButtonCell's variable symbol metrics.
-        self.title = ""
-        image = nil
-        isBordered = false
-        bezelStyle = .regularSquare
-        setAccessibilityLabel(title)
-        toolTip = title
-        routeIcon.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: 17, weight: .regular))
-        routeIcon.imageScaling = .scaleProportionallyDown
-        routeLabel.stringValue = title
-        routeLabel.font = .systemFont(ofSize: 12, weight: .medium)
-        routeLabel.lineBreakMode = .byTruncatingTail
-        rowContent.translatesAutoresizingMaskIntoConstraints = false
-        rowContent.setAccessibilityElement(false)
-        addSubview(rowContent)
-        for view in [routeIcon, routeLabel] {
-            view.translatesAutoresizingMaskIntoConstraints = false
-            view.setAccessibilityElement(false)
-            rowContent.addSubview(view)
-        }
-        NSLayoutConstraint.activate([
-            rowContent.leadingAnchor.constraint(equalTo: leadingAnchor),
-            rowContent.trailingAnchor.constraint(equalTo: trailingAnchor),
-            rowContent.topAnchor.constraint(equalTo: topAnchor),
-            rowContent.bottomAnchor.constraint(equalTo: bottomAnchor),
-            routeIcon.leadingAnchor.constraint(equalTo: rowContent.leadingAnchor, constant: 10),
-            routeIcon.centerYAnchor.constraint(equalTo: rowContent.centerYAnchor),
-            routeIcon.widthAnchor.constraint(equalToConstant: 20),
-            routeIcon.heightAnchor.constraint(equalToConstant: 20),
-            routeLabel.leadingAnchor.constraint(equalTo: routeIcon.trailingAnchor, constant: 8),
-            routeLabel.trailingAnchor.constraint(equalTo: rowContent.trailingAnchor, constant: -10),
-            routeLabel.centerYAnchor.constraint(equalTo: rowContent.centerYAnchor),
-        ])
-        updateVisualState()
-    }
-
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        super.hitTest(point) == nil ? nil : self
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        // Move keyboard focus with mouse navigation, so a previously focused
-        // route does not keep a second highlight after another row is chosen.
-        window?.makeFirstResponder(self)
-        super.mouseDown(with: event)
-    }
-
-    override var focusRingMaskBounds: NSRect { bounds.insetBy(dx: 2, dy: 2) }
-
-    override func drawFocusRingMask() {
-        NSBezierPath(roundedRect: focusRingMaskBounds,
-                     xRadius: RimeUI.isLiquidGlass ? 9 : 5,
-                     yRadius: RimeUI.isLiquidGlass ? 9 : 5).fill()
-    }
-
-    var hasAlignedContent: Bool {
-        layoutSubtreeIfNeeded()
-        // SF Symbols and text fields have optical alignment insets; their
-        // frame can extend outside the slot while the alignment rect is exact.
-        let icon = routeIcon.alignmentRect(forFrame: routeIcon.frame)
-        let label = routeLabel.alignmentRect(forFrame: routeLabel.frame)
-        let aligned = abs(icon.minX - 10) < 0.5
-            && abs(icon.midY - bounds.midY) < 0.5
-            && abs(icon.width - 20) < 0.5 && abs(icon.height - 20) < 0.5
-            && abs(label.minX - 38) < 0.5
-            && abs(label.midY - bounds.midY) <= 0.5
-            && label.maxX <= bounds.maxX - 9.5
-            && focusRingMaskBounds.width > icon.width
-            && accessibilityLabel() == routeLabel.stringValue
-        return aligned
-    }
-
-    override func mouseEntered(with event: NSEvent) {
-        super.mouseEntered(with: event)
-        pointerInside = true
-        updateVisualState()
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        pointerInside = false
-        updateVisualState()
-        super.mouseExited(with: event)
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        updateVisualState()
-    }
-
-    func updateVisualState() {
-        wantsLayer = true
-        layer?.cornerRadius = RimeUI.isLiquidGlass ? 11 : 7
-        layer?.cornerCurve = .continuous
-        layer?.backgroundColor = (isRouteSelected
-            ? SettingsVisualStyle.selectedNavigation
-            : (pointerInside ? RimeUI.surface3 : .clear)).cgColor
-        let foreground = isRouteSelected ? RimeUI.textPrimary : RimeUI.textSecondary
-        routeIcon.contentTintColor = foreground
-        routeLabel.textColor = foreground
-    }
-}
-
 private final class SettingsPageDocumentView: NSView {
     override var isFlipped: Bool { true }
 }
@@ -729,13 +614,12 @@ final class SettingsWindowController: NSObject, NSTextFieldDelegate, NSWindowDel
     private static let previewContentSize = NSSize(width: 980, height: 680)
 
     private var window: NSWindow?
-    private let sidebarScrollView = NSScrollView()
-    private let sidebarDocumentView = SettingsPageDocumentView()
-    private let sidebar = NSStackView()
+    /// The family's rail: one tile per settings route.
+    private let sidebar = HostRailView(density: .compact)
+    private var hostSwitcher: HostSwitcherView?
     private let contentHost = NSView()
     private var routeCatalog = try! SettingsRouteCatalog()
     private lazy var navigation = SettingsNavigationState(catalog: routeCatalog)
-    private var navButtons: [SettingsRouteID: NSButton] = [:]
     private var activePluginSettingsController: NSViewController?
     private var statsObserver: NSObjectProtocol?
     private var pluginObserver: NSObjectProtocol?
@@ -970,6 +854,15 @@ final class SettingsWindowController: NSObject, NSTextFieldDelegate, NSWindowDel
         presentPluginConfiguration(pluginKey: pluginKey)
     }
 
+    /// 设置 › 账号, at one of its pages.
+    func showAccount(_ page: AccountPage) {
+        guard show() else { return }
+        _ = navigation.selectRoute(SettingsCoreRoute.account.id, catalog: routeCatalog)
+        _ = navigation.selectSubpage(SettingsSubpageID(rawValue: page.rawValue), catalog: routeCatalog)
+        showCurrentRoute()
+        window?.makeKeyAndOrderFront(nil)
+    }
+
     func showCapsulePlugins() {
         guard show() else { return }
         _ = navigation.selectRoute(SettingsCoreRoute.plugins.id,
@@ -1002,6 +895,17 @@ final class SettingsWindowController: NSObject, NSTextFieldDelegate, NSWindowDel
             : (SettingsCoreRoute.buffer.id, SettingsSubpageID(rawValue: "buffer"), "buffer")
         selectPreviewTarget(routeID: target.0, subpageID: target.1)
         renderCurrentView(to: path)
+    }
+
+    /// For `host-family-smoke`: the window as built, without presenting it.
+    func hostFamilyWindowForSmoke() -> (window: NSWindow, switcher: HostSwitcherView, rail: HostRailView)? {
+        if window == nil { build() }
+        rebuildRouteCatalog()
+        reload()
+        selectPreviewTarget(routeID: SettingsCoreRoute.buffer.id,
+                            subpageID: SettingsSubpageID(rawValue: "buffer"))
+        guard let window, let hostSwitcher else { return nil }
+        return (window, hostSwitcher, sidebar)
     }
 
     /// Renders every route/subpage from the live catalog and writes a manifest
@@ -1211,17 +1115,28 @@ final class SettingsWindowController: NSObject, NSTextFieldDelegate, NSWindowDel
 
     func validateSidebarLayoutForSmoke() -> Bool {
         sidebar.layoutSubtreeIfNeeded()
-        return !navButtons.isEmpty && navButtons.values.allSatisfy { button in
-            guard let row = button as? SettingsRouteButton else { return false }
-            let iconPoint = row.convert(NSPoint(x: 20, y: row.bounds.midY), to: row.superview)
-            let labelPoint = row.convert(NSPoint(x: 60, y: row.bounds.midY), to: row.superview)
-            let aligned = row.hasAlignedContent
-            let iconHit = row.hitTest(iconPoint) === row
-            let labelHit = row.hitTest(labelPoint) === row
-            if !aligned || !iconHit || !labelHit {
-                print("sidebar row \(row.routeID): aligned=\(aligned) iconHit=\(iconHit) labelHit=\(labelHit) frame=\(row.frame)")
+        let routes = routeCatalog.orderedRoutes
+        let captions = sidebar.entries.filter { if case .caption = $0 { return true }; return false }
+        guard !routes.isEmpty, sidebar.buttons.count == routes.count,
+              captions == (routeCatalog.extensionRoutes.isEmpty ? [] : [.caption(HostNames.builtInExtensions)]),
+              hostSwitcher?.destinationTitles == HostDestination.allCases.map(\.title),
+              hostSwitcher?.current == .settings else {
+            print("settings rail entries or host switcher drifted")
+            return false
+        }
+        return routes.allSatisfy { route in
+            guard let tile = sidebar.buttons[route.id.rawValue], let host = tile.superview else { return false }
+            let sized = abs(tile.frame.width - HostRailMetrics.itemWidth) < 0.5
+                && abs(tile.frame.height - sidebar.density.itemHeight) < 0.5
+            let centred = abs(tile.frame.midX - HostRailMetrics.width / 2) < 0.5
+            let iconHit = tile.hitTest(tile.convert(NSPoint(x: tile.iconRect.midX, y: tile.iconRect.midY), to: host)) === tile
+            let labelHit = tile.hitTest(tile.convert(NSPoint(x: tile.labelRect.midX, y: tile.labelRect.midY), to: host)) === tile
+            let named = tile.accessibilityLabel() == route.title && tile.toolTip == route.title
+            let chosen = tile.isChosen == (route.id == navigation.currentRouteID)
+            if !(sized && centred && iconHit && labelHit && named && chosen) {
+                print("rail tile \(route.id): sized=\(sized) centred=\(centred) iconHit=\(iconHit) labelHit=\(labelHit) named=\(named) chosen=\(chosen) frame=\(tile.frame)")
             }
-            return aligned && iconHit && labelHit
+            return sized && centred && iconHit && labelHit && named && chosen
         }
     }
 
@@ -1271,7 +1186,7 @@ final class SettingsWindowController: NSObject, NSTextFieldDelegate, NSWindowDel
         var pointerPolicyOK = RimePointingHandCursorRules.kind(enabled: true)
                 == .pointingHand
             && RimePointingHandCursorRules.kind(enabled: false) == .arrow
-            && navButtons.values.allSatisfy { $0 is SettingsPointingButton }
+            && sidebar.buttons.values.allSatisfy { ($0 as NSButton) is SettingsPointingButton }
 
         func descendants<T: NSView>(of type: T.Type, in root: NSView) -> [T] {
             root.subviews.flatMap { child -> [T] in
@@ -1577,7 +1492,7 @@ final class SettingsWindowController: NSObject, NSTextFieldDelegate, NSWindowDel
         guard let sidebarView = descendant(
             identifiedBy: NSUserInterfaceItemIdentifier("settings.sidebar"),
             in: content
-        ), abs(sidebarView.frame.width - 160) < 0.5 else {
+        ), abs(sidebarView.frame.width - HostRailMetrics.width) < 0.5 else {
             print("settings render sidebar content width drifted")
             return false
         }
@@ -1749,7 +1664,12 @@ final class SettingsWindowController: NSObject, NSTextFieldDelegate, NSWindowDel
         let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 980, height: 680),
                            styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
                            backing: .buffered, defer: false)
-        win.title = "\(ProductIdentity.displayName) 设置"
+        win.title = "\(ProductIdentity.displayName) \(HostNames.settings)"
+        hostSwitcher = HostSwitcherView.install(in: win, current: .settings)
+        hostSwitcher?.open = { [weak self] destination in
+            guard self?.confirmLeavingChordEditor() != false else { return }
+            destination.open()
+        }
         win.isReleasedWhenClosed = false
         win.delegate = self
         win.minSize = NSSize(width: 860, height: 600)
@@ -1760,26 +1680,11 @@ final class SettingsWindowController: NSObject, NSTextFieldDelegate, NSWindowDel
 
         configureControls()
 
-        sidebar.orientation = .vertical
-        sidebar.alignment = .leading
-        sidebar.spacing = 4
-        sidebar.edgeInsets = NSEdgeInsets(top: 16, left: 12, bottom: 16, right: 12)
-        sidebar.translatesAutoresizingMaskIntoConstraints = false
-        sidebar.identifier = NSUserInterfaceItemIdentifier("settings.sidebar-content")
+        sidebar.identifier = NSUserInterfaceItemIdentifier("settings.sidebar")
+        sidebar.onSelect = { [weak self] id in
+            self?.routeChosen(SettingsRouteID(rawValue: id))
+        }
         rebuildSidebar()
-
-        sidebarScrollView.drawsBackground = !RimeUI.usesLiquidGlassTransparency
-        sidebarScrollView.backgroundColor = SettingsVisualStyle.background
-        sidebarScrollView.borderType = .noBorder
-        sidebarScrollView.hasVerticalScroller = true
-        sidebarScrollView.hasHorizontalScroller = false
-        sidebarScrollView.autohidesScrollers = true
-        sidebarScrollView.horizontalScrollElasticity = .none
-        sidebarScrollView.translatesAutoresizingMaskIntoConstraints = false
-        sidebarScrollView.identifier = NSUserInterfaceItemIdentifier("settings.sidebar")
-        sidebarDocumentView.translatesAutoresizingMaskIntoConstraints = false
-        sidebarDocumentView.addSubview(sidebar)
-        sidebarScrollView.documentView = sidebarDocumentView
 
         let divider = SettingsSeparatorView()
         divider.translatesAutoresizingMaskIntoConstraints = false
@@ -1793,26 +1698,16 @@ final class SettingsWindowController: NSObject, NSTextFieldDelegate, NSWindowDel
         // Controls stay inside AppKit's content layout guide so they never
         // overlap the traffic lights or the titlebar's drag region.
         let contentGuide = win.contentLayoutGuide as! NSLayoutGuide
-        background.addSubview(sidebarScrollView)
+        background.addSubview(sidebar)
         background.addSubview(divider)
         background.addSubview(contentHost)
         contentHost.setContentHuggingPriority(.defaultLow, for: .horizontal)
         contentHost.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         NSLayoutConstraint.activate([
-            sidebarScrollView.leadingAnchor.constraint(equalTo: background.leadingAnchor),
-            sidebarScrollView.topAnchor.constraint(equalTo: contentGuide.topAnchor),
-            sidebarScrollView.bottomAnchor.constraint(equalTo: background.bottomAnchor),
-            sidebarScrollView.widthAnchor.constraint(equalToConstant: 160),
-            sidebarDocumentView.leadingAnchor.constraint(equalTo: sidebarScrollView.contentView.leadingAnchor),
-            sidebarDocumentView.trailingAnchor.constraint(equalTo: sidebarScrollView.contentView.trailingAnchor),
-            sidebarDocumentView.topAnchor.constraint(equalTo: sidebarScrollView.contentView.topAnchor),
-            sidebarDocumentView.widthAnchor.constraint(equalTo: sidebarScrollView.contentView.widthAnchor),
-            sidebarDocumentView.heightAnchor.constraint(greaterThanOrEqualTo: sidebarScrollView.contentView.heightAnchor),
-            sidebar.leadingAnchor.constraint(equalTo: sidebarDocumentView.leadingAnchor),
-            sidebar.trailingAnchor.constraint(equalTo: sidebarDocumentView.trailingAnchor),
-            sidebar.topAnchor.constraint(equalTo: sidebarDocumentView.topAnchor),
-            sidebar.bottomAnchor.constraint(equalTo: sidebarDocumentView.bottomAnchor),
-            divider.leadingAnchor.constraint(equalTo: sidebarScrollView.trailingAnchor),
+            sidebar.leadingAnchor.constraint(equalTo: background.leadingAnchor),
+            sidebar.topAnchor.constraint(equalTo: contentGuide.topAnchor),
+            sidebar.bottomAnchor.constraint(equalTo: background.bottomAnchor),
+            divider.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor),
             divider.topAnchor.constraint(equalTo: contentGuide.topAnchor),
             divider.bottomAnchor.constraint(equalTo: background.bottomAnchor),
             divider.widthAnchor.constraint(equalToConstant: 1),
@@ -1970,8 +1865,8 @@ final class SettingsWindowController: NSObject, NSTextFieldDelegate, NSWindowDel
         window.backgroundColor = SettingsVisualStyle.background
         window.isOpaque = !RimeUI.usesLiquidGlassTransparency
         window.titlebarAppearsTransparent = true
-        sidebarScrollView.drawsBackground = !RimeUI.usesLiquidGlassTransparency
-        sidebarScrollView.backgroundColor = SettingsVisualStyle.background
+        hostSwitcher?.refreshAppearance()
+        sidebar.refreshAppearance()
         pluginConfigurationSheet?.appearance = RimeUI.appKitAppearance
         settingsStatusLabel.textColor = RimeUI.textMuted
         installStatus.textColor = RimeUI.textMuted
@@ -2315,53 +2210,20 @@ final class SettingsWindowController: NSObject, NSTextFieldDelegate, NSWindowDel
     }
 
     private func rebuildSidebar() {
-        sidebar.arrangedSubviews.forEach {
-            sidebar.removeArrangedSubview($0)
-            $0.removeFromSuperview()
-        }
-        navButtons.removeAll()
-        for (sectionIndex, section) in routeCatalog.sections.enumerated() {
-            sidebar.addArrangedSubview(
-                sidebarGroupHeader(section.title, first: sectionIndex == 0)
-            )
-            for route in section.routes {
-                let button = SettingsRouteButton(
-                    title: route.title,
-                    target: self,
-                    action: #selector(routeChosen(_:))
-                )
-                button.routeID = route.id
-                button.configure(title: route.title, symbolName: route.symbolName)
-                button.translatesAutoresizingMaskIntoConstraints = false
-                sidebar.addArrangedSubview(button)
-                button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-                button.widthAnchor.constraint(
-                    equalTo: sidebar.widthAnchor,
-                    constant: -(sidebar.edgeInsets.left + sidebar.edgeInsets.right)
-                ).isActive = true
-                button.heightAnchor.constraint(equalToConstant: 32).isActive = true
-                navButtons[route.id] = button
+        var entries: [HostRailEntry] = []
+        for section in routeCatalog.sections {
+            if section.id == .extensions { entries.append(.caption(section.title)) }
+            entries += section.routes.map {
+                .item(HostRailItem(id: $0.id.rawValue, title: $0.title, symbolName: $0.symbolName))
             }
         }
-        sidebar.addArrangedSubview(flexSpacer())
+        if entries != sidebar.entries { sidebar.setEntries(entries) }
         refreshSidebarSelection()
     }
 
     private func refreshSidebarSelection() {
-        var selectedButton: NSButton?
-        for (routeID, button) in navButtons {
-            let selected = routeID == navigation.currentRouteID
-            if selected { selectedButton = button }
-            button.state = selected ? .on : .off
-            if let routeButton = button as? SettingsRouteButton {
-                routeButton.isRouteSelected = selected
-                routeButton.updateVisualState()
-            }
-        }
-        if let selectedButton {
-            sidebar.layoutSubtreeIfNeeded()
-            sidebarDocumentView.scrollToVisible(selectedButton.frame.insetBy(dx: 0, dy: -8))
-        }
+        sidebar.selectedID = navigation.currentRouteID.rawValue
+        sidebar.revealSelection()
     }
 
     private func showCurrentRoute() {
@@ -2566,16 +2428,6 @@ final class SettingsWindowController: NSObject, NSTextFieldDelegate, NSWindowDel
         button.widthAnchor.constraint(equalToConstant: 28).isActive = true
         button.heightAnchor.constraint(equalToConstant: 28).isActive = true
         return button
-    }
-
-    private func sidebarGroupHeader(_ title: String, first: Bool) -> NSView {
-        let label = NSTextField(labelWithString: title.uppercased())
-        label.font = .systemFont(ofSize: 10, weight: .semibold)
-        label.textColor = RimeUI.textMuted
-        let wrap = NSStackView(views: [label])
-        wrap.orientation = .horizontal
-        wrap.edgeInsets = NSEdgeInsets(top: first ? 0 : 18, left: 8, bottom: 3, right: 8)
-        return wrap
     }
 
     private func rimesPage(subpageID: String) -> NSView {
@@ -3382,7 +3234,7 @@ final class SettingsWindowController: NSObject, NSTextFieldDelegate, NSWindowDel
         }
 
         let openButton = SettingsPointingButton(
-            title: "打开 Mailbox",
+            title: "打开信箱",
             target: self,
             action: #selector(openMailboxWindowFromSettings)
         )
@@ -3436,7 +3288,7 @@ final class SettingsWindowController: NSObject, NSTextFieldDelegate, NSWindowDel
             spacer(12),
             sectionLabel("全局快捷键"),
             settingsRow(
-                title: "显示或隐藏 Mailbox",
+                title: "显示或隐藏信箱",
                 detail: "当前为 \(RimeShortcutPreferences.shortcut(for: .openMailbox).displayTitle)；在其他输入法下同样可用。",
                 symbolName: "keyboard",
                 control: shortcutRecorder
@@ -3525,7 +3377,7 @@ final class SettingsWindowController: NSObject, NSTextFieldDelegate, NSWindowDel
             spacer(12),
             sectionLabel("本地资料库"),
             settingsRow(
-                title: "本地 Capsule",
+                title: "本地胶囊",
                 detail: localDetail,
                 symbolName: "archivebox",
                 control: localBadge
@@ -3535,7 +3387,7 @@ final class SettingsWindowController: NSObject, NSTextFieldDelegate, NSWindowDel
             spacer(12),
             sectionLabel("全局快捷键"),
             settingsRow(
-                title: "显示或隐藏 Capsule",
+                title: "显示或隐藏胶囊",
                 detail: "当前为 \(RimeShortcutPreferences.shortcut(for: .toggleClipboardHistory).displayTitle)；在其他输入法下同样可用。",
                 symbolName: "keyboard",
                 control: shortcutRecorder
@@ -3564,7 +3416,7 @@ final class SettingsWindowController: NSObject, NSTextFieldDelegate, NSWindowDel
         return contentColumn([
             settingsRow(
                 title: "最后一块上屏后关闭工作台",
-                detail: "适用于 Default 与所有缓冲插件；部分失败或内容变化时保持打开。",
+                detail: "适用于 Default 与所有缓冲区插件；部分失败或内容变化时保持打开。",
                 symbolName: "checkmark.rectangle",
                 control: closeAfterLastDeliveryCheck
             ),
@@ -4548,7 +4400,7 @@ final class SettingsWindowController: NSObject, NSTextFieldDelegate, NSWindowDel
             let modules = PluginRegistry.shared.plugins(source: .builtIn).filter {
                 $0.descriptor.kind == .mailbox
             }
-            views.append(sectionLabel("Mailbox 插件"))
+            views.append(sectionLabel("信箱插件"))
             views.append(cardGrid(modules.map {
                 pluginCard($0, mode: .enablement)
             }, columns: 3, height: 116))
@@ -4558,7 +4410,7 @@ final class SettingsWindowController: NSObject, NSTextFieldDelegate, NSWindowDel
             let modules = PluginRegistry.shared.plugins(source: .builtIn).filter {
                 $0.descriptor.kind == .capsule
             }
-            views.append(sectionLabel("Capsule 插件"))
+            views.append(sectionLabel("胶囊插件"))
             views.append(cardGrid(modules.map {
                 pluginCard($0, mode: .enablement)
             }, columns: 3, height: 116))
@@ -4575,7 +4427,7 @@ final class SettingsWindowController: NSObject, NSTextFieldDelegate, NSWindowDel
             if showExternal { views.append(spacer(16)) }
         }
         if showExternal {
-            views.append(sectionLabel("缓冲插件"))
+            views.append(sectionLabel("缓冲区插件"))
             views.append(pluginRowsStack)
             views.append(pluginStatusLabel)
         }
@@ -5196,7 +5048,7 @@ final class SettingsWindowController: NSObject, NSTextFieldDelegate, NSWindowDel
 
         if plugins.isEmpty {
             let empty = NSTextField(wrappingLabelWithString:
-                "当前没有可用的缓冲插件。")
+                "当前没有可用的缓冲区插件。")
             empty.alignment = .center
             empty.font = .systemFont(ofSize: 12)
             empty.textColor = RimeUI.textSecondary
@@ -5349,14 +5201,14 @@ final class SettingsWindowController: NSObject, NSTextFieldDelegate, NSWindowDel
     @objc private func openMailboxWindowFromSettings() {
         let threadID = MailboxStore.shared.selectLatestUnreadOrMostRecent()
         MailboxWindowController.shared.show(selecting: threadID)
-        settingsStatusLabel.stringValue = "已打开独立 Mailbox 窗口"
+        settingsStatusLabel.stringValue = "已打开独立信箱窗口"
         settingsStatusLabel.textColor = RimeUI.textMuted
     }
 
     @objc private func openMailboxStorageDirectory() {
         openUtilityDirectory(
             MailboxStore.shared.storageDirectoryURL,
-            title: "Mailbox 存储目录"
+            title: "信箱存储目录"
         )
     }
 
@@ -5377,7 +5229,7 @@ final class SettingsWindowController: NSObject, NSTextFieldDelegate, NSWindowDel
     @objc private func openCapsuleStorageDirectory() {
         openUtilityDirectory(
             CapsuleContentStore.shared.rootURL,
-            title: "Capsule 资料目录"
+            title: "胶囊资料目录"
         )
     }
 
@@ -5425,7 +5277,7 @@ final class SettingsWindowController: NSObject, NSTextFieldDelegate, NSWindowDel
         }
         let handle: (NSApplication.ModalResponse) -> Void = { [weak self] response in
             guard response == .OK, let url = panel.url else { return }
-            self?.settingsStatusLabel.stringValue = "正在配置 Capsule 云端同步…"
+            self?.settingsStatusLabel.stringValue = "正在配置胶囊云端同步…"
             self?.settingsStatusLabel.textColor = RimeUI.textMuted
             CapsuleCloudFolderSetup.configure(
                 .shared,
@@ -5434,7 +5286,7 @@ final class SettingsWindowController: NSObject, NSTextFieldDelegate, NSWindowDel
             ) { [weak self] result in
                 switch result {
                 case .success:
-                    self?.settingsStatusLabel.stringValue = "已启用 Capsule 云端自动同步"
+                    self?.settingsStatusLabel.stringValue = "已启用胶囊云端自动同步"
                     self?.settingsStatusLabel.textColor = RimeUI.textMuted
                 case let .failure(error):
                     self?.presentCapsuleCloudSyncError(error)
@@ -5452,7 +5304,7 @@ final class SettingsWindowController: NSObject, NSTextFieldDelegate, NSWindowDel
 
     @objc private func syncCapsuleCloudNow() {
         guard CapsuleCloudSyncController.shared.status.isConfigured else { return }
-        settingsStatusLabel.stringValue = "正在同步 Capsule…"
+        settingsStatusLabel.stringValue = "正在同步胶囊…"
         settingsStatusLabel.textColor = RimeUI.textMuted
         CapsuleCloudSyncController.shared.requestSync(after: 0)
     }
@@ -5461,7 +5313,7 @@ final class SettingsWindowController: NSObject, NSTextFieldDelegate, NSWindowDel
         guard CapsuleCloudSyncController.shared.status.isConfigured else { return }
         let alert = NSAlert()
         alert.alertStyle = .informational
-        alert.messageText = "停用 Capsule 云端自动同步？"
+        alert.messageText = "停用胶囊云端自动同步？"
         alert.informativeText = "这只会移除本机同步配置，不会删除本机或云端文件夹中的内容。"
         alert.addButton(withTitle: "停用同步")
         alert.addButton(withTitle: "取消")
@@ -5470,7 +5322,7 @@ final class SettingsWindowController: NSObject, NSTextFieldDelegate, NSWindowDel
             CapsuleCloudSyncController.shared.disable { [weak self] result in
                 switch result {
                 case .success:
-                    self?.settingsStatusLabel.stringValue = "已停用 Capsule 云端自动同步"
+                    self?.settingsStatusLabel.stringValue = "已停用胶囊云端自动同步"
                     self?.settingsStatusLabel.textColor = RimeUI.textMuted
                 case let .failure(error):
                     self?.presentCapsuleCloudSyncError(error)
@@ -5489,7 +5341,7 @@ final class SettingsWindowController: NSObject, NSTextFieldDelegate, NSWindowDel
         settingsStatusLabel.textColor = .systemRed
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "Capsule 云端同步配置失败"
+        alert.messageText = "胶囊云端同步配置失败"
         alert.informativeText = error.localizedDescription
         alert.addButton(withTitle: "好")
         if let window {
@@ -5499,15 +5351,17 @@ final class SettingsWindowController: NSObject, NSTextFieldDelegate, NSWindowDel
         }
     }
 
-    @objc private func routeChosen(_ sender: SettingsRouteButton) {
-        window?.makeFirstResponder(sender)
-        if sender.routeID == navigation.currentRouteID {
+    private func routeChosen(_ routeID: SettingsRouteID) {
+        // Move keyboard focus with mouse navigation, so a previously focused
+        // tile does not keep a second highlight after another one is chosen.
+        if let tile = sidebar.buttons[routeID.rawValue] { window?.makeFirstResponder(tile) }
+        if routeID == navigation.currentRouteID {
             refreshSidebarSelection()
             return
         }
         guard confirmLeavingChordEditor() else { return }
-        guard navigation.selectRoute(sender.routeID, catalog: routeCatalog) else { return }
-        if let route = routeCatalog.route(for: sender.routeID) {
+        guard navigation.selectRoute(routeID, catalog: routeCatalog) else { return }
+        if let route = routeCatalog.route(for: routeID) {
             settingsStatusLabel.stringValue = route.id == SettingsCoreRoute.rimes.id
                 ? "" : "已打开\(route.title)"
             settingsStatusLabel.textColor = RimeUI.textMuted
@@ -5550,7 +5404,7 @@ final class SettingsWindowController: NSObject, NSTextFieldDelegate, NSWindowDel
     @objc private func showPluginInstallDialog() {
         guard let window, !pluginDownloadInProgress else { return }
         let alert = NSAlert()
-        alert.messageText = "安装缓冲插件"
+        alert.messageText = "安装缓冲区插件"
         alert.informativeText = "从本地插件目录、manifest.json 文件，或 HTTPS 清单地址安装。"
         alert.alertStyle = .informational
         alert.addButton(withTitle: "本地文件…")
@@ -5628,7 +5482,7 @@ final class SettingsWindowController: NSObject, NSTextFieldDelegate, NSWindowDel
         let bufferPlugins = PluginRegistry.shared.plugins(capability: .bufferAction)
         let externalCount = bufferPlugins.filter { $0.descriptor.source == .external }.count
         let details = NSTextField(wrappingLabelWithString:
-            "缓冲插件：\(bufferPlugins.count)\n外部插件：\(externalCount)\n目录：\(ActionPluginManager.shared.rootURL.path)")
+            "缓冲区插件：\(bufferPlugins.count)\n外部插件：\(externalCount)\n目录：\(ActionPluginManager.shared.rootURL.path)")
         details.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
         details.textColor = RimeUI.textSecondary
         details.translatesAutoresizingMaskIntoConstraints = false

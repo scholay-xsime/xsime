@@ -335,8 +335,9 @@ func runCapsuleWindowSmokeTest() -> Bool {
                     && (15...17).contains(layout.formTopGap)
                     && abs(layout.toolbarTop - layout.editorTop) <= 1.5
                     && (CapsuleNavigationPolicy.usesModules
-                        ? layout.moduleFrame.width >= 110
+                        ? abs(layout.moduleFrame.width - HostRailMetrics.width) < 0.5
                             && layout.moduleFrame.height > 0
+                            && layout.listFrame.minX > layout.moduleFrame.maxX
                         : layout.tabStripFrame.width > 0
                             && layout.tabStripFrame.height > 0)
                     && layout.listFrame.width >= 169

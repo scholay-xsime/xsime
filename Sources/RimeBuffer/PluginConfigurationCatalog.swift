@@ -202,7 +202,7 @@ enum PluginConfigurationCatalog {
         let schema = PluginConfigurationSchema(
             pluginID: kind.pluginRawID,
             title: kind.displayName,
-            summary: "仅影响这个 Buffer 插件的新请求；可用模型与深度由已登录的 CLI 决定。",
+            summary: "仅影响这个缓冲区插件的新请求；可用模型与深度由已登录的 CLI 决定。",
             fields: [
                 .choice(
                     id: AIChannelPluginConfigurationFieldID.model,

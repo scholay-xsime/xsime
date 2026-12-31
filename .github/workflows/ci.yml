@@ -701,6 +701,8 @@ jobs:
             mailbox-store-smoke
             mailbox-window-smoke
             capsule-window-smoke
+            host-family-smoke
+            mailbox-phone-smoke
             capsule-rail-smoke
             capsule-interaction-smoke
             capture-smoke

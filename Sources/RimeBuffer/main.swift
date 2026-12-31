@@ -85,6 +85,7 @@ private enum StandaloneRimeCommandRules {
     private static let engineHostingCommands: Set<String> = [
         "settings-preview",
         "settings-render",
+        "host-family-smoke",
         "gateway-settings-render",
         "codex-settings-render",
         "claude-settings-render",
@@ -988,6 +989,18 @@ if CommandLine.arguments.contains("mailbox-store-smoke") {
 if CommandLine.arguments.contains("mailbox-window-smoke") {
     exit(runMailboxWindowSmokeTest() ? 0 : 1)
 }
+// `mailbox-phone-smoke [directory]`: 信箱「手机」 with a made-up service and two phones;
+// with a directory, also one PNG of each state.
+if let index = CommandLine.arguments.firstIndex(of: "mailbox-phone-smoke") {
+    isolatePreviewUserDir()
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    app.finishLaunching()
+    let directory = CommandLine.arguments.indices.contains(index + 1)
+        ? URL(fileURLWithPath: CommandLine.arguments[index + 1], isDirectory: true) : nil
+    Task { @MainActor in exit(await runMailboxPhoneSmoke(output: directory) ? 0 : 1) }
+    RunLoop.main.run()
+}
 if let index = CommandLine.arguments.firstIndex(of: "mailbox-workspace-smoke") {
     let output = CommandLine.arguments.indices.contains(index + 1)
         ? URL(fileURLWithPath: CommandLine.arguments[index + 1]) : nil
@@ -1064,6 +1077,17 @@ if CommandLine.arguments.contains("capsule-window-smoke") {
 if CommandLine.arguments.contains("capsule-module-smoke") {
     _ = NSApplication.shared
     exit(runCapsuleModuleSmokeTest() ? 0 : 1)
+}
+// `host-family-smoke [directory]`: the rail and the host switcher in the three
+// windows that carry them; with a directory, also one PNG of each whole window.
+if let index = CommandLine.arguments.firstIndex(of: "host-family-smoke") {
+    isolatePreviewUserDir()
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    app.finishLaunching()
+    let directory = CommandLine.arguments.indices.contains(index + 1)
+        ? URL(fileURLWithPath: CommandLine.arguments[index + 1], isDirectory: true) : nil
+    exit(MainActor.assumeIsolated { HostFamilySmoke.run(output: directory) } ? 0 : 1)
 }
 if let previewIndex = CommandLine.arguments.firstIndex(of: "capsule-manager-preview"),
    CommandLine.arguments.indices.contains(previewIndex + 1) {

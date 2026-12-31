@@ -133,7 +133,7 @@ func aiGeneratedLabelProblem(pictures: URL) -> String? {
             let page = MailboxMessagesWorkspace(module: module, store: store)
             _ = page.view
             page.selectThread(id)
-            guard let button = views(page.view).compactMap({ $0 as? MailboxActionButton }).first(where: { $0.title == "加入 Buffer" }) else { return "the Mailbox cannot hand over a text" }
+            guard let button = views(page.view).compactMap({ $0 as? MailboxActionButton }).first(where: { $0.title == "加入缓冲区" }) else { return "the Mailbox cannot hand over a text" }
             withExtendedLifetime(page) { button.performClick(nil) }
             guard !buffer.blocks.isEmpty else { return "a text did not arrive in the Buffer" }
             guard shown(nil) == expected else { return "a text from the Mailbox (\(module.title)): the label is wrong" }

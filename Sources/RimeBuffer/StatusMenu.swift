@@ -44,7 +44,7 @@ final class StatusMenu {
         return Self.makeInputSourceMenu(target: target, state: InputSourceMenuState(
             healthy: healthy,
             bufferTitle: bufferTitle,
-            clipboardTitle: "Capsule…（\(clipboardShortcut)）",
+            clipboardTitle: "胶囊…（\(clipboardShortcut)）",
             mailboxTitle: mailboxTitle,
             userDictionaryWarning: UserDictionaryHealth.shared.warning,
             secureInputNotice: SecureInputDiagnostics.currentMenuNotice()
@@ -108,7 +108,7 @@ final class StatusMenu {
         // The rail is the quick surface and is unavailable during secure
         // input; the manager is the full library and needs its own way in.
         let capsuleManager = NSMenuItem(
-            title: "Capsule 管理…",
+            title: "胶囊管理…",
             action: #selector(RIMESController.openCapsuleManagerFromInputMenu(_:)),
             keyEquivalent: "")
         capsuleManager.target = target
@@ -206,7 +206,7 @@ final class StatusMenu {
         let shortcut = RimeShortcutPreferences
             .shortcut(for: .toggleWorkbench)
             .displayTitle
-        return "Buffer…（\(shortcut)）"
+        return "缓冲区…（\(shortcut)）"
     }
 
     private var mailboxTitle: String {
@@ -215,8 +215,8 @@ final class StatusMenu {
             .shortcut(for: .openMailbox)
             .displayTitle
         return unreadCount > 0
-            ? "Mailbox…（\(unreadCount) 条未读 · \(shortcut)）"
-            : "Mailbox…（\(shortcut)）"
+            ? "信箱…（\(unreadCount) 条未读 · \(shortcut)）"
+            : "信箱…（\(shortcut)）"
     }
 
     func openSettings() {

@@ -214,12 +214,12 @@ enum CapsuleRailSaveRules {
             }
         }
         if saved.count == 1, saved.count == outcomes.count {
-            return "已收入 Capsule · \(saved[0].tabLabel)"
+            return "已收入胶囊 · \(saved[0].tabLabel)"
         }
-        if !saved.isEmpty { return "已收入 Capsule · \(saved.count) 条" }
-        if alreadySaved > 0 { return "已在 Capsule 中" }
-        if failed > 0 { return "收入 Capsule 失败" }
-        return "此类型暂不能收入 Capsule"
+        if !saved.isEmpty { return "已收入胶囊 · \(saved.count) 条" }
+        if alreadySaved > 0 { return "已在胶囊中" }
+        if failed > 0 { return "收入胶囊失败" }
+        return "此类型暂不能收入胶囊"
     }
 }
 

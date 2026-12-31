@@ -281,13 +281,15 @@ enum CapsuleRailSmoke {
     ) {
         expect(CapsuleModuleID.allCases.map(\.title)
             == ["临时", "捕获", "笔记", "资源", "密码"], "module order")
+        expect(CapsuleModuleID.allCases.map(HostNames.title(for:))
+            == ["剪贴板", "捕获", "笔记", "资源", "密码"], "page names")
         let enabledTabs = CapsuleRailTab.ordered
         if CapsuleNavigationPolicy.usesModules {
             expect(Set(enabledTabs.map(\.label)).isSubset(of:
-                Set(["临时", "捕获", "笔记", "资源", "密码"])), "enabled tabs")
+                Set(["剪贴板", "捕获", "笔记", "资源", "密码"])), "enabled tabs")
         } else {
             expect(enabledTabs.map(\.label) == [
-                "临时", "捕获", "笔记", "图库", "影集", "文献", "技能", "密码",
+                "剪贴板", "捕获", "笔记", "图库", "影集", "文献", "技能", "密码",
             ], "legacy tabs")
         }
         if let first = enabledTabs.first, let last = enabledTabs.last {
@@ -304,8 +306,8 @@ enum CapsuleRailSmoke {
         expect(CapsuleRailActivationRules.action(for: .password) == .revealInPlace, "password authenticates in place")
         expect(!CapsuleRailActivationRules.allowsCopy(.password), "password never copies")
         expect(CapsuleRailActivationRules.allowsCopy(.note), "note copies")
-        expect(CapsuleRailCountText.items(1) == "1 ITEM", "singular count")
-        expect(CapsuleRailCountText.items(3) == "3 ITEMS", "plural count")
+        expect(CapsuleRailCountText.items(1) == "1 条", "count of one")
+        expect(CapsuleRailCountText.items(3) == "3 条", "count of several")
     }
 
     private static func checkLibraryProjection(
@@ -439,8 +441,8 @@ enum CapsuleRailSmoke {
         expect(notes.editableCardCount == 2, "saved cards can be edited")
         expect(notes.selectedEntryID == noteA.id, "first note is selected")
         expect(!notes.clearButtonVisible, "Notes hides clear")
-        expect(notes.countText == "2 ITEMS", "Notes count")
-        expect(notes.hint.contains("↩ INSERT"), "Notes hint offers insertion")
+        expect(notes.countText == "2 条", "Notes count")
+        expect(notes.hint.contains("↩ 插入"), "Notes hint offers insertion")
 
         expect(pane.handleKeyDown(key(kVK_RightArrow)), "arrow owned")
         expect(pane.capsuleRailSnapshotForSmoke().selectedEntryID == noteB.id, "arrow selects next note")
@@ -574,11 +576,11 @@ enum CapsuleRailSmoke {
         )
 
         let id = UUID()
-        expect(CapsuleRailSaveRules.toast(for: [.saved(.note, id)]) == "已收入 Capsule · 笔记", "single save toast")
-        expect(CapsuleRailSaveRules.toast(for: [.saved(.note, id), .saved(.image, id)]) == "已收入 Capsule · 2 条", "multiple save toast")
-        expect(CapsuleRailSaveRules.toast(for: [.alreadySaved(.note, id)]) == "已在 Capsule 中", "duplicate toast")
-        expect(CapsuleRailSaveRules.toast(for: [.unsupported(.kind)]) == "此类型暂不能收入 Capsule", "unsupported toast")
-        expect(CapsuleRailSaveRules.toast(for: [.failed]) == "收入 Capsule 失败", "failure toast")
+        expect(CapsuleRailSaveRules.toast(for: [.saved(.note, id)]) == "已收入胶囊 · 笔记", "single save toast")
+        expect(CapsuleRailSaveRules.toast(for: [.saved(.note, id), .saved(.image, id)]) == "已收入胶囊 · 2 条", "multiple save toast")
+        expect(CapsuleRailSaveRules.toast(for: [.alreadySaved(.note, id)]) == "已在胶囊中", "duplicate toast")
+        expect(CapsuleRailSaveRules.toast(for: [.unsupported(.kind)]) == "此类型暂不能收入胶囊", "unsupported toast")
+        expect(CapsuleRailSaveRules.toast(for: [.failed]) == "收入胶囊失败", "failure toast")
     }
 
     private static func checkSaver(

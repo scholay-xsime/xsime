@@ -44,7 +44,7 @@ enum AITextMailboxGenerationError: LocalizedError, Equatable {
         case let .connectorUnavailable(message), let .persistence(message):
             return message
         case .unsupportedConversationSource:
-            return "该 Mailbox 会话不能继续向 AI 提问"
+            return "该信箱会话不能继续向 AI 提问"
         case .invalidMessage:
             return "请输入有效的回复或备注"
         case .invalidTerminalResponse:
@@ -572,7 +572,7 @@ final class AITextMailboxGenerationCoordinator {
               resolved.route.capabilities.contains(.streamingText),
               resolved.route.modelID != nil else {
             throw AITextMailboxGenerationError.connectorUnavailable(
-                "已保存的 Provider 模型路由不能用于 Mailbox 对话"
+                "已保存的 Provider 模型路由不能用于信箱对话"
             )
         }
         return resolved
@@ -707,7 +707,7 @@ final class AITextMailboxGenerationCoordinator {
         if let error = error as? AITextProviderError {
             return error.userFacingMessage
         }
-        return "Mailbox 暂时无法保存生成结果"
+        return "信箱暂时无法保存生成结果"
     }
 
     private func performOnMain(

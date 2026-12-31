@@ -150,15 +150,15 @@ enum RimeShortcutAction: String, CaseIterable {
 
     var title: String {
         switch self {
-        case .captureScreen: return "打开 Capsule 捕获面板"
+        case .captureScreen: return "打开胶囊捕获面板"
         case .captureArea: return "直接框选截图"
         case .deliverBuffer: return "投递缓冲内容"
         case .toggleWorkbench: return "显示或隐藏工作台"
-        case .toggleClipboardHistory: return "显示或隐藏 Capsule"
-        case .openMailbox: return "显示或隐藏 Mailbox"
+        case .toggleClipboardHistory: return "显示或隐藏胶囊"
+        case .openMailbox: return "显示或隐藏信箱"
         case .openSettings: return "打开设置"
-        case .previousPlugin: return "上一个缓冲插件"
-        case .nextPlugin: return "下一个缓冲插件"
+        case .previousPlugin: return "上一个缓冲区插件"
+        case .nextPlugin: return "下一个缓冲区插件"
         }
     }
 
@@ -175,7 +175,7 @@ enum RimeShortcutAction: String, CaseIterable {
         case .toggleWorkbench:
             return "在任何应用中呼出或收起缓冲工作台"
         case .toggleClipboardHistory:
-            return "在任何应用中呼出或收起 Capsule 底栏"
+            return "在任何应用中呼出或收起胶囊底栏"
         case .openMailbox:
             return "在任何应用中打开或关闭本地保存的外部来源与 AI 会话"
         case .openSettings:

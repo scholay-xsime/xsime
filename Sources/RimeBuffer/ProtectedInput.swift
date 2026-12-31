@@ -90,7 +90,7 @@ enum SecureInputNoticeRules {
         if holderIsElsewhere, let holder {
             return [
                 backgroundHeadline,
-                "由「\(displayName(holder))」开启；中文输入照常，Buffer、剪贴板等功能暂停，退出它或离开其密码框后恢复",
+                "由「\(displayName(holder))」开启；中文输入照常，缓冲区、剪贴板等功能暂停，退出它或离开其密码框后恢复",
             ]
         }
         return [

@@ -30,10 +30,10 @@ enum MailboxToastStateRules {
     static func completionLabel(threadID: UUID,
                                 snapshot: MailboxStoreSnapshot) -> String {
         guard let thread = snapshot.thread(id: threadID) else {
-            return "Mailbox 收到新消息 · 点击查看"
+            return "信箱收到新消息 · 点击查看"
         }
         if snapshot.unreadCount > 1 {
-            return "Mailbox 有 \(snapshot.unreadCount) 条新消息 · 点击查看"
+            return "信箱有 \(snapshot.unreadCount) 条新消息 · 点击查看"
         }
         if thread.source.kind.isAIConnector {
             return "\(thread.source.displayName) 已回复 · 点击查看"
@@ -175,7 +175,7 @@ final class InboundToast: NSObject {
         button.layer?.cornerRadius = 10
         button.layer?.borderWidth = 1
         button.translatesAutoresizingMaskIntoConstraints = false
-        button.setAccessibilityLabel("打开 Mailbox 查看新消息")
+        button.setAccessibilityLabel("打开信箱查看新消息")
         toastButton = button
 
         let dot = NSView()
