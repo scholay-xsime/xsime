@@ -36,18 +36,23 @@ import XCTest
             for (_, button) in entries.caps {
                 let label = try XCTUnwrap(button.titleLabel)
                 // A long name on a narrow phone may shrink a little; it is never cut off.
-                XCTAssertGreaterThanOrEqual(label.bounds.width + 0.5, ceil(label.intrinsicContentSize.width) * 0.75, "\(width) \(label.text ?? "")")
+                XCTAssertGreaterThanOrEqual(label.bounds.width + 0.5, ceil(label.intrinsicContentSize.width) * 0.7, "\(width) \(label.text ?? "")")
                 XCTAssertTrue(button.bounds.contains(label.frame.insetBy(dx: 0.5, dy: 0.5)), "\(width) \(label.text ?? "")")
+                // Its icon stands before the name, whole, in every state.
+                let icon = try XCTUnwrap(button.imageView)
+                XCTAssertNotNil(button.image(for: .normal), "\(width) \(label.text ?? "")")
+                XCTAssertGreaterThan(icon.frame.width, 8); XCTAssertTrue(button.bounds.contains(icon.frame.insetBy(dx: 0.5, dy: 0.5)), "\(width) \(label.text ?? "")")
+                XCTAssertLessThanOrEqual(icon.frame.maxX, label.frame.minX + 0.5, "\(width) \(label.text ?? "")")
             }
             func selected() -> [KeyboardEntry] { entries.caps.filter { $0.button.isSelected }.map(\.entry) }
             func tap(_ entry: KeyboardEntry) { entries.button(entry).sendActions(for: .touchUpInside); window.layoutIfNeeded() }
-            // Plain typing: 键盘, and its gear says that it opens settings.
-            XCTAssertEqual(selected(), [.keyboard]); XCTAssertNotNil(entries.button(.keyboard).image(for: .normal))
+            // Plain typing: 键盘, and the gear in its icon's place says that it opens settings.
+            XCTAssertEqual(selected(), [.keyboard]); XCTAssertEqual(entries.button(.keyboard).image(for: .normal), UIImage(systemName: "gearshape.fill"))
             XCTAssertEqual(entries.button(.keyboard).accessibilityTraits.contains(.selected), true)
-            XCTAssertNil(entries.button(.capsule).image(for: .normal))
+            for entry in [KeyboardEntry.buffer, .capsule, .mailbox] { XCTAssertEqual(entries.button(entry).image(for: .normal), UIImage(systemName: entry.symbol)) }
             tap(.buffer)
             XCTAssertEqual(selected(), [.buffer]); XCTAssertFalse(controller.layoutViews.buffer.isHidden)
-            XCTAssertNil(entries.button(.keyboard).image(for: .normal), "Only the selected 键盘 shows the gear")
+            XCTAssertEqual(entries.button(.keyboard).image(for: .normal), UIImage(systemName: "keyboard"), "Only the selected 键盘 shows the gear")
             tap(.capsule)
             XCTAssertEqual(selected(), [.capsule]); XCTAssertNotNil(controller.developmentClipboardPanel)
             tap(.mailbox)
@@ -158,39 +163,44 @@ import XCTest
         // 缓冲区 closes another entry's panel as well.
         tap(.mailbox); tap(.buffer)
         XCTAssertNil(controller.developmentPanel); XCTAssertEqual(controller.developmentSelectedEntry, .buffer)
-        XCTAssertFalse(controller.developmentToolListOpen)
     }
 
     func testTheBufferOpensWithTheToolItHadLast() throws {
         let (window, controller) = host(); defer { window.isHidden = true }
-        let entries = controller.developmentEntries, bar = controller.developmentShortcuts, tool = controller.developmentPluginControls.tool
+        let entries = controller.developmentEntries, ribbon = controller.developmentBufferRibbon
         func tap(_ button: UIControl) { button.sendActions(for: .touchUpInside); window.layoutIfNeeded() }
+        func tool(_ plugin: KeyboardPlugin?) throws -> RibbonButton { try XCTUnwrap(ribbon.buttons.first { $0.item.id == plugin?.rawValue ?? "buffer" }) }
+        XCTAssertTrue(ribbon.isHidden)
         tap(entries.button(.buffer))
-        XCTAssertNil(controller.developmentSelectedPlugin); XCTAssertNil(entries.button(.buffer).image(for: .normal))
-        // The selected 缓冲区 opens the tool list too.
+        XCTAssertNil(controller.developmentSelectedPlugin); XCTAssertEqual(entries.button(.buffer).image(for: .normal), UIImage(systemName: KeyboardEntry.buffer.symbol))
+        // The tools are put away until their key, left of the input line, opens them.
+        XCTAssertTrue(ribbon.isHidden); XCTAssertFalse(controller.developmentToolKey.isHidden)
+        tap(controller.developmentToolKey)
+        XCTAssertFalse(ribbon.isHidden); XCTAssertEqual(ribbon.selected, "buffer"); XCTAssertTrue(controller.developmentToolKey.isHidden)
+        // The selected 缓冲区 has nothing more to open: its tools stand beside the keys.
         tap(entries.button(.buffer))
-        XCTAssertTrue(controller.developmentToolListOpen); XCTAssertFalse(bar.isHidden)
-        tap(try XCTUnwrap(bar.buttons.first { $0.plugin == .translate }).button)
+        XCTAssertEqual(controller.developmentSelectedEntry, .buffer); XCTAssertNil(controller.developmentPanel); XCTAssertFalse(entries.isHidden)
+        tap(try tool(.translate))
         XCTAssertEqual(controller.developmentSelectedPlugin, .translate); XCTAssertEqual(controller.developmentLastTool, KeyboardPlugin.translate.rawValue)
-        XCTAssertFalse(controller.developmentToolListOpen)
-        // 缓冲区 shows the tool beside its name, and the tool key shows it in the Buffer.
-        XCTAssertNotNil(entries.button(.buffer).image(for: .normal)); XCTAssertTrue(tool.isSelected)
-        XCTAssertEqual(tool.image(for: .normal), UIImage(systemName: KeyboardPlugin.translate.symbol))
+        // 缓冲区 shows the tool beside its name, and the column shows it filled.
+        XCTAssertEqual(entries.button(.buffer).image(for: .normal), UIImage(systemName: KeyboardPlugin.translate.symbol))
+        XCTAssertEqual(ribbon.selected, KeyboardPlugin.translate.rawValue); XCTAssertTrue(try tool(.translate).isSelected); XCTAssertFalse(try tool(nil).isSelected)
         tap(entries.button(.keyboard))
-        XCTAssertNil(controller.developmentSelectedPlugin); XCTAssertTrue(controller.layoutViews.buffer.isHidden)
+        XCTAssertNil(controller.developmentSelectedPlugin); XCTAssertTrue(controller.layoutViews.buffer.isHidden); XCTAssertTrue(ribbon.isHidden)
         tap(entries.button(.buffer))
-        XCTAssertEqual(controller.developmentSelectedPlugin, .translate); XCTAssertTrue(tool.isSelected)
+        XCTAssertEqual(controller.developmentSelectedPlugin, .translate); XCTAssertTrue(try tool(.translate).isSelected)
         XCTAssertEqual(controller.layoutViews.source.placeholder, KeyboardPlugin.translate.placeholder)
-        // Picking the tool in use again gives the plain Buffer, and that is remembered as well.
-        tap(tool); tap(try XCTUnwrap(bar.buttons.first { $0.plugin == .translate }).button)
-        XCTAssertNil(controller.developmentSelectedPlugin); XCTAssertNil(controller.developmentLastTool); XCTAssertFalse(tool.isSelected)
+        // The tool in use, tapped again, stays; the plain Buffer is the first item, and it is remembered as well.
+        tap(try tool(.translate))
+        XCTAssertEqual(controller.developmentSelectedPlugin, .translate)
+        tap(try tool(nil))
+        XCTAssertNil(controller.developmentSelectedPlugin); XCTAssertNil(controller.developmentLastTool); XCTAssertEqual(ribbon.selected, "buffer")
         tap(entries.button(.keyboard)); tap(entries.button(.buffer))
         XCTAssertNil(controller.developmentSelectedPlugin)
         // Holding a tool opens its settings, as holding a shortcut did.
-        tap(tool)
-        bar.onSettings?(.poem); window.layoutIfNeeded()
+        ribbon.onHold?(KeyboardPlugin.poem.rawValue); window.layoutIfNeeded()
         XCTAssertEqual(controller.developmentSelectedPlugin, .poem); XCTAssertEqual(controller.developmentPanel?.ribbon.selected, "tool")
-        XCTAssertFalse(controller.developmentToolListOpen)
+        XCTAssertTrue(ribbon.isHidden, "The panel covers the keys and the column beside them")
         // A plugin that has been switched off in the app does not come back.
         controller.developmentClosePanel(); tap(entries.button(.keyboard))
         try controller.developmentDisablePlugin(.poem)
@@ -199,64 +209,111 @@ import XCTest
     }
 
     func testAnOpenPanelLeavesTheBufferItsInputLineAndGivesItBackAfterwards() throws {
-        let (window, controller) = host(); defer { window.isHidden = true }
-        let v = controller.layoutViews, controls = controller.developmentPluginControls, entries = controller.developmentEntries
-        func frame(_ view: UIView) -> CGRect { view.convert(view.bounds, to: controller.view) }
-        func tap(_ entry: KeyboardEntry) { entries.button(entry).sendActions(for: .touchUpInside); window.layoutIfNeeded() }
-        controller.developmentBuffer("草稿"); window.layoutIfNeeded()
-        let height = controller.view.bounds.height, whole = frame(v.buffer), keys = frame(v.keys), row = frame(entries)
-        XCTAssertFalse(v.result.isHidden)
-        for entry in [KeyboardEntry.capsule, .mailbox, .keyboard] {
-            entry == .keyboard ? entries.onHold?(.keyboard) : tap(entry); window.layoutIfNeeded()
-            let panel = try XCTUnwrap(controller.developmentPanel, "\(entry)")
-            // The keyboard is as tall as it was; the panel has the line the Buffer gave up.
-            XCTAssertEqual(controller.view.bounds.height, height, "\(entry)")
-            XCTAssertTrue(v.result.isHidden, "\(entry)"); XCTAssertFalse(v.source.isHidden)
-            XCTAssertEqual(frame(v.buffer).minY, whole.minY, accuracy: 0.5); XCTAssertLessThan(frame(v.buffer).height, whole.height)
-            XCTAssertLessThan(frame(entries).minY, row.minY); XCTAssertGreaterThanOrEqual(frame(entries).minY, frame(v.buffer).maxY)
-            XCTAssertLessThan(panel.frame.minY, keys.minY, "\(entry)"); XCTAssertGreaterThanOrEqual(panel.frame.minY, frame(entries).maxY)
-            XCTAssertEqual(panel.frame.maxY, controller.view.bounds.height, accuracy: 6)
-            // Tool, input, settings and Send share the one line, in that order, none over another.
-            let line = [controls.tool, v.source, controls.settings, controller.developmentSendKey.isHidden ? v.insert : controller.developmentSendKey].map(frame)
-            for (left, right) in zip(line, line.dropFirst()) { XCTAssertLessThanOrEqual(left.maxX, right.minX + 0.5, "\(entry)") }
-            XCTAssertTrue(line.allSatisfy { abs($0.minY - line[0].minY) < 0.5 }, "\(entry)")
-            controller.developmentClosePanel(); window.layoutIfNeeded()
-            XCTAssertFalse(v.result.isHidden, "\(entry)"); XCTAssertEqual(frame(v.buffer), whole, "\(entry)"); XCTAssertEqual(frame(entries), row, "\(entry)")
-            XCTAssertEqual(controller.developmentBufferSource.text, "草稿")
+        for expanded in [false, true] {
+            let (window, controller) = host(); defer { window.isHidden = true }
+            let v = controller.layoutViews, entries = controller.developmentEntries, ribbon = controller.developmentBufferRibbon, tool = controller.developmentToolKey
+            func frame(_ view: UIView) -> CGRect { view.convert(view.bounds, to: controller.view) }
+            func tap(_ entry: KeyboardEntry) { entries.button(entry).sendActions(for: .touchUpInside); window.layoutIfNeeded() }
+            controller.developmentBuffer("草稿"); window.layoutIfNeeded()
+            if expanded { tool.sendActions(for: .touchUpInside); window.layoutIfNeeded() }
+            XCTAssertEqual(ribbon.isHidden, !expanded); XCTAssertEqual(tool.isHidden, expanded)
+            let height = controller.view.bounds.height, whole = frame(v.buffer), keys = frame(v.keys), row = frame(entries)
+            XCTAssertFalse(v.result.isHidden)
+            for entry in [KeyboardEntry.capsule, .mailbox, .keyboard] {
+                entry == .keyboard ? entries.onHold?(.keyboard) : tap(entry); window.layoutIfNeeded()
+                let panel = try XCTUnwrap(controller.developmentPanel, "\(entry)")
+                // The keyboard is as tall as it was; the panel has the line the Buffer gave up.
+                XCTAssertEqual(controller.view.bounds.height, height, "\(entry)")
+                XCTAssertTrue(v.result.isHidden, "\(entry)"); XCTAssertFalse(v.source.isHidden)
+                XCTAssertEqual(frame(v.buffer).minY, whole.minY, accuracy: 0.5); XCTAssertLessThan(frame(v.buffer).height, whole.height)
+                XCTAssertLessThan(frame(entries).minY, row.minY); XCTAssertGreaterThanOrEqual(frame(entries).minY, frame(v.buffer).maxY)
+                XCTAssertLessThan(panel.frame.minY, keys.minY, "\(entry)"); XCTAssertGreaterThanOrEqual(panel.frame.minY, frame(entries).maxY)
+                XCTAssertEqual(panel.frame.maxY, controller.view.bounds.height, accuracy: 6)
+                // The tool key (while the tools are put away), the input and Send share the one line, in that
+                // order, none over another, from the row's left end to its right.
+                let send = controller.developmentSendKey.isHidden ? v.insert : controller.developmentSendKey
+                let line = ((expanded ? [] : [tool]) + [v.source, send]).map(frame)
+                for (left, right) in zip(line, line.dropFirst()) { XCTAssertLessThanOrEqual(left.maxX, right.minX + 0.5, "\(entry)") }
+                XCTAssertTrue(line.allSatisfy { abs($0.minY - line[0].minY) < 0.5 }, "\(entry)")
+                XCTAssertEqual(line[0].minX, frame(v.buffer).minX, accuracy: 0.5); XCTAssertEqual(line.last?.maxX ?? 0, frame(v.buffer).maxX, accuracy: 0.5)
+                // The panel covers the keys, and the tools beside them, edge to edge.
+                XCTAssertTrue(ribbon.isHidden, "\(entry)")
+                XCTAssertEqual(panel.frame.minX, 0, accuracy: 2); XCTAssertEqual(panel.frame.maxX, controller.view.bounds.width, accuracy: 2)
+                controller.developmentClosePanel(); window.layoutIfNeeded()
+                XCTAssertFalse(v.result.isHidden, "\(entry)"); XCTAssertEqual(frame(v.buffer), whole, "\(entry)"); XCTAssertEqual(frame(entries), row, "\(entry)")
+                XCTAssertEqual(frame(v.keys), keys, "\(entry)"); XCTAssertEqual(ribbon.isHidden, !expanded, "\(entry)")
+                XCTAssertEqual(controller.developmentBufferSource.text, "草稿")
+            }
+            // Its own settings change what the second line shows, so that line stays.
+            controller.developmentOpenSettings(); window.layoutIfNeeded()
+            XCTAssertFalse(v.result.isHidden); XCTAssertEqual(frame(v.buffer), whole); XCTAssertEqual(controller.view.bounds.height, height)
+            XCTAssertEqual(try XCTUnwrap(controller.developmentPanel).frame.minY, keys.minY, accuracy: 0.5)
+            // The tool key under a panel puts the panel away and shows the tools.
+            if !expanded {
+                tap(.capsule); tool.sendActions(for: .touchUpInside); window.layoutIfNeeded()
+                XCTAssertNil(controller.developmentPanel); XCTAssertFalse(ribbon.isHidden); XCTAssertEqual(controller.developmentSelectedEntry, .buffer)
+            }
         }
-        // Its own settings change what the second line shows, so that line stays.
-        controls.settings.sendActions(for: .touchUpInside); window.layoutIfNeeded()
-        XCTAssertFalse(v.result.isHidden); XCTAssertEqual(frame(v.buffer), whole)
-        XCTAssertEqual(try XCTUnwrap(controller.developmentPanel).frame.minY, keys.minY, accuracy: 0.5)
     }
 
     /// On a phone the system ended the keyboard when 胶囊 opened. A pass over the keyboard gave the panel one
     /// frame and then corrected it; in a host each such change of size asks for the next pass, the passes
     /// never end, and the keyboard never answers the host again. A window in a test stops by itself, so
     /// this counts what must not happen at all: a keyboard at rest, laid out again, moves and resizes nothing.
+    /// The Buffer's column of tools moves every key when it opens or closes, so both of its states are
+    /// counted, and the keyboard after each switch between them.
     func testLayingOutAKeyboardAtRestChangesNoFrame() throws {
         for start in ["typing", "buffer", "tool"] {
-            for entry in [KeyboardEntry.capsule, .mailbox, .keyboard] {
-                let (window, controller) = host(); defer { window.isHidden = true }
-                if start != "typing" { controller.developmentBuffer(start == "tool" ? "草稿" : "", plugin: start == "tool"); window.layoutIfNeeded() }
-                entry == .keyboard ? controller.developmentEntries.onHold?(.keyboard) : controller.developmentEntries.button(entry).sendActions(for: .touchUpInside)
-                window.layoutIfNeeded(); controller.view.layoutIfNeeded()
-                let panel = try XCTUnwrap(controller.developmentPanel, "\(start) \(entry)")
-                let v = controller.layoutViews, controls = controller.developmentPluginControls
-                let watched: [(String, UIView)] = [("panel", panel), ("buffer", v.buffer), ("input", v.source), ("output", v.result), ("keys", v.keys),
-                    ("row", try XCTUnwrap(controller.developmentEntries.superview)), ("tool", controls.tool), ("settings", controls.settings), ("run", controls.run)]
-                var changes: [String] = []
-                let observers = watched.flatMap { name, view in
-                    [view.layer.observe(\.bounds, options: [.old, .new]) { _, change in if change.oldValue != change.newValue { changes.append("\(name) size") } },
-                     view.layer.observe(\.position, options: [.old, .new]) { _, change in if change.oldValue != change.newValue { changes.append("\(name) place") } }]
+            for expanded in [false, true] {
+                // Nil is no panel.
+                for entry in [nil, KeyboardEntry.capsule, .mailbox, .keyboard, .buffer] {
+                    if start == "typing" && (entry == nil || entry == .buffer || expanded) { continue }
+                    let name = "\(start) \(expanded ? "tools open" : "tools away") \(entry.map { "\($0)" } ?? "no panel")"
+                    let (window, controller) = host(); defer { window.isHidden = true }
+                    let v = controller.layoutViews, ribbon = controller.developmentBufferRibbon, tool = controller.developmentToolKey
+                    if start != "typing" { controller.developmentBuffer(start == "tool" ? "草稿" : "", plugin: start == "tool"); window.layoutIfNeeded() }
+                    if expanded { tool.sendActions(for: .touchUpInside); window.layoutIfNeeded() }
+                    switch entry {
+                    case nil: break
+                    case .keyboard: controller.developmentEntries.onHold?(.keyboard)
+                    case .buffer: controller.developmentOpenSettings()
+                    case let entry?: controller.developmentEntries.button(entry).sendActions(for: .touchUpInside)
+                    }
+                    window.layoutIfNeeded(); controller.view.layoutIfNeeded()
+                    XCTAssertEqual(controller.developmentPanel == nil, entry == nil, name)
+                    XCTAssertEqual(ribbon.isHidden, !(expanded && entry == nil), name)
+                    func assertAtRest(_ name: String) throws {
+                        var watched: [(String, UIView)] = [("buffer", v.buffer), ("input", v.source), ("output", v.result), ("keys", v.keys), ("bottom", v.bottom),
+                            ("row", try XCTUnwrap(controller.developmentEntries.superview)), ("run", controller.developmentRunKey), ("tool key", tool), ("column", ribbon)]
+                        watched += ribbon.buttons.enumerated().map { ("tool \($0.offset)", $0.element as UIView) }
+                        if let panel = controller.developmentPanel { watched.append(("panel", panel)) }
+                        if let gear = ribbon.settingsButton { watched.append(("gear", gear)) }
+                        var changes: [String] = []
+                        let observers = watched.flatMap { name, view in
+                            [view.layer.observe(\.bounds, options: [.old, .new]) { _, change in if change.oldValue != change.newValue { changes.append("\(name) size") } },
+                             view.layer.observe(\.position, options: [.old, .new]) { _, change in if change.oldValue != change.newValue { changes.append("\(name) place") } }]
+                        }
+                        for _ in 0..<2 {
+                            let before = controller.developmentLayoutPasses
+                            controller.view.setNeedsLayout(); controller.view.layoutIfNeeded()
+                            XCTAssertGreaterThan(controller.developmentLayoutPasses, before)
+                        }
+                        observers.forEach { $0.invalidate() }
+                        XCTAssertEqual(changes, [], name)
+                    }
+                    try assertAtRest(name)
+                    // The switch: the keys take their new width in the pass that follows it, and then rest.
+                    guard entry == nil else { continue }
+                    let keys = v.keys.frame
+                    for step in 1...2 {
+                        let open = expanded == (step == 2)
+                        try XCTUnwrap(open ? tool : ribbon.buttons.first { $0.item.id == "collapse" }).sendActions(for: .touchUpInside)
+                        window.layoutIfNeeded(); controller.view.layoutIfNeeded()
+                        XCTAssertEqual(controller.developmentToolsExpanded, open, name); XCTAssertEqual(ribbon.isHidden, !open, name); XCTAssertEqual(tool.isHidden, open, name)
+                        step == 1 ? XCTAssertNotEqual(v.keys.frame.width, keys.width, name) : XCTAssertEqual(v.keys.frame, keys, name)
+                        try assertAtRest("\(name), switch \(step)")
+                    }
                 }
-                for _ in 0..<2 {
-                    let before = controller.developmentLayoutPasses
-                    controller.view.setNeedsLayout(); controller.view.layoutIfNeeded()
-                    XCTAssertGreaterThan(controller.developmentLayoutPasses, before)
-                }
-                observers.forEach { $0.invalidate() }
-                XCTAssertEqual(changes, [], "\(start) \(entry)")
             }
         }
     }
@@ -339,7 +396,7 @@ import XCTest
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let clipboard = TextClipboardStore(root: root.appendingPathComponent("clipboard")); try clipboard.clear()
         for text in ["上海市徐汇区示例路 100 号 3 楼", "周五下午三点，会议室 B", "https://example.com/docs/keyboard"] { _ = try clipboard.collect(text) }
-        for (name, width, style) in [("light", CGFloat(393), UIUserInterfaceStyle.light), ("dark", 393, .dark), ("landscape", 852, .light)] {
+        for (name, width, style) in [("light", CGFloat(393), UIUserInterfaceStyle.light), ("dark", 393, .dark), ("landscape", 852, .light), ("narrow", 375, .light)] {
             // Each set starts with its own two unread texts: opening 信箱 in one set marks them read, and must not for the next.
             let inbox = DeviceInboxStore(root: root.appendingPathComponent("inbox-\(name)"))
             let demo = DeviceLinkDemo(phoneInbox: inbox), devices = KeyboardDevices(inbox: inbox, defaults: defaults) { _ in demo.phone.link }
@@ -366,11 +423,14 @@ import XCTest
             controller.developmentTurnRibbon("layout"); grab("03-keyboard-settings-layout")
             controller.developmentTurnRibbon("keys"); grab("04-keyboard-settings-keys")
             tap(.keyboard)
-            tap(.buffer); grab("05-buffer-plain")
+            tap(.buffer); grab("05-buffer-plain-tools-away")
             controller.developmentPlugin(.translate, source: "今天天气很好，我们去公园吧。", output: "The weather is nice today, let's go to the park.")
-            grab("06-buffer-tool-chosen")
-            controller.developmentPluginControls.tool.sendActions(for: .touchUpInside); grab("07-buffer-tool-list")
-            controller.developmentPluginControls.tool.sendActions(for: .touchUpInside)
+            grab("06-buffer-tool-chosen-tools-away")
+            controller.developmentToolKey.sendActions(for: .touchUpInside); grab("07-buffer-tool-chosen-tools-open")
+            controller.developmentContent(preedit: "ni hao", candidates: ["你好", "你", "尼", "泥", "拟", "逆", "妮"]); grab("07b-buffer-candidates-tools-open")
+            controller.developmentContent()
+            controller.developmentPlugin(nil, source: "这是一段草稿。"); grab("07c-buffer-plain-tools-open")
+            controller.developmentPlugin(.translate, source: "今天天气很好，我们去公园吧。", output: "The weather is nice today, let's go to the park.")
             controller.developmentOpenSettings(); grab("08-buffer-settings-tool")
             controller.developmentTurnRibbon("plugins"); grab("09-buffer-settings-plugins")
             controller.developmentClosePanel()

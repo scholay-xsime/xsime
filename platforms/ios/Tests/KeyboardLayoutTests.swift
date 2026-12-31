@@ -464,10 +464,8 @@ func L(_ zh: String, _ en: String) -> String { RIMES.L(zh, en) }
         let (window, controller) = host(); defer { window.isHidden = true }
         controller.developmentBuffer("原文", plugin: true); window.layoutIfNeeded()
         let light = try XCTUnwrap(controller.layoutViews.buffer.subviews.first { $0.accessibilityIdentifier == "keyboard.buffer.status" } as? StatusLight)
-        let controls = controller.developmentPluginControls
-        // The light sits above the tool key, both 1U like the keys on the right.
-        XCTAssertEqual(light.frame.minX, controls.tool.frame.minX, accuracy: 0.5)
-        XCTAssertEqual(light.frame.size, controls.tool.frame.size)
+        // The light sits at the left end of the output line, 1U like Send at its right end.
+        XCTAssertEqual(light.frame.minX, 0, accuracy: 0.5)
         XCTAssertEqual(light.frame.size, controller.layoutViews.insert.superview!.frame.size)
         XCTAssertLessThan(light.frame.maxX, controller.layoutViews.result.frame.minX)
         XCTAssertEqual(light.state, .idle)
@@ -497,20 +495,20 @@ func L(_ zh: String, _ en: String) -> String { RIMES.L(zh, en) }
         // A tap (not a hold) switches; settings choose which looks the tap rotates through.
         XCTAssertTrue(light.gestureRecognizers?.contains { $0 is UITapGestureRecognizer } == true)
         XCTAssertFalse(light.gestureRecognizers?.contains { $0 is UILongPressGestureRecognizer } == true)
-        controls.settings.sendActions(for: .touchUpInside); controller.developmentTurnRibbon("pets"); window.layoutIfNeeded()
+        controller.developmentOpenSettings(); controller.developmentTurnRibbon("pets"); window.layoutIfNeeded()
         let skinPanel = try XCTUnwrap(controller.developmentPanel)
         func skinChip(_ skin: StatusSkin) -> PanelChip? { skinPanel.chips.first { $0.accessibilityIdentifier?.hasSuffix("." + skin.rawValue) == true } }
         XCTAssertTrue(StatusSkin.themes.allSatisfy { skinChip($0)?.item.selected == true }) // all by default
         // Narrow the rotation to native + fox + panda: deselect everything else.
         for skin in StatusSkin.themes where ![.apple, .fox, .panda].contains(skin) { skinChip(skin)?.sendActions(for: .touchUpInside) }
         XCTAssertEqual(StatusSkin.themes.filter { skinChip($0)?.item.selected == true }, [.apple, .fox, .panda])
-        controls.settings.sendActions(for: .touchUpInside) // close
+        controller.developmentClosePanel()
         light.skin = .apple
         for expected: StatusSkin in [.fox, .panda, .apple, .fox] { light.onCycleSkin?(); XCTAssertEqual(light.skin, expected) }
         controller.developmentBuffer("原文", plugin: true, generating: true); XCTAssertEqual(light.state, .waiting)
         controller.developmentBuffer("原文。", plugin: true, output: "Source."); XCTAssertEqual(light.state, .ready)
         // Translate settings: [from] ⇄ [to] on one line, and a switch for reading aloud.
-        controls.settings.sendActions(for: .touchUpInside); window.layoutIfNeeded()
+        controller.developmentOpenSettings(); window.layoutIfNeeded()
         let panel = try XCTUnwrap(controller.developmentPanel)
         let shot = UIGraphicsImageRenderer(bounds: controller.view.bounds).image { controller.view.layer.render(in: $0.cgContext) }
         try? shot.pngData()?.write(to: FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("keyboard-translate-panel.png"))
@@ -531,18 +529,18 @@ func L(_ zh: String, _ en: String) -> String { RIMES.L(zh, en) }
         XCTAssertFalse(toggle.isOn)
         toggle.sendActions(for: .touchUpInside); XCTAssertTrue(toggle.isOn)
         controller.developmentBuffer(nil); controller.developmentBuffer("原文", plugin: true)
-        controls.settings.sendActions(for: .touchUpInside); window.layoutIfNeeded()
+        controller.developmentOpenSettings(); window.layoutIfNeeded()
         XCTAssertTrue(try XCTUnwrap(find("keyboard.panel.speak", as: PanelToggle.self)).isOn) // saved
         toggle.sendActions(for: .touchUpInside)
     }
     func testQuickAskOpensTheBufferAndSurvivesAlerts() throws {
         let (window, controller) = host(); defer { window.isHidden = true }
         controller.developmentBuffer("", plugin: false); window.layoutIfNeeded()
-        let bar = controller.developmentShortcuts
-        try XCTUnwrap(bar.buttons.first { $0.plugin == .ask }).button.sendActions(for: .touchUpInside); window.layoutIfNeeded()
+        controller.developmentToolKey.sendActions(for: .touchUpInside); window.layoutIfNeeded()
+        try XCTUnwrap(controller.developmentBufferRibbon.buttons.first { $0.item.id == KeyboardPlugin.ask.rawValue }).sendActions(for: .touchUpInside); window.layoutIfNeeded()
         XCTAssertEqual(controller.developmentSelectedPlugin, .ask)
         XCTAssertEqual(controller.layoutViews.source.placeholder, KeyboardPlugin.ask.placeholder)
-        XCTAssertFalse(controller.developmentPluginControls.run.isHidden)
+        XCTAssertFalse(controller.developmentRunKey.isHidden)
         XCTAssertNil(controller.layoutViews.source.onTapBackground, "Tapping the input line no longer imports host text")
         // A system alert briefly takes focus: the Buffer and the plugin stay open.
         controller.developmentHostResigned()
@@ -789,50 +787,130 @@ func L(_ zh: String, _ en: String) -> String { RIMES.L(zh, en) }
             XCTAssertEqual(scroll.frame.maxY, panel.bounds.height); XCTAssertFalse(panel.subviews.contains { $0 is PanelChip })
         }
     }
-    func testEntranceBarFollowsTheUsersAssistantPresetsAndOrder() throws {
+    func testTheBuffersColumnFollowsTheUsersAssistantPresetsAndOrder() throws {
         let (window, controller) = host(); defer { window.isHidden = true }
-        let bar = controller.developmentShortcuts
+        let ribbon = controller.developmentBufferRibbon
+        func tools() -> [String] { XCTAssertEqual(ribbon.buttons.first?.item.id, "collapse"); return ribbon.buttons.dropFirst().map(\.item.id) }
         var library = AssistantLibrary()
         let sleep = AssistantPreset(name: "哄睡", symbol: "moon.stars", instruction: "温柔地哄对方入睡", placeholder: "写下对方的情况")
         library.save(sleep)
         controller.developmentAssistantLibrary(library)
-        XCTAssertEqual(bar.buttons.map(\.plugin), [.translate, .ask, .polish, .poem, .art], "a new preset stays off the bar until added")
+        XCTAssertEqual(tools(), ["buffer"] + [KeyboardPlugin.translate, .ask, .polish, .poem, .art].map(\.rawValue), "a new preset stays off the column until added")
         library.setOnEntrance(sleep.entryID, true); library.setOnEntrance("ai.polish", false); library.setOnEntrance("ai.art", false)
         controller.developmentAssistantLibrary(library)
-        XCTAssertEqual(bar.buttons.map(\.plugin.rawValue), ["apple.translation", "ai.ask", "ai.poem", sleep.entryID])
-        let button = try XCTUnwrap(bar.buttons.last)
-        XCTAssertEqual(button.plugin.title, "哄睡"); XCTAssertEqual(button.plugin.symbol, "moon.stars")
-        XCTAssertTrue(button.button.isEnabled, "presets run on the Ask plugin, which is on")
+        XCTAssertEqual(tools(), ["buffer", "apple.translation", "ai.ask", "ai.poem", sleep.entryID])
+        let button = try XCTUnwrap(ribbon.buttons.last)
+        XCTAssertEqual(button.item.title, "哄睡"); XCTAssertEqual(button.item.symbol, "moon.stars"); XCTAssertEqual(button.accessibilityLabel, "哄睡")
+        XCTAssertTrue(button.isEnabled, "presets run on the Ask plugin, which is on")
         controller.developmentBuffer("")
-        button.button.sendActions(for: .touchUpInside); window.layoutIfNeeded()
-        XCTAssertEqual(controller.developmentSelectedPlugin, button.plugin)
+        button.sendActions(for: .touchUpInside); window.layoutIfNeeded()
+        let preset = try XCTUnwrap(controller.developmentSelectedPlugin)
+        XCTAssertEqual(preset.rawValue, sleep.entryID)
         XCTAssertEqual(controller.layoutViews.source.placeholder, "写下对方的情况")
-        XCTAssertEqual(button.plugin.presetInstruction, "温柔地哄对方入睡")
+        XCTAssertEqual(preset.presetInstruction, "温柔地哄对方入睡")
+        // A tool in use that is not on the list stands at its end for as long as it is in use.
+        controller.developmentPlugin(.polish, source: ""); window.layoutIfNeeded()
+        XCTAssertEqual(tools(), ["buffer", "apple.translation", "ai.ask", "ai.poem", sleep.entryID, "ai.polish"]); XCTAssertEqual(ribbon.selected, "ai.polish")
+        controller.developmentPlugin(preset, source: ""); window.layoutIfNeeded()
+        XCTAssertEqual(tools(), ["buffer", "apple.translation", "ai.ask", "ai.poem", sleep.entryID])
         // Deleting the open preset in the app closes it on the keyboard.
         library.remove(sleep.id); controller.developmentAssistantLibrary(library)
         XCTAssertNil(controller.developmentSelectedPlugin)
-        XCTAssertEqual(bar.buttons.map(\.plugin.rawValue), ["apple.translation", "ai.ask", "ai.poem"])
+        XCTAssertEqual(tools(), ["buffer", "apple.translation", "ai.ask", "ai.poem"]); XCTAssertEqual(ribbon.selected, "buffer")
     }
-    func testTheToolListOpensPluginsWithoutRunningThem() throws {
+    func testTheBuffersColumnOpensPluginsWithoutRunningThem() throws {
+        for width: CGFloat in [393, 375, 852] {
+            let (window, controller) = host(width: width); defer { window.isHidden = true }
+            let ribbon = controller.developmentBufferRibbon, entries = controller.developmentEntries, v = controller.layoutViews, run = controller.developmentRunKey
+            func frame(_ view: UIView) -> CGRect { view.convert(view.bounds, to: controller.view) }
+            func tool(_ plugin: KeyboardPlugin?) throws -> RibbonButton { try XCTUnwrap(ribbon.buttons.first { $0.item.id == plugin?.rawValue ?? "buffer" }) }
+            // Plain typing has the whole width for its keys, and no column.
+            let wide = frame(v.keys), wideBottom = frame(v.bottom)
+            XCTAssertTrue(ribbon.isHidden); XCTAssertFalse(entries.isHidden)
+            entries.button(.buffer).sendActions(for: .touchUpInside); window.layoutIfNeeded()
+            // The tools are put away at first: the keys keep their width, and the tool key, left of the lower
+            // line, shows the tool in use and opens them.
+            let key = controller.developmentToolKey
+            XCTAssertFalse(v.buffer.isHidden); XCTAssertTrue(ribbon.isHidden); XCTAssertFalse(controller.developmentToolsExpanded)
+            XCTAssertEqual(frame(v.keys).width, wide.width, "\(width)"); XCTAssertEqual(frame(v.keys).minX, wide.minX, "\(width)")
+            XCTAssertFalse(key.isHidden); XCTAssertFalse(key.isSelected); XCTAssertEqual(key.accessibilityLabel, L("工具：缓冲区", "Tool: Buffer"))
+            XCTAssertEqual(key.image(for: .normal), UIImage(systemName: KeyboardEntry.buffer.symbol)); XCTAssertEqual(key.accessibilityHint?.isEmpty, false)
+            XCTAssertEqual(frame(key).minX, frame(v.buffer).minX, accuracy: 0.5); XCTAssertLessThanOrEqual(frame(key).maxX, frame(v.result).minX + 0.5)
+            XCTAssertEqual(frame(key).minY, frame(v.result).minY, accuracy: 0.5)
+            // Typing never opens them.
+            controller.developmentContent(preedit: "ni", candidates: ["你"]); window.layoutIfNeeded()
+            XCTAssertTrue(ribbon.isHidden); XCTAssertEqual(frame(v.keys).width, wide.width)
+            controller.developmentContent(); window.layoutIfNeeded()
+            key.sendActions(for: .touchUpInside); window.layoutIfNeeded()
+            XCTAssertTrue(controller.developmentToolsExpanded); XCTAssertTrue(key.isHidden)
+            XCTAssertFalse(v.buffer.isHidden); XCTAssertFalse(ribbon.isHidden); XCTAssertFalse(entries.isHidden); XCTAssertTrue(v.back.isHidden)
+            // The column: 44 pt (40 pt on the narrower phones) at the left edge, as tall as all the key rows; the
+            // keys start right of it and end where they ended, and the rows above keep the full width.
+            XCTAssertEqual(frame(ribbon).width, width <= 375 ? 40 : PanelRibbon.width, "\(width)"); XCTAssertEqual(frame(ribbon).minX, 0)
+            XCTAssertEqual(frame(ribbon).minY, frame(v.keys).minY, accuracy: 0.5); XCTAssertEqual(frame(ribbon).maxY, v.bottom.isHidden ? frame(v.keys).maxY : frame(v.bottom).maxY, accuracy: 0.5)
+            XCTAssertGreaterThanOrEqual(frame(v.keys).minX, frame(ribbon).maxX); if !v.bottom.isHidden { XCTAssertGreaterThanOrEqual(frame(v.bottom).minX, frame(ribbon).maxX - 0.5) }
+            XCTAssertLessThan(frame(v.keys).minX, frame(ribbon).maxX + 3)
+            XCTAssertEqual(frame(v.keys).maxX, wide.maxX, accuracy: 0.5); if !v.bottom.isHidden { XCTAssertEqual(frame(v.bottom).maxX, wideBottom.maxX, accuracy: 0.5) }
+            XCTAssertEqual(frame(v.keys).height, wide.height, accuracy: 0.5)
+            XCTAssertEqual(frame(entries).minX, 5, accuracy: 0.5); XCTAssertEqual(frame(entries).maxX, width - 5, accuracy: 0.5)
+            XCTAssertEqual(frame(v.buffer).minX, 5, accuracy: 0.5); XCTAssertEqual(frame(v.buffer).maxX, width - 5, accuracy: 0.5)
+            // Every key is inside the narrower surface, and a touch on a key's middle finds that key.
+            let keys = v.keys.developmentKeyFrames.filter { $0.key != "emoji" && $0.key != "mode" }
+            XCTAssertGreaterThanOrEqual(keys.count, 26, "\(width)")
+            for (name, key) in keys {
+                XCTAssertTrue(v.keys.bounds.insetBy(dx: -0.5, dy: -0.5).contains(key), "\(width) \(name)")
+                XCTAssertEqual(v.keys.developmentKey(at: CGPoint(x: key.midX, y: key.midY)), name, "\(width)")
+            }
+            // The key that puts the column away, then the plain Buffer, then the quick entrance; each icon named
+            // for VoiceOver, none over another.
+            XCTAssertEqual(ribbon.buttons.map(\.item.id), ["collapse", "buffer"] + [KeyboardPlugin.translate, .ask, .polish, .poem, .art].map(\.rawValue))
+            XCTAssertEqual(ribbon.buttons.map(\.accessibilityLabel), [L("收起工具栏", "Hide the tools"), KeyboardEntry.buffer.title] + [KeyboardPlugin.translate, .ask, .polish, .poem, .art].map(\.title))
+            XCTAssertTrue(ribbon.buttons.allSatisfy { $0.accessibilityHint?.isEmpty == false && $0.bounds.height >= 24 })
+            XCTAssertEqual(ribbon.selected, "buffer"); XCTAssertTrue(try tool(nil).isSelected)
+            let gear = try XCTUnwrap(ribbon.settingsButton)
+            XCTAssertEqual(gear.accessibilityLabel?.isEmpty, false)
+            XCTAssertLessThanOrEqual(frame(try XCTUnwrap(ribbon.buttons.last?.superview)).maxY, frame(gear).minY + 0.5, "\(width)")
+            XCTAssertLessThanOrEqual(frame(gear).maxY, frame(ribbon).maxY)
+            for (upper, lower) in zip(ribbon.buttons, ribbon.buttons.dropFirst()) { XCTAssertLessThanOrEqual(upper.frame.maxY, lower.frame.minY + 0.5, "\(width)") }
+            // Typing in the Buffer gives the row to the candidates, as before, and the column stays.
+            controller.developmentContent(preedit: "ni", candidates: ["你"]); window.layoutIfNeeded()
+            XCTAssertTrue(entries.isHidden); XCTAssertTrue(v.back.isHidden); XCTAssertFalse(ribbon.isHidden)
+            controller.developmentContent(); window.layoutIfNeeded()
+            XCTAssertFalse(entries.isHidden)
+            // Picking a plugin waits: no request, no output. The column and 缓冲区 show the plugin, and the column stays.
+            let narrow = frame(v.keys)
+            try tool(.poem).sendActions(for: .touchUpInside); window.layoutIfNeeded()
+            XCTAssertEqual(controller.developmentSelectedPlugin, .poem); XCTAssertEqual(ribbon.selected, KeyboardPlugin.poem.rawValue)
+            XCTAssertFalse(ribbon.isHidden); XCTAssertTrue(controller.developmentToolsExpanded); XCTAssertEqual(frame(v.keys), narrow, "\(width)")
+            XCTAssertTrue(try tool(.poem).isSelected); XCTAssertEqual(try tool(.poem).accessibilityTraits.contains(.selected), true); XCTAssertFalse(try tool(nil).isSelected)
+            XCTAssertEqual(entries.tool?.symbol, KeyboardPlugin.poem.symbol); XCTAssertEqual(entries.button(.buffer).accessibilityValue, KeyboardPlugin.poem.title)
+            XCTAssertEqual(v.result.text, "")
+            XCTAssertFalse(run.isHidden); XCTAssertFalse(run.isEnabled) // nothing written yet
+            // The input line starts at the row's left end, and Run ends it for an AI plugin.
+            XCTAssertEqual(frame(v.source).minX, frame(v.buffer).minX, accuracy: 0.5)
+            XCTAssertLessThan(frame(v.source).maxX, frame(run).minX + 0.5); XCTAssertEqual(frame(run).maxX, frame(v.buffer).maxX, accuracy: 0.5)
+            XCTAssertEqual(frame(run).minY, frame(v.source).minY, accuracy: 0.5)
+            // Leaving for 键盘 gives the keys their width back; coming back, the column is as it was left.
+            entries.button(.keyboard).sendActions(for: .touchUpInside); window.layoutIfNeeded()
+            XCTAssertTrue(ribbon.isHidden); XCTAssertEqual(frame(v.keys), wide, "\(width)"); if !v.bottom.isHidden { XCTAssertEqual(frame(v.bottom), wideBottom, "\(width)") }
+            entries.button(.buffer).sendActions(for: .touchUpInside); window.layoutIfNeeded()
+            XCTAssertFalse(ribbon.isHidden); XCTAssertEqual(frame(v.keys), narrow, "\(width)")
+            // Its first key puts it away: full-width keys, and the tool key back, showing the plugin.
+            try XCTUnwrap(ribbon.buttons.first).sendActions(for: .touchUpInside); window.layoutIfNeeded()
+            XCTAssertTrue(ribbon.isHidden); XCTAssertFalse(controller.developmentToolsExpanded); XCTAssertEqual(controller.developmentSelectedPlugin, .poem)
+            XCTAssertEqual(frame(v.keys).width, wide.width, "\(width)")
+            XCTAssertFalse(key.isHidden); XCTAssertTrue(key.isSelected); XCTAssertEqual(key.image(for: .normal), UIImage(systemName: KeyboardPlugin.poem.symbol))
+            XCTAssertLessThanOrEqual(frame(key).maxX, frame(v.source).minX + 0.5); XCTAssertEqual(frame(key).minY, frame(v.source).minY, accuracy: 0.5)
+        }
         let (window, controller) = host(); defer { window.isHidden = true }
-        let bar = controller.developmentShortcuts, controls = controller.developmentPluginControls, entries = controller.developmentEntries
-        // Plain typing shows the entries. The tool list belongs to the open Buffer, behind its tool key.
-        XCTAssertTrue(bar.isHidden); XCTAssertFalse(entries.isHidden)
-        entries.button(.buffer).sendActions(for: .touchUpInside); window.layoutIfNeeded()
-        XCTAssertFalse(controller.layoutViews.buffer.isHidden); XCTAssertTrue(bar.isHidden); XCTAssertFalse(controls.tool.isSelected)
-        controls.tool.sendActions(for: .touchUpInside); window.layoutIfNeeded()
-        XCTAssertFalse(bar.isHidden); XCTAssertTrue(entries.isHidden); XCTAssertFalse(controller.layoutViews.back.isHidden)
-        XCTAssertTrue(bar.plain.isSelected); XCTAssertTrue(controls.tool.isSelected)
-        XCTAssertGreaterThanOrEqual(bar.frame.minX, controller.layoutViews.back.frame.maxX)
+        let ribbon = controller.developmentBufferRibbon, run = controller.developmentRunKey
+        func tool(_ plugin: KeyboardPlugin?) throws -> RibbonButton { try XCTUnwrap(ribbon.buttons.first { $0.item.id == plugin?.rawValue ?? "buffer" }) }
         func snapshot(_ name: String) {
             controller.view.layoutIfNeeded()
             let image = UIGraphicsImageRenderer(bounds: controller.view.bounds).image { context in controller.view.layer.render(in: context.cgContext) }
             try? image.pngData()?.write(to: FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("keyboard-\(name).png"))
         }
-        snapshot("plugin-shortcuts")
-        XCTAssertEqual(bar.buttons.map(\.plugin), [.translate, .ask, .polish, .poem, .art])
-        // Every shortcut is a full-height key sized to its label; when they outgrow the row it scrolls sideways.
-        XCTAssertGreaterThanOrEqual(bar.subviews.compactMap { $0 as? UIScrollView }.first?.contentSize.width ?? 0, bar.buttons.last!.button.frame.maxX)
+        controller.developmentBuffer(""); controller.developmentToolKey.sendActions(for: .touchUpInside); window.layoutIfNeeded()
         // Host chrome floating over the keyboard must not blur its rows (iOS 26+ scroll edge effects).
         if #available(iOS 26, *) {
             var scrolls: [UIScrollView] = []
@@ -841,43 +919,11 @@ func L(_ zh: String, _ en: String) -> String { RIMES.L(zh, en) }
             XCTAssertGreaterThanOrEqual(scrolls.count, 4)
             for scroll in scrolls { XCTAssertTrue(scroll.topEdgeEffect.isHidden && scroll.bottomEdgeEffect.isHidden && scroll.leftEdgeEffect.isHidden && scroll.rightEdgeEffect.isHidden, "\(type(of: scroll))") }
         }
-        for (_, button) in bar.buttons {
-            XCTAssertEqual(button.bounds.height, bar.bounds.height, accuracy: 0.5)
-            XCTAssertGreaterThanOrEqual(button.bounds.width, 1.6 * bar.bounds.height - 0.5)
-        }
-        controller.developmentContent(preedit: "ni", candidates: ["你"]); window.layoutIfNeeded()
-        XCTAssertTrue(bar.isHidden); XCTAssertTrue(controller.layoutViews.back.isHidden)
-        controller.developmentContent(); window.layoutIfNeeded()
-        // Typing put the list away: the entries are back.
-        XCTAssertTrue(bar.isHidden); XCTAssertFalse(entries.isHidden); XCTAssertFalse(controller.developmentToolListOpen)
-        // The corner key puts it away too.
-        controls.tool.sendActions(for: .touchUpInside); window.layoutIfNeeded()
-        controller.layoutViews.back.sendActions(for: .touchUpInside); window.layoutIfNeeded()
-        XCTAssertTrue(bar.isHidden); XCTAssertFalse(entries.isHidden)
-        // Holding 缓冲区 opens the same list.
-        entries.onHold?(.buffer); window.layoutIfNeeded()
-        XCTAssertFalse(bar.isHidden)
-        // Picking a plugin waits: no request, no output. The list closes and the tool key shows the plugin.
-        try XCTUnwrap(bar.buttons.first { $0.plugin == .poem }).button.sendActions(for: .touchUpInside); window.layoutIfNeeded()
-        XCTAssertEqual(controller.developmentSelectedPlugin, .poem); XCTAssertEqual(bar.selected, .poem)
-        XCTAssertTrue(bar.isHidden); XCTAssertFalse(entries.isHidden)
-        XCTAssertTrue(controls.tool.isSelected); XCTAssertEqual(controls.tool.accessibilityLabel?.contains(KeyboardPlugin.poem.title), true)
-        XCTAssertEqual(entries.tool?.symbol, KeyboardPlugin.poem.symbol); XCTAssertEqual(entries.button(.buffer).accessibilityValue, KeyboardPlugin.poem.title)
-        XCTAssertFalse(controller.layoutViews.buffer.isHidden)
-        XCTAssertEqual(controller.layoutViews.result.text, "")
-        XCTAssertFalse(controls.run.isHidden); XCTAssertFalse(controls.run.isEnabled) // nothing written yet
-        XCTAssertLessThan(controls.tool.frame.maxX, controller.layoutViews.source.frame.minX + 0.5)
-        XCTAssertLessThan(controller.layoutViews.source.frame.maxX, controls.run.frame.minX + 0.5)
-        // AI plugins put Run beside the settings key.
-        XCTAssertLessThan(controls.run.frame.maxX, controls.settings.frame.minX + 0.5); XCTAssertFalse(controls.settings.isHidden)
-        XCTAssertEqual(controls.run.frame.minY, controls.settings.frame.minY)
+        try tool(.poem).sendActions(for: .touchUpInside); window.layoutIfNeeded()
         snapshot("plugin-poem-open")
-        // The settings key opens RIMES's own panel over the keys.
+        // The gear at the column's foot opens RIMES's own panel over the keys.
         XCTAssertNil(controller.developmentPanel)
-        // Every plugin's settings key is the same 1U icon key, nothing drawn past its cap.
-        XCTAssertNil(controls.settings.title(for: .normal)); XCTAssertNotNil(controls.settings.image(for: .normal))
-        XCTAssertEqual(controls.settings.bounds.size, controls.run.bounds.size)
-        controls.settings.sendActions(for: .touchUpInside); window.layoutIfNeeded()
+        try XCTUnwrap(ribbon.settingsButton).sendActions(for: .touchUpInside); window.layoutIfNeeded()
         let panel = try XCTUnwrap(controller.developmentPanel)
         XCTAssertEqual(panel.frame.minY, controller.layoutViews.keys.frame.minY, accuracy: 0.5)
         XCTAssertGreaterThan(panel.frame.minY, controller.layoutViews.buffer.frame.maxY)
@@ -898,13 +944,16 @@ func L(_ zh: String, _ en: String) -> String { RIMES.L(zh, en) }
         try XCTUnwrap(chip("acrosticHead")).sendActions(for: .touchUpInside)
         XCTAssertEqual(chip("acrosticHead")?.item.selected, true); XCTAssertEqual(chip("improvise")?.item.selected, false)
         snapshot("plugin-panel-poem")
-        XCTAssertNil(controls.settings.title(for: .normal))
-        controls.settings.sendActions(for: .touchUpInside); XCTAssertNil(controller.developmentPanel)
-        // Polish also has Run; tapping the open plugin again returns to Default.
-        try XCTUnwrap(bar.buttons.first { $0.plugin == .polish }).button.sendActions(for: .touchUpInside); window.layoutIfNeeded()
-        XCTAssertFalse(controls.run.isHidden)
-        try XCTUnwrap(bar.buttons.first { $0.plugin == .polish }).button.sendActions(for: .touchUpInside); window.layoutIfNeeded()
-        XCTAssertNil(controller.developmentSelectedPlugin); XCTAssertTrue(controls.run.isHidden)
+        controller.developmentClosePanel(); window.layoutIfNeeded()
+        XCTAssertNil(controller.developmentPanel); XCTAssertFalse(ribbon.isHidden)
+        // Polish also has Run; the plain Buffer, the column's first item, has none.
+        try tool(.polish).sendActions(for: .touchUpInside); window.layoutIfNeeded()
+        XCTAssertFalse(run.isHidden)
+        try tool(nil).sendActions(for: .touchUpInside); window.layoutIfNeeded()
+        XCTAssertNil(controller.developmentSelectedPlugin); XCTAssertTrue(run.isHidden)
+        // Holding a tool opens that tool's settings.
+        ribbon.onHold?(KeyboardPlugin.translate.rawValue); window.layoutIfNeeded()
+        XCTAssertEqual(controller.developmentSelectedPlugin, .translate); XCTAssertEqual(controller.developmentPanel?.ribbon.selected, "tool")
     }
     func testHeldChordTemporarilyShowsBothHandsInCandidateRow() {
         let (window, controller) = host(); defer { window.isHidden = true }
@@ -1880,7 +1929,6 @@ func L(_ zh: String, _ en: String) -> String { RIMES.L(zh, en) }
         XCTAssertEqual(controller.view.bounds.height, idleHeight)
         XCTAssertEqual(frame(v.keys), keyFrame)
         XCTAssertTrue(entries.isHidden); XCTAssertTrue(v.back.isHidden)
-        XCTAssertTrue(controller.developmentShortcuts.isHidden)
         XCTAssertEqual(frame(v.candidates).minX, frame(controller.view).minX + 5)
         XCTAssertEqual(frame(v.candidates).maxX, frame(controller.view).maxX - 5)
         // Both corner keys hide while choosing, so candidates start at the row's left edge.
@@ -1899,25 +1947,25 @@ func L(_ zh: String, _ en: String) -> String { RIMES.L(zh, en) }
         XCTAssertLessThan(frame(v.result).maxY, frame(v.source).minY)
         XCTAssertLessThan(frame(v.source).maxY, frame(v.candidates).minY)
         XCTAssertLessThan(frame(v.candidates).maxY, frame(v.keys).minY)
-        XCTAssertEqual(frame(v.keys), keyFrame)
-        let settings = try XCTUnwrap(v.buffer.subviews.first { $0.accessibilityIdentifier == "keyboard.buffer.settings" })
-        XCTAssertFalse(settings.isHidden); XCTAssertGreaterThan(frame(settings).minX, frame(v.source).maxX)
-        XCTAssertEqual(frame(settings).minY, frame(v.source).minY)
-        XCTAssertGreaterThan(frame(v.insert).minX, frame(v.result).maxX)
-        // Send and the settings key form one right-hand column.
-        XCTAssertEqual(frame(v.insert).minX, frame(settings).minX, accuracy: 0.5)
-        XCTAssertEqual(frame(v.insert).minY, frame(v.result).minY)
+        // The Buffer's column of tools is put away until asked for, so the keys are where they were.
+        XCTAssertTrue(controller.developmentBufferRibbon.isHidden); XCTAssertEqual(frame(v.keys), keyFrame)
+        // The settings key has left the Buffer: the input line runs to the row's right end, under Send.
+        XCTAssertNil(v.buffer.subviews.first { $0.accessibilityIdentifier == "keyboard.buffer.settings" })
+        XCTAssertEqual(frame(v.source).maxX, frame(v.buffer).maxX, accuracy: 0.5); XCTAssertEqual(frame(v.insert).maxX, frame(v.buffer).maxX, accuracy: 0.5)
         // The tool key sits left of the input line, under the status light.
         let tool = try XCTUnwrap(v.buffer.subviews.first { $0.accessibilityIdentifier == "keyboard.buffer.tool" })
         XCTAssertFalse(tool.isHidden); XCTAssertLessThan(frame(tool).maxX, frame(v.source).minX)
         XCTAssertEqual(frame(tool).minY, frame(v.source).minY)
+        XCTAssertGreaterThan(frame(v.insert).minX, frame(v.result).maxX)
+        XCTAssertEqual(frame(v.insert).minY, frame(v.result).minY)
         XCTAssertEqual(v.bottom.spacing, 2)
         controller.developmentBuffer("原文。", plugin: false); window.layoutIfNeeded()
         // Default sends what you type: the input line moves up beside Send, the typing readout below it.
         XCTAssertLessThan(frame(v.source).maxY, frame(v.result).minY)
         XCTAssertEqual(frame(v.insert).minY, frame(v.source).minY)
-        XCTAssertEqual(frame(settings).minY, frame(v.result).minY); XCTAssertEqual(frame(tool).minY, frame(v.result).minY)
-        XCTAssertEqual(frame(v.source).minX, frame(v.result).minX, accuracy: 0.5)
+        // The readout below starts under the input line, after the tool key, and runs to the row's right end.
+        XCTAssertEqual(frame(tool).minY, frame(v.result).minY)
+        XCTAssertEqual(frame(v.source).minX, frame(v.result).minX, accuracy: 0.5); XCTAssertEqual(frame(v.result).maxX, frame(v.buffer).maxX, accuracy: 0.5)
         XCTAssertEqual(v.result.text, ""); XCTAssertFalse(v.result.isHidden); XCTAssertFalse(v.source.isHidden)
         XCTAssertEqual(v.source.role, .input); XCTAssertEqual(v.result.role, .output)
         XCTAssertEqual(v.source.text, "原文。")

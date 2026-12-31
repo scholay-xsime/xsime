@@ -16,7 +16,7 @@ import RimesCore
             keyboard.developmentAuthorizedAIRequest = { text, _, _ in requests.append(text) }
             window.layoutIfNeeded()
             let height = keyboard.view.bounds.height
-            tap(keyboard.developmentPluginControls.run); window.layoutIfNeeded()
+            tap(keyboard.developmentRunKey); window.layoutIfNeeded()
             XCTAssertNil(keyboard.presentedViewController)
             let panel = try XCTUnwrap(keyboard.developmentPanel)
             XCTAssertEqual(keyboard.view.bounds.height, height)
@@ -25,7 +25,7 @@ import RimesCore
             XCTAssertNil(keyboard.developmentPanel)
             XCTAssertEqual(keyboard.developmentBufferSource.text, "Only this Buffer text")
             XCTAssertTrue(requests.isEmpty)
-            tap(keyboard.developmentPluginControls.run)
+            tap(keyboard.developmentRunKey)
             try XCTUnwrap(keyboard.developmentPanel?.chips.first { $0.item.id == "agree" }).sendActions(for: .touchUpInside)
             XCTAssertNil(keyboard.developmentPanel)
             XCTAssertEqual(requests, ["Only this Buffer text"])
@@ -41,7 +41,7 @@ import RimesCore
         var requests: [String] = []
         keyboard.developmentAuthorizedAIRequest = { text, _, _ in requests.append(text) }
         XCTAssertTrue(requests.isEmpty)
-        tap(keyboard.developmentPluginControls.run)
+        tap(keyboard.developmentRunKey)
         XCTAssertNil(keyboard.developmentPanel); XCTAssertNil(keyboard.presentedViewController)
         XCTAssertEqual(requests, ["Only this Buffer text"])
     }
@@ -54,7 +54,7 @@ import RimesCore
             keyboard.developmentPlugin(.polish, source: "Original")
             var sends = 0
             keyboard.developmentAuthorizedAIRequest = { _, _, _ in sends += 1 }
-            tap(keyboard.developmentPluginControls.run)
+            tap(keyboard.developmentRunKey)
             let staleAgree = try XCTUnwrap(keyboard.developmentPanel?.chips.first { $0.item.id == "agree" })
             switch mutation {
             case 0: keyboard.developmentType("new")
@@ -79,11 +79,11 @@ import RimesCore
             keyboard.developmentPlugin(.polish, source: "Original")
             var requests: [String] = []
             keyboard.developmentAuthorizedAIRequest = { text, _, _ in requests.append(text) }
-            tap(keyboard.developmentPluginControls.run)
+            tap(keyboard.developmentRunKey)
             let staleAgree = try XCTUnwrap(keyboard.developmentPanel?.chips.first { $0.item.id == "agree" })
             if mutation == 0 { keyboard.developmentClosePanel() }
             if mutation == 1 { keyboard.developmentPlugin(.polish, source: "Replacement") }
-            tap(keyboard.developmentPluginControls.run)
+            tap(keyboard.developmentRunKey)
             let newAgree = try XCTUnwrap(keyboard.developmentPanel?.chips.first { $0.item.id == "agree" })
             XCTAssertFalse(staleAgree === newAgree)
             staleAgree.sendActions(for: .touchUpInside)
@@ -379,11 +379,12 @@ import RimesCore
         for title in [L("繁体输出", "Traditional Chinese output"), L("按键震动", "Key haptics")] {
             XCTAssertNotNil(try XCTUnwrap(entries.first { $0.title == title }).image)
         }
-        // The tool key left of the input line names the Buffer's tool, and the tool list starts with the plain Buffer.
-        let toolButton = keyboard.developmentPluginControls.tool
+        // The tool key left of the input line names the Buffer's tool, and the column of tools starts, after the
+        // key that puts it away, with the plain Buffer, named as the entry is.
+        let toolButton = keyboard.developmentToolKey
         XCTAssertEqual(toolButton.accessibilityLabel, L("工具：缓冲区", "Tool: Buffer")); XCTAssertNotNil(toolButton.image(for: .normal))
-        let plain = keyboard.developmentShortcuts.plain
-        XCTAssertEqual(plain.title(for: .normal), L("缓冲区", "Buffer")); XCTAssertNotNil(plain.image(for: .normal)); XCTAssertEqual(plain.accessibilityLabel, L("缓冲区", "Buffer"))
+        let plain = try XCTUnwrap(keyboard.developmentBufferRibbon.buttons.dropFirst().first)
+        XCTAssertEqual(plain.item.id, "buffer"); XCTAssertEqual(plain.accessibilityLabel, L("缓冲区", "Buffer")); XCTAssertEqual(plain.item.symbol, KeyboardEntry.buffer.symbol)
         keyboard.developmentOpenSettings(); keyboard.developmentTurnRibbon("plugins")
         let chip = try XCTUnwrap(keyboard.developmentPanel?.chips.first { $0.item.id == "default" })
         XCTAssertEqual(chip.accessibilityLabel, L("缓冲区", "Buffer")); XCTAssertNotNil(chip.icon.image)
