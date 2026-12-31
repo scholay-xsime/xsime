@@ -23,6 +23,8 @@ class ServiceError : public std::exception {
     static ServiceError FromBody(int status, std::string_view body);
 
     static ServiceError InvalidAddress() { return {0, "invalid_address", "The service address must be an HTTPS address, or an address on this device or network."}; }
+    /// An address the rule takes, on a platform that reaches it only by HTTPS.
+    static ServiceError AddressNeedsHttps() { return {0, "address_needs_https", "On this device the service address must be an HTTPS address."}; }
     static ServiceError BadResponse() { return {0, "bad_response", "The service sent an unexpected response."}; }
     /// The user closed the sign-in page or chose not to agree.
     static ServiceError SignInCancelled() { return {0, "sign_in_cancelled", "Sign-in was cancelled."}; }

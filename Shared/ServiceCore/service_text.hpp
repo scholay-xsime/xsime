@@ -25,6 +25,8 @@ std::string ServerNote(bool chinese);
 std::string ServerPlaceholder();
 /// Said for an address that cannot be used.
 std::string ServerInvalid(bool chinese);
+/// Said for an address on the user's own network where the platform reaches it only by HTTPS.
+std::string ServerNeedsHttps(bool chinese);
 /// Asked before the address changes while someone is signed in.
 std::string ServerChangeWarning(bool chinese);
 std::string ServerSave(bool chinese);
