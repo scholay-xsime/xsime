@@ -86,8 +86,10 @@ TEST(service, AddressVectors) {
         const std::string plain = entry.value("plain", "");
         CHECK_EQ_MSG(!plain.empty(), origin.rfind("http://", 0) == 0, input);
         using service_address::PlainHttp;
-        for (const auto& [rule, taken] : {std::pair{PlainHttp::kThisDevice, plain.empty() || plain == "device"}, std::pair{PlainHttp::kNever, plain.empty()}}) {
-            if (taken) CHECK_EQ_MSG(service_address::Normalize(input, rule), origin, input);
+        for (const auto& one : {std::pair{PlainHttp::kThisDevice, plain.empty() || plain == "device"}, std::pair{PlainHttp::kNever, plain.empty()}}) {
+            // Not a structured binding: the checks capture, and C++17 cannot capture one.
+            const PlainHttp rule = one.first;
+            if (one.second) CHECK_EQ_MSG(service_address::Normalize(input, rule), origin, input);
             else CHECK_EQ_MSG(CODE(service_address::Normalize(input, rule)), "address_needs_https", input);
         }
     }
