@@ -19,6 +19,7 @@ enum AccountAction: Hashable {
     case signIn, retry, manageInBrowser, signOut, deleteAccount, changeServer
     case useBuiltInAI, showPrivacyNotice, setImprovement(Bool), forgetConversations, reportAnswer
     case rename, pair, allowPairing, declinePairing, closePairing, showProtection
+    case setClipboardFetch(Bool)
     case remove(DeviceID, name: String)
     case setSync(Bool), resetSync, clearSync, explainSync
 }
@@ -231,8 +232,12 @@ extension AccountPage {
                 .row(AccountRow(symbol: "paperplane", title: Self.when(transfer.createdAt), value: DeviceLinkText.transfer(transfer, chinese: true)))
             }
         }
+        // Off until the user turns it on, and kept on this Mac only.
+        let fetch = source.clipboardFetch.isAllowed
         items += [
             .heading("传文字"),
+            .row(AccountRow(symbol: "doc.on.clipboard", title: DeviceLinkText.clipboardSwitch(chinese: true),
+                            control: .toggle(isOn: fetch, action: .setClipboardFetch(!fetch), isEnabled: !working))),
             .row(AccountRow(symbol: "lock", title: "文字怎样保护", control: .button(AccountButton(title: "查看说明…", action: .showProtection)))),
         ]
         return items

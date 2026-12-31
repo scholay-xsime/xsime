@@ -80,6 +80,9 @@ extension MacAccount {
             guard await ask(question) != nil else { return }
             await link.remove(device)
         case .showProtection: await tell("文字怎样保护", DeviceLinkText.protection(chinese: true), ask)
+        case .setClipboardFetch(let isOn):
+            objectWillChange.send()
+            clipboardFetch.isAllowed = isOn
 
         case .setSync(let isOn): await link.setSync(isOn)
         case .explainSync: await tell("怎样同步和保护", DeviceLinkText.syncExplanation(chinese: true), ask)

@@ -742,6 +742,7 @@ jobs:
             user-lexicon-smoke
             built-in-ai-smoke
             account-smoke
+            clipboard-fetch-smoke
           )
           for smoke in "${SMOKES[@]}"; do
             echo "::group::$smoke"

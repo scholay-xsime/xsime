@@ -108,12 +108,15 @@ final class AccountPreview {
     let selection: AITextConnectorSelectionStore
     let catalog: AIProviderProfileCatalogStore
     let surroundings = Surroundings()
+    /// The Mac's clipboard for the phone: a pasteboard of this preview's own, never the user's.
+    let clipboard: MacClipboardFetch
+    let pasteboard = NSPasteboard(name: NSPasteboard.Name("org.scholay.rimes.account-preview-\(UUID().uuidString)"))
     private let defaults: UserDefaults
     private let suite = "account-preview-\(UUID().uuidString)"
     private let folder = FileManager.default.temporaryDirectory.appendingPathComponent("RIMES-account-preview-\(UUID().uuidString)", isDirectory: true)
 
     /// What the account finds on this Mac beside itself.
-    final class Surroundings {
+    final class Surroundings: @unchecked Sendable {
         /// Whether the text AI this Mac starts with has been set up.
         var usesDefaultAI = false
         /// Whether there is an app for what is opened.
@@ -121,19 +124,40 @@ final class AccountPreview {
         var opened: [URL] = []
         /// What was kept as the user's own server, in order: nil for the official service.
         var keptAddresses: [String?] = []
+        /// What the Mac told its user about a phone that fetched the clipboard.
+        var notices: [String] = []
+        /// How often the pasteboard was looked at for a phone.
+        var pasteboardReads = 0
+        /// What the Capsule's clipboard history holds, the newest first.
+        var clipboardHistory: [DeviceClipboardItem] = []
+        /// A password is being typed, or the screen is locked.
+        var isProtected = false
+        /// What was written to the log about that, from whatever thread.
+        private let lock = NSLock()
+        private var lines: [String] = []
+        var log: [String] { lock.withLock { lines } }
+        func addLog(_ line: String) { lock.withLock { lines.append(line) } }
     }
 
     init(isMember: Bool, inbox: MacDeviceInbox? = nil, phoneInbox: DeviceTextInbox? = nil,
          settings: SyncedSettingsSource? = nil, phoneSettings: SyncedSettingsSource? = nil) {
         site.setMember(isMember)
-        demo = DeviceLinkDemo(isMember: isMember, computerInbox: inbox, phoneInbox: phoneInbox, computerSettings: settings, phoneSettings: phoneSettings)
         defaults = UserDefaults(suiteName: suite)!
+        clipboard = MacClipboardFetch(defaults: defaults,
+                                      pasteboard: { [pasteboard, surroundings] in
+                                          surroundings.pasteboardReads += 1
+                                          return pasteboard
+                                      },
+                                      history: { [surroundings] in surroundings.clipboardHistory }, isProtected: { [surroundings] in surroundings.isProtected },
+                                      notice: { [surroundings] in surroundings.notices.append($0) }, log: { [surroundings] in surroundings.addLog($0) })
+        demo = DeviceLinkDemo(isMember: isMember, computerInbox: inbox, phoneInbox: phoneInbox, computerSettings: settings, phoneSettings: phoneSettings,
+                              computerClipboard: clipboard)
         selection = AITextConnectorSelectionStore(defaults: defaults)
         catalog = AIProviderProfileCatalogStore(rootDirectory: folder, legacyConfigurationStore: OpenAICompatibleConfigurationStore(rootDirectory: folder))
         source = MacAccount(
             account: ServiceAccountModel(account: ServiceAccount(store: site, transport: site), address: AccountPreviewSite.address, deviceName: "书房的 Mac",
                                          saveAddress: { [surroundings] in surroundings.keptAddresses.append($0) }),
-            devices: demo.computer, inbox: inbox, selection: selection, catalog: catalog,
+            devices: demo.computer, inbox: inbox, clipboardFetch: clipboard, selection: selection, catalog: catalog,
             usesDefaultAI: { [surroundings] in surroundings.usesDefaultAI },
             browser: { page, _ in
                 // What the site's page answers with once the user has signed in.
@@ -169,6 +193,7 @@ final class AccountPreview {
     }
 
     func remove() {
+        pasteboard.releaseGlobally()
         defaults.removePersistentDomain(forName: suite)
         try? FileManager.default.removeItem(at: folder)
     }
@@ -254,6 +279,11 @@ func renderAccountPages(to directory: String) async -> Bool {
             isFine = await preview.fallBehind() && isFine
             if let phone = preview.demo.computer.state.phones.first { _ = try? await preview.demo.computer.link.send("一段文字", to: phone.id) }
         }
+    }
+    await render("devices-clipboard-fetch-on", .devices) { preview in
+        await preview.demo.pair()
+        await preview.demo.computer.link.loadDevices()
+        await preview.source.perform(.setClipboardFetch(true), ask: { _ in nil })
     }
     await render("devices-unavailable", .devices, isMember: false) { preview in
         await preview.demo.cloud.setUnavailable(true)

@@ -270,6 +270,17 @@ final class ClipboardHistoryWindowController: NSObject, NSWindowDelegate {
         }
     }
 
+    /// The latest complete texts of the history, the newest first, for a phone of the user's
+    /// that fetches this Mac's clipboard. None while the history is off or its content is shielded.
+    @MainActor
+    func recentTexts(limit: Int) -> [(text: String, copiedAt: Date)] {
+        guard captureEnabled else { return [] }
+        let texts = historyModel.items.lazy
+            .filter { ($0.kind == .text || $0.kind == .link) && $0.textCompleteness == .complete }
+            .compactMap { item in item.canonicalText.map { (text: $0, copiedAt: item.capturedAt) } }
+        return Array(texts.prefix(max(0, limit)))
+    }
+
     private override init() {
         let defaults = UserDefaults.standard
         if defaults.object(forKey: Key.captureEnabled) == nil {

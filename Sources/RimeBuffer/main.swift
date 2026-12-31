@@ -954,6 +954,10 @@ if CommandLine.arguments.contains("scholay-academic-smoke") {
 if CommandLine.arguments.contains("built-in-ai-e2e") {
     exit(runBuiltInAIEndToEnd() ? 0 : 1)
 }
+if CommandLine.arguments.contains("clipboard-fetch-smoke") {
+    Task { @MainActor in exit(await runClipboardFetchSmokeTest() ? 0 : 1) }
+    RunLoop.main.run()
+}
 if CommandLine.arguments.contains("account-smoke") {
     Task { @MainActor in exit(await runAccountSmokeTest() ? 0 : 1) }
     RunLoop.main.run()
