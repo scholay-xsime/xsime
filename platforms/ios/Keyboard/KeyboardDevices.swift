@@ -179,6 +179,17 @@ import UIKit
         }
     }
 
+    // MARK: A computer's clipboard
+
+    /// Asks one of the user's computers for the text on its clipboard, and waits for its answer for
+    /// about eight seconds. Only for the user's own tap on 取剪贴板: nothing else may call this. What
+    /// comes back is handed over and kept nowhere.
+    func clipboard(of computer: Computer) async -> Result<[DeviceClipboardItem], DeviceClipboardFailure> {
+        guard let link = model?.link else { return .failure(.signedOut) }
+        do { return .success(try await Self.keepingAwake { try await link.requestClipboard(from: computer.id) }) }
+        catch { return .failure(error as? DeviceClipboardFailure ?? .storage) }
+    }
+
     // MARK: Staying awake
 
     /// iOS suspends a keyboard as soon as it is put away. This asks for the time to finish what the

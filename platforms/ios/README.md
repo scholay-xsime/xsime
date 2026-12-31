@@ -119,6 +119,18 @@ separate access requirements described below.
   holding it picks the computer. Return goes on inserting: a tap for one block, a hold for all.
   Buffer settings (the gear of the tools column, or a hold on the tool key or on the
   Buffer's switch) hold explicit source insertion, 存进胶囊 (keep the text as a note) and Clear.
+- 信箱 › 电脑 lists each paired computer as a row with two actions. 发送 sends what
+  is in the Buffer, as the plane key does. 取剪贴板 asks that computer once for the
+  text on its clipboard (`DeviceLink.requestClipboard`, see
+  `docs/architecture/clipboard-fetch.md`): only on that tap, never when the page
+  opens, on a timer or again after a failure. The button shows a spinner while the
+  answer is on its way (about 8 s at most). Up to 10 texts are listed under the
+  computer, one line each with the time where the computer knows it; a tap follows
+  the Buffer's switch and a hold offers the other way and 存进胶囊. Otherwise one
+  line says why there are none, in the contract's words. The list is in memory
+  only: it is dropped when the page is left, the panel closes or the keyboard goes
+  away, and an answer that comes after that is dropped too. It needs Full Access,
+  a sign-in and a membership, like sending. The app has no such page.
 - 胶囊 › 笔记 (Notes): texts the user keeps to use again, on this iPhone only and
   never sent anywhere. One file a note (`<uuid>.note`: a JSON line with id, title,
   excerpt, created and updated, then the text) in `capsule-notes-v1` of the App
