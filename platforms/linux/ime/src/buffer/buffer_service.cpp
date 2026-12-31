@@ -627,7 +627,7 @@ bool BufferService::Generate() {
         if (ImageMode()) {
             derived_.Cancel();
             const bool accepted = start_image_ && start_image_(*request, configuration);
-            derived_error_ = accepted ? "" : "无法开始图片任务，请启用 Mailbox 收件箱后重试";
+            derived_error_ = accepted ? "" : "无法开始图片任务，请启用信箱收件箱后重试";
             Publish();
             return accepted;
         }

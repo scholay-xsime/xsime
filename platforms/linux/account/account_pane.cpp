@@ -312,7 +312,7 @@ void AccountPane::DrawBuiltInAI() {
         using Use = runtime::BuiltInAIUse;
         // The text plug-ins are downloads: on a new computer there is none.
         if (use_ == Use::NoPlugin)
-            Add(box_, Entry("文本 AI", "先安装一个 AI 插件，就能在 Buffer 里使用", "", {notice, Action("去安装…", [open = host_.open_plugins] { open(); })}));
+            Add(box_, Entry("文本 AI", "先安装一个 AI 插件，就能在缓冲区里使用", "", {notice, Action("去安装…", [open = host_.open_plugins] { open(); })}));
         else
             Add(box_, Entry("文本 AI", use_ == Use::Used ? "正在使用" : "", "可以在“连接器”页改用别的 Provider",
                             {notice, use_ == Use::Used ? nullptr : Action("用作文本 AI", [this] { host_.use_built_in(); Redraw(); })}));

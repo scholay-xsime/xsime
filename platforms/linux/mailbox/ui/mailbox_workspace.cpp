@@ -5,6 +5,7 @@
 #include "chat_jobs.hpp"
 #include "clipboard_desktop.hpp"
 #include "desktop.hpp"
+#include "host_rail.hpp"
 #include "inbox_actions.hpp"
 #include "launcher_client.hpp"
 #include "mail_workspace.hpp"
@@ -220,9 +221,6 @@ void ApplyTheme(const std::string& requested, GtkWidget* root) {
         ".mailbox-composer textview, .mailbox .mailbox-composer text { background: " +
         c("sidebar") +
         "; }"
-        ".mailbox .mailbox-brand { font-size: 22px; font-weight: 600; color: " +
-        c("accent") +
-        "; }"
         ".mailbox .mailbox-heading { font-size: 16px; font-weight: 600; } .mailbox "
         ".mailbox-list-title { font-size: 19px; font-weight: 600; }"
         ".mailbox .mailbox-source, .mailbox .mailbox-hint { font-size: 11px; color: " +
@@ -242,20 +240,6 @@ void ApplyTheme(const std::string& requested, GtkWidget* root) {
         "background: " +
         c("selection") +
         "; }"
-        ".mailbox button.mailbox-nav { background: transparent; border: 0; border-radius: 8px; "
-        "padding: 0; }"
-        ".mailbox button.mailbox-nav label { font-size: 11px; color: " +
-        c("secondary") +
-        "; }"
-        ".mailbox button.mailbox-nav.selected { background: " +
-        c("selection") +
-        "; } .mailbox button.mailbox-nav.selected label, .mailbox button.mailbox-nav.selected "
-        ".glyph { color: " +
-        c("accent") +
-        "; font-weight: 600; }"
-        ".mailbox .mailbox-badge { background: " +
-        c("accent") + "; color: " + c("background") +
-        "; border-radius: 7px; font-size: 9px; font-weight: 600; }"
         ".mailbox button.mailbox-list-row { background: transparent; border: 0; padding: 0; "
         "border-radius: 7px; margin: 3px 7px; }"
         ".mailbox button.mailbox-list-row.selected { background: " +
@@ -303,10 +287,6 @@ void ApplyTheme(const std::string& requested, GtkWidget* root) {
         ".mailbox .mailbox-side viewport { background: " +
         c("sidebar") +
         "; }"
-        ".mailbox button.mailbox-nav label.mailbox-badge, .mailbox button.mailbox-nav.selected "
-        "label.mailbox-badge { font-size: 9px; color: " +
-        c("background") +
-        "; }"
         ".mailbox .mailbox-placeholder { font-size: 14px; color: " +
         c("tertiary") +
         "; }"
@@ -317,7 +297,7 @@ void ApplyTheme(const std::string& requested, GtkWidget* root) {
     if (!gtk_css_provider_load_from_data(provider, (css + details).c_str(), -1, &error)) {
         g_clear_error(&error);
         g_object_unref(provider);
-        throw std::runtime_error("Mailbox 主题无法加载");
+        throw std::runtime_error("信箱主题无法加载");
     }
     auto* old = static_cast<GtkCssProvider*>(g_object_get_data(G_OBJECT(root), "mailbox-css"));
     if (old)
@@ -354,16 +334,15 @@ struct Workspace::Impl {
     std::vector<std::pair<GtkWidget*, bool>> message_actions;
     std::deque<std::function<void()>> previews;
     bool preview_running = false;
-    GtkWidget *window, *root_view, *rail, *navigation, *content, *overlay, *layout, *side, *main,
+    GtkWidget *window, *root_view, *content, *overlay, *layout, *side, *main,
         *index, *search, *filters, *heading, *source, *toolbar, *transcript, *composer, *hint,
         *send, *feedback, *scrim, *placeholder;
-    GtkWidget *badge = nullptr, *mail_badge = nullptr;
+    std::unique_ptr<HostRail> rail;
     std::unique_ptr<CompletionToast> toast;
     std::unique_ptr<account::PhoneSending> phones;
     std::unique_ptr<TerminalWorkspace> terminal;
     std::unique_ptr<MailWorkspace> mail;
     std::map<std::string, std::string> notified;
-    std::map<std::string, GtkWidget*> nav;
     std::map<std::string, std::string> grants, selections, drafts, queries, filter_values;
     std::map<std::string, std::uint64_t> draft_revisions;
     std::map<std::string, std::optional<bool>> sidebar_preferences;
@@ -385,7 +364,7 @@ struct Workspace::Impl {
         window = fixture ? gtk_offscreen_window_new()
                  : app   ? gtk_application_window_new(app)
                          : gtk_window_new(GTK_WINDOW_TOPLEVEL);
-        gtk_window_set_title(GTK_WINDOW(window), "Mailbox");
+        gtk_window_set_title(GTK_WINDOW(window), "信箱");
         gtk_window_set_role(GTK_WINDOW(window), "xsime-mailbox");
         gtk_window_set_default_size(GTK_WINDOW(window), Metric("defaultWidth"),
                                     Metric("defaultHeight"));
@@ -395,29 +374,12 @@ struct Workspace::Impl {
         gtk_window_set_geometry_hints(GTK_WINDOW(window), nullptr, &minimum, GDK_HINT_MIN_SIZE);
         root_view = Named(Class(Row(0), "mailbox"), "mailbox-root");
         gtk_container_add(GTK_CONTAINER(window), root_view);
-        rail = Class(Column(20), "mailbox-side");
-        gtk_widget_set_size_request(rail, Metric("railWidth"), -1);
-        Add(root_view, rail);
-        auto* rail_inner = Column(20);
-        gtk_container_set_border_width(GTK_CONTAINER(rail_inner), 8);
-        gtk_widget_set_margin_top(rail_inner, 8);
-        gtk_widget_set_margin_bottom(rail_inner, 4);
-        Add(rail, rail_inner, true);
-        auto* brand = Label("M", "mailbox-brand");
-        gtk_label_set_xalign(GTK_LABEL(brand), 0.5);
-        Add(rail_inner, brand);
-        navigation = Column(8);
-        Add(rail_inner, navigation);
-        Add(rail_inner, gtk_label_new(""), true);
-        auto* settings = IconButton("slider.horizontal.3", "管理 Mailbox 插件", [this] {
-            LauncherCall("Open", "settings", nullptr, [life = alive, this](Json result) {
-                if (life->load() && !result.value("ok", false))
-                    Notice(result.value("message", "无法打开设置"));
-            });
-        });
-        gtk_widget_set_halign(settings, GTK_ALIGN_CENTER);
-        gtk_widget_set_size_request(settings, 28, 28);
-        Add(rail_inner, settings);
+        // The places on top, the modules of 信箱 below them, their content to the right.
+        rail = std::make_unique<HostRail>(Host::Mailbox, [this](const std::string& name) { SelectModule(name); },
+                                          [life = alive, this](const std::string& message) {
+                                              if (life->load()) Notice(message);
+                                          });
+        Add(root_view, Class(rail->Widget(), "mailbox-side"));
         content = Column(0);
         Add(root_view, content, true);
         BuildMessages();
@@ -437,6 +399,7 @@ struct Workspace::Impl {
         gtk_widget_hide(mail->Widget());
         Add(content, mail->Widget(), true);
         ApplyTheme(theme, root_view);
+        rail->SetTheme(theme);
         g_signal_connect(window, "delete-event",
                          G_CALLBACK(+[](GtkWidget*, GdkEvent*, gpointer p) -> gboolean {
                              static_cast<Impl*>(p)->Hide();
@@ -763,69 +726,25 @@ struct Workspace::Impl {
         ComposerState();
     }
     void RenderNavigation() {
-        Clear(navigation);
-        nav.clear();
-        badge = mail_badge = nullptr;
-        for (const auto& name : {"terminal", "chat", "inbox", "mail"}) {
-            if (!grants.count(name))
-                continue;
-            auto* button = Button("", [this, name] { SelectModule(name); }, "mailbox-nav");
-            Named(button, ("mailbox-nav-" + std::string(name)).c_str());
-            gtk_container_remove(GTK_CONTAINER(button), gtk_bin_get_child(GTK_BIN(button)));
-            auto* face = gtk_overlay_new();
-            auto* column = Column(5);
-            gtk_widget_set_margin_top(column, 8);
-            gtk_widget_set_margin_bottom(column, 7);
-            auto* icon = Icon(ModuleContract(name).at("symbol"), 18);
-            gtk_widget_set_halign(icon, GTK_ALIGN_CENTER);
-            Add(column, icon);
-            auto* label = Label(Caption(name));
-            gtk_label_set_xalign(GTK_LABEL(label), 0.5);
-            Add(column, label);
-            gtk_container_add(GTK_CONTAINER(face), column);
-            if (std::string(name) == "inbox" || std::string(name) == "mail") {
-                auto* count = Class(Label(""), "mailbox-badge");
-                gtk_label_set_xalign(GTK_LABEL(count), 0.5);
-                gtk_widget_set_size_request(count, 16, 14);
-                gtk_widget_set_halign(count, GTK_ALIGN_END);
-                gtk_widget_set_valign(count, GTK_ALIGN_START);
-                gtk_widget_set_margin_top(count, 5);
-                gtk_overlay_add_overlay(GTK_OVERLAY(face), count);
-                (std::string(name) == "inbox" ? badge : mail_badge) = count;
-            }
-            gtk_container_add(GTK_CONTAINER(button), face);
-            gtk_widget_set_size_request(button, Metric("navigationWidth"),
-                                        Metric("navigationHeight"));
-            atk_object_set_name(gtk_widget_get_accessible(button), Caption(name).c_str());
-            Add(navigation, button);
-            nav[name] = button;
-        }
-        gtk_widget_show_all(navigation);
+        std::vector<HostRail::Page> pages;
+        for (const auto& name : {"terminal", "chat", "inbox", "mail"})
+            if (grants.count(name))
+                pages.push_back({name, Caption(name), ModuleContract(name).at("symbol"),
+                                 "mailbox-nav-" + std::string(name)});
+        rail->SetPages(pages);
         UpdateNavigation();
     }
     void UpdateNavigation() {
-        for (const auto& pair : nav) {
-            auto* context = gtk_widget_get_style_context(pair.second);
-            if (pair.first == module)
-                gtk_style_context_add_class(context, "selected");
-            else
-                gtk_style_context_remove_class(context, "selected");
+        rail->Select(module);
+        if (grants.count("inbox")) {
+            const auto count = Unread(state);
+            rail->Badge("inbox", count > 9 ? "9+" : count ? std::to_string(count) : "",
+                        count ? "收件，" + std::to_string(count) + " 条未读" : "收件");
         }
-        if (badge) {
-            auto count = Unread(state);
-            auto title = count > 9 ? "9+" : std::to_string(count);
-            gtk_label_set_text(GTK_LABEL(badge), title.c_str());
-            gtk_widget_set_visible(badge, count > 0);
-            auto label = count ? "收件，" + std::to_string(count) + " 条未读" : "收件";
-            atk_object_set_name(gtk_widget_get_accessible(nav.at("inbox")), label.c_str());
-        }
-        if (mail_badge && mail) {
+        if (grants.count("mail") && mail) {
             const auto count = mail->UnreadCount();
-            const auto title = count > 9 ? "9+" : std::to_string(count);
-            gtk_label_set_text(GTK_LABEL(mail_badge), title.c_str());
-            gtk_widget_set_visible(mail_badge, count > 0);
-            const auto label = count ? "邮箱，" + std::to_string(count) + " 封未读" : std::string("邮箱");
-            atk_object_set_name(gtk_widget_get_accessible(nav.at("mail")), label.c_str());
+            rail->Badge("mail", count > 9 ? "9+" : count ? std::to_string(count) : "",
+                        count ? "邮箱，" + std::to_string(count) + " 封未读" : "邮箱");
         }
     }
     void SelectModule(const std::string& requested, bool mark_read = true) {
@@ -1003,7 +922,7 @@ struct Workspace::Impl {
                                        "型、上下文和草稿。"
                     : module == "terminal"
                         ? "终端运行组件尚未可用。"
-                        : "从终端收取产物，接收 Buffer 生成的图片，\n或查看已连接来源推送的消息。",
+                        : "从终端收取产物，接收缓冲区生成的图片，\n或查看已连接来源推送的消息。",
                     "mailbox-secondary"));
             Add(transcript, Pad(welcome));
         } else {
@@ -1075,12 +994,12 @@ struct Workspace::Impl {
                         Add(actions, MessageAction("doc.on.doc", "复制", id, "copy",
                                                    [this, message] { CopyMessage(message); }));
                         Add(actions, MessageAction(
-                                         "text.badge.plus", "加入 Buffer", id, "buffer",
+                                         "text.badge.plus", "加入缓冲区", id, "buffer",
                                          [this, id] { JoinBuffer(id); }, !review || pending));
                         AddPhone(actions, *thread, message);
                     }
                     Add(actions,
-                        MessageAction("archivebox", "存入 Capsule", id, "capsule", [this, id] {
+                        MessageAction("archivebox", "存入胶囊", id, "capsule", [this, id] {
                             auto duplicate = std::make_shared<bool>(false);
                             Mutate(
                                 [id, duplicate](Store& store, const Json& row) {
@@ -1090,8 +1009,8 @@ struct Workspace::Impl {
                                                                id, destination);
                                 },
                                 [this, duplicate] {
-                                    Notice(*duplicate ? "Capsule 中已有这份内容"
-                                                      : "已存入 Capsule");
+                                    Notice(*duplicate ? "胶囊中已有这份内容"
+                                                      : "已存入胶囊");
                                 });
                         }));
                     if (pending)
@@ -1322,7 +1241,7 @@ struct Workspace::Impl {
                                         GTK_BUTTONS_NONE, "%s", "删除这个会话？");
         gtk_message_dialog_format_secondary_text(
             GTK_MESSAGE_DIALOG(dialog), "%s",
-            "会话及其原始附件将被删除，已存入 Capsule 的副本会保留。");
+            "会话及其原始附件将被删除，已存入胶囊的副本会保留。");
         gtk_dialog_add_buttons(GTK_DIALOG(dialog), "取消", GTK_RESPONSE_CANCEL, "删除",
                                GTK_RESPONSE_ACCEPT, nullptr);
         auto callback = new std::function<void(int)>([this, row](int response) {
@@ -1995,6 +1914,7 @@ struct Workspace::Impl {
                     if (theme != next_theme) {
                         theme = next_theme;
                         ApplyTheme(theme, root_view);
+                        rail->SetTheme(theme);
                     }
                     if (first && !prefs.empty()) {
                         width =
@@ -2016,7 +1936,7 @@ struct Workspace::Impl {
                         gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(composer)),
                                                  "", 0);
                         restoring = false;
-                        gtk_label_set_text(GTK_LABEL(heading), "Mailbox 插件已停用");
+                        gtk_label_set_text(GTK_LABEL(heading), "信箱插件已停用");
                         gtk_label_set_text(GTK_LABEL(source), "打开左下角的插件管理，启用工作区。");
                         Clear(toolbar);
                         Revoke();
@@ -2034,7 +1954,7 @@ struct Workspace::Impl {
                         }
                     }
                     if (!ok && !storage_busy)
-                        Notice("Mailbox 数据无法读取，原文件已保留。请检查文件或恢复备份后重试。");
+                        Notice("信箱数据无法读取，原文件已保留。请检查文件或恢复备份后重试。");
                     else if (!prefs_ok)
                         Notice("窗口偏好无法读取；会话内容不受影响，原偏好已保留。");
                     ComposerState();
@@ -2160,7 +2080,7 @@ bool Workspace::NotifyCompleted(const std::string& id) {
         const auto count = Unread(host.state);
         const auto& source = row.at("source");
         const auto kind = source.value("kind", "");
-        std::string label = count > 1 ? "Mailbox 有 " + std::to_string(count) + " 条新消息 · 点击查看" :
+        std::string label = count > 1 ? "信箱有 " + std::to_string(count) + " 条新消息 · 点击查看" :
             FromDevice(source) ? "收到来自“" + source.value("displayName", "") + "”的文字 · 点击查看" :
             source.value("displayName", "Mailbox") +
             (kind == "codexCLI" || kind == "claudeCodeCLI" || kind == "openAICompatible" ? " 已回复 · 点击查看" : " 发来新消息 · 点击查看");
@@ -2182,6 +2102,7 @@ void Workspace::Fixture(Snapshot state, const std::string& theme, const std::str
     impl_->LoadChatModels(runtime::ConfigurationStore::Defaults());
     impl_->theme = theme;
     ApplyTheme(theme, impl_->root_view);
+    impl_->rail->SetTheme(theme);
     impl_->ready = impl_->storage_available = true;
     impl_->grants = {{"terminal", "fixture"}, {"chat", "fixture"}, {"inbox", "fixture"}};
     impl_->RenderNavigation();

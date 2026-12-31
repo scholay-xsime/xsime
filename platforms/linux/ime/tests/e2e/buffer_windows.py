@@ -29,7 +29,7 @@ import ai_http_fixture  # noqa: E402
 from real_desktop import Desktop, Failure, ScreenSaver  # noqa: E402
 
 UI, HOST = "rimes-buffer", "rimes-gtk-host"
-WINDOW = "^XSIME Buffer$"
+WINDOW = "^XSIME 缓冲区$"
 AI, STREAM = "builtin.openai-compatible", "builtin.stream-input"
 SEND, COPY, EDIT, PASTE, GENERATE, STOP = "发送下一块", "复制结果", "返回编辑", "导入剪贴板", "生成结果", "停止生成"
 
@@ -470,7 +470,7 @@ def shortcut(desk, _service):
     desk.gone()
     for identity in ("builtin.capsule.notes", "builtin.mailbox.inbox", "builtin.music"):
         desk.plugin(identity)
-    for action, title in (("capsule", "^XSIME Capsule$"), ("mailbox", "Mailbox"), ("settings", "^XSIME 设置$"), ("music", "电音演奏")):
+    for action, title in (("capsule", "^XSIME 胶囊$"), ("mailbox", "^信箱$"), ("settings", "^XSIME 设置$"), ("music", "电音演奏")):
         desk.wait(lambda: json.loads(desk.run("rimes-launch", action))["ok"], f"{action} was refused")
         window = desk.window(title)
         if action == "capsule":
@@ -481,6 +481,32 @@ def shortcut(desk, _service):
         desk.wait(lambda: desk.focus()[1] == window, f"{title} was not raised")
         require(desk.windows(title) == [window], f"{title} opened twice")
         desk.activate(desk.host_window)
+
+
+def places(desk, _service):
+    """From the menu of the Buffer to 信箱, and from the left column of each window on to the next one."""
+    for identity in ("builtin.capsule.notes", "builtin.mailbox.inbox"):
+        desk.plugin(identity)
+    desk.host()
+    desk.open()
+    desk.click(UI, "缓冲区功能")
+    desk.picture("places-buffer")
+    desk.click(UI, "信箱", "menu item")
+    mailbox = desk.window("^信箱$")
+    desk.wait(lambda: desk.focus()[1] == mailbox, "信箱 is not in front")
+    desk.picture("places-mailbox")
+    desk.click("rimes-mailbox", "打开设置", "push button")
+    settings = desk.window("^XSIME 设置$")
+    desk.wait(lambda: desk.focus()[1] == settings, "设置 is not in front")
+    desk.picture("places-settings")
+    desk.click("rimes-settings", "打开信箱", "push button")
+    desk.wait(lambda: desk.focus()[1] == mailbox, "信箱 was not raised")
+    require(desk.windows("^信箱$") == [mailbox], "信箱 opened twice")
+    desk.activate(settings)
+    desk.click("rimes-settings", "打开胶囊", "push button")
+    desk.window("^XSIME 胶囊$")
+    desk.picture("places-capsule")
+    desk.activate(desk.host_window)
 
 
 def position(desk, service):
@@ -507,7 +533,7 @@ def position(desk, service):
     desk.wait(lambda: desk.frame(window) == moved, lambda: f"opened at {desk.frame(window)}, not {moved}")
 
 
-PARTS = {part.__name__: part for part in (typing, generation, errors, killed, auto_send, stream, switching, shortcut, position)}
+PARTS = {part.__name__: part for part in (typing, generation, errors, killed, auto_send, stream, switching, shortcut, places, position)}
 
 
 def main():

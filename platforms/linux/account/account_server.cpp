@@ -40,7 +40,7 @@ const char* Words(DeviceInbox::Obstacle obstacle) {
     switch (obstacle) {
     case Obstacle::SwitchedOff: return "“收件”关着，有新的文字在等。在“插件”里打开就会收到。";
     case Obstacle::ManyWait: return "收件里待处理的太多，有新的文字在等。看过、处理或删除几条就会收到。";
-    case Obstacle::Full: return "Mailbox 满了，有新的文字在等。删除几条就会收到。";
+    case Obstacle::Full: return "信箱满了，有新的文字在等。删除几条就会收到。";
     case Obstacle::None: break;
     }
     return "";

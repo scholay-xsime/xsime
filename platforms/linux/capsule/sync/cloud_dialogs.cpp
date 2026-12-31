@@ -18,7 +18,7 @@ int Dialogs::Run(GtkWidget* dialog) {
 }
 std::optional<std::string> Dialogs::ChooseFolder() {
     if (asking_) return std::nullopt;
-    auto* dialog = gtk_file_chooser_dialog_new("选择 Capsule 云端同步文件夹", parent_,
+    auto* dialog = gtk_file_chooser_dialog_new("选择胶囊云端同步文件夹", parent_,
         GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER, "取消", GTK_RESPONSE_CANCEL, "使用此文件夹", GTK_RESPONSE_ACCEPT, nullptr);
     auto* chooser = GTK_FILE_CHOOSER(dialog);
     gtk_file_chooser_set_local_only(chooser, TRUE);
@@ -42,7 +42,7 @@ std::optional<std::string> Dialogs::ChooseFolder() {
 }
 Dialogs::Manage Dialogs::AskManage() {
     if (asking_) return Manage::Cancel;
-    auto* dialog = Question(parent_, GTK_MESSAGE_QUESTION, "管理 Capsule 云端同步",
+    auto* dialog = Question(parent_, GTK_MESSAGE_QUESTION, "管理胶囊云端同步",
         "关闭只会停止自动同步，不会删除本机或云端文件夹中的内容。密码、Skills 路径与主密钥始终保留在本机。");
     gtk_dialog_add_buttons(GTK_DIALOG(dialog), "取消", GTK_RESPONSE_CANCEL, "关闭同步", 1, "更换文件夹…", 2, nullptr);
     const int response = Run(dialog);
@@ -51,7 +51,7 @@ Dialogs::Manage Dialogs::AskManage() {
 }
 bool Dialogs::ConfirmOff() {
     if (asking_) return false;
-    auto* dialog = Question(parent_, GTK_MESSAGE_QUESTION, "停用 Capsule 云端自动同步？",
+    auto* dialog = Question(parent_, GTK_MESSAGE_QUESTION, "停用胶囊云端自动同步？",
         "这只会移除本机同步配置，不会删除本机或云端文件夹中的内容。");
     gtk_dialog_add_buttons(GTK_DIALOG(dialog), "取消", GTK_RESPONSE_CANCEL, "停用同步", GTK_RESPONSE_ACCEPT, nullptr);
     const bool confirmed = Run(dialog) == GTK_RESPONSE_ACCEPT;

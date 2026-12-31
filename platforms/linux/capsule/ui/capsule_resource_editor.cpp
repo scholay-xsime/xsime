@@ -93,7 +93,7 @@ struct ResourceEditor::Impl {
         gtk_widget_set_name(file_copy, "capsule-resource-copy");
         Add(row, file_copy);
         Field(form, "ABSOLUTE PATH", row);
-        import = gtk_check_button_new_with_label("保存附件副本（仅文件，随 Capsule 备份）");
+        import = gtk_check_button_new_with_label("保存附件副本（仅文件，随胶囊备份）");
         gtk_widget_set_name(import, "capsule-resource-import");
         reference_form = Column(10);
         Add(form, reference_form);

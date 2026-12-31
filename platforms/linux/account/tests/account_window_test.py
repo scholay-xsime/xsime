@@ -135,7 +135,7 @@ def signing_in(account):
 def a_new_computer(account):
     """No text plug-in is there yet: the page says so and leads to them, and 犀术AI is in use as soon as one is."""
     desk = account.desk
-    desk.shows(APP, "先安装一个 AI 插件，就能在 Buffer 里使用")
+    desk.shows(APP, "先安装一个 AI 插件，就能在缓冲区里使用")
     require("正在使用" not in desk.texts(APP), "it is said to be in use, and nothing asks it")
     account.picture("signed-in-new-computer")
     desk.click(APP, "去安装…")

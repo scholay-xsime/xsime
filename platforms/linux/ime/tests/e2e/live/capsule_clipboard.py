@@ -22,7 +22,7 @@ def scenario(desktop):
 
     desktop.open("alt+shift+c")
     rail = desktop.program("rimes-capsule")
-    rail.click(cls="rimes-tab", label="临时")
+    rail.click(cls="rimes-tab", label="剪贴板")
     rail.one(name="rimes-chrome")
 
     def counted(name):

@@ -31,7 +31,7 @@ with tempfile.TemporaryDirectory(prefix='xsime-mailbox-process-') as temporary:
     def command(*args, **kwargs):
         return subprocess.run(args, env=env, check=True, capture_output=True, text=True, timeout=8, **kwargs)
     def windows():
-        result = subprocess.run(['xdotool', 'search', '--onlyvisible', '--name', '^Mailbox$'], env=env,
+        result = subprocess.run(['xdotool', 'search', '--onlyvisible', '--name', '^信箱$'], env=env,
                                 capture_output=True, text=True, timeout=2)
         return result.stdout.split()
     def read(thread_id):
@@ -73,7 +73,7 @@ with tempfile.TemporaryDirectory(prefix='xsime-mailbox-process-') as temporary:
             wait(lambda: not windows(), 'window not hidden before receipt')
             before_notification = data.read_bytes()
             def toasts():
-                result = subprocess.run(['xdotool', 'search', '--onlyvisible', '--name', '^Mailbox 通知$'], env=env,
+                result = subprocess.run(['xdotool', 'search', '--onlyvisible', '--name', '^信箱通知$'], env=env,
                                         capture_output=True, text=True, timeout=2)
                 return result.stdout.split()
             command(binary, '--notify-thread', fixture['selectedImage'])

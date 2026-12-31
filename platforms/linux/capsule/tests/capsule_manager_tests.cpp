@@ -58,13 +58,13 @@ int main(int argc,char** argv) {
         auto layout=[&](int width,int height) {
             if(gtk_widget_get_allocated_width(window.Root())!=width || gtk_widget_get_allocated_height(window.Root())!=height) return false;
             const int list_width=std::clamp(static_cast<int>(width*0.24),170,286);
-            const int editor_x=142+list_width+27;
+            const int editor_x=74+list_width+27;
             auto bounds=[&](const char* name,int x,int y,int w,int h) {
                 GtkAllocation rect{};gtk_widget_get_allocation(get(name),&rect);
                 return rect.x==x && rect.y==y && rect.width==w && rect.height==h;
             };
-            return bounds("capsule-modules",14,56,118,height-86) &&
-                bounds("capsule-list",142,90,list_width,height-119) &&
+            return bounds("xsime-rail",0,0,64,height) &&
+                bounds("capsule-list",74,90,list_width,height-119) &&
                 bounds("capsule-editor",editor_x,56,width-editor_x-14,height-85);
         };
         auto contents=[&](const char* value){gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(body)),value,-1);};
@@ -308,7 +308,7 @@ int main(int argc,char** argv) {
             Check(gtk_widget_is_visible(find("capsule-resource-form")) && !gtk_widget_is_visible(find("capsule-body")),"resource uses note editor");
             Check(std::string(gtk_label_get_text(GTK_LABEL(citation)))==*FormatReference(reference.title,reference.reference,"gbt7714"),"resource citation preview drift");
             gtk_button_clicked(GTK_BUTTON(find("capsule-resource-citation-copy")));
-            auto* modules=gtk_bin_get_child(GTK_BIN(gtk_bin_get_child(GTK_BIN(find("capsule-modules")))));
+            auto* modules=find("xsime-rail-pages");
             const auto first=[&] {auto* rows=gtk_container_get_children(GTK_CONTAINER(modules)); auto* item=rows?rows->data:nullptr; g_list_free(rows); return item;};
             auto* pressed=first(); resource_ui.Apply(MakeSnapshot(resource_model));
             Check(pressed && first()==pressed,"a refresh replaced the button under the mouse");

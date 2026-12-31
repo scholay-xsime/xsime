@@ -288,7 +288,7 @@ struct MailWorkspace::Impl {
 
         stack = Named(gtk_stack_new(), "mail-pages");
         Add(main, stack, true);
-        auto* empty = Wrapped("选择一封邮件阅读。\n\n授权码只保存在系统密码库，邮件内容只有在你点「加入 Buffer」时才会进入 Buffer。",
+        auto* empty = Wrapped("选择一封邮件阅读。\n\n授权码只保存在系统密码库，邮件内容只有在你点「加入缓冲区」时才会进入缓冲区。",
                               "mailbox-secondary");
         gtk_widget_set_valign(empty, GTK_ALIGN_START);
         gtk_widget_set_margin_start(empty, 24);
@@ -561,7 +561,7 @@ struct MailWorkspace::Impl {
             Add(toolbar, Action("arrow.uturn.left", "回复", "mail-reply", [this] { ShowCompose(true, false); }, ready));
             Add(toolbar, Action("arrow.uturn.left", "全部回复", "mail-reply-all", [this] { ShowCompose(true, true); }, ready));
             Add(toolbar, Action("doc.on.doc", "复制", "mail-copy", [this] { Copy(); }, ready && !body->text.empty()));
-            Add(toolbar, Action("text.badge.plus", "加入 Buffer", "mail-buffer", [this] { AddToBuffer(); },
+            Add(toolbar, Action("text.badge.plus", "加入缓冲区", "mail-buffer", [this] { AddToBuffer(); },
                                 ready && !body->text.empty() && !receiving));
             if (body) {
                 std::string text = body->text.empty() ? "（这封邮件没有可显示的文字）" : body->text;
@@ -779,7 +779,7 @@ struct MailWorkspace::Impl {
         const auto body = store.Body(*message);
         if (!body || body->text.empty()) return;
         receiving = true;
-        Notice("正在加入 Buffer…");
+        Notice("正在加入缓冲区…");
         RenderDetail();
         auto life = alive;
         const std::string account = message->account_id, text = body->text;

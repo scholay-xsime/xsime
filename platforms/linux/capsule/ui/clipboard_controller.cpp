@@ -242,7 +242,7 @@ struct ClipboardController::Impl {
         // without data-control. It never enables a global history observer.
         gtk_clipboard_set_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD), text.data(),
                                text.size());
-        status("已交给当前窗口剪贴板；若切换应用后无法粘贴，请先聚焦 Capsule 再复制");
+        status("已交给当前窗口剪贴板；若切换应用后无法粘贴，请先聚焦胶囊再复制");
     }
 };
 ClipboardController::ClipboardController(Send send, Status status)

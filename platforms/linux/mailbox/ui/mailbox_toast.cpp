@@ -5,7 +5,7 @@ using namespace desktop;
 CompletionToast::CompletionToast(std::function<void(const std::string&)> open)
     : open_(std::move(open)) {
     window_ = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-    gtk_window_set_title(GTK_WINDOW(window_), "Mailbox 通知");
+    gtk_window_set_title(GTK_WINDOW(window_), "信箱通知");
     gtk_window_set_decorated(GTK_WINDOW(window_), FALSE);
     gtk_window_set_resizable(GTK_WINDOW(window_), FALSE);
     Class(window_, "mailbox-toast");
@@ -23,7 +23,7 @@ CompletionToast::CompletionToast(std::function<void(const std::string&)> open)
         },
         "mailbox-toast-button");
     gtk_widget_set_can_focus(button, FALSE);
-    atk_object_set_name(gtk_widget_get_accessible(button), "打开 Mailbox 查看新消息");
+    atk_object_set_name(gtk_widget_get_accessible(button), "打开信箱查看新消息");
     gtk_container_remove(GTK_CONTAINER(button), gtk_bin_get_child(GTK_BIN(button)));
     auto* row = Row(8);
     gtk_widget_set_margin_start(row, 12);

@@ -305,7 +305,7 @@ void ShowHistoryMenu(App* app, int index) {
                      app);
     for (const auto& action : std::vector<std::pair<const char*, std::string>>{
              {"复制", "copy"},
-             {card.module == rimes::capsule::Module::Capture ? (card.favorite ? "已收藏到 Capsule" : "收藏到 Capsule") : (card.favorite ? "取消收藏" : "收藏"), "favorite"},
+             {card.module == rimes::capsule::Module::Capture ? (card.favorite ? "已收藏到胶囊" : "收藏到胶囊") : (card.favorite ? "取消收藏" : "收藏"), "favorite"},
              {"删除", "remove"}}) {
         if (is_note) break; // its own actions are in the big window
         auto* item = gtk_menu_item_new_with_label(action.first);
@@ -1289,7 +1289,7 @@ void LoadCss(const std::string& theme, GdkScreen* screen) {
 
 void BuildUi(App* app) {
     app->window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-    gtk_window_set_title(GTK_WINDOW(app->window), rimes::branding::Title(" Capsule").c_str());
+    gtk_window_set_title(GTK_WINDOW(app->window), rimes::branding::Title(" 胶囊").c_str());
     gtk_window_set_icon_name(GTK_WINDOW(app->window), "rimes");
     gtk_window_set_default_size(GTK_WINDOW(app->window), kWindowWidth, kWindowHeight);
     gtk_widget_set_size_request(app->window, kWindowWidth, kWindowHeight);
@@ -1319,7 +1319,7 @@ void BuildUi(App* app) {
     gtk_widget_set_margin_top(header,12); gtk_widget_set_size_request(header,-1,30);
     gtk_box_pack_start(GTK_BOX(chrome), header, FALSE, FALSE, 0);
 
-    GtkWidget* title = gtk_label_new("Capsule");
+    GtkWidget* title = gtk_label_new("胶囊");
     gtk_widget_set_name(title, "rimes-title");
     gtk_box_pack_start(GTK_BOX(header), title, FALSE, FALSE, 0);
 
@@ -1346,7 +1346,7 @@ void BuildUi(App* app) {
     gtk_label_set_max_width_chars(GTK_LABEL(app->query), 1);
     gtk_widget_set_tooltip_text(app->search_shell,
                                 "在目标输入框唤出后直接输入搜索；管理页支持独立搜索");
-    atk_object_set_name(gtk_widget_get_accessible(app->search_shell), "搜索 Capsule");
+    atk_object_set_name(gtk_widget_get_accessible(app->search_shell), "搜索胶囊");
     gtk_box_pack_start(GTK_BOX(search_row), app->query, TRUE, TRUE, 0);
     // The rail borrows the focused input context. Painting its search field
     // must not create a second GTK input context or steal the insertion target.
@@ -1416,7 +1416,7 @@ void BuildUi(App* app) {
     gtk_button_set_always_show_image(GTK_BUTTON(manage), TRUE);
     gtk_widget_set_size_request(manage, 54, 24);
     gtk_widget_set_valign(manage, GTK_ALIGN_CENTER);
-    gtk_widget_set_tooltip_text(manage, "打开 Capsule 模块管理（三栏视图）");
+    gtk_widget_set_tooltip_text(manage, "打开胶囊模块管理（三栏视图）");
     gtk_widget_set_can_focus(manage,FALSE); gtk_box_pack_start(GTK_BOX(header),manage,FALSE,FALSE,0);
 
     GtkWidget* close = rimes::desktop::Class(gtk_button_new(), "capsule-header-button");
@@ -1424,8 +1424,8 @@ void BuildUi(App* app) {
     gtk_widget_set_size_request(close, 24, 24);
     gtk_widget_set_valign(close, GTK_ALIGN_CENTER);
     gtk_widget_set_can_focus(close, FALSE);
-    gtk_widget_set_tooltip_text(close, "关闭 Capsule");
-    atk_object_set_name(gtk_widget_get_accessible(close), "关闭 Capsule");
+    gtk_widget_set_tooltip_text(close, "关闭胶囊");
+    atk_object_set_name(gtk_widget_get_accessible(close), "关闭胶囊");
     g_signal_connect(close, "clicked", G_CALLBACK(+[](GtkButton*, gpointer data) {
                          SendCommand(static_cast<App*>(data), R"({"v":1,"op":"close"})");
                      }),

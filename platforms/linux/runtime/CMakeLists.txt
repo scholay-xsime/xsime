@@ -350,7 +350,7 @@ target_link_libraries(RimesWindowGeometry PUBLIC RimesPluginCore)
 target_compile_options(RimesWindowGeometry PRIVATE -Wall -Wextra -Wpedantic -Werror)
 set_target_properties(RimesWindowGeometry PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
-add_library(RimesDesktopUI STATIC ui/desktop.cpp ui/translation_resources.cpp ui/launcher_client.cpp ui/panel_window.cpp
+add_library(RimesDesktopUI STATIC ui/desktop.cpp ui/host_rail.cpp ui/translation_resources.cpp ui/launcher_client.cpp ui/panel_window.cpp
     ../capsule/sync/cloud_dialogs.cpp ../capsule/sync/cloud_settings.cpp)
 target_include_directories(RimesDesktopUI PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/ui" PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_link_libraries(RimesDesktopUI PUBLIC RimesWindowGeometry)
@@ -459,6 +459,11 @@ if(BUILD_TESTING OR RIMES_BUILD_TESTS)
         add_test(NAME panel-window-x11 COMMAND "${RIMES_XVFB_RUN}" -a $<TARGET_FILE:rimes-panel-window-tests>)
         add_test(NAME panel-window-hidpi COMMAND "${RIMES_XVFB_RUN}" -a -s "-screen 0 2560x1600x24"
             "${CMAKE_COMMAND}" -E env GDK_SCALE=2 $<TARGET_FILE:rimes-panel-window-tests>)
+        add_executable(rimes-host-rail-tests tests/host_rail_tests.cpp)
+        target_link_libraries(rimes-host-rail-tests PRIVATE RimesDesktopUI)
+        target_compile_options(rimes-host-rail-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+        add_test(NAME host-rail COMMAND "${RIMES_XVFB_RUN}" -a $<TARGET_FILE:rimes-host-rail-tests>)
+        set_tests_properties(host-rail PROPERTIES ENVIRONMENT "NO_AT_BRIDGE=1;G_DEBUG=fatal-warnings")
         add_executable(rimes-translation-ui-tests tests/translation_ui_tests.cpp)
         target_link_libraries(rimes-translation-ui-tests PRIVATE RimesDesktopUI)
         add_dependencies(rimes-translation-ui-tests rimes-translation)

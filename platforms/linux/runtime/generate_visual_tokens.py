@@ -16,6 +16,16 @@ ACCOUNT_PAGES = "Sources/RimeBuffer/Account/AccountPageContent.swift"
 CATALOG = "Catalog/buffer-plugins.json"
 
 
+# The desktop windows say 缓冲区, 胶囊 and 信箱 for the three places, as the phones do,
+# whichever words the imported navigation still uses for them.
+PLACES = {"Buffer": "缓冲区", "Capsule": "胶囊", "Mailbox": "信箱"}
+
+
+def place_names(title):
+    title = re.sub(r" ?\b(Buffer|Capsule|Mailbox)\b ?", lambda found: PLACES[found.group(1)], title)
+    return "缓冲区插件" if title == "缓冲插件" else title
+
+
 def extract():
     ui, settings, routing, buffer, inline, shortcuts, switches = [(ROOT / name).read_text() for name in SOURCES]
     native_fields = set(re.findall(r"let (\w+): UInt32", ui.split("struct RimeThemePalette")[1].split("enum RimeThemePalettes")[0]))
@@ -56,7 +66,8 @@ def extract():
         if name == "plugins": pages = [(key, plugin_titles[field]) for field, key in plugin_ids]
         if name == "account": pages = account_pages
         if not pages: raise ValueError(f"Missing native subpages: {name}")
-        routes.append({"id": identity, "title": titles.get(name, "XSIME"), "icon": symbols[name], "subpages": pages})
+        routes.append({"id": identity, "title": place_names(titles.get(name, "XSIME")), "icon": symbols[name],
+                       "subpages": [(key, place_names(title)) for key, title in pages]})
     def number(pattern, source=settings):
         found = re.search(pattern, source)
         if not found: raise ValueError(f"Native layout contract changed: {pattern}")

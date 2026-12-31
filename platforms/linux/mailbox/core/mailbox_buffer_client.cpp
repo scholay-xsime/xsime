@@ -52,22 +52,22 @@ std::string SendReceipt(const Json& identity, const std::function<bool()>& curre
              (info.st_mode & 0077) == 0,
          "请先启动 Fcitx5 并启用犀术IME");
     const int socket_fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
-    Need(socket_fd >= 0, "无法连接 Buffer");
+    Need(socket_fd >= 0, "无法连接缓冲区");
     struct FD {
         int value;
         ~FD() { close(value); }
     } owner{socket_fd};
     sockaddr_un address{};
     address.sun_family = AF_UNIX;
-    Need(path.size() < sizeof(address.sun_path), "Buffer 地址过长");
+    Need(path.size() < sizeof(address.sun_path), "缓冲区地址过长");
     std::memcpy(address.sun_path, path.c_str(), path.size() + 1);
     const int connected =
         connect(socket_fd, reinterpret_cast<sockaddr*>(&address), sizeof(address));
-    Need(connected == 0, "Buffer 暂时无法连接，请重试");
+    Need(connected == 0, "缓冲区暂时无法连接，请重试");
     ucred peer{};
     socklen_t length = sizeof(peer);
     Need(!getsockopt(socket_fd, SOL_SOCKET, SO_PEERCRED, &peer, &length) && peer.uid == geteuid(),
-         "Buffer 身份校验失败");
+         "缓冲区身份校验失败");
     auto send_command = [&](const Json& command) {
         std::string frame;
         Need(rimes::buffer::EncodeFrame(command.dump(), &frame), "收件请求过长");
@@ -85,7 +85,7 @@ std::string SendReceipt(const Json& identity, const std::function<bool()>& curre
         const auto ready = poll(&wait, 1, 50);
         if (ready < 0 && errno == EINTR)
             continue;
-        Need(ready >= 0, "Buffer 连接中断");
+        Need(ready >= 0, "缓冲区连接中断");
         if (!ready)
             continue;
         char bytes[16384];
@@ -93,11 +93,11 @@ std::string SendReceipt(const Json& identity, const std::function<bool()>& curre
         if (size < 0 && (errno == EINTR || errno == EAGAIN))
             continue;
         Need(size > 0 && incoming.size() + size <= rimes::buffer::kMaxFrameBytes + 16384,
-             "Buffer 连接中断或响应过大");
+             "缓冲区连接中断或响应过大");
         incoming.append(bytes, size);
         while (incoming.size() >= 4) {
             std::uint32_t count = 0;
-            Need(rimes::buffer::DecodeFrameHeader(incoming.data(), &count), "Buffer 响应无效");
+            Need(rimes::buffer::DecodeFrameHeader(incoming.data(), &count), "缓冲区响应无效");
             if (incoming.size() < count + 4)
                 break;
             const auto value = Json::parse(incoming.substr(4, count));
@@ -118,7 +118,7 @@ std::string SendReceipt(const Json& identity, const std::function<bool()>& curre
             } else if (value.value("type", "") == "mailbox_result" &&
                        value.value("id", "") == request) {
                 if (!value.value("ok", false))
-                    throw std::runtime_error(value.value("message", "未能加入 Buffer"));
+                    throw std::runtime_error(value.value("message", "未能加入缓冲区"));
                 return value.at("message");
             }
         }

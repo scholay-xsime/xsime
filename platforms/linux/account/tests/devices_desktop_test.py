@@ -23,7 +23,7 @@ from real_desktop import ScreenSaver  # noqa: E402
 
 TO_PHONE = "发送到手机"
 MAILBOX, CAPSULE = "rimes-mailbox", "rimes-capsule"
-TOAST = "打开 Mailbox 查看新消息"
+TOAST = "打开信箱查看新消息"
 
 
 def got(phone, text):
@@ -57,7 +57,7 @@ def an_open_mailbox(desk, account):
     (folder / "mailbox.json").write_text(json.dumps({"schemaVersion": 1, "nextSequence": 2, "threads": [thread]}))
     (folder / "mailbox.json").chmod(0o600)
     desk.run("rimes-launch", "mailbox")
-    desk.window("^Mailbox$")
+    desk.window("^信箱$")
     if not desk.look(MAILBOX, "复制"):
         desk.click(MAILBOX, "没有标题的一段话", None)
     desk.widget(MAILBOX, "复制")
@@ -68,7 +68,7 @@ def the_first_phone(desk, account):
     """The open Mailbox offers the phone as soon as it is paired, also for a text without a title."""
     [phone] = account.phones
     [mailbox] = desk.pids(MAILBOX)
-    desk.activate(desk.window("^Mailbox$"))
+    desk.activate(desk.window("^信箱$"))
     desk.click(MAILBOX, TO_PHONE)
     got(phone, "没有标题的一段话")
     require(desk.pids(MAILBOX) == [mailbox], "Mailbox had to be started again")
@@ -181,7 +181,7 @@ def from_mailbox(desk, account):
     account.pair(second)
     account.picture("devices-two-phones")
     desk.stop("settings")
-    desk.activate(desk.window("Mailbox"))
+    desk.activate(desk.window("^信箱$"))
     desk.click(MAILBOX, TO_PHONE)
     got(second, "从手机来的一句话")
     told(desk, MAILBOX, "已")
@@ -198,8 +198,8 @@ def from_capsule(desk, account):
     desk.change(plugins={**desk.preferences()["plugins"], "builtin.capsule.temporary": {"captureEnabled": True}})
     first, second = account.phones
     desk.run("rimes-launch", "capsule")
-    desk.window("^XSIME Capsule$")
-    desk.click(CAPSULE, "临时")
+    desk.window("^XSIME 胶囊$")
+    desk.click(CAPSULE, "剪贴板")
     desk.clipboard("复制过的一段话")
     desk.wait(lambda: any("复制过的一段话" in text for text in desk.texts(CAPSULE)), lambda: f"the copy is not there: {desk.texts(CAPSULE)}")
     desk.click(CAPSULE, "更多操作")
@@ -211,7 +211,7 @@ def from_capsule(desk, account):
     told(desk, CAPSULE, "已")
     desk.picture("capsule-to-phone")
     require("复制过的一段话" not in first.texts(), "the other phone got it too")
-    desk.click(CAPSULE, "关闭 Capsule")
+    desk.click(CAPSULE, "关闭胶囊")
     desk.activate(desk.host_window)
 
 

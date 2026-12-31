@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests/helpers"))
 from real_desktop import BUTTONS, Desktop, Failure  # noqa: E402
 
 APP, WINDOW = "rimes-settings", "^XSIME 设置$"
-PAGES = ("输入法", "外观", "Buffer", "Mailbox", "Capsule", "连接器", "插件", "维护", "并击", "统计", "打字测速", "词库学习", "账号", "XSIME")
+PAGES = ("输入法", "外观", "缓冲区", "信箱", "胶囊", "连接器", "插件", "维护", "并击", "统计", "打字测速", "词库学习", "账号", "XSIME")
 PLUGIN = "builtin.stream-input"
 
 
@@ -28,6 +28,24 @@ def start(desk):
 
 
 def page(desk, title):
+    """A page of the left column. One past the edge of the window is turned into sight with the wheel first, as a person does."""
+    def in_sight():
+        column = [node for node in desk.widgets(APP, hidden=True) if node.role == "push button" and node.name in PAGES]
+        shown = [node.showing for node in column]
+        at = next((index for index, node in enumerate(column) if node.name == title), None)
+        top = desk.widget(APP, "设置", "push button").box
+        low = max(node.box[1] + node.box[3] for node in desk.look(APP, role="frame"))
+        high = top[1] + top[3] + 9
+        if at is None:
+            return False
+        box = column[at].box
+        if shown[at] and high <= box[1] and box[1] + box[3] <= low:
+            return True
+        # What is past the upper edge has pages in sight after it.
+        up = any(shown[at + 1:]) if not shown[at] else box[1] < high
+        desk.point(top[0], (high + low) // 2, "click", 4 if up else 5)
+        return False
+    desk.wait(in_sight, f"{title} cannot be turned into sight")
     desk.click(APP, title, "push button")
 
 
@@ -64,7 +82,7 @@ def plugin(desk):
     """A plug-in's own settings are saved and are there after a restart; its switch works."""
     def dialog():
         page(desk, "插件")
-        desk.click(APP, "缓冲插件", "push button")
+        desk.click(APP, "缓冲区插件", "push button")
         desk.click(APP, "配置意识流输入")
         return desk.widget(APP, "候选数量", "spin button")
 

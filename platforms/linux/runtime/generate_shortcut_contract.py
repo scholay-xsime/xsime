@@ -6,6 +6,7 @@ import pathlib
 import re
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
+PLACES = {"Buffer": "缓冲区", "Capsule": "胶囊", "Mailbox": "信箱"}
 
 
 def generate():
@@ -27,7 +28,11 @@ def generate():
             raise ValueError(f"Review Linux mapping of combined Command/Control for {native}")
         flags = set(mapped)
         chord = "+".join([m for m in ("CTRL", "ALT", "SHIFT", "LOGO") if m in flags] + [key[1].lower()])
-        actions.append({"id": action, "native": native, "title": title[1], "default": chord})
+        # The windows are 缓冲区, 胶囊 and 信箱 on the desktop, whichever words the imported titles still use.
+        shown = re.sub(r" ?\b(Buffer|Capsule|Mailbox)\b ?", lambda found: PLACES[found.group(1)], title[1])
+        if action == "buffer":
+            shown = shown.replace("工作台", PLACES["Buffer"])
+        actions.append({"id": action, "native": native, "title": shown, "default": chord})
     return actions
 
 

@@ -21,6 +21,8 @@ def extract():
     labels = dict(re.findall(r'case \.(\w+): return "([^"]+)"', filter_part))
     if names != ["temporary", "capture", "notes", "resources", "passwords"]:
         raise ValueError("Review the native Capsule module contract")
+    # The page of the clipboard history is 剪贴板 on every platform, whichever word the imported module still has.
+    titles["temporary"] = "剪贴板"
     navigation = [{"id": name, "plugin": "builtin.capsule." + name, "title": titles[name], "icon": icons[name],
                    "filters": [{"id": f.strip().removeprefix("."), "title": labels[f.strip().removeprefix(".")]} for f in filters[name].split(",")]} for name in names]
     def number(pattern):
