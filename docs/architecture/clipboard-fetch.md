@@ -222,3 +222,5 @@ Android 的同名入口由 C++ 一侧的实现给出，行为和上面相同。
 - `fitting`：对 `offered` 用[取法](#电脑给什么)，取到的正是 `kept` 指的那些；对 `request` 编码成回答，补零后的长度和摘要相同。
 
 下面几种由各端的测试覆盖：开关关着回 `off`；开着给内容；带隐藏标记的不给；没有配对的设备得不到任何回应；配对的电脑来要回 `not_paired`；2 秒内第二次回 `busy`；过时和重放的回 `stale`，并且不再给内容；锁屏和安全输入时回 `unavailable`；给了内容才提示；日志里没有文字；手机 8 秒没等到就结束，晚到的回答不显示；旧版本的回执读成“需要更新”；另一个进程不抢走回答。
+
+macOS 上这些在 `RimeBuffer clipboard-fetch-smoke` 里（`Sources/RimeBuffer/Account/ClipboardFetchSmoke.swift`，CI 每次都跑）：它用假的服务、第二台设备代替手机，剪贴板是测试自己起名的一块，不碰用户的剪贴板。共用核心的在 `Shared/Tests/RimesCoreTests/DeviceClipboardTests.swift`。
