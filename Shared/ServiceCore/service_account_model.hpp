@@ -109,9 +109,9 @@ class ServiceAccountModel {
 
     /// `device_name` is sent at sign-in so the account's owner can tell its devices apart; empty
     /// sends none. `official` is the official service's address: another only where a stand-in
-    /// plays its part.
+    /// plays its part. `plain` is where an address the user types may be plain HTTP.
     ServiceAccountModel(std::shared_ptr<ServiceAccount> account, std::string address, std::string device_name, Listener listener = {}, WallClock now = Now,
-                        std::string official = ServiceClient::kOfficialAddress);
+                        std::string official = ServiceClient::kOfficialAddress, service_address::PlainHttp plain = service_address::PlainHttp::kOwnNetwork);
 
     ServiceAccountState state() const;
     /// The account's membership while it lasts, or nothing for an ordinary account. One that has
@@ -189,6 +189,7 @@ class ServiceAccountModel {
     Visits visits_;
     const std::shared_ptr<ServiceAccount> account_;
     const std::string device_name_, official_;
+    const service_address::PlainHttp plain_;
     const Listener listener_;
     const WallClock now_;
 

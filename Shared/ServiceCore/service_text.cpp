@@ -42,8 +42,12 @@ std::string ServerNote(bool chinese) {
 std::string ServerPlaceholder() { return "https://example.com"; }
 
 std::string ServerInvalid(bool chinese) {
-    return Pick(chinese, "这个地址不能用。地址要以 https:// 开头，只有本机和自己局域网里的服务器可以用 http://。",
-                "This address cannot be used. It has to begin with https://. Only a server on this device or on your own network may use http://.");
+    return Pick(chinese, "这个地址不能用。请填 https:// 开头的地址，例如 https://example.com。",
+                "This address cannot be used. Enter one that begins with https://, such as https://example.com.");
+}
+
+std::string ServerNeedsHttps(bool chinese) {
+    return Pick(chinese, "这台设备上只能连 https:// 开头的服务器，自己局域网里的也一样。", "On this device a server has to be reached by https://, one on your own network too.");
 }
 
 std::string ServerChangeWarning(bool chinese) {
@@ -153,6 +157,7 @@ std::string AiGenerated(bool chinese) { return Pick(chinese, "内容由 AI 生�
 std::string Message(const ServiceError& error, bool chinese) {
     if (error.IsDeviceRemoved()) return Pick(chinese, "这台设备已从账号里移除，请重新登录。", "This device was removed from the account. Sign in again.");
     if (error.code == "invalid_address") return ServerInvalid(chinese);
+    if (error.code == "address_needs_https") return ServerNeedsHttps(chinese);
     struct Sentence {
         const char *code, *zh, *en;
     };

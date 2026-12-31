@@ -43,7 +43,7 @@ UserService::UserService(UserServiceParts parts)
                                                                              if (address) WritePrivateFile(file, *address);
                                                                              else RemoveFile(file);
                                                                          }},
-                                                  parts.now, parts.official)) {
+                                                  parts.now, parts.official, parts.plain_http)) {
     teller_ = std::thread([this] { Tell(); });
     follower_ = std::thread([this] { Follow(); });
     devices_->Observe([this](const DeviceLinkState&) { Changed(); });

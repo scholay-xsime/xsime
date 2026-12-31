@@ -314,9 +314,21 @@ final class ServiceClientTests: XCTestCase {
             XCTAssertEqual(try ServiceAddress.normalize(origin), origin, "kept as it is: " + origin)
             XCTAssertEqual(ServiceAddress.isOfficial(input), entry["official"] as? Bool, input)
             XCTAssertEqual(try ServiceClient(address: input).origin, origin, input)
+            // What a platform takes that reaches other machines by HTTPS only.
+            let plain = entry["plain"] as? String
+            XCTAssertEqual(plain != nil, origin.hasPrefix("http://"), input)
+            for (rule, taken) in [(ServiceAddress.PlainHTTP.thisDevice, plain == nil || plain == "device"), (.never, plain == nil)] {
+                if taken {
+                    XCTAssertEqual(try ServiceAddress.normalize(input, plainHTTP: rule), origin, input)
+                } else {
+                    XCTAssertThrowsError(try ServiceAddress.normalize(input, plainHTTP: rule), input) { XCTAssertEqual(($0 as? ServiceError)?.code, "address_needs_https", input) }
+                }
+            }
         }
         for input in invalid {
-            XCTAssertThrowsError(try ServiceAddress.normalize(input), input) { XCTAssertEqual(($0 as? ServiceError)?.code, "invalid_address", input) }
+            for rule in [ServiceAddress.PlainHTTP.ownNetwork, .thisDevice, .never] {
+                XCTAssertThrowsError(try ServiceAddress.normalize(input, plainHTTP: rule), input) { XCTAssertEqual(($0 as? ServiceError)?.code, "invalid_address", input) }
+            }
             XCTAssertFalse(ServiceAddress.isOfficial(input), input)
         }
         XCTAssertEqual(ServiceAddress.shown("https://xsime.com"), "xsime.com")
@@ -1493,12 +1505,27 @@ final class ServiceAccountTests: XCTestCase {
         XCTAssertEqual(model.phase, .signedIn)
         XCTAssertTrue(saved.isEmpty)
 
-        changed = await model.useServer("http://192.168.1.20:8080/")
+        // Plain HTTP to another machine is what the Apple systems turn away: said, and nothing changes.
+        for needsHTTPS in ["http://192.168.1.20:8080/", "http://nas.local"] {
+            changed = await model.useServer(needsHTTPS)
+            XCTAssertFalse(changed, needsHTTPS)
+            XCTAssertEqual(model.error?.code, "address_needs_https", needsHTTPS)
+            XCTAssertEqual(ServiceText.message(for: try XCTUnwrap(model.error), chinese: true), ServiceText.serverNeedsHTTPS(chinese: true))
+        }
+        XCTAssertEqual(model.phase, .signedIn)
+        XCTAssertTrue(saved.isEmpty)
+        // A line end counts as space, alone or around an address.
+        changed = await model.useServer("\r\n https://svc.test \r\n")
+        XCTAssertTrue(changed)
+        XCTAssertNil(model.error)
+        XCTAssertTrue(saved.isEmpty)
+
+        changed = await model.useServer("https://nas.example:8443/")
         XCTAssertTrue(changed)
         XCTAssertEqual(model.phase, .signedOut)
-        XCTAssertEqual(model.address, "http://192.168.1.20:8080")
+        XCTAssertEqual(model.address, "https://nas.example:8443")
         XCTAssertFalse(model.isOfficial)
-        XCTAssertEqual(saved, ["http://192.168.1.20:8080"])
+        XCTAssertEqual(saved, ["https://nas.example:8443"])
         XCTAssertEqual(leaves, 1)
         XCTAssertEqual(site.revoked.count, 1) // told at the service it was signed in at
         var stored = await account.credentials()
@@ -1508,11 +1535,11 @@ final class ServiceAccountTests: XCTestCase {
         site.membership = memberJSON
         site.improve = true
         await model.signIn { page, _ in
-            XCTAssertTrue(page.absoluteString.hasPrefix("http://192.168.1.20:8080/account/authorize/?"))
-            return site.agree(to: ServiceSignInRequest(address: "http://192.168.1.20:8080", state: "", codeVerifier: "", url: page))
+            XCTAssertTrue(page.absoluteString.hasPrefix("https://nas.example:8443/account/authorize/?"))
+            return site.agree(to: ServiceSignInRequest(address: "https://nas.example:8443", state: "", codeVerifier: "", url: page))
         }
         XCTAssertEqual(model.phase, .signedIn)
-        XCTAssertEqual(model.credentials?.address, "http://192.168.1.20:8080")
+        XCTAssertEqual(model.credentials?.address, "https://nas.example:8443")
         XCTAssertNotNil(model.credentials?.membership)
         XCTAssertNil(model.membership)
         XCTAssertFalse(model.isOfficial)
@@ -1531,7 +1558,7 @@ final class ServiceAccountTests: XCTestCase {
         XCTAssertEqual(model.phase, .signedOut)
         XCTAssertEqual(model.address, "https://svc.test")
         XCTAssertTrue(model.isOfficial)
-        XCTAssertEqual(saved, ["http://192.168.1.20:8080", nil])
+        XCTAssertEqual(saved, ["https://nas.example:8443", nil])
         XCTAssertEqual(leaves, 2)
         XCTAssertEqual(site.revoked.count, 2)
         stored = await account.credentials()
@@ -1595,6 +1622,9 @@ final class ServiceAccountTests: XCTestCase {
             XCTAssertEqual(ServiceText.serverValue("xsime.com", chinese: chinese), chinese ? "官方服务" : "Official service")
             XCTAssertEqual(ServiceText.serverValue("https://ime.example.org:8443", chinese: chinese), "ime.example.org:8443")
             XCTAssertTrue(ServiceText.serverInvalid(chinese: chinese).contains("https://"))
+            // Neither promises plain HTTP: where it may go differs by platform.
+            XCTAssertFalse(ServiceText.serverInvalid(chinese: chinese).contains("http://"))
+            XCTAssertTrue(ServiceText.serverNeedsHTTPS(chinese: chinese).contains("https://"))
         }
     }
 
@@ -2133,7 +2163,7 @@ final class ServiceAccountTests: XCTestCase {
 
     /// A code without a sentence of its own is shown in brackets. None of these may be.
     func testMessagesCoverTheServiceCodes() {
-        for code in ["network", "invalid_address", "bad_response", "sign_in_unavailable", "sign_in_mismatch", "account_client_unknown", "account_grant_invalid", "refresh_busy",
+        for code in ["network", "invalid_address", "address_needs_https", "bad_response", "sign_in_unavailable", "sign_in_mismatch", "account_client_unknown", "account_grant_invalid", "refresh_busy",
                      "account_rate_limited", "ai_rate_limited", "account_wrong_password", "account_reauth_required", "service_unavailable", "account_token_invalid", "signed_out"] {
             let error = ServiceError(status: 400, code: code, message: "")
             XCTAssertFalse(ServiceText.message(for: error, chinese: true).contains("（\(code)）"), code)

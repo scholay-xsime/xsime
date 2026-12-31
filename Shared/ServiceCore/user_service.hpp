@@ -33,6 +33,9 @@ struct UserServiceParts {
     std::optional<std::string> address = {};
     /// The official service's address: another only where a stand-in plays its part.
     std::string official = ServiceClient::kOfficialAddress;
+    /// Where an address the user types may be plain HTTP: less than the rule allows on a
+    /// platform that reaches other machines only by HTTPS.
+    service_address::PlainHttp plain_http = service_address::PlainHttp::kOwnNetwork;
     double pace = 2;
     WallClock now = Now;
 };
