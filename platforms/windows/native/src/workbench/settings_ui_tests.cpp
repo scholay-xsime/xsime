@@ -1584,7 +1584,7 @@ void TestHostRail() {
           "the settings rail is 64 wide and the content begins to its right");
     for (int i = 0; i < ui::kHostCount; ++i) {
       const auto& box = layout.hosts[static_cast<std::size_t>(i)];
-      Check(ui::HitTestSettings(layout, draft, (box.left + box.right) / 2, (box.top + box.bottom) / 2) == ui::kSettingsHostHit + i,
+      Check(ui::HitTestSettings(layout, (box.left + box.right) / 2, (box.top + box.bottom) / 2) == ui::kSettingsHostHit + i,
             "each pinned host is its own hit target");
     }
   }
