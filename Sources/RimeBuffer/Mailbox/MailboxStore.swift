@@ -22,29 +22,29 @@ enum MailboxStoreError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .unsafePath:
-            return "Mailbox 存储路径不安全"
+            return "信箱存储路径不安全"
         case .invalidPermissions:
-            return "Mailbox 存储权限不安全"
+            return "信箱存储权限不安全"
         case .unreadable:
-            return "无法读取或保存 Mailbox"
+            return "无法读取或保存信箱"
         case .corruptDocument:
-            return "Mailbox 数据文件已损坏"
+            return "信箱数据文件已损坏"
         case .unsupportedSchema:
-            return "Mailbox 数据版本不受支持"
+            return "信箱数据版本不受支持"
         case .oversized:
-            return "Mailbox 数据超过容量限制"
+            return "信箱数据超过容量限制"
         case .capacityExceeded:
-            return "Mailbox 已达到会话或消息数量上限"
+            return "信箱已达到会话或消息数量上限"
         case .invalidSource:
-            return "Mailbox 来源信息无效"
+            return "信箱来源信息无效"
         case .invalidMessage:
-            return "Mailbox 消息无效"
+            return "信箱消息无效"
         case .missingThread:
-            return "Mailbox 会话不存在"
+            return "信箱会话不存在"
         case .generationAlreadyRunning:
-            return "Mailbox 会话正在生成"
+            return "信箱会话正在生成"
         case .staleGeneration:
-            return "Mailbox 生成任务已过期"
+            return "信箱生成任务已过期"
         case .continuationUnavailable:
             return "该来源只支持本地备注"
         case .reviewUnavailable:
@@ -52,7 +52,7 @@ enum MailboxStoreError: LocalizedError, Equatable {
         case .reviewAlreadyResolved:
             return "该外部消息已经完成审核"
         case .persistenceUnavailable:
-            return "Mailbox 本地存储当前不可用"
+            return "信箱本地存储当前不可用"
         }
     }
 }
@@ -208,7 +208,7 @@ final class MailboxStore {
         document = Self.emptyDocument()
         availability = .unavailable(
             (error as? LocalizedError)?.errorDescription
-                ?? "Mailbox 本地存储不可用"
+                ?? "信箱本地存储不可用"
         )
         selectedThreadID = nil
     }
@@ -864,7 +864,7 @@ final class MailboxStore {
             switch decision {
             case .accept:
                 state = .accepted
-                statusBody = "已接受并加入 Buffer。"
+                statusBody = "已接受并加入缓冲区。"
             case .reject:
                 state = .rejected
                 statusBody = "已拒绝该外部推送。"

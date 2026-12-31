@@ -75,7 +75,7 @@ enum CapsuleCloudSyncError: LocalizedError {
         case let .unsafeItem(path):
             return "云端同步发现不安全文件：\(path)"
         case let .malformedDocument(path):
-            return "云端 Capsule 文档格式无效：\(path)"
+            return "云端胶囊文档格式无效：\(path)"
         case let .conflict(message):
             return "云端同步期间内容又发生变化：\(message)"
         case let .fileOperation(message):
@@ -249,7 +249,7 @@ enum CapsuleCloudProviders {
         "“\(folderName)”不在 macOS 识别的云盘中。只有当它由 \(folderSync.joined(separator: "、")) 等同步工具管理时，内容才会同步到其他设备；否则只保存在这台 Mac 上。"
     }
 
-    static let panelTitle = "选择 Capsule 云端同步文件夹"
+    static let panelTitle = "选择胶囊云端同步文件夹"
 }
 
 /// Recognises the renamed copies folder-sync tools leave beside a record
@@ -301,7 +301,7 @@ enum CapsuleCloudSyncRootValidator {
         guard !containsOrEquals(resolved, local),
               !containsOrEquals(local, resolved) else {
             throw CapsuleCloudSyncError.invalidRoot(
-                "同步目录不能包含本机 Capsule，也不能位于其内部"
+                "同步目录不能包含本机胶囊，也不能位于其内部"
             )
         }
         let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
@@ -315,7 +315,7 @@ enum CapsuleCloudSyncRootValidator {
         ].map { $0.standardizedFileURL.resolvingSymlinksInPath() }
         guard !disallowed.contains(where: { $0.path == resolved.path }) else {
             throw CapsuleCloudSyncError.invalidRoot(
-                "请在云盘文件夹内新建一个专门用于 Capsule 的子文件夹"
+                "请在云盘文件夹内新建一个专门用于胶囊的子文件夹"
             )
         }
         guard fileManager.isWritableFile(atPath: resolved.path) else {
@@ -1009,7 +1009,7 @@ final class CapsuleCloudSyncEngine {
                   preferredLibraryID == nil
                     || marker.libraryID == preferredLibraryID else {
                 throw CapsuleCloudSyncError.invalidRoot(
-                    "已有目录属于另一个或不兼容的 Capsule 镜像"
+                    "已有目录属于另一个或不兼容的胶囊镜像"
                 )
             }
             try prepareLayoutDirectories(layout)
@@ -1017,7 +1017,7 @@ final class CapsuleCloudSyncEngine {
         }
         guard meaningfulItems.isEmpty else {
             throw CapsuleCloudSyncError.invalidRoot(
-                "请选择空文件夹，或选择已有的 RIMES Capsule 同步文件夹"
+                "请选择空文件夹，或选择已有的 RIMES 胶囊同步文件夹"
             )
         }
         let libraryID = preferredLibraryID ?? UUID()
@@ -1514,12 +1514,12 @@ final class CapsuleCloudSyncEngine {
                 )
             } catch {
                 throw CapsuleCloudSyncError.fileOperation(
-                    "本机 Capsule 库标识损坏"
+                    "本机胶囊库标识损坏"
                 )
             }
             guard marker.version == 1 else {
                 throw CapsuleCloudSyncError.fileOperation(
-                    "本机 Capsule 库标识版本不兼容"
+                    "本机胶囊库标识版本不兼容"
                 )
             }
             return marker.libraryID
@@ -1549,7 +1549,7 @@ final class CapsuleCloudSyncEngine {
             )
             guard winner.version == 1 else {
                 throw CapsuleCloudSyncError.fileOperation(
-                    "本机 Capsule 库标识版本不兼容"
+                    "本机胶囊库标识版本不兼容"
                 )
             }
             return winner.libraryID

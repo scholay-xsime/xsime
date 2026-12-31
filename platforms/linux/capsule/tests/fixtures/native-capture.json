@@ -60,9 +60,9 @@
     }
   ],
   "sources" : {
-    "Sources/RimeBuffer/Capture/CaptureHistoryView.swift" : "966bf7b525f282485ff569053b7845932a8dbcc05420634a2ba67a5868971cc3",
+    "Sources/RimeBuffer/Capture/CaptureHistoryView.swift" : "0c827b8e5b274b94d36537bf9c0ecbf2176de11c281151e4178b082b331cc97c",
     "Sources/RimeBuffer/Capture/CaptureLinuxFixtures.swift" : "8bcdb7a2cb720290a2b1822f3c2250b4c5f531d03f0e52d0a271925268318dce",
-    "Sources/RimeBuffer/Capture/CaptureStore.swift" : "68239b4578a276709735c1734ea6f9e1fe35449f95f4cb9b4074b4405ed73e40"
+    "Sources/RimeBuffer/Capture/CaptureStore.swift" : "2091179ecd2313339d728567e09befdd1201ecb4e5ddb75c00ae25ca45bdc5b1"
   },
   "version" : 1
 }

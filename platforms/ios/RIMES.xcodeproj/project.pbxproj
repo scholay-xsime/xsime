@@ -30,6 +30,7 @@
 		25DCCF513E407077F1F0A806 /* NineKeySpellingStrip.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06020C1B1A04E92AD87882FD /* NineKeySpellingStrip.swift */; };
 		272E9A702E215BA565D36909 /* EngineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05F694330D783C5822C8798A /* EngineTests.swift */; };
 		278031BCA481971206B716DC /* ExtraSchemePanels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9867B2EB0580C355B123E4AD /* ExtraSchemePanels.swift */; };
+		29C47104D93BE8BD8F471DCA /* KeyboardClipboardFetchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B235601C829EA6C8DD683C6 /* KeyboardClipboardFetchTests.swift */; };
 		2C74B9E450061B9F6039A393 /* RimeSchemeStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B6051F96C6D74B03DDBD09A /* RimeSchemeStore.swift */; };
 		2CBECED632DB3F8FD6E6CA29 /* KeyboardEntries.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E540D08AA7DD904C944102A /* KeyboardEntries.swift */; };
 		2CC8651505B16A7250086C08 /* TypingStatsCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 958F4F15438623865AB6C313 /* TypingStatsCard.swift */; };
@@ -130,6 +131,7 @@
 		A371128799E356EA7F54AA23 /* HandwritingRecognizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 528DDA322B6F0CC67CC8FCC4 /* HandwritingRecognizer.swift */; };
 		A4903D0AB35165B2EC3A3B2C /* KeySurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = B579639B42DCF0E4CECDE063 /* KeySurface.swift */; };
 		A700B9BC2D0C30F56F031CFD /* param.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 2478400CD87ACFCF23E1FB17 /* param.cpp */; settings = {COMPILER_FLAGS = "-DHAVE_CONFIG_H -std=gnu++11 -w"; }; };
+		A96956169930AAA00967C936 /* DeviceComputersPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7164F8DAF7D0E1B1664AB851 /* DeviceComputersPanel.swift */; };
 		AA7C4D7BD9949C10C9909EEF /* KeyboardDictation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6CB179E5E5C8123C879E503F /* KeyboardDictation.swift */; };
 		AA86058D8045A662522EAB11 /* ProductBrand.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0B25EE4C04667E7ACE29BB0 /* ProductBrand.swift */; };
 		AB1464C44868E8182C3C6792 /* TextClipboardStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10674AE99D2C66039BFF9D0C /* TextClipboardStore.swift */; };
@@ -170,6 +172,7 @@
 		D76B7C61DCB4D7CE38ECFAAC /* ServiceAccountLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = 36A261CA5511B628F6D07E63 /* ServiceAccountLink.swift */; };
 		DD2A0227F881DA589B185C74 /* MobileSyncedSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E09A2D943F9A209902DA470 /* MobileSyncedSettings.swift */; };
 		DDBA92B424EBF5423D7DD517 /* ZIPFoundation in Frameworks */ = {isa = PBXBuildFile; productRef = 0D07BB2C862F11B2A58FA496 /* ZIPFoundation */; };
+		DEB8B41B55B480969F9DA79F /* DeviceComputersPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7164F8DAF7D0E1B1664AB851 /* DeviceComputersPanel.swift */; };
 		DFFC9A8B3C618EB494A659CB /* KeyboardMetrics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39F8533A3C0C77C8132DCDB6 /* KeyboardMetrics.swift */; };
 		E05C19918F44E90A49CBB47C /* DocumentIdentity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8843154BA7094F00E538F6A7 /* DocumentIdentity.swift */; };
 		E069848661C90B2953AC95E1 /* CapsuleNoteStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55B079D34A2A1F5724AE9AC5 /* CapsuleNoteStore.swift */; };
@@ -294,6 +297,7 @@
 		53727B583722D10C0EB6FE5C /* Pets */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Pets; path = Resources/Pets; sourceTree = SOURCE_ROOT; };
 		53A2A26B0E73E2BC7C815A4B /* KeyboardEntriesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardEntriesTests.swift; sourceTree = "<group>"; };
 		55B079D34A2A1F5724AE9AC5 /* CapsuleNoteStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CapsuleNoteStore.swift; sourceTree = "<group>"; };
+		5B235601C829EA6C8DD683C6 /* KeyboardClipboardFetchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardClipboardFetchTests.swift; sourceTree = "<group>"; };
 		5BA81208AC7C835E461080D2 /* RIMESTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = RIMESTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		609DBF709AAFA28B61917C81 /* DevicesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevicesView.swift; sourceTree = "<group>"; };
 		60FBA80BC2AE4C36750DD73A /* KeyboardBackgroundTime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardBackgroundTime.swift; sourceTree = "<group>"; };
@@ -302,6 +306,7 @@
 		6DBB9768E003B1C3CFFE8C3E /* KeyboardReturnTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardReturnTests.swift; sourceTree = "<group>"; };
 		6E158E37CE90948099F8312F /* RimeSchemeStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RimeSchemeStoreTests.swift; sourceTree = "<group>"; };
 		6E540D08AA7DD904C944102A /* KeyboardEntries.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardEntries.swift; sourceTree = "<group>"; };
+		7164F8DAF7D0E1B1664AB851 /* DeviceComputersPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceComputersPanel.swift; sourceTree = "<group>"; };
 		74F4E20EEDD01DC7F5CC2F6A /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		7946B62F3AF352493F425710 /* CandidateStrip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CandidateStrip.swift; sourceTree = "<group>"; };
 		7B384251EBEEBA6FDDD91E86 /* StorefrontRegion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StorefrontRegion.swift; sourceTree = "<group>"; };
@@ -463,6 +468,7 @@
 				8723A571E0850BDC41BA9AC2 /* ImportedNineKeyTests.swift */,
 				123F4B42F6E762634480E19C /* ImportedSchemeRuntimeTests.swift */,
 				9D76C5556F84BE3E03E10579 /* InputTapeTests.swift */,
+				5B235601C829EA6C8DD683C6 /* KeyboardClipboardFetchTests.swift */,
 				4DBF6D9168F74750BB12C649 /* KeyboardDevicesTests.swift */,
 				53A2A26B0E73E2BC7C815A4B /* KeyboardEntriesTests.swift */,
 				4DE121F1A33DDDCC5A07EB42 /* KeyboardLayoutTests.swift */,
@@ -663,6 +669,7 @@
 				0F03A60A28C467D4125F4475 /* BuiltInAIPlugin.swift */,
 				7946B62F3AF352493F425710 /* CandidateStrip.swift */,
 				28E0AC7A880AB4D09D03970D /* CapsuleNotesPanel.swift */,
+				7164F8DAF7D0E1B1664AB851 /* DeviceComputersPanel.swift */,
 				E5ECCBD1BD66AFCEEA87182D /* DeviceInboxPanel.swift */,
 				9867B2EB0580C355B123E4AD /* ExtraSchemePanels.swift */,
 				8969793622D180C63D90EC16 /* ExtraTape.swift */,
@@ -966,6 +973,7 @@
 				36D72FD622D83A77FD0071D2 /* CapsuleNotesPanel.swift in Sources */,
 				4B221BA066E2D63D020A880B /* CustomKeyboardRuntimeTests.swift in Sources */,
 				9C05F8CB2F471FD771F050F1 /* CustomLayoutImportTests.swift in Sources */,
+				DEB8B41B55B480969F9DA79F /* DeviceComputersPanel.swift in Sources */,
 				F1E3132C741861C423EB6BDE /* DeviceInboxPanel.swift in Sources */,
 				3D92023197AC66285D30213A /* DeviceInboxStoreTests.swift in Sources */,
 				272E9A702E215BA565D36909 /* EngineTests.swift in Sources */,
@@ -977,6 +985,7 @@
 				AB2CB1750A97B82CC3179E97 /* InputTapeTests.swift in Sources */,
 				0FC1EF3D45A3AE16603B9FF1 /* KeySurface.swift in Sources */,
 				FD92BF3D0A81FC7E48EA14FD /* KeyboardBackgroundTime.swift in Sources */,
+				29C47104D93BE8BD8F471DCA /* KeyboardClipboardFetchTests.swift in Sources */,
 				5886B2455ED2DD208EF8C4E5 /* KeyboardDevices.swift in Sources */,
 				7310BF5DB1D50FB7BF45A9AF /* KeyboardDevicesTests.swift in Sources */,
 				0D2AC110B49AAA2281D96057 /* KeyboardDictation.swift in Sources */,
@@ -1029,6 +1038,7 @@
 				E069848661C90B2953AC95E1 /* CapsuleNoteStore.swift in Sources */,
 				ADD2804E8307CA726AB0481B /* CapsuleNotesPanel.swift in Sources */,
 				E72C1337034D54AE30ACC983 /* CustomLayoutStore.swift in Sources */,
+				A96956169930AAA00967C936 /* DeviceComputersPanel.swift in Sources */,
 				4695D2AC87B708B2348C123F /* DeviceInboxPanel.swift in Sources */,
 				D1F845D427571B48AFE81560 /* DeviceInboxStore.swift in Sources */,
 				802DBBE669D7024D9EB737DA /* DocumentIdentity.swift in Sources */,

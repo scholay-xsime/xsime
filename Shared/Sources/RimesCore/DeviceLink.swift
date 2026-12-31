@@ -265,14 +265,16 @@ public actor DeviceLink {
     let storage: DeviceLinkStorage
     let inbox: DeviceTextInbox?
     let settings: SyncedSettingsSource?
+    /// This computer's clipboard, for the phones of its user. Nil on a phone.
+    let clipboard: DeviceClipboardSource?
     let now: @Sendable () -> Date
-    private let platform: DevicePlatform
+    let platform: DevicePlatform
     private let systemName: String
     private let backgroundTime: BackgroundTime
     /// Seconds between two looks at the inbox while a pairing is open, and before the first
     /// new attempt after a connection broke. Everything else that waits is counted in minutes
     /// of thirty of these, so that a test need not take that long.
-    private let pace: TimeInterval
+    let pace: TimeInterval
     private var minute: TimeInterval { pace * 30 }
 
     private(set) var state = DeviceLinkState()
@@ -314,8 +316,15 @@ public actor DeviceLink {
     private var pairingDevice: DeviceID?
     private var pairingWatch: Task<Void, Never>?
 
+    /// Requests for a computer's clipboard that this process waits on, by their numbers.
+    var clipboardWaiters: [Data: ClipboardWaiter] = [:]
+    /// The computers that are being asked, from the tap on.
+    var clipboardAsking: Set<DeviceID> = []
+    /// On a computer: when each phone last got past the limit on how often it may ask.
+    var clipboardAsked: [DeviceID: ContinuousClock.Instant] = [:]
+
     init(cloud: DeviceCloud, storage: DeviceLinkStorage, platform: DevicePlatform, name: String, inbox: DeviceTextInbox?,
-         settings: SyncedSettingsSource?, backgroundTime: BackgroundTime = .unlimited, pace: TimeInterval = 2,
+         settings: SyncedSettingsSource?, clipboard: DeviceClipboardSource? = nil, backgroundTime: BackgroundTime = .unlimited, pace: TimeInterval = 2,
          now: @escaping @Sendable () -> Date = { Date() }) {
         self.cloud = cloud
         self.storage = storage
@@ -323,6 +332,7 @@ public actor DeviceLink {
         systemName = DeviceRecord.displayName(name, fallback: platform.rawValue)
         self.inbox = inbox
         self.settings = settings
+        self.clipboard = clipboard
         self.backgroundTime = backgroundTime
         self.pace = pace
         self.now = now
@@ -1359,6 +1369,10 @@ public actor DeviceLink {
         case done(wantsSync: Bool)
         /// A new text. Nothing about it is written down before the app has it.
         case text(ReceivedDeviceText, AuthenticDeviceEnvelope)
+        /// A request for this computer's clipboard. It is answered once the lock is given back.
+        case clipboard(ClipboardAsk)
+        /// The answer to a request another process of this app waits on. It is left for that one.
+        case later
     }
 
     /// Deals with one item. Only what is done with is acknowledged; the service keeps the rest.
@@ -1372,6 +1386,10 @@ public actor DeviceLink {
             return .wrongTime
         case .done(let wantsSync):
             if wantsSync { await syncNow() }
+        case .later:
+            return .later
+        case .clipboard(let ask):
+            await answerClipboard(ask)
         case .text(let text, let envelope):
             let receipt: DeviceReceipt
             // Not while locked: how long the app takes for this is not known here.
@@ -1412,7 +1430,7 @@ public actor DeviceLink {
         guard !log.isAnswered(id, now: clock) else { return .done(wantsSync: false) }
         let known = log.entries[id], isNew = known == nil && !log.hasDropped(expiry: envelope.expiry)
 
-        var next = stored, receipt: DeviceReceipt?, isReceipt = false, isAnswered = false, wantsSync = false
+        var next = stored, receipt: DeviceReceipt?, isReceipt = false, isAnswered = false, wantsSync = false, ask: ClipboardAsk?
         // What may have been here before says nothing about the other device now.
         if isNew { next.hear(from: sender) }
         do {
@@ -1431,6 +1449,12 @@ public actor DeviceLink {
                                                     platform: envelope.sender.platform, sentAt: Date(timeIntervalSince1970: TimeInterval(envelope.createdAt))), envelope)
                 }
             case .receipt(let message, let about):
+                // An older computer says so in a receipt for the request.
+                switch try clipboardOwner(of: message, from: sender) {
+                case .here: settleClipboard(message, with: about)
+                case .elsewhere: return .later
+                case .nobody: break
+                }
                 var outbox = try storage.outbox()
                 if case .removal(let device, _)? = outbox.receive(about, for: message, from: sender) { next.settle(noticeOf: device, to: sender) }
                 try storage.save(outbox)
@@ -1452,6 +1476,25 @@ public actor DeviceLink {
                 isAnswered = try answerKeyRequest(keyID, id, from: sender, vault: next)
             case .syncKey(let grant):
                 wantsSync = try take(grant, from: sender, me: identity.id, vault: &next)
+            case .clipboardRequest(let limit):
+                // Always answered, and only what is new beyond doubt and was made just now with texts:
+                // nobody is waiting for the answer to an old one.
+                var refusal: DeviceClipboardRefusal?
+                if !platform.isComputer || clipboard == nil || envelope.sender.platform.isComputer {
+                    refusal = .notPaired
+                } else if !isNew || !log.covers(envelope.createdAt) || clock > envelope.createdAt + DeviceClipboard.freshSeconds {
+                    refusal = .stale
+                }
+                ask = ClipboardAsk(id: id, sender: envelope.sender, limit: limit, refusal: refusal)
+                isAnswered = true
+            case .clipboardResponse(let request, let answer):
+                // Only the computer that was asked can answer, and only while somebody waits. Whatever
+                // else comes is dropped: nothing of it is shown or kept.
+                switch try clipboardOwner(of: request, from: sender) {
+                case .here: settleClipboard(request, with: answer)
+                case .elsewhere: return .later
+                case .nobody: break
+                }
             }
         } catch DeviceProtocolError.unsupportedVersion {
             if log.refuses(sender, now: clock) { receipt = .rejected(.unsupported) }
@@ -1469,6 +1512,7 @@ public actor DeviceLink {
         try storage.save(log)
         finishPairing(with: sender)
         publish()
+        if let ask { return .clipboard(ask) }
         return .done(wantsSync: wantsSync)
     }
 

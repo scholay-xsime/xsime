@@ -701,6 +701,8 @@ jobs:
             mailbox-store-smoke
             mailbox-window-smoke
             capsule-window-smoke
+            host-family-smoke
+            mailbox-phone-smoke
             capsule-rail-smoke
             capsule-interaction-smoke
             capture-smoke
@@ -740,6 +742,7 @@ jobs:
             user-lexicon-smoke
             built-in-ai-smoke
             account-smoke
+            clipboard-fetch-smoke
           )
           for smoke in "${SMOKES[@]}"; do
             echo "::group::$smoke"

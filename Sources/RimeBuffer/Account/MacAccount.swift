@@ -17,6 +17,8 @@ final class MacAccount: ObservableObject {
 
     let account: ServiceAccountModel
     let devices: DeviceLinkModel
+    /// This Mac's clipboard for the user's phones, and the switch that allows it.
+    let clipboardFetch: MacClipboardFetch
     /// Opens a page of the site, or a new mail. Says whether something could.
     let open: (URL) -> Bool
     /// Why the Provider list could not be brought in line with the account.
@@ -37,7 +39,7 @@ final class MacAccount: ObservableObject {
 
     var link: DeviceLink { devices.link }
 
-    init(account: ServiceAccountModel, devices: DeviceLinkModel, inbox: MacDeviceInbox? = nil,
+    init(account: ServiceAccountModel, devices: DeviceLinkModel, inbox: MacDeviceInbox? = nil, clipboardFetch: MacClipboardFetch = .shared,
          selection: AITextConnectorSelectionStore = .shared, catalog: AIProviderProfileCatalogStore = .shared,
          usesDefaultAI: @escaping () -> Bool = { AITextConnectorRegistry.shared.codexHasStoredChatGPTCredential },
          browser: ServiceAccountModel.Browser? = nil, open: @escaping (URL) -> Bool = { NSWorkspace.shared.open($0) }) {
@@ -45,6 +47,7 @@ final class MacAccount: ObservableObject {
         self.browser = browser ?? { try await window.open($0, scheme: $1) }
         self.account = account
         self.devices = devices
+        self.clipboardFetch = clipboardFetch
         self.inbox = inbox
         self.selection = selection
         self.catalog = catalog
@@ -75,7 +78,7 @@ final class MacAccount: ObservableObject {
         let link = DeviceLink(
             account: MacBuiltInAI.account,
             storage: DeviceLinkStorage(secrets: KeychainDeviceSecretStore(service: place.devicesItem), directory: place.devices, host: DeviceHost.digest()),
-            platform: .macos, name: name, inbox: inbox, settings: MacSyncedSettings())
+            platform: .macos, name: name, inbox: inbox, settings: MacSyncedSettings(), clipboard: MacClipboardFetch.shared)
         self.init(account: ServiceAccountModel(account: MacBuiltInAI.account, deviceName: name), devices: DeviceLinkModel(link: link), inbox: inbox)
     }
 

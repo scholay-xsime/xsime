@@ -160,6 +160,12 @@ final class KeyboardViewController: UIInputViewController {
     /// Somebody is signed in, and the service is on.
     private var offersDevices = false
     private let inboxView = DeviceInboxPanel()
+    private let computersView = DeviceComputersPanel()
+    /// What the user's computers gave when asked for their clipboards, while 信箱 › 电脑 shows. In memory
+    /// only: gone with the page, and nothing of it goes anywhere unless the user takes or keeps a text.
+    private var fetched: [DeviceID: DeviceComputersPanel.Fetch] = [:]
+    /// Counts the times that was dropped, so that an answer for a page that is gone is dropped too.
+    private var fetchRound = 0
     /// New when the open list showed them. Showing makes them seen; the dots stay until it closes.
     private var freshTexts: Set<String> = []
     /// What can go to the user's computers now, or else why nothing can.
@@ -2894,7 +2900,7 @@ final class KeyboardViewController: UIInputViewController {
         }
         clipboardPresentation = nil; clipboardEntries = []; clipboardMessage = ""; clipboardView.redact()
         notes = []; notesView.redact()
-        freshTexts = []; inboxView.redact()
+        freshTexts = []; inboxView.redact(); dropFetched()
         if pendingPaste?.collectOnly == true { pendingPaste = nil }
     }
     /// A tap on a text of 胶囊 or 信箱 follows the Buffer's switch: into the Buffer while it is on, straight
@@ -3081,17 +3087,55 @@ final class KeyboardViewController: UIInputViewController {
         case .ready(let computers):
             guard !computers.isEmpty else { return [PanelSection(title: title, note: L("正在读取设备…", "Loading devices…"))] }
             let direct = computers.count == 1 ? computers[0] : computers.first { $0.id == devices.lastComputer }
-            let items = computers.map { PanelItem(id: $0.id.text, title: $0.name, symbol: DevicePlatform.macos.symbol, selected: $0 == direct, enabled: !devices.isSending) }
-            return [PanelSection(title: title, items: items) { [weak self] id in
-                guard let self, let computer = computers.first(where: { $0.id.text == id }) else { return }
+            // A computer that is no longer paired takes its list with it.
+            fetched = fetched.filter { entry in computers.contains { $0.id == entry.key } }
+            computersView.bufferOn = { [weak self] in self?.bufferEnabled == true }
+            computersView.onSend = { [weak self] computer in
+                guard let self else { return }
                 // With the Buffer off there is nothing to send yet: it opens, for the text to be written.
                 guard self.bufferEnabled else { self.closePanel(); self.switchBuffer(); return }
                 guard !self.textForComputer.isEmpty else {
                     self.status.text = L("缓冲区里还没有要发的文字", "Nothing in the Buffer to send yet"); self.view.setNeedsLayout(); return
                 }
                 self.sendToComputer(computer)
-            }]
+            }
+            computersView.onFetch = { [weak self] computer in self?.fetchClipboard(of: computer) }
+            computersView.onSelect = { [weak self] id in self?.selectFetched(id) }
+            computersView.onOther = { [weak self] id in self?.selectFetched(id, other: true) }
+            computersView.onKeep = { [weak self] id in guard let self, let text = self.fetchedText(id) else { return }; self.keepAsNote(text) }
+            computersView.update(computers.map { .init(computer: $0, fetch: fetched[$0.id] ?? .idle, isDirect: $0 == direct) },
+                                 canSend: !devices.isSending, canFetch: true, note: clipboardMessage)
+            let height = max(110, panel.bounds.height - 56)
+            return [PanelSection(title: title, custom: computersView, customHeight: height, customKey: "computers|\(clipboardPresentation?.id.uuidString ?? "")|\(height)")]
         }
+    }
+    /// 取剪贴板, tapped: that computer is asked once for the text on its clipboard. Nothing else asks: not
+    /// the page when it opens, not a timer, and not this again after a failure.
+    private func fetchClipboard(of computer: KeyboardDevices.Computer) {
+        guard onscreen, canUseDevices, clipboardPresentation?.showsInbox == true, mailboxPage == .computers, fetched[computer.id] != .waiting else { return }
+        surface.feedback.send(.press)
+        fetched[computer.id] = .waiting; clipboardMessage = ""
+        let round = fetchRound, devices = devices, chinese = showsChinese
+        render()
+        Task { [weak self] in
+            let result = await devices.clipboard(of: computer)
+            // The page may be gone, and its list with it: then the answer is dropped.
+            guard let self, self.fetchRound == round, self.fetched[computer.id] == .waiting else { return }
+            self.fetched[computer.id] = .init(result, chinese: chinese)
+            self.render()
+        }
+    }
+    private func dropFetched() {
+        fetched = [:]; fetchRound += 1; computersView.redact()
+    }
+    private func fetchedText(_ id: DeviceComputersPanel.TextID) -> String? {
+        guard clipboardPresentation?.showsInbox == true, mailboxPage == .computers, case .texts(let texts) = fetched[id.computer], texts.indices.contains(id.index) else { return nil }
+        return texts[id.index].text
+    }
+    /// A text a computer gave is taken like any other: into the Buffer while it is on, into the app while it is off.
+    private func selectFetched(_ id: DeviceComputersPanel.TextID, other: Bool = false) {
+        guard let text = fetchedText(id) else { return }
+        take(text, intoBuffer: bufferEnabled != other)
     }
     /// The keyboard asks the service when it comes up and when 信箱 opens, and never by itself after that.
     private func deviceNote(_ problem: DeviceLinkProblem) -> String {
@@ -3206,6 +3250,8 @@ final class KeyboardViewController: UIInputViewController {
         if let browser = clipboardPresentation {
             if browser.showsInbox {
                 guard let page = MailboxPage(rawValue: id) else { return }
+                // Leaving 电脑 forgets what the computers gave.
+                if page != mailboxPage { dropFetched() }
                 mailboxPage = page; clipboardMessage = ""; seeInbox()
             } else {
                 guard let page = CapsulePage(rawValue: id) else { return }
@@ -3585,6 +3631,12 @@ final class KeyboardViewController: UIInputViewController {
     }
     func developmentOpenInbox() { openInbox() }
     var developmentInboxPanel: DeviceInboxPanel? { clipboardPresentation?.showsInbox == true ? inboxView : nil }
+    /// 信箱 › 电脑 while it lists computers.
+    var developmentComputersPanel: DeviceComputersPanel? {
+        clipboardPresentation?.showsInbox == true && mailboxPage == .computers && computersView.superview != nil ? computersView : nil
+    }
+    /// What the computers gave, as the controller holds it.
+    var developmentFetched: [DeviceID: DeviceComputersPanel.Fetch] { fetched }
     func developmentSendToComputer(_ computer: KeyboardDevices.Computer) { sendToComputer(computer) }
     /// The plane key while it sends.
     var developmentSendKey: KeycapButton { sendButton }

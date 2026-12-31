@@ -272,7 +272,7 @@ import XCTest
         // 电脑, with the Buffer off: there is nothing to send yet, so the Buffer opens for it to be written.
         tap(.buffer); XCTAssertFalse(controller.developmentBufferOn)
         controller.developmentTurnRibbon("computers"); window.layoutIfNeeded()
-        try XCTUnwrap(controller.developmentPanel?.chips.first).sendActions(for: .touchUpInside); window.layoutIfNeeded()
+        try XCTUnwrap(controller.developmentComputersPanel?.developmentCell(devices.computers[0].id)).send.sendActions(for: .touchUpInside); window.layoutIfNeeded()
         XCTAssertTrue(controller.developmentBufferOn); XCTAssertNil(controller.developmentPanel); XCTAssertEqual(controller.developmentSelectedEntry, .keyboard)
         XCTAssertEqual(controller.layoutProxy.native.text, "第一条")
     }

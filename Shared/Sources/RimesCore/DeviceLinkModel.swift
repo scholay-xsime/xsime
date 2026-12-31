@@ -32,9 +32,11 @@ public final class DeviceLinkDemo {
     public let phone: DeviceLinkModel
 
     public init(isMember: Bool = true, computerInbox: DeviceTextInbox? = nil, phoneInbox: DeviceTextInbox? = nil,
-                computerSettings: SyncedSettingsSource? = nil, phoneSettings: SyncedSettingsSource? = nil) {
+                computerSettings: SyncedSettingsSource? = nil, phoneSettings: SyncedSettingsSource? = nil,
+                computerClipboard: DeviceClipboardSource? = nil) {
         cloud = MemoryDeviceCloud(isMember: isMember)
-        computer = DeviceLinkModel(link: .inMemory(cloud, platform: .macos, name: "书房的 Mac", inbox: computerInbox, settings: computerSettings))
+        computer = DeviceLinkModel(link: .inMemory(cloud, platform: .macos, name: "书房的 Mac", inbox: computerInbox, settings: computerSettings,
+                                                   clipboard: computerClipboard))
         phone = DeviceLinkModel(link: .inMemory(cloud, platform: .ios, name: "我的 iPhone", inbox: phoneInbox, settings: phoneSettings))
         for link in [computer.link, phone.link] { Task { await link.start() } }
     }

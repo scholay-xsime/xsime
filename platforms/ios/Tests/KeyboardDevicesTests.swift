@@ -207,9 +207,12 @@ import XCTest
         controller.developmentBuffer("发到电脑。"); window.layoutIfNeeded()
         controller.developmentEntries.button(.mailbox).sendActions(for: .touchUpInside)
         controller.developmentTurnRibbon("computers"); window.layoutIfNeeded()
-        // One chip for each computer, by name.
-        XCTAssertEqual(controller.developmentPanel?.chips.map(\.item.title), ["书房的 Mac"])
-        try XCTUnwrap(controller.developmentPanel?.chips.first).sendActions(for: .touchUpInside)
+        // One row for each computer, by name, with its two actions.
+        let computers = try XCTUnwrap(controller.developmentComputersPanel)
+        XCTAssertEqual(computers.rows.map(\.computer.name), ["书房的 Mac"])
+        let cell = try XCTUnwrap(computers.developmentCell(devices.computers[0].id))
+        XCTAssertEqual(cell.send.title(for: .normal), L("发送", "Send")); XCTAssertEqual(cell.fetch.title(for: .normal), L("取剪贴板", "Fetch clipboard"))
+        cell.send.sendActions(for: .touchUpInside)
         try await waitUntil { controller.developmentBufferSource.text.isEmpty }
         for _ in 0..<100 where await theirs.texts.isEmpty { try await Task.sleep(nanoseconds: 50_000_000) }
         let texts = await theirs.texts

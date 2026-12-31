@@ -28,7 +28,14 @@ struct UserServiceParts {
     std::shared_ptr<DeviceTextInbox> inbox = {};
     /// Without it nothing syncs.
     std::shared_ptr<SyncedSettingsSource> settings = {};
-    std::string address = ServiceClient::kOfficialAddress;
+    /// The service to use whatever the user chose: a test's practice service. Without one it is
+    /// the server the user set (服务器地址, kept in `folder`), or else the official service.
+    std::optional<std::string> address = {};
+    /// The official service's address: another only where a stand-in plays its part.
+    std::string official = ServiceClient::kOfficialAddress;
+    /// Where an address the user types may be plain HTTP: less than the rule allows on a
+    /// platform that reaches other machines only by HTTPS.
+    service_address::PlainHttp plain_http = service_address::PlainHttp::kOwnNetwork;
     double pace = 2;
     WallClock now = Now;
 };

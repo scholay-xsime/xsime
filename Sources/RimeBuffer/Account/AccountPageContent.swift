@@ -16,9 +16,10 @@ enum AccountPage: String, CaseIterable {
 
 /// Everything a page can be asked to do.
 enum AccountAction: Hashable {
-    case signIn, retry, manageInBrowser, signOut, deleteAccount
+    case signIn, retry, manageInBrowser, signOut, deleteAccount, changeServer
     case useBuiltInAI, showPrivacyNotice, setImprovement(Bool), forgetConversations, reportAnswer
     case rename, pair, allowPairing, declinePairing, closePairing, showProtection
+    case setClipboardFetch(Bool)
     case remove(DeviceID, name: String)
     case setSync(Bool), resetSync, clearSync, explainSync
 }
@@ -104,12 +105,22 @@ extension AccountPage {
         }
         if let error = source.account.error { items.append(problem(ServiceText.message(for: error, chinese: true))) }
         let isWaiting = source.account.phase == .signingIn
+        // A server of the user's own has neither 犀术AI nor members.
+        let pitch = source.account.isOfficial ? "登录后直接能用犀术AI，不用填 API Key。会员还可以在自己的手机和电脑之间传文字、同步设置。" : ServiceText.ownServerPitch(chinese: true)
         items.append(.card(
             title: "登录犀术IME 账号",
-            text: "登录后直接能用犀术AI，不用填 API Key。会员还可以在自己的手机和电脑之间传文字、同步设置。\n\n" + ServiceText.signedOutNote(chinese: true),
+            text: pitch + "\n\n" + ServiceText.signedOutNote(chinese: true, address: source.account.shownAddress),
             isProblem: false,
             buttons: [AccountButton(title: isWaiting ? "正在等待浏览器里的登录…" : "登录或注册…", action: .signIn, isEnabled: !working && !isWaiting)]))
+        if self == .account { items += server(source, working || isWaiting) }
         return items
+    }
+
+    /// 服务器地址: the official service, or the user's own server.
+    private func server(_ source: MacAccount, _ working: Bool) -> [AccountPageItem] {
+        [.heading("服务器"),
+         .row(AccountRow(symbol: "server.rack", title: ServiceText.serverTitle(chinese: true), value: ServiceText.serverValue(source.account.shownAddress, chinese: true),
+                         control: .button(AccountButton(title: "更改…", action: .changeServer, isEnabled: !working))))]
     }
 
     // MARK: 账号
@@ -132,6 +143,7 @@ extension AccountPage {
                                          detail: ServiceText.membershipAIBenefit(membership, chinese: true) ?? "")))
         }
         items += builtInAI(source, action, working, now)
+        items += server(source, working)
         items += [
             .heading("退出与注销"),
             .row(AccountRow(symbol: "rectangle.portrait.and.arrow.right", title: "退出登录", detail: Self.signOutConsequences, control: button("退出登录…", .signOut))),
@@ -220,8 +232,12 @@ extension AccountPage {
                 .row(AccountRow(symbol: "paperplane", title: Self.when(transfer.createdAt), value: DeviceLinkText.transfer(transfer, chinese: true)))
             }
         }
+        // Off until the user turns it on, and kept on this Mac only.
+        let fetch = source.clipboardFetch.isAllowed
         items += [
             .heading("传文字"),
+            .row(AccountRow(symbol: "doc.on.clipboard", title: DeviceLinkText.clipboardSwitch(chinese: true),
+                            control: .toggle(isOn: fetch, action: .setClipboardFetch(!fetch), isEnabled: !working))),
             .row(AccountRow(symbol: "lock", title: "文字怎样保护", control: .button(AccountButton(title: "查看说明…", action: .showProtection)))),
         ]
         return items

@@ -132,14 +132,7 @@ const ServiceAiWindow* ServiceAiAllowance::WindowFor(const ServiceError& refusal
 ServiceClient::ServiceClient(std::string_view address, std::shared_ptr<Transport> transport) : origin_(Normalize(address)), transport_(std::move(transport)) {}
 
 std::string ServiceClient::Normalize(std::string_view address) {
-    std::string text = Trimmed(address);
-    while (!text.empty() && text.back() == '/') text.pop_back();
-    if (text.find("://") == std::string::npos) text = "https://" + text;
-    const auto url = Url::Parse(text);
-    if (!url || url->host.empty() || url->has_user || url->query || url->fragment || !url->path.empty()) throw ServiceError::InvalidAddress();
-    const bool is_loopback = url->host == "localhost" || url->host == "127.0.0.1" || url->host == "::1";
-    if (url->scheme != "https" && !(url->scheme == "http" && is_loopback)) throw ServiceError::InvalidAddress();
-    return url->Origin();
+    return service_address::Normalize(address);
 }
 
 HttpRequest ServiceClient::Request(const char* method, std::string_view path, const std::string& token, const std::string& body) const {

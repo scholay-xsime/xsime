@@ -88,7 +88,7 @@ final class CaptureHistoryView: NSView {
                         guard self?.protected == false else { return }
                         CaptureCoordinator.shared.edit(record)
                     }),
-                    (record.collectionID == nil ? "收藏到 Capsule" : "已收藏",
+                    (record.collectionID == nil ? "收藏到胶囊" : "已收藏",
                      "arrow.right.square", record.collectionID == nil, { [weak self] in
                         guard self?.protected == false else { return }
                         CaptureCoordinator.shared.collect(record)
