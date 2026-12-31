@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>登录 · 犀术IME 自建服务器</title>
+<link rel="stylesheet" href="/assets/site.css">
+</head>
+<body data-page="authorize">
+<main>
+<p class="brand">犀术IME <span data-zh="自建服务器" data-en="· a server of one's own">自建服务器</span> <span id="server"></span></p>
+<div id="content" hidden>
+<form id="enter">
+<h1 id="enter-title"></h1>
+<label><span data-zh="邮箱" data-en="E-mail">邮箱</span><input id="email" type="email" autocomplete="username" required></label>
+<label><span data-zh="密码" data-en="Password">密码</span><input id="password" type="password" autocomplete="current-password" required minlength="8"></label>
+<label id="code-row" hidden><span data-zh="注册码（向搭这台服务器的人要）" data-en="Registration code (from whoever runs this server)">注册码（向搭这台服务器的人要）</span><input id="code" type="text" autocomplete="off" autocapitalize="characters"></label>
+<button id="submit" type="submit"></button>
+<p><button id="switch" type="button" class="link"></button></p>
+</form>
+<section id="allow" hidden>
+<h1 data-zh="让犀术IME 登录这个账号？" data-en="Let XSIME sign in to this account?">让犀术IME 登录这个账号？</h1>
+<p id="who" class="who"></p>
+<button id="yes" type="button" data-zh="允许" data-en="Allow">允许</button>
+<p><button id="other" type="button" class="link" data-zh="换一个账号" data-en="Use another account">换一个账号</button></p>
+</section>
+<section id="done" hidden>
+<h1 data-zh="已登录" data-en="Signed in">已登录</h1>
+<p data-zh="可以回到犀术IME 了。" data-en="You can go back to XSIME.">可以回到犀术IME 了。</p>
+<p><a id="back" href="#" data-zh="没有自动回去？点这里" data-en="Not taken back? Tap here">没有自动回去？点这里</a></p>
+</section>
+</div>
+<p id="error" class="error" role="alert" hidden></p>
+<noscript><p class="error">这个页面需要 JavaScript。</p></noscript>
+</main>
+<script src="/assets/site.js"></script>
+</body>
+</html>

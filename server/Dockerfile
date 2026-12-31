@@ -1,6 +1,6 @@
 FROM golang:1.27-alpine AS build
 WORKDIR /src
-# Builders in mainland China can pass --build-arg GOPROXY=https://goproxy.cn,direct
+# Builders in mainland China set GOPROXY=https://goproxy.cn,direct (in .env for compose, or with --build-arg).
 ARG GOPROXY=https://proxy.golang.org,direct
 ENV GOPROXY=${GOPROXY}
 COPY go.mod go.sum ./
@@ -8,7 +8,7 @@ RUN go mod download
 COPY . .
 ARG VERSION=dev
 RUN CGO_ENABLED=0 go build -trimpath \
-    -ldflags "-s -w -X github.com/scholay-xsime/xsime/server/internal/server.Version=${VERSION}" \
+    -ldflags "-s -w -X github.com/scholay-xsime/xsime/server/internal/site.Version=${VERSION}" \
     -o /out/xsime-server ./cmd/xsime-server
 
 FROM alpine:3.22

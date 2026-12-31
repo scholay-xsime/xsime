@@ -399,6 +399,12 @@ final class DeviceCenterTests: XCTestCase {
         for offset in [-3_600, 30 * 86_400] as [TimeInterval] {
             let had = await mac.inbox.texts.count
             try await pages.forgetCounts()
+            // A clock that ran days ahead clears what the computer remembers of earlier envelopes,
+            // and it then cannot tell whether it has seen one that ends no later than the last of
+            // those (the `floor` of docs/protocols/envelope.md). Times are whole seconds, so texts
+            // written in the very second of the round before would be turned down as uncertain. A
+            // quick service gets here within that second.
+            try await Task.sleep(nanoseconds: 1_100_000_000)
             for text in texts { try await phone.link.send(text, to: mac.id()) }
             try await pages.forgetCounts()
             // One that fits: its writer's clock is as wrong.

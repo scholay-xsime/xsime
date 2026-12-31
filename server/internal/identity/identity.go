@@ -11,6 +11,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"net/url"
+	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -40,6 +41,8 @@ var (
 	ErrMalformed    = errors.New("identity: malformed device record")
 	ErrBadSignature = errors.New("identity: bad signature")
 )
+
+var relayShape = regexp.MustCompile(`^(https|wss)://([A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*|\[[0-9A-Fa-f:.]+\])(:[1-9][0-9]{0,4})?(/[A-Za-z0-9._~!$&'()*+,;=:@/%-]*)?(\?[A-Za-z0-9._~!$&'()*+,;=:@/?%-]*)?$`)
 
 var idEncoding = base32.StdEncoding.WithPadding(base32.NoPadding)
 
@@ -78,8 +81,9 @@ func (r *Record) validate() error {
 		if len(r.InboxRelay) > MaxRelayBytes {
 			return ErrMalformed
 		}
+		// One shape, so that an address reads the same whatever parses it.
 		u, err := url.Parse(r.InboxRelay)
-		if err != nil || (u.Scheme != "https" && u.Scheme != "wss") || u.Host == "" || u.User != nil {
+		if err != nil || u.Host == "" || u.User != nil || len(u.Hostname()) > 253 || !relayShape.MatchString(r.InboxRelay) {
 			return ErrMalformed
 		}
 	}

@@ -18,6 +18,10 @@ std::string PracticeAddress() {
     if (address.empty()) throw Skipped{"XSIME_E2E_URL is not set"};
     return address;
 }
+/// A server of the user's own (`server/` of this repository, started with XSIME_PRACTICE=on) is
+/// held to the same rules. It has no 犀术AI and no membership to show: XSIME_E2E_OWN=1 says that
+/// the address is one, and the account's page is then checked as the app shows it there.
+bool IsOwnServer() { return !Environment("XSIME_E2E_OWN").empty(); }
 std::shared_ptr<Transport> SystemTransport() {
     static const auto transport = platform::MakeTransport();
     return transport;
@@ -449,6 +453,12 @@ TEST(center, ATimeThatDoesNotFit) {
     for (const double offset : {-3'600.0, 30 * kDay}) {
         const auto had = d.mac.inbox->texts().size();
         d.pages.ForgetCounts();
+        // A clock that ran days ahead clears what the computer remembers of earlier envelopes, and
+        // it then cannot tell whether it has seen one that ends no later than the last of those
+        // (the `floor` of docs/protocols/envelope.md). Times are whole seconds, so texts written in
+        // the very second of the round before would be turned down as uncertain. A quick service
+        // gets here within that second.
+        Sleep(1.1);
         for (const auto& text : texts) d.phone.link->Send(text, d.mac.Id());
         d.pages.ForgetCounts();
         // One that fits: its writer's clock is as wrong.
@@ -648,7 +658,7 @@ TEST(center, TheAccountOfAProgram) {
     parts.platform = Platform::Linux;
     parts.device_name = "书房的电脑";
     parts.address = pages.address();
-    parts.official = pages.address(); // the stand-in plays the official service
+    if (!IsOwnServer()) parts.official = pages.address(); // the stand-in plays the official service
     parts.pace = kPace;
     UserService service(parts);
     const ServiceBrowser browser = [&](const std::string& page) { return pages.Agree(page); };
@@ -661,9 +671,12 @@ TEST(center, TheAccountOfAProgram) {
     EVENTUALLY(service.devices().State().is_signed_in);
     pages.SetMember(true);
     service.page().Refresh();
-    CHECK(service.page().Membership().has_value());
+    CHECK(service.page().Membership().has_value() == !IsOwnServer());
     EVENTUALLY(service.devices().State().can_send);
 
+    if (IsOwnServer()) {
+        CHECK_MSG(!state().ai && !state().ai_allowance && !state().Improvement(), "nothing of 犀术AI on a server of the user's own");
+    } else {
     // 犀术AI says back what it was asked, in pieces.
     REQUIRE(state().ai.has_value() && state().ai_allowance.has_value());
     int pieces = 0;
@@ -686,6 +699,7 @@ TEST(center, TheAccountOfAProgram) {
     REQUIRE(state().Improvement() == true);
     CHECK(service.page().SetImprovement(false) && state().Improvement() == false);
     CHECK(service.page().ForgetConversations());
+    }
 
     // An hour later: the tokens are replaced once, whoever asks.
     {
