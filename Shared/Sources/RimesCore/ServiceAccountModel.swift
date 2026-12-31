@@ -73,6 +73,7 @@ public final class ServiceAccountModel: ObservableObject {
     /// The service a sign-in from here goes to: the official one, or the user's own server.
     @Published public private(set) var address: String
     private let saveAddress: (String?) -> Void
+    private let plainHTTP: ServiceAddress.PlainHTTP
     private let official: String
     private let account: ServiceAccount
     private let deviceName: String?
@@ -89,13 +90,16 @@ public final class ServiceAccountModel: ObservableObject {
     /// `deviceName` is sent at sign-in so the account's owner can tell its devices apart; nil sends none.
     /// `saveAddress` keeps an address the user changed to, nil for the official one. `official`
     /// is the official service's address: another only where a stand-in plays its part.
+    /// `plainHTTP` is where an address the user types may be plain HTTP: on the Apple platforms
+    /// this device only, because the system turns plain HTTP to other machines away.
     public init(account: ServiceAccount, address: String = ServiceFeature.address(), deviceName: String?,
-                official: String = ServiceFeature.official(),
+                official: String = ServiceFeature.official(), plainHTTP: ServiceAddress.PlainHTTP = .thisDevice,
                 saveAddress: @escaping (String?) -> Void = { ServiceFeature.setAddress($0) },
                 now: @escaping () -> Date = Date.init) {
         self.account = account
         self.address = address
         self.official = (try? ServiceAddress.normalize(official)) ?? official
+        self.plainHTTP = plainHTTP
         self.saveAddress = saveAddress
         self.deviceName = deviceName
         self.now = now
@@ -130,9 +134,9 @@ public final class ServiceAccountModel: ObservableObject {
         guard !busy else { return false }
         let next: String
         do {
-            next = text.allSatisfy(\.isWhitespace) ? official : try ServiceAddress.normalize(text)
+            next = text.unicodeScalars.allSatisfy(ServiceAddress.isSpace) ? official : try ServiceAddress.normalize(text, plainHTTP: plainHTTP)
         } catch {
-            self.error = .invalidAddress
+            self.error = error as? ServiceError ?? .invalidAddress
             return false
         }
         error = nil
@@ -415,8 +419,14 @@ public enum ServiceText {
 
     /// Said for an address that cannot be used.
     public static func serverInvalid(chinese: Bool) -> String {
-        chinese ? "这个地址不能用。地址要以 https:// 开头，只有本机和自己局域网里的服务器可以用 http://。"
-            : "This address cannot be used. It has to begin with https://. Only a server on this device or on your own network may use http://."
+        chinese ? "这个地址不能用。请填 https:// 开头的地址，例如 https://example.com。"
+            : "This address cannot be used. Enter one that begins with https://, such as https://example.com."
+    }
+
+    /// Said for an address on the user's own network where the platform reaches it only by HTTPS.
+    public static func serverNeedsHTTPS(chinese: Bool) -> String {
+        chinese ? "这台设备上只能连 https:// 开头的服务器，自己局域网里的也一样。"
+            : "On this device a server has to be reached by https://, one on your own network too."
     }
 
     /// Asked before the address changes while someone is signed in.
@@ -571,6 +581,7 @@ public enum ServiceText {
         if error.isDeviceRemoved { return pick("这台设备已从账号里移除，请重新登录。", "This device was removed from the account. Sign in again.") }
         switch error.code {
         case "invalid_address": return serverInvalid(chinese: chinese)
+        case "address_needs_https": return serverNeedsHTTPS(chinese: chinese)
         case "store_locked": return pick("登录信息暂时读不出来，请稍后再试，或重新登录。", "The sign-in on this device cannot be read right now. Try again later, or sign in again.")
         case "bad_response": return pick("服务返回了无法识别的内容。", "The service sent an unexpected response.")
         case "sign_in_cancelled": return pick("已取消登录。", "Sign-in was cancelled.")
