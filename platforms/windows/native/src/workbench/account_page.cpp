@@ -34,8 +34,18 @@ AccountItem Problem(std::string message, std::vector<AccountItem::Button> button
   return {Kind::kCard, {}, std::move(message), {}, true, {}, std::move(buttons)};
 }
 
+// The service the account is with: the official one, or a server of the user's own.
+void ServerItems(const AccountView& view, bool enabled, std::vector<AccountItem>* items) {
+  const auto& state = view.state;
+  items->push_back(Heading("服务器"));
+  items->push_back({Kind::kRow, text::ServerTitle(true), text::ServerValue(state.ShownAddress(), true), {}, false, {},
+                    {{AccountCommand::kChangeServer, "更改…", enabled}}});
+}
+
 void ServiceAiItems(const AccountView& view, bool working, service::WallTime now, std::vector<AccountItem>* items) {
   const auto& state = view.state;
+  // 犀术AI is the official service's: nothing of it on a server of the user's own, whatever that answers.
+  if (!state.is_official) return;
   // Nothing from a service that does not offer the choice.
   std::optional<AccountItem> improvement;
   if (const auto stored = state.Improvement()) {
@@ -199,10 +209,14 @@ std::vector<AccountItem> AccountItems(const AccountView& view, service::WallTime
     if (state.account_deleted) items.push_back({Kind::kCard, "账号已注销", "本机的词库和设置没有变化。"});
     if (state.error) items.push_back(Problem(text::Message(*state.error, true), state.loaded ? std::vector<AccountItem::Button>{} : std::vector{retry}));
     const bool waiting = state.phase == Phase::SigningIn;
-    AccountItem card{Kind::kCard, "登录犀术IME 账号", "登录后直接能用犀术AI，不用填 API Key。会员还可以在自己的手机和电脑之间传文字、同步设置。\n\n" + text::SignedOutNote(true)};
+    // A server of the user's own has neither 犀术AI nor members.
+    AccountItem card{Kind::kCard, "登录犀术IME 账号",
+                     (state.is_official ? std::string("登录后直接能用犀术AI，不用填 API Key。会员还可以在自己的手机和电脑之间传文字、同步设置。") : text::OwnServerPitch(true)) +
+                         "\n\n" + text::SignedOutNote(true, state.ShownAddress())};
     card.buttons = {{AccountCommand::kSignIn, waiting ? "正在等待浏览器里的登录…" : "登录或注册…", !working && !waiting}};
     if (waiting) card.buttons.push_back({AccountCommand::kCancelSignIn, "取消", true});
     items.push_back(std::move(card));
+    if (tab == AccountTab::kAccount) ServerItems(view, !working && !waiting, &items);
     return items;
   }
   if (state.error) items.push_back(Problem(text::Message(*state.error, true), {retry}));
@@ -220,6 +234,7 @@ std::vector<AccountItem> AccountItems(const AccountView& view, service::WallTime
   if (view.membership)
     items.push_back({Kind::kRow, "会员", text::MembershipValidity(*view.membership, true), text::MembershipAiBenefit(view.membership, true).value_or("")});
   ServiceAiItems(view, working, now, &items);
+  ServerItems(view, !working, &items);
   items.push_back(Heading("退出与注销"));
   items.push_back({Kind::kRow, "退出登录", {}, kSignOutConsequences, false, {}, {{AccountCommand::kSignOut, "退出登录…", !working}}});
   items.push_back({Kind::kRow, "注销账号", {}, "永久删除这个账号", false, {}, {{AccountCommand::kDeleteAccount, "注销账号…", !working}}});
@@ -369,6 +384,66 @@ class NameWindow final : public ToolWindow {
   const std::string name_;
   const std::function<void(std::string)> save_;
 };
+// 服务器地址: the official service for an empty field, or a server of the user's own. Whether the
+// address can be used is said by the page afterwards, where the outcomes are told.
+class ServerWindow final : public ToolWindow {
+ public:
+  static constexpr const wchar_t* kName = L"Rimes.ServerAddress";
+  enum : int { kNote = 1, kEdit, kCancel, kSave, kWarning };
+  static constexpr int kHeight = 250, kHeightSignedIn = 310;  // with the title bar
+  // `address`: the one in use when it is the user's own, for a change of one digit.
+  ServerWindow(std::string address, bool signed_in, std::function<void(std::string)> save)
+      : address_(std::move(address)), signed_in_(signed_in), save_(std::move(save)) {}
+  bool signed_in() const { return signed_in_; }
+
+ private:
+  void Build() override {
+    Label(kNote, Wide(text::ServerNote(true)).c_str());
+    // Whoever is signed in is told first what a change does.
+    if (signed_in_) Label(kWarning, Wide(text::ServerChangeWarning(true)).c_str());
+    const auto edit = Add(L"EDIT", Wide(address_).c_str(), kEdit, WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL);
+    SendMessageW(edit, EM_LIMITTEXT, 255, 0);
+    const auto example = Wide(text::ServerPlaceholder());
+    SendMessageW(edit, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(example.c_str()));
+    SendMessageW(edit, EM_SETSEL, 0, -1);
+    Button(kCancel, L"取消");
+    Button(kSave, Wide(text::ServerSave(true)).c_str());
+  }
+  void Arrange(int width, int height) override {
+    const int inner = width - 40;
+    Place(kNote, 20, 18, inner, 62);
+    if (signed_in_) Place(kWarning, 20, 88, inner, 44);
+    Place(kEdit, 20, signed_in_ ? 142 : 90, inner, 28);
+    // It was filled before it had a width: show the address from its beginning.
+    SendMessageW(Item(kEdit), EM_SETSEL, 0, 0);
+    SendMessageW(Item(kEdit), EM_SCROLLCARET, 0, 0);
+    SendMessageW(Item(kEdit), EM_SETSEL, 0, -1);
+    Place(kCancel, width - 236, height - 50, 84, 30);
+    Place(kSave, width - 144, height - 50, 124, 30);
+  }
+  void Command(int id, int code) override {
+    if (code != BN_CLICKED) return;
+    if (id == kCancel) PostMessageW(window_, WM_CLOSE, 0, 0);
+    if (id == kSave) Save();
+  }
+  bool KeyDown(HWND control, unsigned key) override {
+    if (key != VK_RETURN || control != Item(kEdit)) return false;
+    Save();
+    return true;
+  }
+  void Save() {
+    wchar_t typed[300]{};
+    GetWindowTextW(Item(kEdit), typed, 300);
+    try { if (save_) save_(Utf8(typed)); } catch (...) { return; }
+    PostMessageW(window_, WM_CLOSE, 0, 0);
+  }
+  const std::string address_;
+  const bool signed_in_;
+  const std::function<void(std::string)> save_;
+};
+std::shared_ptr<ServerWindow> OpenServer() {
+  return std::dynamic_pointer_cast<ServerWindow>(ToolWindow::Find(ServerWindow::kName));
+}
 std::shared_ptr<NameWindow> OpenName() {
   return std::dynamic_pointer_cast<NameWindow>(ToolWindow::Find(NameWindow::kName));
 }
@@ -619,6 +694,8 @@ struct AccountPage::Impl : std::enable_shared_from_this<AccountPage::Impl> {
     }
     if (deletion) deletion->Update(view);
     if (const auto name = OpenName(); name && name->window() && view.state.phase != Phase::SignedIn) DestroyWindow(name->window());
+    // What it says of signing out is no longer so.
+    if (const auto server = OpenServer(); server && server->window() && server->signed_in() != (view.state.phase == Phase::SignedIn)) DestroyWindow(server->window());
     if (!actions.outcomes) return;
     for (const auto& outcome : actions.outcomes()) {
       if (!IsWindow(hwnd)) return;
@@ -635,6 +712,9 @@ struct AccountPage::Impl : std::enable_shared_from_this<AccountPage::Impl> {
         case AccountAction::kForgetConversations:
           if (outcome.done) { const auto done = text::ConversationsDeleted(true); Tell(done.first, done.second); }
           else if (!outcome.message.empty()) Tell("没有删除", outcome.message);
+          break;
+        case AccountAction::kUseServer:
+          if (!outcome.done) Tell("没有更改", outcome.message);
           break;
         case AccountAction::kClearSync:
           if (outcome.done) Tell("已清空服务器上的设置", "");
@@ -690,6 +770,17 @@ struct AccountPage::Impl : std::enable_shared_from_this<AccountPage::Impl> {
             ->Open(Owner(), NameWindow::kName, L"这台电脑的名称", {400, 150, 400, 150}, theme);
         if (const auto window = OpenName()) window->Show(theme);
         break;
+      case AccountCommand::kChangeServer: {
+        // What the window says depends on whether somebody is signed in: one from before is not kept.
+        const bool signed_in = view.state.phase == Phase::SignedIn;
+        if (!OpenServer()) {
+          const int tall = signed_in ? ServerWindow::kHeightSignedIn : ServerWindow::kHeight;
+          std::make_shared<ServerWindow>(view.state.is_official ? std::string() : view.state.address, signed_in, actions.use_server)
+              ->Open(Owner(), ServerWindow::kName, L"服务器地址", {480, tall, 480, tall}, theme);
+        }
+        if (const auto window = OpenServer()) window->Show(theme);
+        break;
+      }
       case AccountCommand::kRemoveDevice:
         for (const auto& device : view.devices.devices) {
           if (device.id.text() != target) continue;
@@ -884,6 +975,7 @@ AccountPage::AccountPage(HWND parent, AccountPageActions actions) : impl_(std::m
 AccountPage::~AccountPage() {
   if (const auto deletion = OpenDeletion(); deletion && deletion->window()) DestroyWindow(deletion->window());
   if (const auto name = OpenName(); name && name->window()) DestroyWindow(name->window());
+  if (const auto server = OpenServer(); server && server->window()) DestroyWindow(server->window());
   impl_->ShowDevices(false);
   if (IsWindow(impl_->hwnd)) DestroyWindow(impl_->hwnd);
 }

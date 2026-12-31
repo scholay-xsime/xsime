@@ -244,7 +244,8 @@ TEST(devices, NothingHappensForWhoeverIsNotSignedIn) {
   // All three pages offer the same: signing in.
   for (const auto tab : {AccountTab::kAccount, AccountTab::kDevices, AccountTab::kSync}) {
     const auto items = computer.Items(tab);
-    REQUIRE(items.size() == 1);
+    // 账号 also says which service it is, and nowhere else.
+    REQUIRE(items.size() == (tab == AccountTab::kAccount ? 3u : 1u));
     CHECK_EQ(items.at(0).title, "登录犀术IME 账号");
     CHECK(Has(items, "会员还可以在自己的手机和电脑之间传文字、同步设置。"));
     CheckWords(items);

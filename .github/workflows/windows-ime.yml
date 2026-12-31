@@ -209,6 +209,8 @@ jobs:
           $env:XSIME_TEST_PICTURES = $output
           & (Join-Path $env:GITHUB_WORKSPACE 'platforms/windows/native/out/build/windows-x64/Release/RimesSettingsUiTests.exe')
           if ($LASTEXITCODE -ne 0) { throw 'Rendering the settings failed.' }
+          & (Join-Path $env:GITHUB_WORKSPACE 'platforms/windows/native/out/build/windows-x64/Release/RimesAccountTests.exe') account_page/PicturesOfTheServerAddress
+          if ($LASTEXITCODE -ne 0) { throw 'Rendering the server address failed.' }
 
       - name: Upload native visual fixtures
         if: matrix.architecture == 'x64'

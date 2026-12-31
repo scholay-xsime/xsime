@@ -16,6 +16,7 @@
 #include "runtime.hpp"
 #include "settings_ui.hpp"
 #include "tool_window.hpp"
+#include "window_picture.hpp"
 
 namespace xsime::service::testing {
 namespace {
@@ -56,8 +57,8 @@ struct Program {
       made_parts.device_secrets = device_secrets;
       made_parts.platform = Platform::Windows;
       made_parts.device_name = "书房的电脑";
-      made_parts.address = "https://svc.test";
-      made_parts.official = "https://svc.test"; // the stand-in plays the official service
+      // The stand-in plays the official service. Which one is used is what the user set, as in the program.
+      made_parts.official = "https://svc.test";
       made_parts.pace = 0.03;
       return made_parts;
     };
@@ -147,10 +148,15 @@ TEST(account, NothingHappensForWhoeverNeverSignsIn) {
   program.service->Show();
   EVENTUALLY(program.service->View().state.loaded);
   const auto items = program.Items();
-  REQUIRE(items.size() == 1);
+  REQUIRE(items.size() == 3);
   CHECK_EQ(items.at(0).title, "登录犀术IME 账号");
   CHECK_EQ(items.at(0).text, "登录后直接能用犀术AI，不用填 API Key。会员还可以在自己的手机和电脑之间传文字、同步设置。\n\n" + service_text::SignedOutNote(true));
   CHECK_EQ(items.at(0).buttons.at(0).title, "登录或注册…");
+  CHECK_EQ(items.at(1).title, "服务器");
+  CHECK(items.at(2).title == "服务器地址" && items.at(2).text == "官方服务");
+  CHECK(items.at(2).buttons.at(0).command == AccountCommand::kChangeServer && items.at(2).buttons.at(0).title == "更改…" && items.at(2).buttons.at(0).enabled);
+  for (const auto tab : {wb::AccountTab::kDevices, wb::AccountTab::kSync})
+    CHECK_MSG(wb::AccountItems(program.service->View(), Now(), tab).size() == 1, "the address is on a page it does not belong to");
   CheckWords(items);
   CHECK_MSG(program.site->devices->paths().empty(), "nothing was asked");
   if (std::filesystem::exists(program.folder / "Service"))
@@ -165,9 +171,13 @@ TEST(account, SignsInThroughTheBrowser) {
   const auto last = [&] { const std::lock_guard lock(mutex); return offers.empty() ? std::nullopt : offers.back(); };
   program.AwaitBrowser();
   auto items = program.Items();
-  CHECK_EQ(items.at(items.size() - 1).buttons.at(0).title, "正在等待浏览器里的登录…");
-  CHECK(!items.at(items.size() - 1).buttons.at(0).enabled);
-  CHECK_EQ(items.at(items.size() - 1).buttons.at(1).title, "取消");
+  const auto* card = Find(items, "登录犀术IME 账号");
+  REQUIRE(card);
+  CHECK_EQ(card->buttons.at(0).title, "正在等待浏览器里的登录…");
+  CHECK(!card->buttons.at(0).enabled);
+  CHECK_EQ(card->buttons.at(1).title, "取消");
+  REQUIRE(Find(items, "服务器地址"));
+  CHECK_MSG(!Find(items, "服务器地址")->buttons.at(0).enabled, "not while a browser is on its way to the old address");
   CHECK_MSG(!program.service->SignIn(), "one sign-in at a time");
   CHECK(program.service->Answer(program.Agreed()));
   program.Settled();
@@ -486,6 +496,95 @@ TEST(account, TellsHowAWishWent) {
   CHECK_EQ(program.Items().at(0).title, "账号已注销");
 }
 
+// 服务器地址: kept for the next start, and going there signs out where the account was. On a
+// server of the user's own nobody is a member and there is no 犀术AI, whatever it answers.
+TEST(account, AServerOfTheUsersOwnIsKept) {
+  Program program;
+  program.site->account.Set([](auto& s) { s.improve = true; });
+  const auto kept = std::filesystem::path(program.folder / "Service") / "server-address";
+  program.SignIn();
+  EVENTUALLY(program.service->View().state.ai_checked);
+  auto items = program.Items();
+  REQUIRE(Find(items, "服务器地址"));
+  CHECK_EQ(Find(items, "服务器地址")->text, "官方服务");
+  CHECK(Find(items, "会员") && Find(items, "文本 AI") && Find(items, service_text::ImproveName(true)));
+
+  // An address that cannot be used changes nothing, and why is said where it was asked for.
+  REQUIRE(program.service->UseServer("http://example.org"));
+  program.Settled();
+  auto outcomes = program.service->TakeOutcomes();
+  REQUIRE(outcomes.size() == 1);
+  CHECK(outcomes.at(0).action == AccountAction::kUseServer && !outcomes.at(0).done);
+  CHECK_EQ(outcomes.at(0).message, service_text::ServerInvalid(true));
+  CHECK(program.service->View().state.phase == Phase::SignedIn && !program.service->View().state.error);
+  CHECK(program.service->View().state.is_official && !std::filesystem::exists(kept));
+
+  const auto revoked = program.site->account.seen().revoked.size();
+  REQUIRE(program.service->UseServer(" own.example:8443/ "));
+  program.Settled();
+  outcomes = program.service->TakeOutcomes();
+  REQUIRE(outcomes.size() == 1);
+  CHECK(outcomes.at(0).done && outcomes.at(0).message.empty());
+  auto view = program.service->View();
+  CHECK(view.state.phase == Phase::SignedOut && !view.state.is_official);
+  CHECK_EQ(view.state.address, "https://own.example:8443");
+  CHECK_EQ(program.site->account.seen().revoked.size(), revoked + 1);
+  CHECK(std::filesystem::exists(kept));
+  items = program.Items();
+  REQUIRE(items.size() == 3);
+  CHECK_EQ(items.at(0).text, service_text::OwnServerPitch(true) + "\n\n" + service_text::SignedOutNote(true, "https://own.example:8443"));
+  CHECK_EQ(items.at(2).text, "own.example:8443");
+  CHECK(!Has(items, "犀术AI") && !Has(items, "会员") && !Has(items, "xsime.com"));
+  CheckWords(items);
+
+  // The next start is there as well, and so is the sign-in.
+  program.Open();
+  program.service->Show();
+  EVENTUALLY(program.service->View().state.loaded);
+  CHECK_EQ(program.service->View().state.address, "https://own.example:8443");
+  program.SignIn();
+  CHECK_MSG(program.Page().starts_with("https://own.example:8443/account/authorize/?"), program.Page());
+  if (program.service->Retry()) program.Settled();
+  EVENTUALLY(program.service->View().state.ai_checked);
+  view = program.service->View();
+  CHECK(!view.membership && !view.state.ai && !view.state.ai_allowance && !view.state.Improvement());
+  CHECK_EQ(view.host, "own.example:8443");
+  items = program.Items();
+  CHECK(Find(items, "邮箱") && Find(items, "退出登录") && Find(items, "注销账号"));
+  CHECK(!Find(items, "会员") && !Find(items, "文本 AI") && !Find(items, "模型") && !Find(items, service_text::ImproveName(true)) && !Has(items, "犀术AI"));
+  REQUIRE(Find(items, "服务器地址"));
+  CHECK_EQ(Find(items, "服务器地址")->text, "own.example:8443");
+  CheckWords(items);
+  // Not even if something of it were left in what the page draws from.
+  view.state.ai = "https://own.example:8443/api/ai/v1";
+  view.state.ai_allowance = ServiceAiAllowance(300, 0);
+  items = wb::AccountItems(view, Now());
+  CHECK(!Find(items, "文本 AI") && !Find(items, "模型") && !Has(items, "犀术AI"));
+
+  // An empty field is the official service again.
+  REQUIRE(program.service->UseServer(""));
+  program.Settled();
+  CHECK(program.service->TakeOutcomes().at(0).done);
+  view = program.service->View();
+  CHECK(view.state.phase == Phase::SignedOut && view.state.is_official && !std::filesystem::exists(kept));
+  CHECK_EQ(program.Items().at(0).text, "登录后直接能用犀术AI，不用填 API Key。会员还可以在自己的手机和电脑之间传文字、同步设置。\n\n" + service_text::SignedOutNote(true));
+  // Nothing to change: that is no failure.
+  REQUIRE(program.service->UseServer(" "));
+  program.Settled();
+  CHECK(program.service->TakeOutcomes().at(0).done);
+}
+
+TEST(account, OnlyPagesOfTheWebGoToTheBrowser) {
+  for (const auto* page : {"https://xsime.com/account/", "https://own.example:8443/account/authorize/?state=a", "http://127.0.0.1:8080/account/",
+                           "http://192.168.1.20/account/?next=b", "http://localhost:3000", "http://nas.local/account/", "http://[::1]:8080/account/"})
+    CHECK_MSG(wb::MayOpenInBrowser(page), page);
+  // Plain HTTP only where 服务器地址 takes it; and nothing that the shell would run.
+  for (const auto* other : {"http://example.org/account/", "http://127.0.0.1@example.org/", "http://example.org/?http://127.0.0.1/", "http://example.org#@127.0.0.1",
+                            "http://", "HTTP://127.0.0.1/", "file:///C:/Windows/notepad.exe", "C:\\Windows\\notepad.exe", "mailto:name@example.com",
+                            "javascript:alert(1)", "ms-settings:", " https://xsime.com", ""})
+    CHECK_MSG(!wb::MayOpenInBrowser(other), other);
+}
+
 namespace {
 wb::Settings Fresh() {
   wb::Settings settings;
@@ -764,6 +863,7 @@ struct Shown {
     actions.use_service_ai = [this] { done.push_back("use"); };
     actions.delete_account = [this](std::string password) { done.push_back("delete " + password); };
     actions.improve = [this](bool agree) { done.push_back(agree ? "improve" : "do not improve"); };
+    actions.use_server = [this](std::string address) { done.push_back("server " + address); };
     actions.outcomes = [this] { return std::exchange(outcomes, {}); };
     actions.open = [this](const std::string& address) { done.push_back("open " + address); return can_open; };
     actions.ask = [this](HWND, const std::string& title, const std::string&) { done.push_back("ask " + title); return agrees; };
@@ -885,6 +985,123 @@ TEST(account_page, DeletingAsksForThePasswordOnceMore) {
   CHECK(GetDlgItem(window(), 8) && GetDlgItem(window(), 9));
   other.page.reset();
   CHECK(!window());
+}
+
+namespace {
+wb::AccountView OnOwnServer(wb::AccountView view) {
+  view.state.address = "https://192.168.1.20:8443";
+  view.state.is_official = false;
+  if (view.state.phase != Phase::SignedIn) return view;
+  view.state.credentials->address = view.state.address;
+  // As the service hands it on there: no 犀术AI and no choice about it.
+  view.state.ai.reset(); view.state.ai_allowance.reset();
+  view.host = "192.168.1.20:8443"; view.account_page = "https://192.168.1.20:8443/account/"; view.privacy_page = "https://192.168.1.20:8443/privacy/";
+  return view;
+}
+HWND ServerWindow() {
+  const auto found = wb::ToolWindow::Find(L"Rimes.ServerAddress");
+  return found ? found->window() : nullptr;
+}
+}  // namespace
+
+TEST(account_page, TheServerAddressIsAskedInAWindow) {
+  constexpr int kEdit = 2, kSave = 4, kWarning = 5;
+  wb::AccountView signed_out;
+  signed_out.state.loaded = true;
+  Shown shown(signed_out);
+  CHECK(shown.Offers(AccountCommand::kChangeServer));
+  shown.Press(AccountCommand::kChangeServer);
+  REQUIRE(ServerWindow());
+  CHECK_MSG(!GetDlgItem(ServerWindow(), kWarning), "nobody is signed in: nothing to warn of");
+  CHECK_MSG(GetWindowTextLengthW(GetDlgItem(ServerWindow(), kEdit)) == 0, "the official service is an empty field");
+  SetWindowTextW(GetDlgItem(ServerWindow(), kEdit), L"192.168.1.20:8443");
+  SendMessageW(ServerWindow(), WM_COMMAND, MAKEWPARAM(kSave, BN_CLICKED), reinterpret_cast<LPARAM>(GetDlgItem(ServerWindow(), kSave)));
+  CHECK_EQ(shown.Last(), "server 192.168.1.20:8443");
+  DestroyWindow(ServerWindow());
+  CHECK(!ServerWindow());
+  // Why not is said afterwards.
+  shown.outcomes = {{AccountAction::kUseServer, true, false, service_text::ServerInvalid(true)}};
+  shown.page->Refresh();
+  CHECK_EQ(shown.Last(), "tell 没有更改 " + service_text::ServerInvalid(true));
+  shown.outcomes = {{AccountAction::kUseServer, true, true, {}}};
+  const auto told = shown.done.size();
+  shown.page->Refresh();
+  CHECK_MSG(shown.done.size() == told, "done shows by itself");
+
+  // Signed in at a server of the user's own: the warning, and the address in use for a change of one digit.
+  shown.Update([](auto& view) { view = OnOwnServer(SignedIn()); });
+  shown.Press(AccountCommand::kChangeServer);
+  REQUIRE(ServerWindow());
+  CHECK(GetDlgItem(ServerWindow(), kWarning));
+  REQUIRE(Find(wb::AccountItems(shown.view, Now()), "服务器地址"));
+  CHECK_EQ(Find(wb::AccountItems(shown.view, Now()), "服务器地址")->text, "192.168.1.20:8443");
+  wchar_t held[300]{};
+  GetWindowTextW(GetDlgItem(ServerWindow(), kEdit), held, 300);
+  CHECK(std::wstring(held) == L"https://192.168.1.20:8443");
+  // Nothing lies on anything else, and all of it is inside the window.
+  {
+    RECT client{};
+    GetClientRect(ServerWindow(), &client);
+    std::vector<RECT> boxes;
+    for (const int id : {1, kWarning, kEdit, 3, kSave}) {
+      RECT box{};
+      GetWindowRect(GetDlgItem(ServerWindow(), id), &box);
+      MapWindowPoints(nullptr, ServerWindow(), reinterpret_cast<POINT*>(&box), 2);
+      CHECK_MSG(box.left >= 0 && box.top >= 0 && box.right <= client.right && box.bottom <= client.bottom, std::to_string(id) + " is cut off");
+      RECT both{};
+      for (const auto& other : boxes) CHECK_MSG(!IntersectRect(&both, &box, &other), std::to_string(id) + " lies on another");
+      boxes.push_back(box);
+    }
+  }
+  // Signed out meanwhile: what the window says of signing out is no longer so.
+  shown.Update([&](auto& view) { view = OnOwnServer(signed_out); });
+  CHECK(!ServerWindow());
+  shown.Press(AccountCommand::kChangeServer);
+  REQUIRE(ServerWindow());
+  shown.page.reset();
+  CHECK(!ServerWindow());
+}
+
+// For whoever reviews the page. Only where XSIME_TEST_PICTURES names a folder.
+TEST(account_page, PicturesOfTheServerAddress) {
+  wchar_t folder[1024]{};
+  if (!GetEnvironmentVariableW(L"XSIME_TEST_PICTURES", folder, 1024)) return;
+  const auto com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+  const std::filesystem::path pictures(folder);
+  // A window is drawn once it has had its messages.
+  const auto settle = [] {
+    const auto end = GetTickCount64() + 400;
+    while (GetTickCount64() < end) {
+      MSG message{};
+      while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&message); DispatchMessageW(&message); }
+      ::Sleep(10);
+    }
+  };
+  wb::AccountView signed_out;
+  signed_out.state.loaded = true;
+  const auto page = [&](const wb::AccountView& view, const wchar_t* name) {
+    wb::SettingsUiCallbacks callbacks;
+    callbacks.load = [] { return Fresh(); };
+    callbacks.account.view = [view] { return view; };
+    wb::SettingsUiHost host(std::move(callbacks));
+    host.OpenPage(nullptr, rimes::windows::ui::SettingsPage::kAccount);
+    REQUIRE(host.hwnd());
+    settle();
+    wb::SaveWindowPicture(host.hwnd(), pictures / name);
+  };
+  page(signed_out, L"account-server-official-signed-out.png");
+  page(OnOwnServer(signed_out), L"account-server-own-signed-out.png");
+  page(OnOwnServer(SignedIn()), L"account-server-own-signed-in.png");
+  const auto window = [&](const wb::AccountView& view, const wchar_t* name) {
+    Shown shown(view);
+    shown.Press(AccountCommand::kChangeServer);
+    REQUIRE(ServerWindow());
+    settle();
+    wb::SaveWindowPicture(ServerWindow(), pictures / name);
+  };
+  window(signed_out, L"account-server-window-signed-out.png");
+  window(OnOwnServer(SignedIn()), L"account-server-window-signed-in.png");
+  if (SUCCEEDED(com)) CoUninitialize();
 }
 
 TEST(account_page, EverythingCanBeReachedAtEveryScale) {

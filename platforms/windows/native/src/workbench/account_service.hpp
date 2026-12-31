@@ -25,8 +25,13 @@ namespace rimes::windows::workbench {
 
 enum class AccountAction {
   kNone, kSignIn, kRetry, kSignOut, kDeleteAccount, kConfirmDeleted, kImprove, kForgetConversations,
-  kPair, kRename, kRemoveDevice, kSetSync, kResetSync, kClearSync
+  kPair, kRename, kRemoveDevice, kSetSync, kResetSync, kClearSync, kUseServer
 };
+
+// Whether an address may be handed to the system's browser: a page of the web over HTTPS, or
+// over plain HTTP only on this computer and the user's own network, where a server of the
+// user's own may be. The shell would run anything else.
+bool MayOpenInBrowser(const std::string& address);
 
 // What the page draws from.
 struct AccountView {
@@ -100,6 +105,9 @@ class AccountService {
   bool Answer(const std::string& address);
   bool Retry();
   bool SignOut();
+  // 服务器地址: the user's own server, or the official service for an empty text. Signs out first.
+  // The outcome says why not.
+  bool UseServer(std::string address);
   bool DeleteAccount(std::string password);
   bool ConfirmDeleted();
   bool Improve(bool agree);

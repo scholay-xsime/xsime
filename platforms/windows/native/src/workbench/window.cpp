@@ -427,6 +427,7 @@ void Window::EnsureSettings() {
     page.allow_pairing = [this] { account->AllowPairing(); };
     page.decline_pairing = [this] { account->DeclinePairing(); };
     page.rename = [this](std::string name) { account->Rename(std::move(name)); };
+    page.use_server = [this](std::string address) { account->UseServer(std::move(address)); };
     page.remove_device = [this](xsime::service::DeviceId device) { account->RemoveDevice(std::move(device)); };
     page.set_sync = [this](bool on) { account->SetSync(on); };
     page.reset_sync = [this] { account->ResetSync(); };
