@@ -14,6 +14,8 @@ SOURCES = ["Sources/RimeBuffer/RimeUI.swift", "Sources/RimeBuffer/SettingsWindow
            "Sources/RimeBuffer/RimeFixedAccentSwitch.swift"]
 ACCOUNT_PAGES = "Sources/RimeBuffer/Account/AccountPageContent.swift"
 CATALOG = "Catalog/buffer-plugins.json"
+# The settings window of Linux has the 64 px column of runtime/ui/host_rail; this number is the old text list.
+LINUX_SIDEBAR_WIDTH = 160
 
 
 # The desktop windows say 缓冲区, 胶囊 and 信箱 for the three places, as the phones do,
@@ -79,7 +81,7 @@ def extract():
     metrics = {
         "settingsWidth": number(r"previewContentSize = NSSize\(width: (\d+)"),
         "settingsHeight": number(r"previewContentSize = NSSize\(width: \d+, height: (\d+)"),
-        "sidebarWidth": number(r"sidebarScrollView.widthAnchor.constraint\(equalToConstant: (\d+)"),
+        "sidebarWidth": LINUX_SIDEBAR_WIDTH,
         "tabsHeight": number(r"tabsBar.heightAnchor.constraint\(equalToConstant: (\d+)"),
         "headingHeight": 0,
         "contentWidth": number(r"grid.widthAnchor.constraint\(equalToConstant: (\d+)"),

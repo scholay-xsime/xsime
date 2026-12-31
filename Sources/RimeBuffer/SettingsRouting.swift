@@ -24,6 +24,9 @@ struct SettingsSubpageID: RawRepresentable, Hashable, Codable, CustomStringConve
     var description: String { rawValue }
 }
 
+// The Linux build reads the titles in this file as string literals
+// (platforms/linux/runtime/generate_visual_tokens.py), so the host names are
+// written out here and match `HostNames`.
 enum SettingsCoreRoute: String, CaseIterable, Codable {
     case rimes = "core.rimes"
     case account = "core.account"
@@ -44,9 +47,9 @@ enum SettingsCoreRoute: String, CaseIterable, Codable {
         case .account: return "账号"
         case .inputMethod: return "输入法"
         case .appearance: return "外观"
-        case .buffer: return "Buffer"
-        case .mailbox: return "Mailbox"
-        case .capsule: return "Capsule"
+        case .buffer: return "缓冲区"
+        case .mailbox: return "信箱"
+        case .capsule: return "胶囊"
         case .connectors: return "连接器"
         case .plugins: return "插件"
         case .maintenance: return "维护"
@@ -81,9 +84,9 @@ enum PluginManagementSubpage: String, CaseIterable, Codable {
     var title: String {
         switch self {
         case .all: return "全部"
-        case .bufferPlugins: return "缓冲插件"
-        case .capsulePlugins: return "Capsule 插件"
-        case .mailboxPlugins: return "Mailbox 插件"
+        case .bufferPlugins: return "缓冲区插件"
+        case .capsulePlugins: return "胶囊插件"
+        case .mailboxPlugins: return "信箱插件"
         case .builtInExtensions: return "内置扩展"
         }
     }
@@ -107,11 +110,11 @@ enum CoreSettingsSubpages {
         case .appearance:
             values = [("theme", "主题"), ("size", "尺寸")]
         case .buffer:
-            values = [("buffer", "Buffer")]
+            values = [("buffer", "缓冲区")]
         case .mailbox:
-            values = [("mailbox", "Mailbox")]
+            values = [("mailbox", "信箱")]
         case .capsule:
-            values = [("capsule", "Capsule")]
+            values = [("capsule", "胶囊")]
         case .connectors:
             values = [
                 ("ai-model", "AI 模型"),
@@ -223,7 +226,7 @@ struct SettingsRouteCatalog: Equatable {
         ]
         if !extensionRoutes.isEmpty {
             result.append(SettingsRouteSection(id: .extensions,
-                                               title: "扩展",
+                                               title: HostNames.builtInExtensions,
                                                routes: extensionRoutes))
         }
         return result
@@ -540,9 +543,9 @@ func runSettingsRoutingSmokeTest() -> Bool {
                     "账号",
                     "输入法",
                     "外观",
-                    "Buffer",
-                    "Mailbox",
-                    "Capsule",
+                    "缓冲区",
+                    "信箱",
+                    "胶囊",
                     "连接器",
                     "插件",
                     "维护",

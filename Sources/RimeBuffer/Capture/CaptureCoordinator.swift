@@ -762,7 +762,7 @@ final class CaptureCoordinator {
     func showActions(_ record: CaptureRecord) {
         guard !sessionProtected, !IsSecureEventInputEnabled() else { return }
         let panel = CapturePanel(size: NSSize(width: 310, height: 170))
-        var actions: [NSView] = [CaptureUI.label(record.title), CaptureUI.row([CaptureButton("保存文件") { self.export(record) }, CaptureButton("收入 Capsule") { self.collect(record) }])]
+        var actions: [NSView] = [CaptureUI.label(record.title), CaptureUI.row([CaptureButton("保存文件") { self.export(record) }, CaptureButton("收入胶囊") { self.collect(record) }])]
         if record.kind.capsuleKind == .image {
             actions.append(CaptureUI.row([CaptureButton("取字 / 二维码") { self.ocr(record) }, CaptureButton("贴图") { self.pin(record) }]))
         } else { actions.append(CaptureButton("播放预览") { self.edit(record) }) }
@@ -944,7 +944,7 @@ final class CaptureCoordinator {
         let actions = CaptureUI.row([
             CaptureButton("复制文字") { guard !IsSecureEventInputEnabled(), !view.string.isEmpty else { return }; NSPasteboard.general.clearContents(); NSPasteboard.general.setString(view.string, forType: .string); ClipboardCopyToast.show("已复制到剪贴板") },
             CaptureButton("存为笔记") { do { _ = try CapsuleWindowRepository().save(CapsuleWindowDraft(kind: .note, title: String(view.string.prefix(40)), content: view.string)) } catch { CaptureUI.error(error) } },
-            CaptureButton("送入 Buffer") { [weak panel] in let value = view.string; panel?.close(); BufferWindowController.shared.importCaptureText(value) },
+            CaptureButton("送入缓冲区") { [weak panel] in let value = view.string; panel?.close(); BufferWindowController.shared.importCaptureText(value) },
             CaptureButton("关闭") { [weak panel] in panel?.close() }
         ])
         CaptureUI.fill(CaptureUI.column([CaptureUI.label(text.isEmpty ? "未识别到文字或二维码" : "识别文字", size: 16), scroll, actions]), in: panel.contentView!)

@@ -177,7 +177,7 @@ final class ClipboardHistoryPaneView: NSView, NSTextFieldDelegate {
         passwordCard != nil || detailView?.mode == .password
     }
     var openDetailForSmoke: CapsuleRailDetailView? { detailView }
-    private let titleLabel = NSTextField(labelWithString: "Capsule")
+    private let titleLabel = NSTextField(labelWithString: HostNames.capsule)
     private let tabStrip = CapsuleRailTabStrip()
     private let captureButton = ClipboardFirstMouseButton(title: "", target: nil, action: nil)
     private static let headerGlyphPointSize: CGFloat = 12
@@ -1010,8 +1010,8 @@ final class ClipboardHistoryPaneView: NSView, NSTextFieldDelegate {
             removeAllSavedCards()
             let message: String
             switch library.state(for: kind) {
-            case .idle, .loading: message = "正在读取 Capsule"
-            case .failed: message = "无法读取 Capsule"
+            case .idle, .loading: message = "正在读取胶囊"
+            case .failed: message = "无法读取胶囊"
             case .loaded: message = query.isEmpty ? "还没有\(kind.tabLabel)" : "没有匹配的条目"
             }
             showState(message: message, protectedContent: false)
@@ -1039,7 +1039,7 @@ final class ClipboardHistoryPaneView: NSView, NSTextFieldDelegate {
         if protection.contains(.secureInput) { return "安全输入期间已隐藏内容" }
         if protection.contains(.screenLocked) { return "屏幕锁定期间已隐藏内容" }
         if protection.contains(.sessionInactive) { return "当前会话已保护" }
-        return "Capsule 已收起"
+        return "胶囊已收起"
     }
 
     private func reconcileSavedCards(_ entries: [CapsuleRailEntry],
@@ -1348,7 +1348,7 @@ final class ClipboardHistoryPaneView: NSView, NSTextFieldDelegate {
         wantsLayer = true
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
-        setAccessibilityLabel("Capsule")
+        setAccessibilityLabel(HostNames.capsule)
         setAccessibilityHelp("输入以搜索；Tab 切换类型；左右键选择；回车上屏；Command-C 复制；Delete 删除；Escape 关闭")
 
         titleLabel.font = .monospacedSystemFont(ofSize: 15, weight: .bold)
@@ -1415,7 +1415,7 @@ final class ClipboardHistoryPaneView: NSView, NSTextFieldDelegate {
         closeButton.isBordered = false
         closeButton.target = self
         closeButton.action = #selector(closePressed)
-        closeButton.setAccessibilityLabel("关闭 Capsule")
+        closeButton.setAccessibilityLabel("关闭胶囊")
         tabStrip.onSelect = { [weak self] tab in
             MainActor.assumeIsolated { self?.selectTab(tab) }
         }
@@ -1428,8 +1428,8 @@ final class ClipboardHistoryPaneView: NSView, NSTextFieldDelegate {
         manageButton.isBordered = false
         manageButton.target = self
         manageButton.action = #selector(managePressed)
-        manageButton.toolTip = "打开 Capsule 模块管理（三栏视图）"
-        manageButton.setAccessibilityLabel("打开 Capsule 模块管理")
+        manageButton.toolTip = "打开胶囊模块管理（三栏视图）"
+        manageButton.setAccessibilityLabel("打开胶囊模块管理")
 
         captureButton.image = RimeUI.symbol("camera", pointSize: Self.headerGlyphPointSize,
                                             weight: Self.headerGlyphWeight)
@@ -1450,7 +1450,7 @@ final class ClipboardHistoryPaneView: NSView, NSTextFieldDelegate {
         createButton.target = self
         createButton.action = #selector(createPressed)
         createButton.toolTip = "新建当前分类内容"
-        createButton.setAccessibilityLabel("新建 Capsule 内容")
+        createButton.setAccessibilityLabel("新建胶囊内容")
         for button in [captureButton, createButton, manageButton, closeButton] {
             button.imageScaling = .scaleProportionallyDown
             button.translatesAutoresizingMaskIntoConstraints = false
@@ -1636,13 +1636,13 @@ final class ClipboardHistoryPaneView: NSView, NSTextFieldDelegate {
     private func updateSearchPresentation() {
         standaloneSearchField.textColor = RimeUI.textPrimary
         if standaloneSearchEnabled {
-            searchShell.setAccessibilityLabel("Capsule 搜索")
+            searchShell.setAccessibilityLabel("胶囊搜索")
             return
         }
         if query.isEmpty && composingText.isEmpty {
             searchLabel.stringValue = "直接输入以搜索"
             searchLabel.textColor = RimeUI.textMuted
-            searchShell.setAccessibilityLabel("搜索 Capsule；直接输入")
+            searchShell.setAccessibilityLabel("搜索胶囊；直接输入")
         } else {
             let rendered = NSMutableAttributedString(
                 string: query,
@@ -1662,7 +1662,7 @@ final class ClipboardHistoryPaneView: NSView, NSTextFieldDelegate {
                 ))
             }
             searchLabel.attributedStringValue = rendered
-            searchShell.setAccessibilityLabel("Capsule 搜索")
+            searchShell.setAccessibilityLabel("胶囊搜索")
         }
         searchLabel.layoutSubtreeIfNeeded()
         refreshSearchCaret()
@@ -1773,7 +1773,7 @@ final class ClipboardHistoryPaneView: NSView, NSTextFieldDelegate {
         if protection.contains(.screenLocked) { return "屏幕锁定期间已隐藏历史" }
         if protection.contains(.sessionInactive) { return "当前会话已保护" }
         if !model.captureState.captureEnabled { return "剪贴板历史收录已关闭" }
-        if !model.captureState.windowVisible { return "Capsule 已收起" }
+        if !model.captureState.windowVisible { return "胶囊已收起" }
         if !model.isStarted { return "剪贴板历史尚未启动" }
         return "尚无剪贴板记录"
     }
@@ -2268,7 +2268,7 @@ private final class ClipboardHistoryCardButton: NSButton {
         savedMarker.image = RimeUI.symbol("capsule.fill", pointSize: 8, weight: .semibold)
         savedMarker.image?.isTemplate = true
         savedMarker.imageScaling = .scaleNone
-        savedMarker.toolTip = "已收入 Capsule"
+        savedMarker.toolTip = "已收入胶囊"
         savedMarker.setAccessibilityElement(false)
         savedMarker.isHidden = true
         addSubview(savedMarker)
@@ -2453,7 +2453,7 @@ private final class ClipboardHistoryCardButton: NSButton {
         toolTip = nil
         setThumbnail(thumbnail)
         setAccessibilityLabel(
-            "\(item.kind.rawValue)：\(accessible)" + (inCapsule ? " · 已收入 Capsule" : "")
+            "\(item.kind.rawValue)：\(accessible)" + (inCapsule ? " · 已收入胶囊" : "")
         )
         let activationHelp = "双击或回车使用；富内容会复制，然后在目标中粘贴"
         setAccessibilityHelp(selected ? "已选择；\(activationHelp)" : "单击选择；\(activationHelp)")
@@ -2710,7 +2710,7 @@ final class CapsuleRailTabStrip: NSView {
         setContentHuggingPriority(.defaultHigh, for: .horizontal)
         setAccessibilityElement(true)
         setAccessibilityRole(.tabGroup)
-        setAccessibilityLabel("Capsule 模块")
+        setAccessibilityLabel("胶囊模块")
         applyAppearance()
     }
 

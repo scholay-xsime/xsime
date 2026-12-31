@@ -221,7 +221,7 @@ final class MailboxTerminalWorkspace: NSViewController {
         } else {
             let title = MailboxUI.label("你的终端，也有一个工作台", size: 24, weight: .medium)
             title.textColor = NSColor(white: 0.86, alpha: 1)
-            let hint = MailboxUI.paragraph("从左侧选择 Codex、Claude Code 或 Shell，\n新建会话后即可直接操作终端。\n\n右侧可以预览文件，把选中的成果收入 Mailbox。", size: 14)
+            let hint = MailboxUI.paragraph("从左侧选择 Codex、Claude Code 或 Shell，\n新建会话后即可直接操作终端。\n\n右侧可以预览文件，把选中的成果收入信箱。", size: 14)
             hint.textColor = NSColor(white: 0.58, alpha: 1)
             let content = MailboxUI.stack([title, hint, MailboxUI.spacer()], spacing: 18)
             MailboxUI.pin(content, to: terminalHost, inset: 30)

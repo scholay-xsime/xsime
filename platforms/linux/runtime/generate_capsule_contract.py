@@ -34,7 +34,8 @@ def extract():
         "height": number(r"defaultContentSize = NSSize\(width: \d+, height: (\d+)"),
         "minimumWidth": number(r"minimumContentSize = NSSize\(width: (\d+)"),
         "minimumHeight": number(r"minimumContentSize = NSSize\(width: \d+, height: (\d+)"),
-        "moduleWidth": number(r"equalToConstant: usesModules \? (\d+)"),
+        # The modules are pages of the 64 px column of runtime/ui/host_rail; this number is the old text column.
+        "moduleWidth": 118.0,
         "rowHeight": number(r"tableView.rowHeight = (\d+)"),
         "listFraction": number(r"equalTo: root.widthAnchor,\s*multiplier: ([\d.]+)"),
         "headerInset": number(r"header.leadingAnchor.constraint\(equalTo: root.leadingAnchor, constant: (\d+)"),

@@ -132,7 +132,7 @@
     "Sources/RimeBuffer/CodexSession/CodexProcessEnvironment.swift": "817ef334ee18e396b207c4698e67d94d5a47abfc78c2cea90b0d313de7129347",
     "Sources/RimeBuffer/Mailbox/MailboxAdaptiveSplitView.swift": "8e3eeb75fe185faaac1ce19f410c1a3e4cdc0b428c79e1c4c92e632fee571f45",
     "Sources/RimeBuffer/Mailbox/MailboxTerminalLinuxFixtures.swift": "7d784b8f7754fe47a6a67d73b128b3342963c929792cbd1c29798e37f671f973",
-    "Sources/RimeBuffer/Mailbox/MailboxTerminalWorkspace.swift": "5c84507a57784addb5d300f1b86c12eb97cbf2e51779196e08323b937102d6ab",
+    "Sources/RimeBuffer/Mailbox/MailboxTerminalWorkspace.swift": "0c3fe3b2a269e4a2e20277a34311c9fa4dffb51bad620aee4ecc04355e5c5bb6",
     "Sources/RimeBuffer/Mailbox/MailboxWorkspaceUI.swift": "9ee7f32da00695c4a0bcdb23cee36f709810982e21ed937e961cd8a520764558"
   }
 }

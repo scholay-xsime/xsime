@@ -645,7 +645,7 @@ private final class MailboxThreadIndexViewController: NSViewController,
         tableView.delegate = self
         tableView.focusRingType = .none
         tableView.autoresizingMask = [.width]
-        tableView.setAccessibilityLabel("Mailbox 会话列表")
+        tableView.setAccessibilityLabel("信箱会话列表")
 
         scrollView.documentView = tableView
         scrollView.drawsBackground = false
@@ -666,7 +666,7 @@ private final class MailboxThreadIndexViewController: NSViewController,
             ofSize: 10,
             weight: .semibold
         )
-        newConversationButton.setAccessibilityLabel("新建 Mailbox 对话")
+        newConversationButton.setAccessibilityLabel("新建信箱对话")
         let header = NSStackView(views: [
             titleLabel,
             MailboxPresentation.spacer(),
@@ -987,7 +987,7 @@ private final class MailboxConversationViewController: NSViewController,
     private let reviewSeparator = NSView()
     private let reviewLabel = NSTextField(labelWithString: "")
     private let acceptButton = RimePointingHandButton(
-        title: "加入 Buffer",
+        title: "加入缓冲区",
         target: nil,
         action: nil
     )
@@ -1126,7 +1126,7 @@ private final class MailboxConversationViewController: NSViewController,
                             followTail: shouldFollowTail)
             composerField.stringValue = ""
             composerField.isEnabled = false
-            composerField.setAccessibilityLabel("Mailbox 命令行输入")
+            composerField.setAccessibilityLabel("信箱命令行输入")
             reviewBar.isHidden = true
             composerStatusLabel.stringValue = MailboxPresentation.persistenceDetail(persistence)
             composerStatusRow.isHidden = composerStatusLabel.stringValue.isEmpty
@@ -1232,7 +1232,7 @@ private final class MailboxConversationViewController: NSViewController,
         }
         reviewBar.isHidden = false
         if review.isStreaming {
-            reviewLabel.stringValue = "! review · 外部内容仍在接收，完成后才可加入 Buffer。"
+            reviewLabel.stringValue = "! review · 外部内容仍在接收，完成后才可加入缓冲区。"
         } else if review.originalTargetIsStale {
             reviewLabel.stringValue = "! review · 原目标已变化；加入后将作为普通文本处理。"
         } else {
@@ -1320,7 +1320,7 @@ private final class MailboxConversationViewController: NSViewController,
         transcriptScrollView.drawsBackground = true
         transcriptScrollView.hasVerticalScroller = true
         transcriptScrollView.autohidesScrollers = true
-        transcriptScrollView.setAccessibilityLabel("Mailbox 会话内容")
+        transcriptScrollView.setAccessibilityLabel("信箱会话内容")
 
         Self.configureMessageStack(messageStack)
         transcriptScrollView.documentView = messageStack
@@ -1346,7 +1346,7 @@ private final class MailboxConversationViewController: NSViewController,
         acceptButton.action = #selector(acceptInboundTapped)
         acceptButton.bezelStyle = .rounded
         acceptButton.font = MailboxTerminalTypography.font(ofSize: 10, weight: .medium)
-        acceptButton.setAccessibilityLabel("接受外部推送并加入 Buffer")
+        acceptButton.setAccessibilityLabel("接受外部推送并加入缓冲区")
         rejectButton.target = self
         rejectButton.action = #selector(rejectInboundTapped)
         rejectButton.bezelStyle = .inline
@@ -1403,7 +1403,7 @@ private final class MailboxConversationViewController: NSViewController,
             ofSize: 10,
             weight: .medium
         )
-        cancelNewConversationButton.setAccessibilityLabel("取消新建 Mailbox 对话")
+        cancelNewConversationButton.setAccessibilityLabel("取消新建信箱对话")
 
         let row = NSStackView(views: [
             newConversationModelLabel,
@@ -1461,7 +1461,7 @@ private final class MailboxConversationViewController: NSViewController,
         composerField.target = self
         composerField.action = #selector(sendTapped)
         composerField.delegate = self
-        composerField.setAccessibilityLabel("Mailbox 命令行输入，按 Return 提交")
+        composerField.setAccessibilityLabel("信箱命令行输入，按 Return 提交")
         composerField.setContentHuggingPriority(.defaultLow, for: .horizontal)
         composerField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         composerField.translatesAutoresizingMaskIntoConstraints = false
@@ -1568,7 +1568,7 @@ private final class MailboxConversationViewController: NSViewController,
                 : "reply to \(MailboxPresentation.sourceSlug(thread.source.kind))… · Return 发送"
             composerField.toolTip = coordinatorAvailable
                 ? "发送后会真正回传给当前 AI 连接器。"
-                : "AI 连接器尚未接入 Mailbox 续问。"
+                : "AI 连接器尚未接入信箱续问。"
             composerField.setAccessibilityLabel(
                 generating
                     ? "正在等待 AI 返回"
@@ -1644,7 +1644,7 @@ private final class MailboxConversationViewController: NSViewController,
             if let newConversationSubmissionError {
                 statusMessage = newConversationSubmissionError
             } else if !coordinatorAvailable {
-                statusMessage = "AI 连接器尚未接入 Mailbox。"
+                statusMessage = "AI 连接器尚未接入信箱。"
             } else if let reason = selected?.unavailableReason {
                 statusMessage = reason
             } else if selected == nil {
@@ -2426,7 +2426,7 @@ private final class MailboxConversationViewController: NSViewController,
                 role: .system,
                 kind: .status,
                 author: "Mailbox",
-                body: "完整返回已进入 Mailbox。"
+                body: "完整返回已进入信箱。"
             ),
             MailboxMessage(
                 role: .inbound,
@@ -2541,7 +2541,7 @@ private final class MailboxConversationViewController: NSViewController,
             }
         case .aiContinuation:
             guard let coordinator = interactionBridge.aiReplyCoordinator else {
-                showComposerError("AI 连接器尚未接入 Mailbox 续问。")
+                showComposerError("AI 连接器尚未接入信箱续问。")
                 return
             }
             isSendingReply = true
@@ -2599,7 +2599,7 @@ private final class MailboxConversationViewController: NSViewController,
             return
         }
         guard let coordinator = interactionBridge.aiReplyCoordinator else {
-            showComposerError("AI 连接器尚未接入 Mailbox。")
+            showComposerError("AI 连接器尚未接入信箱。")
             return
         }
         newConversationSubmissionError = nil
