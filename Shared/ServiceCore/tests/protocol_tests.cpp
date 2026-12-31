@@ -242,6 +242,8 @@ void CheckContent(const DeviceMessage& message, const Json& content, const std::
         CHECK_EQ_MSG(message.grant->removed.size(), content.at("removed").size(), name);
         for (std::size_t index = 0; index < message.grant->removed.size(); ++index) CHECK_EQ_MSG(message.grant->removed[index].bytes(), Hex(content.at("removed")[index]), name);
         break;
+    case DeviceMessage::Kind::ClipboardRequest:
+    case DeviceMessage::Kind::ClipboardResponse: CHECK_MSG(false, name + ": these have vectors of their own, see clipboard_tests.cpp"); break;
     }
 }
 } // namespace

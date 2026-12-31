@@ -66,8 +66,9 @@ std::vector<LinkedDevice> DeviceLinkState::Computers() const {
 // The outside
 
 DeviceLink::DeviceLink(std::shared_ptr<DeviceCloud> cloud, DeviceStorage storage, Platform platform, std::string name, std::shared_ptr<DeviceTextInbox> inbox,
-                       std::shared_ptr<SyncedSettingsSource> settings, double pace, WallClock now)
-    : body_(std::make_unique<DeviceLinkBody>(std::move(cloud), std::move(storage), platform, std::move(name), std::move(inbox), std::move(settings), pace, std::move(now))) {}
+                       std::shared_ptr<SyncedSettingsSource> settings, double pace, WallClock now, std::shared_ptr<DeviceClipboardSource> clipboard)
+    : body_(std::make_unique<DeviceLinkBody>(std::move(cloud), std::move(storage), platform, std::move(name), std::move(inbox), std::move(settings), pace, std::move(now),
+                                             std::move(clipboard))) {}
 DeviceLink::~DeviceLink() = default;
 
 void DeviceLink::Close() { body_->Close(); }
@@ -147,6 +148,12 @@ void DeviceLink::InboxHasRoom() {
     const DeviceLinkBody::Call call(*body_);
     body_->Fetch();
 }
+std::vector<DeviceClipboardItem> DeviceLink::RequestClipboard(const DeviceId& computer, std::size_t limit, double wait) {
+    const DeviceId asked = computer;
+    const DeviceLinkBody::Call call(*body_);
+    body_->AskAgain();
+    return body_->RequestClipboard(asked, limit, wait);
+}
 void DeviceLink::SetSync(bool is_on) {
     const DeviceLinkBody::Call call(*body_);
     body_->AskAgain();
@@ -173,9 +180,9 @@ void DeviceLink::SyncNow() {
 // Threads
 
 DeviceLinkBody::DeviceLinkBody(std::shared_ptr<DeviceCloud> cloud, DeviceStorage storage, Platform platform, std::string name, std::shared_ptr<DeviceTextInbox> inbox,
-                               std::shared_ptr<SyncedSettingsSource> settings, double pace, WallClock now)
+                               std::shared_ptr<SyncedSettingsSource> settings, double pace, WallClock now, std::shared_ptr<DeviceClipboardSource> clipboard)
     : cloud_(std::move(cloud)), storage_(std::move(storage)), platform_(platform), system_name_(DisplayName(name, Name(platform))), inbox_(std::move(inbox)),
-      settings_(std::move(settings)), pace_(pace), now_(std::move(now)) {}
+      settings_(std::move(settings)), clipboard_(std::move(clipboard)), pace_(pace), now_(std::move(now)) {}
 
 void DeviceLinkBody::Close() {
     std::list<Worker> workers;
@@ -1376,6 +1383,10 @@ DeviceLinkBody::Taken DeviceLinkBody::TakeItem(const Bytes& bytes) {
     }
     const auto reading = Locked([&](const DeviceVault& stored) { return Read(bytes, stored); });
     if (reading.is_wrong_time) return Taken::WrongTime;
+    if (reading.clipboard) {
+        AnswerClipboard(*reading.clipboard);
+        return Taken::Done;
+    }
     if (!reading.text) {
         if (reading.wants_sync) SyncNow();
         return Taken::Done;
@@ -1455,6 +1466,7 @@ DeviceLinkBody::Reading DeviceLinkBody::Read(const Bytes& bytes, const DeviceVau
             }
             break;
         case MessageKind::Receipt: {
+            TakeClipboardReceipt(sender, message.about, message.receipt);
             auto outbox = storage_.Outbox();
             const auto about = outbox.Receive(message.receipt, message.about, sender);
             if (about && about->type == Kind::Type::Removal) next.Settle(*about->device, sender);
@@ -1479,6 +1491,19 @@ DeviceLinkBody::Reading DeviceLinkBody::Read(const Bytes& bytes, const DeviceVau
             break;
         case MessageKind::SyncKeyRequest: is_answered = AnswerKeyRequest(message.about, id, sender, next); break;
         case MessageKind::SyncKey: reading.wants_sync = TakeKey(*message.grant, sender, identity.id(), next); break;
+        case MessageKind::ClipboardRequest:
+            // The answer is all there is to say, and it is said once: no receipt, and whatever
+            // becomes of it, this request never gets a second one.
+            reading.clipboard = ClipboardWish{id,
+                                              sender,
+                                              envelope.sender().ShownName(),
+                                              envelope.sender().platform(),
+                                              message.max_items,
+                                              known.has_value() || !is_new || !log.Covers(envelope.created_at())
+                                                  || Clock() > envelope.created_at() + device_clipboard::kFreshSeconds};
+            is_answered = true;
+            break;
+        case MessageKind::ClipboardResponse: TakeClipboardAnswer(sender, *message.clipboard); break;
         }
     } catch (const ProtocolError& error) {
         if (error.fault() == Fault::UnsupportedVersion) {
@@ -1498,6 +1523,172 @@ DeviceLinkBody::Reading DeviceLinkBody::Read(const Bytes& bytes, const DeviceVau
     FinishPairing(sender);
     Publish();
     return reading;
+}
+
+// The computer's clipboard
+
+void DeviceLinkBody::AnswerClipboard(const ClipboardWish& wish) {
+    using Refusal = DeviceClipboardRefusal;
+    // What the app is asked takes its time, and may throw. The lock is not held meanwhile.
+    const auto ask_app = [&](auto&& question, auto otherwise) {
+        return Outside([&]() -> decltype(otherwise) {
+            try {
+                return question();
+            } catch (const std::exception&) {
+                return otherwise;
+            }
+        });
+    };
+    DeviceClipboardAnswer answer{wish.id, {}, {}};
+    const bool is_phone = wish.platform == Platform::Ios || wish.platform == Platform::Android;
+    if (!IsComputer(platform_) || !clipboard_ || !is_phone) {
+        answer.refusal = Refusal::NotPaired;
+    } else if (wish.is_stale) {
+        answer.refusal = Refusal::Stale;
+    } else if (!ask_app([&] { return clipboard_->IsAllowed(); }, false)) {
+        answer.refusal = Refusal::Off;
+    } else {
+        const WallTime now = Time();
+        const auto last = clipboard_asked_at_.find(wish.phone);
+        // A clock that was set back says nothing about how long it has been.
+        const bool is_soon = last != clipboard_asked_at_.end() && now >= last->second && now - last->second < device_clipboard::kMinimumInterval;
+        // Being told to wait does not start the two seconds anew.
+        if (!is_soon) clipboard_asked_at_[wish.phone] = now;
+        if (is_soon) {
+            answer.refusal = Refusal::Busy;
+        } else if (auto read = ask_app([&] { return clipboard_->Read(std::min(wish.max_items, device_clipboard::kMaximumItems)); },
+                                       std::optional<std::vector<DeviceClipboardItem>>())) {
+            // As long as a text that is sent may be, counted the way this platform counts.
+            read->erase(std::remove_if(read->begin(), read->end(),
+                                       [](const auto& item) { return !IsUtf8(item.text) || CharacterCount(item.text) > DeviceLink::kMaximumCharacters; }),
+                        read->end());
+            answer.items = device_clipboard::Fitted(*read, wish.max_items);
+        } else {
+            answer.refusal = Refusal::Unavailable;
+        }
+    }
+
+    // Sealed for the key that was stored when the phone was paired. A phone that was removed in
+    // the meantime gets nothing.
+    const auto sealed = Locked([&](const DeviceVault& stored) -> std::optional<SealedEnvelope> {
+        const auto phone = stored.RecordOf(wish.phone);
+        if (!phone) return std::nullopt;
+        return Envelope::Seal(DeviceMessage::ClipboardResponse(answer), stored.Identity(), *phone, Time());
+    });
+    if (!sealed) return;
+    bool was_taken = false;
+    try {
+        // Once, and gone from the service soon: an answer that comes late is of no use.
+        Outside([&] { cloud_->Send(sealed->bytes, sealed->id, wish.phone, Time() + static_cast<double>(device_clipboard::kFreshSeconds), closing_.token()); });
+        was_taken = true;
+    } catch (const CloudError&) {
+        // The phone hears nothing, and says so after a few seconds.
+    }
+    if (!clipboard_) return;
+    const DeviceClipboardEvent event{Base64Encode(wish.id).substr(0, 8), answer.items.size(), answer.refusal};
+    ask_app(
+        [&] {
+            clipboard_->Note(event);
+            if (was_taken && !answer.items.empty()) clipboard_->Gave(wish.phone_name, answer.items.size());
+            return true;
+        },
+        false);
+}
+
+void DeviceLinkBody::TakeClipboardAnswer(const DeviceId& from, const DeviceClipboardAnswer& answer) {
+    using Refusal = DeviceClipboardRefusal;
+    using Kind = DeviceClipboardError::Kind;
+    const auto found = clipboard_asks_.find(from);
+    // Not asked for, asked of another computer, or answered already: it is shown nowhere.
+    if (found == clipboard_asks_.end() || found->second->id != answer.request || found->second->IsOver()) return;
+    auto& ask = *found->second;
+    if (!answer.refusal) {
+        ask.items = answer.items;
+    } else {
+        switch (*answer.refusal) {
+        case Refusal::Off: ask.failure = Kind::Off; break;
+        case Refusal::NotPaired: ask.failure = Kind::NotPaired; break;
+        case Refusal::Busy: ask.failure = Kind::Busy; break;
+        case Refusal::Stale: ask.failure = Kind::Stale; break;
+        case Refusal::Unavailable: ask.failure = Kind::Unavailable; break;
+        case Refusal::Other: ask.failure = Kind::Refused; break;
+        }
+    }
+    changed_.notify_all();
+}
+
+void DeviceLinkBody::TakeClipboardReceipt(const DeviceId& from, const Bytes& about, const DeviceReceipt& receipt) {
+    const auto found = clipboard_asks_.find(from);
+    if (found == clipboard_asks_.end() || found->second->id != about || found->second->IsOver()) return;
+    if (receipt.status != DeviceReceipt::Status::Rejected) return;
+    // A version from before this could be asked says that it does not know the kind.
+    found->second->failure = receipt.reason == DeviceReceipt::Reason::Unsupported ? DeviceClipboardError::Kind::NeedsUpdate : DeviceClipboardError::Kind::Refused;
+    changed_.notify_all();
+}
+
+std::vector<DeviceClipboardItem> DeviceLinkBody::RequestClipboard(const DeviceId& computer, std::size_t limit, double wait) {
+    using Failure = DeviceClipboardError;
+    using Kind = DeviceClipboardError::Kind;
+    try {
+        entitlements_ = Outside([&] { return cloud_->Entitlements(); });
+    } catch (const std::exception&) {
+        throw Failure(Kind::Storage);
+    }
+    if (!entitlements_) throw Failure(Kind::SignedOut);
+    if (!Allows(entitlements_, kRelayEntitlement)) throw Failure(Kind::Membership);
+    if (clipboard_asks_.count(computer) != 0) throw Failure(Kind::Pending);
+    const auto ask = std::make_shared<ClipboardAsk>();
+    // From here on nobody else asks that computer, also while this waits without the lock.
+    clipboard_asks_[computer] = ask;
+    struct Over {
+        DeviceLinkBody& body;
+        const DeviceId& computer;
+        ~Over() { body.clipboard_asks_.erase(computer); }
+    } over{*this, computer};
+
+    try {
+        // The service has to know which device this sign-in runs on before it passes anything on.
+        Register();
+        const auto sealed = Locked([&](const DeviceVault& stored) {
+            const auto* peer = stored.FindPeer(computer);
+            const auto record = stored.RecordOf(computer);
+            // Whom this device trusts is in its own list alone, never in the service's.
+            if (!peer || !peer->confirmed || !record || !IsComputer(record->platform())) throw Failure(Kind::UnknownComputer);
+            return Envelope::Seal(DeviceMessage::ClipboardRequest(std::clamp<std::size_t>(limit, 1, device_clipboard::kMaximumItems)), stored.Identity(), *record, Time());
+        });
+        ask->id = sealed.id;
+        // Once. It is in no outbox and on no disk, and the service drops it after two minutes.
+        Outside([&] { cloud_->Send(sealed.bytes, sealed.id, computer, Time() + static_cast<double>(device_clipboard::kFreshSeconds), closing_.token()); });
+    } catch (const Failure&) {
+        throw;
+    } catch (const CloudError& error) {
+        if (error.kind == ErrorKind::SignedOut) throw Failure(Kind::SignedOut);
+        if (error.kind == ErrorKind::Membership) throw Failure(Kind::Membership);
+        if (error.kind == ErrorKind::NotRegistered) throw Failure(Kind::UnknownComputer);
+        throw Failure(Kind::Service, error);
+    } catch (const StorageError&) {
+        throw Failure(Kind::Storage);
+    }
+
+    // With a connection the service says when something waits. Without one, as in a keyboard,
+    // this looks four times.
+    const Instant start = ContinuousClock::now(), end = start + Span(wait);
+    std::size_t looks = 0;
+    while (!ask->IsOver()) {
+        if (closing_.token().IsCancelled()) throw CancelledError();
+        const Instant now = ContinuousClock::now();
+        if (now >= end) break;
+        const Instant next_look = start + Span(wait * static_cast<double>(2 * looks + 1) / 8);
+        if (!connection_ && looks < 4 && now >= next_look) {
+            ++looks;
+            Fetch();
+            continue;
+        }
+        const Instant until = std::min({end, now + Span(0.05), !connection_ && looks < 4 ? next_look : end});
+        changed_.wait_for(mutex_, std::chrono::duration<double>(until - now), [&] { return ask->IsOver(); });
+    }
+    if (ask->items) return *ask->items;
+    throw Failure(ask->failure.value_or(Kind::NoAnswer));
 }
 
 } // namespace xsime::service

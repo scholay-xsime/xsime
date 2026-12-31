@@ -65,6 +65,20 @@ DeviceMessage DeviceMessage::SyncKey(DeviceSyncKeyGrant grant) {
     return message;
 }
 
+DeviceMessage DeviceMessage::ClipboardRequest(std::size_t max_items) {
+    DeviceMessage message;
+    message.kind = Kind::ClipboardRequest;
+    message.max_items = static_cast<std::uint8_t>(std::min<std::size_t>(max_items, 255));
+    return message;
+}
+
+DeviceMessage DeviceMessage::ClipboardResponse(DeviceClipboardAnswer answer) {
+    DeviceMessage message;
+    message.kind = Kind::ClipboardResponse;
+    message.clipboard = std::move(answer);
+    return message;
+}
+
 Bytes DeviceMessage::Encode() const {
     ByteWriter writer;
     writer.Integer(static_cast<std::uint8_t>(kind));
@@ -108,6 +122,26 @@ Bytes DeviceMessage::Encode() const {
         }
         writer.Integer(static_cast<std::uint8_t>(grant->removed.size()));
         for (const auto& gone : grant->removed) writer.Raw(gone.bytes());
+        break;
+    case Kind::ClipboardRequest:
+        Require(max_items >= 1 && max_items <= device_clipboard::kMaximumItems);
+        writer.Integer(max_items);
+        break;
+    case Kind::ClipboardResponse:
+        Require(clipboard && clipboard->request.size() == Envelope::kIdLength && clipboard->items.size() <= device_clipboard::kMaximumItems);
+        // A refusal carries no text. `Other` is only ever read.
+        Require(!clipboard->refusal || (clipboard->items.empty() && *clipboard->refusal != DeviceClipboardRefusal::Other));
+        writer.Raw(clipboard->request);
+        writer.Integer(static_cast<std::uint8_t>(clipboard->refusal ? static_cast<std::uint8_t>(*clipboard->refusal) : 0));
+        writer.Integer(static_cast<std::uint8_t>(clipboard->items.size()));
+        for (const auto& item : clipboard->items) {
+            Require(!item.text.empty() && item.text.size() <= device_clipboard::kMaximumTextBytes);
+            (void)ByteReader::Text(item.text);
+            writer.Integer(item.copied_at);
+            writer.Integer(static_cast<std::uint32_t>(item.text.size()));
+            writer.Raw(item.text);
+        }
+        Require(writer.data().size() <= device_clipboard::kMaximumContentBytes);
         break;
     }
     writer.Fill(kBlock);
@@ -161,6 +195,31 @@ DeviceMessage DeviceMessage::Decode(std::string_view data) {
             Require(removed <= kMaximumRemovedDevices);
             for (int index = 0; index < removed; ++index) grant.removed.push_back(*DeviceId::FromBytes(reader.Raw(DeviceId::kLength)));
             message = SyncKey(std::move(grant));
+            break;
+        }
+        case 7: {
+            const auto count = reader.Integer<std::uint8_t>();
+            Require(count >= 1 && count <= device_clipboard::kMaximumItems);
+            message = ClipboardRequest(count);
+            break;
+        }
+        case 8: {
+            // More than an envelope holds is not what any device seals.
+            Require(data.size() <= device_clipboard::kMaximumContentBytes);
+            DeviceClipboardAnswer answer{reader.Raw(Envelope::kIdLength), {}, {}};
+            const auto status = reader.Integer<std::uint8_t>(), count = reader.Integer<std::uint8_t>();
+            Require(count <= device_clipboard::kMaximumItems && (status == 0 || count == 0));
+            // A reason a later version gives is still a refusal.
+            if (status != 0) answer.refusal = status <= static_cast<std::uint8_t>(DeviceClipboardRefusal::Unavailable) ? static_cast<DeviceClipboardRefusal>(status) : DeviceClipboardRefusal::Other;
+            for (int index = 0; index < count; ++index) {
+                DeviceClipboardItem item;
+                item.copied_at = reader.Integer<std::uint64_t>();
+                const auto length = reader.Integer<std::uint32_t>();
+                Require(length >= 1 && length <= device_clipboard::kMaximumTextBytes);
+                item.text = ByteReader::Text(reader.Raw(length));
+                answer.items.push_back(std::move(item));
+            }
+            message = ClipboardResponse(std::move(answer));
             break;
         }
         default: Refuse(Fault::UnsupportedContent);

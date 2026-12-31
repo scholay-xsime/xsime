@@ -19,7 +19,7 @@ std::shared_ptr<ServiceAccount> MakeAccount(const UserServiceParts& parts) {
 UserService::UserService(UserServiceParts parts)
     : devices_folder_(parts.folder / "devices"), account_(MakeAccount(parts)),
       devices_(std::make_unique<DeviceLink>(std::make_shared<SiteDeviceCloud>(account_, parts.now), DeviceStorage(parts.device_secrets, devices_folder_, parts.machine), parts.platform,
-                                            parts.device_name, parts.inbox, parts.settings, parts.pace, parts.now)),
+                                            parts.device_name, parts.inbox, parts.settings, parts.pace, parts.now, parts.clipboard)),
       page_(std::make_unique<ServiceAccountModel>(account_, parts.address, parts.device_name,
                                                   ServiceAccountListener{[this] { Changed(); },
                                                                          // Signed out by the user, or the account is gone. What belonged to it here goes as well.

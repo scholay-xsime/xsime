@@ -133,7 +133,9 @@ Json DevicesJson(const DeviceLinkState& state, bool chinese) {
         return all;
     };
     Json recipients = Json::array(), transfers = Json::array();
+    Json computers = Json::array();
     for (const auto& device : state.Recipients()) recipients.push_back(device.id.text());
+    for (const auto& device : state.Computers()) computers.push_back(device.id.text());
     for (const auto& transfer : state.transfers) transfers.push_back(TransferJson(transfer, chinese));
     return {{"loaded", state.is_loaded},
             {"signedIn", state.is_signed_in},
@@ -143,6 +145,7 @@ Json DevicesJson(const DeviceLinkState& state, bool chinese) {
             {"devices", list(state.devices)},
             {"unpaired", list(state.unpaired)},
             {"recipients", recipients},
+            {"computers", computers},
             {"pairing", PairingJson(state.pairing, chinese)},
             {"transfers", transfers},
             {"sync", SyncJson(state, chinese)},
@@ -171,6 +174,7 @@ Json WordsJson(bool chinese) {
             {"pairingSteps", device_link_text::PairingSteps(chinese)},
             {"pairingConsequences", device_link_text::PairingConsequences(chinese)},
             {"protection", device_link_text::Protection(chinese)},
+            {"clipboardSwitch", device_link_text::ClipboardSwitch(chinese)},
             {"syncNote", device_link_text::SyncNote(chinese)},
             {"syncExplanation", device_link_text::SyncExplanation(chinese)},
             {"syncGroups", groups},
@@ -254,6 +258,18 @@ std::string ServiceBridge::Call(const std::string& name, const std::string& text
             {"closePairing", done([&] { devices.ClosePairing(); })},
             {"send", [&] { return TransferJson(devices.Send(Argument(a, "text"), Device(a, "device"), Argument(a, "title", "")), chinese); }},
             {"inboxHasRoom", done([&] { devices.InboxHasRoom(); })},
+            {"requestClipboard",
+             [&] {
+                 std::size_t limit = device_clipboard::kMaximumItems;
+                 if (const auto wanted = a.find("limit"); wanted != a.end()) {
+                     if (!wanted->is_number_integer() || wanted->get<std::int64_t>() < 1) throw ArgumentError("a count is missing: limit");
+                     limit = static_cast<std::size_t>(std::min<std::int64_t>(wanted->get<std::int64_t>(), device_clipboard::kMaximumItems));
+                 }
+                 Json items = Json::array();
+                 for (const auto& item : devices.RequestClipboard(Device(a, "device"), limit))
+                     items.push_back({{"text", item.text}, {"copiedAt", item.copied_at == 0 ? Json() : Json(item.copied_at)}});
+                 return Json{{"items", items}, {"empty", items.empty() ? Json(device_link_text::ClipboardEmpty(chinese)) : Json()}};
+             }},
             // Settings sync
             {"setSync", done([&] { devices.SetSync(Flag(a, "on")); })},
             {"resetSync", done([&] { devices.ResetSync(); })},
@@ -277,6 +293,8 @@ std::string ServiceBridge::Call(const std::string& name, const std::string& text
         return Failure("network", "network", built_in_ai::UnreachableMessage(chinese));
     } catch (const AnswerError& error) {
         return Failure("answer", error.what(), service_text::Message(ServiceError(0, error.what()), chinese));
+    } catch (const DeviceClipboardError& error) {
+        return Failure("clipboard", error.Name(), device_link_text::Clipboard(error, chinese));
     } catch (const DeviceSendError& error) {
         return Failure("send", "send", device_link_text::Sending(error.kind, chinese));
     } catch (const CloudError& error) {

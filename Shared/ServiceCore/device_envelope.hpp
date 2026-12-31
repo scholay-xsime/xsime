@@ -1,6 +1,7 @@
 #pragma once
 // End-to-end encrypted, signed messages between paired devices: docs/protocols/envelope.md.
 #include "clock.hpp"
+#include "device_clipboard.hpp"
 #include "device_identity.hpp"
 #include "settings_sync.hpp"
 #include <cstdint>
@@ -62,7 +63,7 @@ struct DeviceSyncKeyGrant {
 /// The content of an envelope. The number of each kind is the one on the wire; a new
 /// kind of message gets the next one here and in the document.
 struct DeviceMessage {
-    enum class Kind : std::uint8_t { Text = 1, Receipt, Hello, DeviceRemoved, SyncKeyRequest, SyncKey };
+    enum class Kind : std::uint8_t { Text = 1, Receipt, Hello, DeviceRemoved, SyncKeyRequest, SyncKey, ClipboardRequest, ClipboardResponse };
 
     static constexpr std::size_t kMaximumTitleBytes = 512;
     static constexpr std::size_t kMaximumTextBytes = 65'536;
@@ -83,6 +84,11 @@ struct DeviceMessage {
     bool rotates = false;
     /// SyncKey
     std::optional<DeviceSyncKeyGrant> grant;
+    /// ClipboardRequest: how many texts are wanted at most, 1 to 10. The request's number is the
+    /// envelope's own.
+    std::uint8_t max_items = 0;
+    /// ClipboardResponse
+    std::optional<DeviceClipboardAnswer> clipboard;
 
     static DeviceMessage Text(std::string title, std::string text);
     static DeviceMessage Receipt(Bytes message, DeviceReceipt receipt);
@@ -90,6 +96,8 @@ struct DeviceMessage {
     static DeviceMessage DeviceRemoved(DeviceId device, bool rotates);
     static DeviceMessage SyncKeyRequest(Bytes key_id);
     static DeviceMessage SyncKey(DeviceSyncKeyGrant grant);
+    static DeviceMessage ClipboardRequest(std::size_t max_items);
+    static DeviceMessage ClipboardResponse(DeviceClipboardAnswer answer);
 
     /// Whether this is the content of a receipt, well formed or not. A receipt is never
     /// answered: two versions that do not understand each other would go on for ever.
@@ -102,7 +110,7 @@ struct DeviceMessage {
 
     friend bool operator==(const DeviceMessage& a, const DeviceMessage& b) {
         return a.kind == b.kind && a.title == b.title && a.text == b.text && a.about == b.about && a.receipt == b.receipt && a.device == b.device
-               && a.rotates == b.rotates && a.grant == b.grant;
+               && a.rotates == b.rotates && a.grant == b.grant && a.max_items == b.max_items && a.clipboard == b.clipboard;
     }
 };
 

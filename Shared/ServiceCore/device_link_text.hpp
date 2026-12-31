@@ -33,6 +33,17 @@ std::string Sending(DeviceSendError::Kind error, bool chinese);
 /// How texts are protected, and what that does not cover.
 std::string Protection(bool chinese);
 
+// The computer's clipboard
+
+/// The switch on a computer. It stands alone: no note goes with it.
+std::string ClipboardSwitch(bool chinese);
+/// The short notice on the computer after a phone was given texts.
+std::string ClipboardTaken(const std::string& phone_name, bool chinese);
+/// On the phone: the computer answered, and has no text to give.
+std::string ClipboardEmpty(bool chinese);
+/// On the phone: why there are no texts.
+std::string Clipboard(const DeviceClipboardError& failure, bool chinese);
+
 // Settings sync
 
 /// Beside the switch while it is off. The rest is in `SyncExplanation`.

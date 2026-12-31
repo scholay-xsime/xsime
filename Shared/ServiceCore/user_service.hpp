@@ -28,6 +28,9 @@ struct UserServiceParts {
     std::shared_ptr<DeviceTextInbox> inbox = {};
     /// Without it nothing syncs.
     std::shared_ptr<SyncedSettingsSource> settings = {};
+    /// On a computer: lets the account's phones ask for the clipboard's text, while the user's
+    /// switch for it is on. Without one they are told no.
+    std::shared_ptr<DeviceClipboardSource> clipboard = {};
     std::string address = ServiceClient::kOfficialAddress;
     double pace = 2;
     WallClock now = Now;
