@@ -827,7 +827,7 @@ func L(_ zh: String, _ en: String) -> String { RIMES.L(zh, en) }
             // Plain typing has the whole width for its keys, and no column.
             let wide = frame(v.keys), wideBottom = frame(v.bottom)
             XCTAssertTrue(ribbon.isHidden); XCTAssertFalse(entries.isHidden)
-            entries.button(.buffer).sendActions(for: .touchUpInside); window.layoutIfNeeded()
+            entries.bufferSwitch.sendActions(for: .touchUpInside); window.layoutIfNeeded()
             // The tools are put away at first: the keys keep their width, and the tool key, left of the lower
             // line, shows the tool in use and opens them.
             let key = controller.developmentToolKey
@@ -883,17 +883,17 @@ func L(_ zh: String, _ en: String) -> String { RIMES.L(zh, en) }
             XCTAssertEqual(controller.developmentSelectedPlugin, .poem); XCTAssertEqual(ribbon.selected, KeyboardPlugin.poem.rawValue)
             XCTAssertFalse(ribbon.isHidden); XCTAssertTrue(controller.developmentToolsExpanded); XCTAssertEqual(frame(v.keys), narrow, "\(width)")
             XCTAssertTrue(try tool(.poem).isSelected); XCTAssertEqual(try tool(.poem).accessibilityTraits.contains(.selected), true); XCTAssertFalse(try tool(nil).isSelected)
-            XCTAssertEqual(entries.tool?.symbol, KeyboardPlugin.poem.symbol); XCTAssertEqual(entries.button(.buffer).accessibilityValue, KeyboardPlugin.poem.title)
+            XCTAssertEqual(entries.tool?.symbol, KeyboardPlugin.poem.symbol); XCTAssertEqual(entries.bufferSwitch.accessibilityValue?.contains(KeyboardPlugin.poem.title), true)
             XCTAssertEqual(v.result.text, "")
             XCTAssertFalse(run.isHidden); XCTAssertFalse(run.isEnabled) // nothing written yet
             // The input line starts at the row's left end, and Run ends it for an AI plugin.
             XCTAssertEqual(frame(v.source).minX, frame(v.buffer).minX, accuracy: 0.5)
             XCTAssertLessThan(frame(v.source).maxX, frame(run).minX + 0.5); XCTAssertEqual(frame(run).maxX, frame(v.buffer).maxX, accuracy: 0.5)
             XCTAssertEqual(frame(run).minY, frame(v.source).minY, accuracy: 0.5)
-            // Leaving for 键盘 gives the keys their width back; coming back, the column is as it was left.
-            entries.button(.keyboard).sendActions(for: .touchUpInside); window.layoutIfNeeded()
+            // Turning the Buffer off gives the keys their width back; turned on again, the column is as it was left.
+            entries.bufferSwitch.sendActions(for: .touchUpInside); window.layoutIfNeeded()
             XCTAssertTrue(ribbon.isHidden); XCTAssertEqual(frame(v.keys), wide, "\(width)"); if !v.bottom.isHidden { XCTAssertEqual(frame(v.bottom), wideBottom, "\(width)") }
-            entries.button(.buffer).sendActions(for: .touchUpInside); window.layoutIfNeeded()
+            entries.bufferSwitch.sendActions(for: .touchUpInside); window.layoutIfNeeded()
             XCTAssertFalse(ribbon.isHidden); XCTAssertEqual(frame(v.keys), narrow, "\(width)")
             // Its first key puts it away: full-width keys, and the tool key back, showing the plugin.
             try XCTUnwrap(ribbon.buttons.first).sendActions(for: .touchUpInside); window.layoutIfNeeded()
@@ -1915,11 +1915,11 @@ func L(_ zh: String, _ en: String) -> String { RIMES.L(zh, en) }
         // The idle row is the four entries, edge to edge, in their order.
         let entries = controller.developmentEntries
         XCTAssertFalse(entries.isHidden); XCTAssertTrue(v.back.isHidden)
-        XCTAssertEqual(entries.caps.map(\.entry), [.keyboard, .buffer, .capsule, .mailbox])
+        XCTAssertEqual(entries.caps.map(\.entry), [.keyboard, .capsule, .mailbox])
         XCTAssertEqual(frame(entries).minY, candidateFrame.minY)
         XCTAssertEqual(frame(entries).minX, frame(controller.view).minX + 5)
         XCTAssertEqual(frame(entries).maxX, frame(controller.view).maxX - 5)
-        XCTAssertEqual(frame(entries.button(.keyboard)).minX, frame(entries).minX, accuracy: 0.5); XCTAssertEqual(frame(entries.button(.mailbox)).maxX, frame(entries).maxX, accuracy: 0.5)
+        XCTAssertEqual(frame(entries.bufferSwitch).minX, frame(entries).minX, accuracy: 0.5); XCTAssertEqual(frame(entries.button(.mailbox)).maxX, frame(entries).maxX, accuracy: 0.5)
         XCTAssertEqual(candidateFrame.minY, frame(controller.view).minY + 5, accuracy: 0.5)
         let schemes = try XCTUnwrap(controller.developmentKeyboardMenu?.children.first as? UIMenu)
         // isaac2026 is listed while the chord plugin is on, and is the selected scheme.
@@ -1940,7 +1940,7 @@ func L(_ zh: String, _ en: String) -> String { RIMES.L(zh, en) }
         XCTAssertNotNil(v.candidates.expandCap.outerCorner)
         XCTAssertEqual(frame(v.candidates).height, candidateFrame.height)
         controller.developmentContent(); controller.developmentBuffer("", plugin: true); window.layoutIfNeeded()
-        XCTAssertFalse(entries.isHidden); XCTAssertEqual(entries.selected, .buffer)
+        XCTAssertFalse(entries.isHidden); XCTAssertEqual(entries.selected, .keyboard); XCTAssertTrue(entries.bufferOn)
         XCTAssertEqual(frame(v.candidates).width, candidateFrame.width)
         XCTAssertFalse(v.buffer.isHidden); XCTAssertFalse(v.result.isHidden); XCTAssertFalse(v.source.isHidden)
         // Plugins: their output (what gets sent) on top beside Send, the input line below.

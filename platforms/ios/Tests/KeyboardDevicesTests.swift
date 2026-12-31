@@ -52,7 +52,7 @@ import XCTest
         XCTAssertEqual(controller.developmentBufferSource.text, "前明天见。\n带伞后")
         XCTAssertNil(controller.developmentInboxPanel); XCTAssertNil(controller.developmentPanel)
         XCTAssertTrue(controller.layoutProxy.native.text.isEmpty)
-        XCTAssertEqual(controller.developmentSelectedEntry, .buffer)
+        XCTAssertTrue(controller.developmentBufferOn); XCTAssertEqual(controller.developmentSelectedEntry, .keyboard)
         // It stays in the inbox until the user deletes it.
         XCTAssertEqual(store.items().count, 1)
         XCTAssertFalse(mailbox.showsDot)
@@ -143,7 +143,8 @@ import XCTest
         }
         let (window, controller) = host(devices, access: false); defer { window.isHidden = true }
         XCTAssertEqual(devices.unread, 1)
-        controller.developmentOpenInbox()
+        // With the Buffer on, so that a text taken below waits in it.
+        controller.developmentBuffer(""); controller.developmentOpenInbox()
         XCTAssertNotNil(controller.developmentInboxPanel)
         XCTAssertEqual(store.items().map(\.isNew), [true], "It must not write there")
         // It has been shown all the same, and the next keyboard knows.
@@ -215,7 +216,7 @@ import XCTest
         XCTAssertEqual(texts.map(\.text), ["发到电脑。"])
         XCTAssertTrue(controller.layoutProxy.native.text.isEmpty, "It goes to the computer, not into the app")
         // Sending puts the panel away; the Buffer stays for the next sentence.
-        XCTAssertNil(controller.developmentPanel); XCTAssertEqual(controller.developmentSelectedEntry, .buffer)
+        XCTAssertNil(controller.developmentPanel); XCTAssertTrue(controller.developmentBufferOn)
     }
 
     // MARK: Sending

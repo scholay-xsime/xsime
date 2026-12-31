@@ -43,7 +43,8 @@ import RimesCore
             let (window, controller) = host(); defer { window.isHidden = true; controller.developmentAutoDelay(0) }
             var time: TimeInterval = 0; controller.defaultClockNow = { time }
             controller.developmentClipboardAccess = true
-            controller.developmentBuffer(scenario == 2 ? nil : "A。B。")
+            // An empty Buffer in the third: browsing no longer turns the Buffer on by itself.
+            controller.developmentBuffer(scenario == 2 ? "" : "A。B。")
             controller.developmentAutoDelay(1); controller.developmentAutoTick()
             time = 0.75; controller.developmentAutoTick()
             controller.developmentOpenClipboard()
