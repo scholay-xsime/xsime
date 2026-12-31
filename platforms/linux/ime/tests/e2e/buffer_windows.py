@@ -503,9 +503,14 @@ def places(desk, _service):
     desk.wait(lambda: desk.focus()[1] == mailbox, "信箱 was not raised")
     require(desk.windows("^信箱$") == [mailbox], "信箱 opened twice")
     desk.activate(settings)
-    desk.click("rimes-settings", "打开胶囊", "push button")
-    desk.window("^XSIME 胶囊$")
-    desk.picture("places-capsule")
+    # Like its hotkey, 胶囊 is shown by one press and hidden by the next; an earlier part may have left it open.
+    capsule = lambda: bool(desk.windows("^XSIME 胶囊$"))
+    for _ in range(2):
+        before = capsule()
+        desk.click("rimes-settings", "打开胶囊", "push button")
+        desk.wait(lambda: capsule() != before, "胶囊 did not follow the press")
+        if capsule():
+            desk.picture("places-capsule")
     desk.activate(desk.host_window)
 
 
