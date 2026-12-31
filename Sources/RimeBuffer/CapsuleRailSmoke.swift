@@ -306,8 +306,8 @@ enum CapsuleRailSmoke {
         expect(CapsuleRailActivationRules.action(for: .password) == .revealInPlace, "password authenticates in place")
         expect(!CapsuleRailActivationRules.allowsCopy(.password), "password never copies")
         expect(CapsuleRailActivationRules.allowsCopy(.note), "note copies")
-        expect(CapsuleRailCountText.items(1) == "1 ITEM", "singular count")
-        expect(CapsuleRailCountText.items(3) == "3 ITEMS", "plural count")
+        expect(CapsuleRailCountText.items(1) == "1 条", "count of one")
+        expect(CapsuleRailCountText.items(3) == "3 条", "count of several")
     }
 
     private static func checkLibraryProjection(
@@ -441,8 +441,8 @@ enum CapsuleRailSmoke {
         expect(notes.editableCardCount == 2, "saved cards can be edited")
         expect(notes.selectedEntryID == noteA.id, "first note is selected")
         expect(!notes.clearButtonVisible, "Notes hides clear")
-        expect(notes.countText == "2 ITEMS", "Notes count")
-        expect(notes.hint.contains("↩ INSERT"), "Notes hint offers insertion")
+        expect(notes.countText == "2 条", "Notes count")
+        expect(notes.hint.contains("↩ 插入"), "Notes hint offers insertion")
 
         expect(pane.handleKeyDown(key(kVK_RightArrow)), "arrow owned")
         expect(pane.capsuleRailSnapshotForSmoke().selectedEntryID == noteB.id, "arrow selects next note")

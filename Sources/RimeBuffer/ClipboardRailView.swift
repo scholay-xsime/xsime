@@ -713,7 +713,7 @@ final class ClipboardHistoryPaneView: NSView, NSTextFieldDelegate {
             stateContainer.isHidden = true; scrollView.isHidden = true
             capturesView.protected = protectedContent || !model.captureState.windowVisible
             capturesView.query = query
-            countLabel.stringValue = "CAPTURES"
+            countLabel.stringValue = "捕获"
             return
         }
         clearButton.isHidden = selectedTab != .recent
@@ -948,37 +948,37 @@ final class ClipboardHistoryPaneView: NSView, NSTextFieldDelegate {
     }
 
     private func updateHint() {
-        let activation = standaloneSearchEnabled ? "↩ PREPARE CLIPBOARD" : "↩ INSERT"
+        let activation = standaloneSearchEnabled ? "↩ 放到剪贴板" : "↩ 插入"
         if let detailView {
             switch detailView.mode {
             case .note:
                 hintLabel.stringValue = standaloneSearchEnabled
-                    ? "↑ ↓ SELECT   ↩ PREPARE ROW   ⌘C COPY ROW   ESC BACK"
-                    : "↑ ↓ SELECT   ↩ INSERT ROW   ⌘C COPY ROW   DOUBLE-CLICK INSERT   ESC BACK"
+                    ? "↑ ↓ 选择   ↩ 这一行放到剪贴板   ⌘C 复制这一行   Esc 返回"
+                    : "↑ ↓ 选择   ↩ 插入这一行   ⌘C 复制这一行   双击插入   Esc 返回"
             case .password:
                 hintLabel.stringValue = detailView.isUnlocked
-                    ? "↑ ↓ SELECT   ↩ / ⌘C COPY   SPACE SHOW   ESC BACK"
+                    ? "↑ ↓ 选择   ↩ / ⌘C 复制   空格 显示   Esc 返回"
                     : ""
             }
             return
         }
         switch selectedTab {
         case .captures:
-            hintLabel.stringValue = "← → SELECT   ↩ EDIT   ⌘C COPY   ⌘S SAVE TO CAPSULE   DELETE REMOVE   ESC CLOSE"
+            hintLabel.stringValue = "← → 选择   ↩ 编辑   ⌘C 复制   ⌘S 收入胶囊   Delete 删除   Esc 关闭"
         case .recent:
             hintLabel.stringValue = standaloneSearchEnabled
-                ? "TYPE TO SEARCH   ← → SELECT   ⇥ NEXT TAB   ↩ PREPARE CLIPBOARD   ⌘C COPY   ⌘S SAVE TO CAPSULE   DELETE REMOVE   ESC CLOSE"
-                : "TYPE TO SEARCH   ← → SELECT   ⇧←→ / ⌘CLICK MULTI   ⇥ NEXT TAB   ↩ INSERT   ⌘C COPY   ⌘S SAVE TO CAPSULE   DELETE REMOVE   ESC CLOSE"
+                ? "输入搜索   ← → 选择   ⇥ 下一栏   ↩ 放到剪贴板   ⌘C 复制   ⌘S 收入胶囊   Delete 删除   Esc 关闭"
+                : "输入搜索   ← → 选择   ⇧←→ / ⌘点按 多选   ⇥ 下一栏   ↩ 插入   ⌘C 复制   ⌘S 收入胶囊   Delete 删除   Esc 关闭"
         case .saved(.password):
             hintLabel.stringValue = ""
         case .saved(.note):
-            hintLabel.stringValue = "TYPE TO SEARCH   ← → SELECT   ⇥ NEXT TAB   DOUBLE-CLICK DETAILS   \(activation) NOTE   ⌘C COPY   ESC CLOSE"
+            hintLabel.stringValue = "输入搜索   ← → 选择   ⇥ 下一栏   双击看详情   \(activation)笔记   ⌘C 复制   Esc 关闭"
         case .saved:
-            hintLabel.stringValue = "TYPE TO SEARCH   ← → SELECT   ⇥ NEXT TAB   \(activation)   ⌘C COPY   ESC CLOSE"
+            hintLabel.stringValue = "输入搜索   ← → 选择   ⇥ 下一栏   \(activation)   ⌘C 复制   Esc 关闭"
         }
         if currentModule != nil, !filterColumn.isHidden, !hintLabel.stringValue.isEmpty {
             hintLabel.stringValue = hintLabel.stringValue.replacingOccurrences(
-                of: "← → SELECT", with: "← → SELECT   ↑ ↓ FILTER"
+                of: "← → 选择", with: "← → 选择   ↑ ↓ 筛选"
             )
         }
     }
@@ -2488,10 +2488,10 @@ private final class ClipboardHistoryCardButton: NSButton {
     ) {
         let showsMedia = entry.kind == .image || entry.kind == .pdf
         quickLabel.stringValue = quickIndex.map { "⌘\($0)" }
-            ?? entry.kind.displayName.uppercased()
+            ?? entry.kind.tabLabel
         sourceLabel.stringValue = showsMedia || entry.kind == .password
             ? entry.title
-            : entry.kind.displayName.uppercased()
+            : entry.kind.tabLabel
         setSourceIcon(Self.symbol(for: entry.kind))
         timeLabel.stringValue = Self.relativeTimestamp(entry.updatedAt)
         savedTitle = entry.title

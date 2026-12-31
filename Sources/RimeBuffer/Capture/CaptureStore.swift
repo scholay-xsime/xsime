@@ -228,7 +228,7 @@ final class CaptureStore: @unchecked Sendable {
             guard var r = try load().first(where: { $0.id == id }) else { return }
             if r.collectionID != nil {
                 guard includingCollection else {
-                    throw CaptureError.message("已收藏内容请在 Capsule 管理的「捕获」里取消收藏或删除")
+                    throw CaptureError.message("已收藏内容请在胶囊管理的「捕获」里取消收藏或删除")
                 }
                 try releaseCollection(&r)
             }

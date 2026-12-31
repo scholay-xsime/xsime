@@ -1015,9 +1015,9 @@
     "Sources/RimeBuffer/Mailbox/MailboxMessagesWorkspace.swift": "a5aa00f30d260fb709c324fd55616e702cc961290d67330daaa77a3c38026cc7",
     "Sources/RimeBuffer/Mailbox/MailboxModels.swift": "5269e2f8965235c57b01ecde28115a62882e2151a22a039c360ec63c1bd04c60",
     "Sources/RimeBuffer/Mailbox/MailboxModules.swift": "cd8f450bd3534a86e16ce3367170f529444e5e85f9e9bb9c287250b95eeb8310",
-    "Sources/RimeBuffer/Mailbox/MailboxStore.swift": "54c27fc1f78a2180b9bd361bf03dcdc22efef6deb002110223f3f31556632bdd",
+    "Sources/RimeBuffer/Mailbox/MailboxStore.swift": "0397aaeeea47dac92c07ca54b83296bf6eced3b0a15b80fa4b9041253bf95408",
     "Sources/RimeBuffer/Mailbox/MailboxWorkspaceUI.swift": "9ee7f32da00695c4a0bcdb23cee36f709810982e21ed937e961cd8a520764558",
-    "Sources/RimeBuffer/Mailbox/MailboxWorkspaceViewController.swift": "065a3c65b128f2a39337b8bc86e6a345b71324b5d664890781f2a4ae8a513998",
+    "Sources/RimeBuffer/Mailbox/MailboxWorkspaceViewController.swift": "5bf985465bafa5d34291e56af07fe945923e7c39ec51ec7e2076c95f066bb43a",
     "Sources/RimeBuffer/RimeUI.swift": "80a1a1046687fd469c8627489f4e9f93ec348a4ff35e4e8228e896464a9b1516"
   }
 }

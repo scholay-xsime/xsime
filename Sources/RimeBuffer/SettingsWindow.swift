@@ -615,7 +615,7 @@ final class SettingsWindowController: NSObject, NSTextFieldDelegate, NSWindowDel
 
     private var window: NSWindow?
     /// The family's rail: one tile per settings route.
-    private let sidebar = HostRailView()
+    private let sidebar = HostRailView(density: .compact)
     private var hostSwitcher: HostSwitcherView?
     private let contentHost = NSView()
     private var routeCatalog = try! SettingsRouteCatalog()
@@ -852,6 +852,15 @@ final class SettingsWindowController: NSObject, NSTextFieldDelegate, NSWindowDel
                                      catalog: routeCatalog)
         showCurrentRoute()
         presentPluginConfiguration(pluginKey: pluginKey)
+    }
+
+    /// 设置 › 账号, at one of its pages.
+    func showAccount(_ page: AccountPage) {
+        guard show() else { return }
+        _ = navigation.selectRoute(SettingsCoreRoute.account.id, catalog: routeCatalog)
+        _ = navigation.selectSubpage(SettingsSubpageID(rawValue: page.rawValue), catalog: routeCatalog)
+        showCurrentRoute()
+        window?.makeKeyAndOrderFront(nil)
     }
 
     func showCapsulePlugins() {
@@ -1118,7 +1127,7 @@ final class SettingsWindowController: NSObject, NSTextFieldDelegate, NSWindowDel
         return routes.allSatisfy { route in
             guard let tile = sidebar.buttons[route.id.rawValue], let host = tile.superview else { return false }
             let sized = abs(tile.frame.width - HostRailMetrics.itemWidth) < 0.5
-                && abs(tile.frame.height - HostRailMetrics.itemHeight) < 0.5
+                && abs(tile.frame.height - sidebar.density.itemHeight) < 0.5
             let centred = abs(tile.frame.midX - HostRailMetrics.width / 2) < 0.5
             let iconHit = tile.hitTest(tile.convert(NSPoint(x: tile.iconRect.midX, y: tile.iconRect.midY), to: host)) === tile
             let labelHit = tile.hitTest(tile.convert(NSPoint(x: tile.labelRect.midX, y: tile.labelRect.midY), to: host)) === tile

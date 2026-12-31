@@ -90,6 +90,20 @@ enum HostRailMetrics {
     static let footerSize: CGFloat = 28
 }
 
+/// How tall the rail's tiles are. Settings has the most pages and uses the
+/// compact tiles so that all of them show at its usual window size.
+enum HostRailDensity {
+    case regular, compact
+
+    var itemHeight: CGFloat { self == .regular ? HostRailMetrics.itemHeight : 42 }
+    var spacing: CGFloat { self == .regular ? HostRailMetrics.spacing : 4 }
+    var iconSize: CGFloat { self == .regular ? HostRailMetrics.iconSize : 16 }
+    var inset: CGFloat { self == .regular ? 8 : 6 }
+    fileprivate var iconBottom: CGFloat { self == .regular ? 29 : 21 }
+    fileprivate var labelBottom: CGFloat { self == .regular ? 7 : 3 }
+    fileprivate var captionGaps: (line: CGFloat, label: CGFloat) { self == .regular ? (6, 10) : (4, 6) }
+}
+
 struct HostRailItem: Equatable {
     let id: String
     let title: String
@@ -118,13 +132,15 @@ final class HostRailButton: RimePointingHandButton {
     private var hovered = false { didSet { if oldValue != hovered { needsDisplay = true } } }
     private let palette: () -> HostFamilyPalette
     private let handler: (String) -> Void
+    private let density: HostRailDensity
 
     override var isFlipped: Bool { false }
     override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsetsZero }
 
-    init(_ item: HostRailItem, palette: @escaping () -> HostFamilyPalette,
-         action: @escaping (String) -> Void) {
+    init(_ item: HostRailItem, density: HostRailDensity = .regular,
+         palette: @escaping () -> HostFamilyPalette, action: @escaping (String) -> Void) {
         self.item = item
+        self.density = density
         self.palette = palette
         handler = action
         super.init(frame: .zero)
@@ -137,7 +153,7 @@ final class HostRailButton: RimePointingHandButton {
         identifier = NSUserInterfaceItemIdentifier("host-rail.\(item.id)")
         translatesAutoresizingMaskIntoConstraints = false
         widthAnchor.constraint(equalToConstant: HostRailMetrics.itemWidth).isActive = true
-        heightAnchor.constraint(equalToConstant: HostRailMetrics.itemHeight).isActive = true
+        heightAnchor.constraint(equalToConstant: density.itemHeight).isActive = true
         setAccessibilityLabel(item.title)
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) unavailable") }
@@ -159,10 +175,10 @@ final class HostRailButton: RimePointingHandButton {
 
     /// Where the icon and the label are drawn, for layout checks.
     var iconRect: NSRect {
-        NSRect(x: (bounds.width - HostRailMetrics.iconSize) / 2, y: 29,
-               width: HostRailMetrics.iconSize, height: HostRailMetrics.iconSize)
+        NSRect(x: (bounds.width - density.iconSize) / 2, y: density.iconBottom,
+               width: density.iconSize, height: density.iconSize)
     }
-    var labelRect: NSRect { NSRect(x: 2, y: 7, width: bounds.width - 4, height: 16) }
+    var labelRect: NSRect { NSRect(x: 2, y: density.labelBottom, width: bounds.width - 4, height: 16) }
 
     override func draw(_ dirtyRect: NSRect) {
         let colors = palette()
@@ -186,7 +202,7 @@ final class HostRailButton: RimePointingHandButton {
         if badgeCount > 0 {
             // On the chosen tile the badge swaps the two colours to stay visible.
             (isChosen ? colors.onAccent : colors.accent).setFill()
-            let badge = NSRect(x: 30, y: 37, width: 16, height: 14)
+            let badge = NSRect(x: 30, y: density.iconBottom + 8, width: 16, height: 14)
             NSBezierPath(roundedRect: badge, xRadius: 7, yRadius: 7).fill()
             ((badgeCount > 9 ? "9+" : String(badgeCount)) as NSString).draw(
                 in: badge.offsetBy(dx: 0, dy: -1),
@@ -254,6 +270,7 @@ final class HostRailView: NSView {
     private(set) var buttons: [String: HostRailButton] = [:]
     var selectedID: String? { didSet { applySelection() } }
 
+    let density: HostRailDensity
     private let palette: () -> HostFamilyPalette
     private let scroll = NSScrollView()
     private let document = HostRailDocumentView()
@@ -261,8 +278,10 @@ final class HostRailView: NSView {
     private let footerHost = NSView()
     private var footerHeight: NSLayoutConstraint!
     private var needsReveal = false
+    private var revealedHeight: CGFloat = 0
 
-    init(palette: @escaping () -> HostFamilyPalette = { .theme }) {
+    init(density: HostRailDensity = .regular, palette: @escaping () -> HostFamilyPalette = { .theme }) {
+        self.density = density
         self.palette = palette
         super.init(frame: .zero)
         identifier = NSUserInterfaceItemIdentifier("host-rail")
@@ -271,8 +290,8 @@ final class HostRailView: NSView {
 
         stack.orientation = .vertical
         stack.alignment = .centerX
-        stack.spacing = HostRailMetrics.spacing
-        stack.edgeInsets = NSEdgeInsets(top: 8, left: 0, bottom: 8, right: 0)
+        stack.spacing = density.spacing
+        stack.edgeInsets = NSEdgeInsets(top: density.inset, left: 0, bottom: density.inset, right: 0)
         stack.translatesAutoresizingMaskIntoConstraints = false
         document.translatesAutoresizingMaskIntoConstraints = false
         document.addSubview(stack)
@@ -315,7 +334,7 @@ final class HostRailView: NSView {
         for entry in next {
             switch entry {
             case let .item(item):
-                let button = HostRailButton(item, palette: palette) { [weak self] id in
+                let button = HostRailButton(item, density: density, palette: palette) { [weak self] id in
                     self?.onSelect?(id)
                 }
                 stack.addArrangedSubview(button)
@@ -361,8 +380,25 @@ final class HostRailView: NSView {
         needsLayout = true
     }
 
+    /// Whether every tile shows without scrolling, for layout checks.
+    var showsEveryTile: Bool {
+        layoutSubtreeIfNeeded()
+        return document.frame.height <= scroll.contentView.bounds.height + 0.5
+    }
+
+    /// Whether the chosen tile is wholly in view, for layout checks.
+    var showsSelection: Bool {
+        layoutSubtreeIfNeeded()
+        guard let selectedID, let button = buttons[selectedID] else { return false }
+        return scroll.contentView.bounds.insetBy(dx: 0, dy: -0.5).contains(button.convert(button.bounds, to: document))
+    }
+
     override func layout() {
         super.layout()
+        // A window made smaller must not leave the chosen tile out of view.
+        let height = scroll.contentView.bounds.height
+        if abs(height - revealedHeight) > 0.5 { needsReveal = true }
+        revealedHeight = height
         guard needsReveal, scroll.contentView.bounds.height > 1,
               let selectedID, let button = buttons[selectedID] else { return }
         needsReveal = false
@@ -404,10 +440,10 @@ final class HostRailView: NSView {
             host.widthAnchor.constraint(equalToConstant: HostRailMetrics.width),
             line.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: 12),
             line.trailingAnchor.constraint(equalTo: host.trailingAnchor, constant: -12),
-            line.topAnchor.constraint(equalTo: host.topAnchor, constant: 6),
+            line.topAnchor.constraint(equalTo: host.topAnchor, constant: density.captionGaps.line),
             label.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: 2),
             label.trailingAnchor.constraint(equalTo: host.trailingAnchor, constant: -2),
-            label.topAnchor.constraint(equalTo: line.bottomAnchor, constant: 10),
+            label.topAnchor.constraint(equalTo: line.bottomAnchor, constant: density.captionGaps.label),
             label.bottomAnchor.constraint(equalTo: host.bottomAnchor, constant: -2),
         ])
         return host

@@ -154,25 +154,25 @@ enum CapsulePasswordStoreError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case let .unsafeStorage(path):
-            return "Capsule 本地目录不安全：\(path)"
+            return "胶囊本地目录不安全：\(path)"
         case let .invalidRequest(message):
             return "密码记录无效：\(message)"
         case let .malformedDocument(path):
-            return "Capsule 密码文档格式无效：\(path)"
+            return "胶囊密码文档格式无效：\(path)"
         case .missingMasterKey:
-            return "Capsule 主密钥缺失；为避免覆盖已有密码，已停止操作"
+            return "胶囊主密钥缺失；为避免覆盖已有密码，已停止操作"
         case .invalidMasterKey:
-            return "Capsule 主密钥格式无效"
+            return "胶囊主密钥格式无效"
         case .recordNotFound:
-            return "未找到 Capsule 密码记录"
+            return "未找到胶囊密码记录"
         case .revisionConflict:
-            return "Capsule 密码记录已被其他窗口更新"
+            return "胶囊密码记录已被其他窗口更新"
         case .encryptionFailed:
-            return "Capsule 密码加密失败"
+            return "胶囊密码加密失败"
         case .decryptionFailed:
-            return "Capsule 密码解密失败，文档可能已损坏或被修改"
+            return "胶囊密码解密失败，文档可能已损坏或被修改"
         case let .fileOperation(message):
-            return "Capsule 本地文件操作失败：\(message)"
+            return "胶囊本地文件操作失败：\(message)"
         }
     }
 }

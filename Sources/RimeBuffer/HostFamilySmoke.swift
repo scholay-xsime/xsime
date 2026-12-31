@@ -37,6 +37,21 @@ enum HostFamilySmoke {
                 return nil
             }
             expect(captions.allSatisfy { $0 == HostNames.builtInExtensions }, "settings rail caption")
+            // All thirteen pages of a fresh profile show at the usual size, and the chosen one
+            // stays in view at the smallest.
+            expect(settings.rail.buttons.count >= 13 && settings.rail.showsEveryTile,
+                   "settings rail shows every page at the usual size")
+            if let last = titles.indices.last, case .item(let item) = settings.rail.entries.last ?? .caption("") {
+                _ = last
+                let usual = settings.window.frame
+                settings.rail.onSelect?(item.id)
+                settings.window.setFrame(NSRect(origin: usual.origin, size: settings.window.minSize), display: false)
+                settings.window.layoutIfNeeded()
+                expect(settings.rail.selectedID == item.id && settings.rail.showsSelection,
+                       "settings rail keeps the chosen page in view at the smallest size")
+                settings.window.setFrame(usual, display: false)
+                settings.window.layoutIfNeeded()
+            }
         } else {
             expect(false, "settings window")
         }
@@ -111,7 +126,7 @@ enum HostFamilySmoke {
                "\(name): rail shows one choice")
         for button in rail.buttons.values {
             expect(abs(button.frame.width - HostRailMetrics.itemWidth) < 0.5
-                   && abs(button.frame.height - HostRailMetrics.itemHeight) < 0.5,
+                   && abs(button.frame.height - rail.density.itemHeight) < 0.5,
                    "\(name): rail tile size \(button.frame.size)")
         }
         if let chosen = rail.buttons.values.first(where: \.isChosen) {

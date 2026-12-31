@@ -1,4 +1,5 @@
 import Cocoa
+import RimesCore
 
 /// The host owns navigation; each module owns its layout and runtime state.
 /// Removing a module view never terminates its terminal or background request.
@@ -7,6 +8,9 @@ final class MailboxWorkspaceViewController: NSViewController {
     private let isEnabled: (MailboxModuleID) -> Bool
     private let remembersModule: Bool
     private let chatModelOptions: () -> [MailboxNewConversationModelOption]
+    /// 「手机」 belongs to the host, not to a plug-in: it is there wherever accounts are.
+    private let offersPhones: () -> Bool
+    private(set) var showsPhones = false
     private let rail = MailboxSurface(MailboxUI.sidebar)
     private let content = NSView()
     /// The family's rail in Mailbox's own colours.
@@ -19,15 +23,18 @@ final class MailboxWorkspaceViewController: NSViewController {
     private lazy var inbox = MailboxMessagesWorkspace(module: .inbox, store: store)
     private(set) lazy var terminal = MailboxTerminalWorkspace(store: store)
     private lazy var mail = MailboxMailWorkspace(store: .shared)
+    private(set) lazy var phones = MailboxPhoneWorkspace()
 
     init(store: MailboxStore = .shared, remembersModule: Bool = true,
          chatModelOptions: @escaping () -> [MailboxNewConversationModelOption] = MailboxNewConversationModelCatalog.liveOptions,
-         isEnabled: @escaping (MailboxModuleID) -> Bool = { PluginRegistry.shared.allowsHostModuleAction(.open, for: $0.pluginKey) }) {
+         isEnabled: @escaping (MailboxModuleID) -> Bool = { PluginRegistry.shared.allowsHostModuleAction(.open, for: $0.pluginKey) },
+         offersPhones: @escaping () -> Bool = { ServiceFeature.isEnabled() }) {
         self.chatModelOptions = chatModelOptions
         self.store = store; self.isEnabled = isEnabled; self.remembersModule = remembersModule
-        selectedModule = remembersModule
-            ? MailboxModuleID(rawValue: UserDefaults.standard.string(forKey: "mailbox.workspace") ?? "inbox") ?? .inbox
-            : .inbox
+        self.offersPhones = offersPhones
+        let remembered = remembersModule ? UserDefaults.standard.string(forKey: "mailbox.workspace") ?? "inbox" : "inbox"
+        selectedModule = MailboxModuleID(rawValue: remembered) ?? .inbox
+        showsPhones = remembered == MailboxPhoneWorkspace.railID && offersPhones()
         super.init(nibName: nil, bundle: nil)
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) unavailable") }
@@ -47,6 +54,7 @@ final class MailboxWorkspaceViewController: NSViewController {
             SettingsWindowController.shared.showMailboxPlugins()
         }
         navigation.onSelect = { [weak self] id in
+            if id == MailboxPhoneWorkspace.railID { self?.selectPhones(); return }
             guard let module = MailboxModuleID(rawValue: id) else { return }
             self?.selectModule(module)
         }
@@ -57,21 +65,28 @@ final class MailboxWorkspaceViewController: NSViewController {
         }
         terminal.openReceipt = { [weak self] id in self?.show(selecting: id) }
         rebuildNavigation()
-        selectModule(selectedModule)
+        reselect()
         observation = store.observe(deliverInitial: false) { [weak self] _ in self?.updateBadges() }
         mailObserver = NotificationCenter.default.addObserver(forName: .mailStoreDidChange,
             object: nil, queue: .main) { [weak self] _ in self?.updateBadges() }
         registryObserver = NotificationCenter.default.addObserver(forName: .pluginRegistryDidChange,
             object: nil, queue: .main) { [weak self] _ in
-                self?.rebuildNavigation(); if let self { self.selectModule(self.selectedModule) }
+                self?.rebuildNavigation(); self?.reselect()
             }
     }
 
     private func rebuildNavigation() {
-        navigation.setEntries(MailboxModuleID.allCases.filter(isEnabled).map {
+        var entries: [HostRailEntry] = MailboxModuleID.allCases.filter(isEnabled).map {
             .item(HostRailItem(id: $0.rawValue, title: $0.title, symbolName: $0.symbol))
-        })
-        navigation.selectedID = selectedModule.rawValue
+        }
+        if offersPhones() {
+            // After 收件, or last where that is off.
+            let phones = HostRailEntry.item(HostRailItem(id: MailboxPhoneWorkspace.railID, title: MailboxPhoneWorkspace.title, symbolName: PhoneSending.symbol))
+            let inbox = entries.firstIndex { if case .item(let item) = $0 { return item.id == MailboxModuleID.inbox.rawValue }; return false }
+            entries.insert(phones, at: inbox.map { $0 + 1 } ?? entries.count)
+        }
+        navigation.setEntries(entries)
+        navigation.selectedID = showsPhones ? MailboxPhoneWorkspace.railID : selectedModule.rawValue
         updateBadges()
     }
     private func updateBadges() {
@@ -84,8 +99,23 @@ final class MailboxWorkspaceViewController: NSViewController {
                                 accessibilityLabel: unread > 0 ? "邮箱，\(unread) 封未读" : "邮箱")
         }
     }
+    private func reselect() {
+        if showsPhones, offersPhones() { selectPhones() } else { selectModule(selectedModule) }
+    }
+    func selectPhones() {
+        _ = view
+        guard offersPhones() else { return selectModule(selectedModule) }
+        content.subviews.forEach { $0.removeFromSuperview() }
+        showsPhones = true
+        if remembersModule { UserDefaults.standard.set(MailboxPhoneWorkspace.railID, forKey: "mailbox.workspace") }
+        navigation.selectedID = MailboxPhoneWorkspace.railID
+        if phones.parent == nil { addChild(phones) }
+        MailboxUI.pin(phones.view, to: content)
+        phones.refresh()
+    }
     func selectModule(_ requested: MailboxModuleID) {
         _ = view
+        showsPhones = false
         content.subviews.forEach { $0.removeFromSuperview() }
         guard let module = isEnabled(requested) ? requested : MailboxModuleID.allCases.first(where: isEnabled) else {
             let empty = MailboxUI.paragraph("\(HostNames.mailbox)插件已停用。打开左下角的插件管理，启用工作区。")
@@ -111,11 +141,13 @@ final class MailboxWorkspaceViewController: NSViewController {
     func reloadFromStore() {
         guard isViewLoaded else { return }
         updateBadges()
+        if showsPhones { phones.refresh(); return }
         switch selectedModule { case .terminal: terminal.refresh(); case .chat: chat.reloadFromStore(); case .inbox: inbox.reloadFromStore(); case .mail: mail.refresh() }
     }
     func windowBecameKey() {
+        if showsPhones { phones.refresh(); return }
         switch selectedModule { case .terminal: break; case .chat: chat.markVisibleRead(); case .inbox: inbox.markVisibleRead(); case .mail: mail.refreshIfStale() }
     }
-    func applyAppearance() { guard isViewLoaded else { return }; view.needsDisplay = true; rebuildNavigation(); selectModule(selectedModule) }
+    func applyAppearance() { guard isViewLoaded else { return }; view.needsDisplay = true; rebuildNavigation(); reselect() }
     var navigationRailForSmoke: HostRailView { _ = view; return navigation }
 }

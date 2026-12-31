@@ -1487,7 +1487,7 @@ final class CapsulePaneViewController: NSViewController,
     private let filterRow = NSStackView()
     private let railButton = RimePointingHandButton(title: "", target: nil, action: nil)
     private let closeButton = RimePointingHandButton(title: "", target: nil, action: nil)
-    private let hintLabel = NSTextField(labelWithString: "⌘S SAVE   ESC BACK TO RAIL")
+    private let hintLabel = NSTextField(labelWithString: "⌘S 保存   Esc 返回")
     private weak var headerStack: NSStackView?
     private weak var toolbarStack: NSStackView?
     private weak var listDivider: NSView?
@@ -3144,7 +3144,7 @@ final class CapsulePaneViewController: NSViewController,
             row.orientation = .horizontal
             row.alignment = .centerY
             row.spacing = 8
-            firstDetailFormRow = addField(label: "ABSOLUTE PATH", field: row)
+            firstDetailFormRow = addField(label: "绝对路径", field: row)
         case .image, .video:
             addAssetFields(kind: draft.kind)
         case .pdf:
@@ -3541,7 +3541,7 @@ final class CapsulePaneViewController: NSViewController,
         pathRow.orientation = .horizontal
         pathRow.alignment = .centerY
         pathRow.spacing = 8
-        firstDetailFormRow = addField(label: "ABSOLUTE PATH", field: pathRow)
+        firstDetailFormRow = addField(label: "绝对路径", field: pathRow)
         if kind == .pdf { addReferenceFields() }
 
         let preview = NSView()
@@ -3719,7 +3719,7 @@ final class CapsulePaneViewController: NSViewController,
             ),
             fillAvailableWidth,
         ])
-        addField(label: "PREVIEW", field: host)
+        addField(label: "预览", field: host)
     }
 
     private func makeFileCopyButton(
@@ -4279,7 +4279,7 @@ final class CapsulePaneViewController: NSViewController,
         editorDirty = false
         setCompactDetail(false)
         renderEditor()
-        setStatus("新建 \(selectedKind.displayName) 条目")
+        setStatus("新建\(selectedKind.tabLabel)条目")
         view.window?.makeFirstResponder(titleField)
     }
 
@@ -4402,7 +4402,7 @@ final class CapsulePaneViewController: NSViewController,
             self.draft.content = selectedURL.standardizedFileURL.path
             self.editorDirty = true
             self.renderEditor()
-            self.setStatus("\(kind.displayName) 路径尚未保存")
+            self.setStatus("\(kind.tabLabel)路径尚未保存")
         }
     }
 
@@ -4631,7 +4631,7 @@ private final class CapsuleWindowEntryCell: NSTableCellView {
     }
 
     func configure(row: CapsuleWindowEntryRow, selected: Bool) {
-        kindLabel.stringValue = row.kind.displayName.uppercased()
+        kindLabel.stringValue = row.kind.tabLabel
         titleLabel.stringValue = row.title
         previewLabel.stringValue = row.preview
         kindLabel.textColor = selected

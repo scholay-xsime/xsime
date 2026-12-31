@@ -931,7 +931,7 @@ final class CapsuleRevealPasscodeSettingsView: NSView {
 
         let title = NSTextField(labelWithString: "密码查看口令")
         title.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
-        title.toolTip = "查看 Capsule 密码明文前，必须完成四组原生按键并击。自定义口令只保存加盐摘要。"
+        title.toolTip = "查看胶囊密码明文前，必须完成四组原生按键并击。自定义口令只保存加盐摘要。"
         statusLabel.font = NSFont.monospacedSystemFont(ofSize: 11, weight: .medium)
 
         let setButton = RimePointingHandButton(

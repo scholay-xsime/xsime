@@ -489,7 +489,7 @@ func runMailboxStoreSmokeTest() -> Bool {
               resolved.review?.resolvedAt == now,
               resolved.messages.filter({
                 $0.role == .system
-                    && $0.body == "已接受并加入 Buffer。"
+                    && $0.body == "已接受并加入缓冲区。"
               }).count == 1 else {
             return fail("atomic review resolution")
         }
