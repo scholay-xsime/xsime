@@ -89,6 +89,7 @@ struct Computer {
       made.platform = Platform::Windows;
       made.device_name = "书房的电脑";
       made.address = "https://svc.test";
+      made.official = "https://svc.test"; // the stand-in plays the official service
       made.pace = 0.03;
       return made;
     };
@@ -164,6 +165,7 @@ struct PhoneProgram {
     parts.inbox = inbox;
     parts.settings = settings;
     parts.address = "https://svc.test";
+    parts.official = "https://svc.test"; // the stand-in plays the official service
     parts.pace = 0.03;
     service = std::make_unique<UserService>(std::move(parts));
   }

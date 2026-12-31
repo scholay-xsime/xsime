@@ -20,6 +20,7 @@ struct Page {
         parts.inbox = inbox;
         parts.settings = std::make_shared<TestSettings>(SettingValues{});
         parts.address = "https://svc.test";
+        parts.official = "https://svc.test"; // the stand-in plays the official service
         parts.pace = 0.03;
         bridge = std::make_unique<ServiceBridge>(
             std::move(parts),
@@ -114,6 +115,50 @@ TEST(bridge, AccountAndAi) {
     CHECK(page.State()["account"]["error"].is_null());
     page.Get("signOut");
     CHECK_EQ(page.State()["account"]["phase"], "signedOut");
+}
+
+/// 服务器地址, for a page written in another language.
+TEST(bridge, TheServerAddress) {
+    const Page page(std::make_shared<ContractSite>(), Platform::Android, "口袋里的手机");
+    page.Get("showAccount");
+    const Json words = page.Get("words");
+    for (const char* name : {"serverTitle", "serverNote", "serverPlaceholder", "serverChangeWarning", "serverSave", "serverReset", "ownServerPitch"})
+        CHECK_MSG(words.value(name, "").size() > 3, name);
+    auto account = page.State()["account"];
+    CHECK(account["server"]["isOfficial"] == true && account["server"]["address"] == "https://svc.test");
+    // The stand-in plays the official service: the page says of it what it says of that, in every text.
+    CHECK_EQ(account["signedOutNote"], service_text::SignedOutNote(true));
+    CHECK_EQ(account["server"]["value"], service_text::ServerValue(service_address::kOfficial, true));
+    page.SignIn();
+    CHECK(page.State()["account"]["membership"].is_string());
+    page.Get("load");
+    CHECK(page.State()["account"]["ai"].is_object());
+
+    CHECK(page.Get("useServer", {{"address", "http://example.org"}}) == false);
+    account = page.State()["account"];
+    CHECK(account["error"]["code"] == "invalid_address" && account["phase"] == "signedIn");
+    CHECK_EQ(account["error"]["message"], service_text::ServerInvalid(true));
+
+    CHECK(page.Get("useServer", {{"address", "192.168.1.20:8443"}}) == true);
+    account = page.State()["account"];
+    CHECK(account["phase"] == "signedOut" && account["error"].is_null());
+    CHECK(account["server"]["isOfficial"] == false && account["server"]["address"] == "https://192.168.1.20:8443" && account["server"]["value"] == "192.168.1.20:8443");
+    CHECK(account["signedOutNote"].get<std::string>().find("192.168.1.20:8443") != std::string::npos);
+    CHECK_EQ(account["accountPage"], "https://192.168.1.20:8443/account/");
+    CHECK(page.State()["devices"]["signedIn"] == false);
+    // Signed in there, the page is given no member and nothing of 犀术AI to draw.
+    auto work = std::async(std::launch::async, [&] { return page.Get("signIn"); });
+    EVENTUALLY(page.opened().rfind("https://192.168.1.20:8443/account/authorize/?", 0) == 0);
+    CHECK(page.Get("answer", {{"address", page.site->account.Agree(page.opened())}}) == true);
+    CHECK(work.get() == true);
+    page.Get("load");
+    account = page.State()["account"];
+    CHECK(account["phase"] == "signedIn" && account["error"].is_null());
+    CHECK(account["membership"].is_null() && account["ai"].is_null() && account["improvement"].is_null() && account["aiBenefit"].is_null());
+
+    // Without an address it is the official service again.
+    CHECK(page.Get("useServer") == true);
+    CHECK(page.State()["account"]["server"]["isOfficial"] == true);
 }
 
 TEST(bridge, TwoDevices) {
@@ -232,7 +277,7 @@ TEST(bridge, WhatMakesNoSenseIsRefused) {
     CHECK(page.Get("answer", {{"address", "xsime://sign-in?code=x"}}) == false);
     for (const bool chinese : {true, false}) {
         const Json all = page.Get("words", {{"chinese", chinese}});
-        CHECK_EQ(all.size(), 20u);
+        CHECK_EQ(all.size(), 27u);
         for (const auto& [name, words] : all.items()) CHECK_MSG(words.is_string() ? !words.get<std::string>().empty() : !words.empty(), name);
     }
 
