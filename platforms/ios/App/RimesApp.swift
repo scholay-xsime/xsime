@@ -225,7 +225,7 @@ private struct StartPage: View {
 /// The hosts that plugins belong to, in the order the 插件 page shows them. A host that comes to this phone
 /// later is one more case here, and so one more segment on the page, not one more page in the bar.
 private enum PluginHost: String, CaseIterable {
-    case buffer, inbox, extensions
+    case buffer, capsule, inbox, extensions
 
     /// 信箱 is there with the account, and as long as it holds something.
     static func shown(hasTexts: Bool) -> [PluginHost] { allCases.filter { $0 != .inbox || hasTexts || ServiceFeature.isEnabled() } }
@@ -233,6 +233,7 @@ private enum PluginHost: String, CaseIterable {
     var title: String {
         switch self {
         case .buffer: return L("缓冲区", "Buffer")
+        case .capsule: return L("胶囊", "Capsule")
         case .inbox: return L("信箱", "Inbox")
         // The longest name sets the width of all segments, and the button that empties the inbox stands beside them.
         case .extensions: return L("内置扩展", "Extensions")
@@ -255,6 +256,7 @@ private struct PluginsPage: View {
         ZStack {
             switch host {
             case .buffer: BufferHostPage().transition(arrival)
+            case .capsule: CapsuleHostPage().transition(arrival)
             case .inbox: InboxHostPage().transition(arrival)
             case .extensions: ExtensionsHostPage().transition(arrival)
             }
@@ -738,7 +740,7 @@ struct PrivacyView: View {
     var body: some View {
         List {
             Section(L("本机输入", "On-device typing")) { Text(L("词频只保存在设备。无遥测或输入正文日志。Buffer 草稿不会落盘；键盘会话结束时清除。", "Learning stays on your device. No telemetry or text logs. Buffer drafts are not saved to disk and are cleared when the keyboard session ends.")) }
-            Section(L("本地剪贴板", "Local clipboard")) { Text(L("打开键盘设置或 Buffer 设置里的“本地剪贴板”。只有主动点收录才读取当前文字，需要完全访问；不会后台监听。最多 40 条、总共 128 KiB、单条 16 KiB，保存在键盘私有目录并排除备份，可逐条删除或清空。点条目只加入 Buffer，不自动上屏或联网；已保存的本地历史不需要完全访问。", "Open Local clipboard from the keyboard or Buffer settings. Only an explicit Collect tap reads current text and needs Full Access; there is no background monitoring. Up to 40 entries, 128 KiB total and 16 KiB each stay in the keyboard’s private storage, excluded from backup. Delete entries or clear the list. Tapping an entry only adds it to Buffer, without automatic insertion or networking. Saved local history works without Full Access.")) }
+            Section(L("本地剪贴板", "Local clipboard")) { Text(L("在键盘上点“胶囊”打开本地剪贴板。只有主动点收录才读取当前文字，需要完全访问；不会后台监听。最多 40 条、总共 128 KiB、单条 16 KiB，保存在键盘私有目录并排除备份，可逐条删除或清空。点条目会加入 Buffer；Buffer 关着时，直接上屏到正在输入的地方。不点就不会上屏，也不联网；已保存的本地历史不需要完全访问。存进胶囊的笔记只留在这部 iPhone 上，App 和键盘共用，不上传、不同步，可以逐条删除。", "Open Capsule on the keyboard for the local clipboard. Only an explicit Collect tap reads current text and needs Full Access; there is no background monitoring. Up to 40 entries, 128 KiB total and 16 KiB each stay in the keyboard’s private storage, excluded from backup. Delete entries or clear the list. Tapping an entry adds it to Buffer or, while Buffer is off, inserts it into the field you are typing in. Nothing is inserted without that tap, and nothing is sent over the network. Saved local history works without Full Access. Notes kept in Capsule stay on this iPhone, in storage shared by the app and the keyboard; they are not uploaded or synced, and you can delete them one by one.")) }
             Section(L("统计图片", "Stats images")) { Text(L("图片在本机生成，只含汇总统计，不含输入正文。保存时只申请相册添加权限，不读取你的照片；App 同时保留最新一张主动保存的卡片，不参与备份，可在卡片页面删除。相册中的副本请在照片 App 中删除。", "Images are generated on-device with aggregate statistics, without typed text. Saving requests add-only access and never reads your photos. The app keeps the latest explicitly saved card, excluded from backup and deletable on its page. Delete Photos copies in the Photos app.")) }
             Section("AI") { Text(L("只发送你主动提交的 Buffer 文本到你配置并同意的服务；API Key 保存在仅限本设备的 Keychain 中。请求不会跟随重定向。", "Only explicitly submitted Buffer text goes to your configured, consented service. API keys stay in this device's Keychain. Requests never follow redirects.")) }
             if ServiceFeature.isEnabled() {

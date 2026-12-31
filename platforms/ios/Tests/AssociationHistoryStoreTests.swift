@@ -60,7 +60,7 @@ import RimesCore
         keyboard.developmentBuffer("保留草稿")
         keyboard.developmentType("ni")
         XCTAssertFalse(fixture.store.load().isEmpty)
-        let menuBeforeReset = try XCTUnwrap(keyboard.layoutViews.settings.menu)
+        let menuBeforeReset = try XCTUnwrap(keyboard.developmentKeyboardMenu)
         XCTAssertFalse(menuBeforeReset.children.contains { ["Clear learned associations", "清除联想记录"].contains($0.title) })
         let source = keyboard.developmentBufferSource
         keyboard.developmentApplyAssociationReset(UUID())
@@ -72,7 +72,7 @@ import RimesCore
         func entries(_ menu: UIMenu) -> [UIMenuElement] {
             menu.children.flatMap { [$0] + (($0 as? UIMenu).map(entries) ?? []) }
         }
-        let menu = try XCTUnwrap(keyboard.layoutViews.settings.menu)
+        let menu = try XCTUnwrap(keyboard.developmentKeyboardMenu)
         XCTAssertFalse(entries(menu).contains { ["Clear learned associations", "清除联想记录"].contains($0.title) })
     }
 

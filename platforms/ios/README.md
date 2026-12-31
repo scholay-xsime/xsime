@@ -100,8 +100,15 @@ separate access requirements described below.
   exactly the combined result.
 - Explicit Buffer mode, character cursor editing, ordered next/all insertion,
   in-memory drafts and manual result confirmation. The fixed order above the keys
-  is output → input → candidates. Send, plugin and the Buffer toggle form one
-  right-hand column (output, input and candidate rows). Buffer shows both rows
+  is output → input → candidates. Send is at the right of the upper line and the
+  status light at its left. The Buffer's tools (plain Buffer and the plug-ins of the
+  quick entrance, in the user's order) are a column of icons at the left of the key
+  rows: 44 pt wide, 40 pt on phones up to 375 pt, with a gear for the Buffer
+  settings at its foot. The column is put away by default: a tool key left of the
+  input line shows the tool in use, opens the column on a tap and that tool's
+  settings on a hold; the chevron at the column's head puts it away again. Only
+  those two taps change it, the choice is remembered, and while it shows every key
+  row is laid out in the remaining width. Buffer shows both rows
   when enabled and hides both when disabled. Every mode uses the same two single
   lines that never wrap and scroll horizontally: a grey display-only output line
   and a teal-outlined input line with the caret. Candidates wrap by measured text
@@ -110,14 +117,30 @@ separate access requirements described below.
   Tap the paper plane for one block; hold it for one second for all remaining blocks.
   Once a computer is paired, the paper plane sends all of the Buffer to it instead, and
   holding it picks the computer. Return goes on inserting: a tap for one block, a hold for all.
-  The More menu contains explicit source insertion, cursor movement and Clear.
-- Local clipboard in the keyboard's Settings menu and Buffer settings. Collect
+  Buffer settings (the gear of the tools column, or a hold on the tool key or on the
+  Buffer's switch) hold explicit source insertion, 存进胶囊 (keep the text as a note) and Clear.
+- 胶囊 › 笔记 (Notes): texts the user keeps to use again, on this iPhone only and
+  never sent anywhere. One file a note (`<uuid>.note`: a JSON line with id, title,
+  excerpt, created and updated, then the text) in `capsule-notes-v1` of the App
+  Group, replaced whole on every change, with no index and no lock; at most 200
+  notes of 16 KiB each. A file that cannot be read is skipped and left alone. The
+  keyboard lists them (title or first line, one line of the rest); a tap follows the
+  Buffer's switch; a hold offers the other way, edit and delete. Editing puts the
+  note into an empty Buffer, and 存回笔记 in the Buffer settings or at the top of
+  the page writes it back. 存当前缓冲区文字 at the top of the page, and 存进胶囊 on a
+  clipboard entry, a received text or in the Buffer settings, make a new note.
+  Writing from the keyboard needs Full Access. The app shows the same notes under
+  插件 › 胶囊 with add, edit and delete.
+- Local clipboard under the 胶囊 (Capsule) entry of the candidate row. Collect
   current text uses an explicit native `UIPasteControl` tap and Full Access;
   opening the list never reads the system clipboard. Up to 40 text entries,
   16 KiB each and 128 KiB total remain in the keyboard's private, backup-excluded
   `TextClipboard/history-v1.json`. Exact duplicates move to the front; old entries
-  are evicted. Delete/clear manage the history, and tapping an entry inserts it
-  at the Buffer cursor without host insertion, automatic sending or plugin runs.
+  are evicted. Delete/clear manage the history. Tapping an entry follows the
+  Buffer's switch: with the Buffer on it goes in at the Buffer cursor, without host
+  insertion, automatic sending or plugin runs; with the Buffer off it is inserted
+  straight into the app, once. Holding an entry offers the other of the two, 存进胶囊
+  and delete. Received texts in 信箱 and notes follow the same rule.
   Saved history is usable offline without Full Access. Changed fields, drafts,
   plugins, permissions and canceled providers cannot apply a late collection.
 - After a Chinese commit, the empty candidate row offers associated words: first
@@ -132,8 +155,19 @@ separate access requirements described below.
 - Composition appears inline as native marked text in the host, or at the Buffer
   cursor. Confirming a candidate replaces it once; unconfirmed text stays out of
   Buffer source revisions and translation requests. There is no separate preedit row.
-- Settings is a gear at candidate-row left; input schemes and translation languages
-  are nested in its menu. There is no top toolbar. A conditional system-required globe and wide Space
+- The empty candidate row is the Buffer's switch, a divider, and a selector of
+  three: 键盘 · 胶囊 · 信箱 (Keyboard, Capsule, Mailbox). The switch (a capsule,
+  outlined when off and filled when on, showing the tool in use) turns the Buffer's
+  lines on or off and changes nothing below; holding it opens the Buffer settings.
+  The selector chooses what fills the lower area, exactly one selected. 键盘 is the
+  keys; tapping it again, or holding it, opens the keyboard settings (input schemes,
+  layout, look, key feedback, candidates and output). 胶囊 and 信箱 open panels over
+  the keys and leave the Buffer as it was; closing one returns to 键盘. 信箱 has the
+  received texts and the paired computers, and shows a dot while something is
+  unread; with the Buffer off, tapping a computer turns the Buffer on to write what
+  is to be sent. Panels have a narrow column of icons on the left and the content on
+  the right. While typing,
+  candidates take the row. There is no top toolbar. A conditional system-required globe and wide Space
   key. The candidate row always reserves at least 32 pt, even when empty;
   the typing block stays anchored to the bottom while auxiliaries grow upward.
 - Default Buffer shows committed characters/minute, touch starts/character,
@@ -154,7 +188,7 @@ separate access requirements described below.
   and timers. Translation/AI output remains explicitly inserted.
 - Tap the Default Buffer stats readout to choose Emoji blocks, ordinary text, or
   an optional PNG in one preview. Text is inserted only after tapping Insert text;
-  the gear menu has no stats-export entry. Emoji frames stay eight cells wide;
+  the keyboard settings have no stats-export entry. Emoji frames stay eight cells wide;
   long numbers continue on additional rows, with the complete GitHub link below.
   The preview
   has a complete drawn frame and a full-width hint at the bottom. Save to Photos

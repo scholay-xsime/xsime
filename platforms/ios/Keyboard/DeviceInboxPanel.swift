@@ -5,9 +5,17 @@ import UIKit
 #endif
 
 /// 信箱 in the keyboard: what the user's computers sent, the latest first. A tap puts a text into
-/// the Buffer. Only the rows on the screen are read, and only the beginning of each.
+/// the Buffer, or straight into the app while the Buffer is off. Only the rows on the screen are read,
+/// and only the beginning of each.
 final class DeviceInboxPanel: UIView, UITableViewDataSource, UITableViewDelegate {
     var onSelect: ((String) -> Void)?, onDelete: ((String) -> Void)?
+    /// The action a tap would not do now: straight into the app with the Buffer on, into the Buffer with it off.
+    var onOther: ((String) -> Void)?
+    /// Whether the Buffer is on, asked when the list is shown and when a row's menu opens.
+    /// 存进胶囊: the text becomes a note.
+    var onKeep: ((String) -> Void)?
+    var bufferOn: () -> Bool = { true }
+    private var shownBufferOn = true
     private let note = UILabel(), empty = UILabel(), table = UITableView(frame: .zero, style: .plain)
     private var store: DeviceInboxStore?
     private var items: [DeviceInboxStore.Item] = []
@@ -32,7 +40,9 @@ final class DeviceInboxPanel: UIView, UITableViewDataSource, UITableViewDelegate
     func update(_ items: [DeviceInboxStore.Item], in store: DeviceInboxStore, fresh: Set<String>, canDelete: Bool, note: String, empty: String) {
         self.note.text = items.isEmpty ? nil : note
         self.empty.text = empty; self.empty.isHidden = !items.isEmpty; table.isHidden = items.isEmpty
-        let isSame = items.map(\.id) == self.items.map(\.id) && fresh == self.fresh && canDelete == self.canDelete
+        let on = bufferOn()
+        let isSame = items.map(\.id) == self.items.map(\.id) && fresh == self.fresh && canDelete == self.canDelete && on == shownBufferOn
+        shownBufferOn = on
         self.store = store; self.items = items; self.fresh = fresh; self.canDelete = canDelete
         if !isSame { table.reloadData() }
         setNeedsLayout()
@@ -68,14 +78,17 @@ final class DeviceInboxPanel: UIView, UITableViewDataSource, UITableViewDelegate
         words.append(NSAttributedString(string: excerpt, attributes: [.font: UIFont.systemFont(ofSize: 13), .foregroundColor: preview == nil ? UIColor.secondaryLabel : .label]))
         content.attributedText = words
         content.textProperties.numberOfLines = 2
-        content.secondaryText = preview.map { "\($0.deviceName) · \(item.receivedAt.formatted(.relative(presentation: .named))) · " + L("\($0.characters) 字", "\($0.characters) characters") }
+        content.secondaryText = preview.map { "\($0.deviceName) · \(item.receivedAt.formatted(.relative(presentation: .named).locale(Locale(identifier: L("zh-Hans", "en"))))) · " + L("\($0.characters) 字", "\($0.characters) characters") }
         content.secondaryTextProperties.font = .systemFont(ofSize: 11); content.secondaryTextProperties.color = .secondaryLabel
         content.secondaryTextProperties.numberOfLines = 1
         content.textToSecondaryTextVerticalPadding = 2
         cell.contentConfiguration = content
         cell.accessibilityIdentifier = "keyboard.inbox.text"
         cell.accessibilityLabel = [isFresh ? L("新", "New") : nil, words.string, content.secondaryText].compactMap { $0 }.joined(separator: "，")
-        cell.accessibilityHint = L("点按加入 Buffer", "Tap to add to Buffer")
+        let id = item.id
+        cell.accessibilityHint = TakenTextMenu.tapHint(bufferOn: shownBufferOn)
+        cell.accessibilityCustomActions = TakenTextMenu.accessibilityActions(bufferOn: shownBufferOn, canDelete: canDelete, extra: [(TakenTextMenu.keepTitle, "square.and.arrow.down", { [weak self] in self?.onKeep?(id) })],
+            other: { [weak self] in self?.onOther?(id) }, delete: { [weak self] in self?.onDelete?(id) })
         let remove = UIButton(type: .system); remove.frame.size = CGSize(width: 36, height: 40)
         remove.setImage(UIImage(systemName: "trash"), for: .normal)
         remove.accessibilityLabel = L("删除这条文字", "Delete this text")
@@ -85,6 +98,16 @@ final class DeviceInboxPanel: UIView, UITableViewDataSource, UITableViewDelegate
         return cell
     }
 
+    /// What holding the text with this id offers.
+    func menu(for id: String) -> UIMenu? {
+        guard items.contains(where: { $0.id == id }) else { return nil }
+        return TakenTextMenu.menu(bufferOn: bufferOn(), canDelete: canDelete, extra: [(TakenTextMenu.keepTitle, "square.and.arrow.down", { [weak self] in self?.onKeep?(id) })],
+            other: { [weak self] in self?.onOther?(id) }, delete: { [weak self] in self?.onDelete?(id) })
+    }
+    func tableView(_ tableView: UITableView, contextMenuConfigurationForRowAt indexPath: IndexPath, point: CGPoint) -> UIContextMenuConfiguration? {
+        guard items.indices.contains(indexPath.row), let menu = menu(for: items[indexPath.row].id) else { return nil }
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in menu }
+    }
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
         guard items.indices.contains(indexPath.row) else { return }

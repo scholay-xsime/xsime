@@ -16,7 +16,7 @@ import RimesCore
             keyboard.developmentAuthorizedAIRequest = { text, _, _ in requests.append(text) }
             window.layoutIfNeeded()
             let height = keyboard.view.bounds.height
-            tap(keyboard.developmentPluginControls.run); window.layoutIfNeeded()
+            tap(keyboard.developmentRunKey); window.layoutIfNeeded()
             XCTAssertNil(keyboard.presentedViewController)
             let panel = try XCTUnwrap(keyboard.developmentPanel)
             XCTAssertEqual(keyboard.view.bounds.height, height)
@@ -25,7 +25,7 @@ import RimesCore
             XCTAssertNil(keyboard.developmentPanel)
             XCTAssertEqual(keyboard.developmentBufferSource.text, "Only this Buffer text")
             XCTAssertTrue(requests.isEmpty)
-            tap(keyboard.developmentPluginControls.run)
+            tap(keyboard.developmentRunKey)
             try XCTUnwrap(keyboard.developmentPanel?.chips.first { $0.item.id == "agree" }).sendActions(for: .touchUpInside)
             XCTAssertNil(keyboard.developmentPanel)
             XCTAssertEqual(requests, ["Only this Buffer text"])
@@ -41,7 +41,7 @@ import RimesCore
         var requests: [String] = []
         keyboard.developmentAuthorizedAIRequest = { text, _, _ in requests.append(text) }
         XCTAssertTrue(requests.isEmpty)
-        tap(keyboard.developmentPluginControls.run)
+        tap(keyboard.developmentRunKey)
         XCTAssertNil(keyboard.developmentPanel); XCTAssertNil(keyboard.presentedViewController)
         XCTAssertEqual(requests, ["Only this Buffer text"])
     }
@@ -54,7 +54,7 @@ import RimesCore
             keyboard.developmentPlugin(.polish, source: "Original")
             var sends = 0
             keyboard.developmentAuthorizedAIRequest = { _, _, _ in sends += 1 }
-            tap(keyboard.developmentPluginControls.run)
+            tap(keyboard.developmentRunKey)
             let staleAgree = try XCTUnwrap(keyboard.developmentPanel?.chips.first { $0.item.id == "agree" })
             switch mutation {
             case 0: keyboard.developmentType("new")
@@ -79,11 +79,11 @@ import RimesCore
             keyboard.developmentPlugin(.polish, source: "Original")
             var requests: [String] = []
             keyboard.developmentAuthorizedAIRequest = { text, _, _ in requests.append(text) }
-            tap(keyboard.developmentPluginControls.run)
+            tap(keyboard.developmentRunKey)
             let staleAgree = try XCTUnwrap(keyboard.developmentPanel?.chips.first { $0.item.id == "agree" })
             if mutation == 0 { keyboard.developmentClosePanel() }
             if mutation == 1 { keyboard.developmentPlugin(.polish, source: "Replacement") }
-            tap(keyboard.developmentPluginControls.run)
+            tap(keyboard.developmentRunKey)
             let newAgree = try XCTUnwrap(keyboard.developmentPanel?.chips.first { $0.item.id == "agree" })
             XCTAssertFalse(staleAgree === newAgree)
             staleAgree.sendActions(for: .touchUpInside)
@@ -159,26 +159,26 @@ import RimesCore
     func testTypingKeepsSettingsMenuAndHiddenBufferStableButRealSettingsChangesRefreshIt() throws {
         let (window, keyboard) = host(.qwerty); defer { window.isHidden = true }
         keyboard.developmentBuffer(nil)
-        let menu = try XCTUnwrap(keyboard.layoutViews.settings.menu)
+        let menu = try XCTUnwrap(keyboard.developmentKeyboardMenu)
         for character in "nihao" {
             keyboard.developmentType(String(character)); window.layoutIfNeeded()
-            XCTAssertTrue(keyboard.layoutViews.settings.menu === menu)
+            XCTAssertTrue(keyboard.developmentKeyboardMenu === menu)
             XCTAssertTrue(keyboard.layoutViews.source.text.isEmpty)
             XCTAssertTrue(keyboard.layoutViews.result.text.isEmpty)
         }
         keyboard.developmentSkin(.rhino)
-        let themedMenu = try XCTUnwrap(keyboard.layoutViews.settings.menu)
+        let themedMenu = try XCTUnwrap(keyboard.developmentKeyboardMenu)
         XCTAssertFalse(themedMenu === menu)
         XCTAssertEqual((menuEntries(themedMenu).first { $0.title == StatusSkin.rhino.title } as? UIAction)?.state, .on)
         keyboard.developmentChoose(.chord)
-        let chordMenu = try XCTUnwrap(keyboard.layoutViews.settings.menu)
+        let chordMenu = try XCTUnwrap(keyboard.developmentKeyboardMenu)
         XCTAssertFalse(chordMenu === themedMenu)
         // The layout menu stays (it is how the grid is left); swipe symbols do not apply to chords.
         XCTAssertTrue(menuEntries(chordMenu).contains { $0.title == L("键位布局", "Key layout") })
         XCTAssertFalse(menuEntries(chordMenu).contains { $0.title == L("上滑数字和符号", "Swipe symbols") })
         keyboard.developmentChoose(.pinyin)
         keyboard.developmentOrdinaryAppearance(layout: .nineKey)
-        XCTAssertEqual((menuEntries(try XCTUnwrap(keyboard.layoutViews.settings.menu)).first { $0.title == "9 键 · 全拼" } as? UIAction)?.state, .on)
+        XCTAssertEqual((menuEntries(try XCTUnwrap(keyboard.developmentKeyboardMenu)).first { $0.title == "9 键 · 全拼" } as? UIAction)?.state, .on)
     }
 
     /// Opt-in: copy a deployed package to the test app's Documents/RIMESTypingBenchmark.
@@ -373,20 +373,21 @@ import RimesCore
     func testMenusNameBufferAndKeepIconsWithoutExposingChordLayout() throws {
         let (window, keyboard) = host(.split); defer { window.isHidden = true }
         let originalLayout = keyboard.layoutViews.keys.chordLayout
-        let gear = try XCTUnwrap(keyboard.layoutViews.settings.menu)
+        let gear = try XCTUnwrap(keyboard.developmentKeyboardMenu)
         let entries = menuEntries(gear)
         XCTAssertFalse(entries.contains { ["Chord layout", "并击布局"].contains($0.title) })
         for title in [L("繁体输出", "Traditional Chinese output"), L("按键震动", "Key haptics")] {
             XCTAssertNotNil(try XCTUnwrap(entries.first { $0.title == title }).image)
         }
-        // The key under Send opens the plugin menu, Buffer first.
-        let pluginButton = keyboard.developmentPluginControls.plugin
-        let buffer = try XCTUnwrap(pluginButton.menu?.children.first as? UIAction)
-        XCTAssertEqual(buffer.title, "Buffer"); XCTAssertNotNil(buffer.image)
-        XCTAssertEqual(pluginButton.accessibilityLabel, "Buffer"); XCTAssertNotNil(pluginButton.image(for: .normal))
-        keyboard.developmentOpenSettings()
+        // The tool key left of the input line names the Buffer's tool, and the column of tools starts, after the
+        // key that puts it away, with the plain Buffer, named as the entry is.
+        let toolButton = keyboard.developmentToolKey
+        XCTAssertEqual(toolButton.accessibilityLabel, L("工具：缓冲区", "Tool: Buffer")); XCTAssertNotNil(toolButton.image(for: .normal))
+        let plain = try XCTUnwrap(keyboard.developmentBufferRibbon.buttons.dropFirst().first)
+        XCTAssertEqual(plain.item.id, "buffer"); XCTAssertEqual(plain.accessibilityLabel, L("缓冲区", "Buffer")); XCTAssertEqual(plain.item.symbol, KeyboardEntry.buffer.symbol)
+        keyboard.developmentOpenSettings(); keyboard.developmentTurnRibbon("plugins")
         let chip = try XCTUnwrap(keyboard.developmentPanel?.chips.first { $0.item.id == "default" })
-        XCTAssertEqual(chip.accessibilityLabel, "Buffer"); XCTAssertNotNil(chip.icon.image)
+        XCTAssertEqual(chip.accessibilityLabel, L("缓冲区", "Buffer")); XCTAssertNotNil(chip.icon.image)
         XCTAssertEqual(keyboard.layoutViews.keys.chordLayout, originalLayout)
     }
 

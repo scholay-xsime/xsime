@@ -573,126 +573,6 @@ final class ChordHandPreviewView: UIView {
     }
 }
 
-/// Fills the empty candidate row: one button per plugin, each two squares wide.
-final class PluginShortcutBar: UIView {
-    private let scroll = UIScrollView()
-    private(set) var buttons: [(plugin: KeyboardPlugin, button: UIButton)] = []
-    /// Plugins left off the quick entrance, behind a trailing key of the same size.
-    private let overflow = ShortcutCapButton()
-    var overflowMenu: UIMenu? { didSet { overflow.menu = overflowMenu; overflow.isHidden = overflowMenu == nil; setNeedsLayout() } }
-    var overflowSelected = false { didSet { overflow.isSelected = overflowSelected } }
-    /// 信箱, while it has something new. It stands still at the row's end, so that a text coming in
-    /// never moves the plugins under a finger.
-    private let inbox = ShortcutCapButton()
-    var onInbox: (() -> Void)?
-    var onSelect: ((KeyboardPlugin) -> Void)?
-    /// Holding a shortcut opens that plugin's settings.
-    var onSettings: ((KeyboardPlugin) -> Void)?
-    var onPress: (() -> Void)?
-    /// The plugin open in the Buffer, highlighted; nil for Default or Buffer off.
-    var selected: KeyboardPlugin? { didSet { if selected != oldValue { refresh() } } }
-    /// Shortcuts are keys: they follow the keyboard skin like every other cap.
-    var theme: StatusSkin = .rhino { didSet { if oldValue != theme { allCaps.forEach { $0.theme = theme } } } }
-    var legacyKey = false { didSet { if oldValue != legacyKey { allCaps.forEach { $0.legacyKey = legacyKey } } } }
-    private var allCaps: [ShortcutCapButton] { buttons.compactMap { $0.button as? ShortcutCapButton } + [overflow, inbox] }
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        scroll.showsHorizontalScrollIndicator = false; addSubview(scroll); scroll.hideEdgeEffects()
-        overflow.setImage(UIImage(systemName: "ellipsis"), for: .normal)
-        overflow.accessibilityLabel = L("更多插件", "More plugins"); overflow.accessibilityIdentifier = "keyboard.shortcut.more"
-        overflow.showsMenuAsPrimaryAction = true; overflow.accentCap = true; overflow.isHidden = true
-        overflow.addAction(UIAction { [weak self] _ in self?.onPress?() }, for: .touchDown)
-        scroll.addSubview(overflow)
-        inbox.setImage(UIImage(systemName: "tray.full"), for: .normal)
-        inbox.accessibilityIdentifier = "keyboard.shortcut.inbox"
-        inbox.accentCap = true; inbox.isHidden = true
-        inbox.addAction(UIAction { [weak self] _ in self?.onPress?() }, for: .touchDown)
-        inbox.addAction(UIAction { [weak self] _ in self?.onInbox?() }, for: .touchUpInside)
-        addSubview(inbox)
-        setPlugins(KeyboardPlugin.builtIn)
-    }
-    /// Shown while there are new texts, and while their list is open.
-    func setInbox(new count: Int, isOpen: Bool) {
-        let title = count == 0 ? nil : count > 99 ? "99+" : "\(count)", isHidden = count == 0 && !isOpen
-        inbox.isSelected = isOpen
-        guard inbox.title(for: .normal) != title || inbox.isHidden != isHidden else { return }
-        inbox.setTitle(title, for: .normal); inbox.isHidden = isHidden
-        inbox.accessibilityLabel = count == 0 ? L("信箱", "Inbox") : L("信箱，\(count) 条新的", "Inbox, \(count) new")
-        setNeedsLayout()
-    }
-    /// Rebuilds the bar when the user's entrance list changes; unchanged lists keep their buttons.
-    func setPlugins(_ plugins: [KeyboardPlugin]) {
-        func signature(_ list: [KeyboardPlugin]) -> [String] { list.map { [$0.rawValue, $0.title, $0.shortTitle, $0.symbol].joined(separator: "|") } }
-        guard buttons.isEmpty || signature(plugins) != signature(buttons.map(\.plugin)) else { return }
-        buttons.forEach { $0.button.removeFromSuperview() }; buttons = []
-        for plugin in plugins {
-            let button = ShortcutCapButton()
-            button.theme = theme; button.legacyKey = legacyKey; button.accentCap = true
-            button.setImage(UIImage(systemName: plugin.symbol), for: .normal)
-            button.setTitle(plugin.shortTitle, for: .normal)
-            button.accessibilityIdentifier = "keyboard.shortcut.\(plugin.rawValue)"
-            button.accessibilityLabel = plugin.title
-            button.addAction(UIAction { [weak self] _ in self?.onPress?() }, for: .touchDown)
-            button.addAction(UIAction { [weak self] _ in self?.onSelect?(plugin) }, for: .touchUpInside)
-            let hold = UILongPressGestureRecognizer(target: self, action: #selector(hold(_:))); hold.minimumPressDuration = 0.45
-            button.addGestureRecognizer(hold)
-            scroll.addSubview(button); buttons.append((plugin, button))
-        }
-        refresh(); setNeedsLayout()
-    }
-    required init?(coder: NSCoder) { fatalError() }
-    @objc private func hold(_ recognizer: UILongPressGestureRecognizer) {
-        guard recognizer.state == .began, let plugin = buttons.first(where: { $0.button === recognizer.view })?.plugin else { return }
-        onSettings?(plugin)
-    }
-    private func refresh() {
-        for (plugin, button) in buttons {
-            let on = plugin == selected
-            button.isSelected = on
-            button.accessibilityTraits = on ? [.button, .selected] : [.button]
-        }
-    }
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        // Full-height caps on the row's left edge, 4 pt apart like the side keys.
-        let height = bounds.height, gap: CGFloat = 4
-        let inboxWidth = inbox.isHidden ? 0 : max(height * 1.6, inbox.fittingWidth)
-        inbox.frame = CGRect(x: bounds.width - inboxWidth, y: 0, width: inboxWidth, height: height)
-        scroll.frame = CGRect(x: 0, y: 0, width: max(0, bounds.width - (inbox.isHidden ? 0 : inboxWidth + gap)), height: height)
-        var x: CGFloat = 0
-        for cap in buttons.compactMap({ $0.button as? ShortcutCapButton }) + (overflow.isHidden ? [] : [overflow]) {
-            let width = max(height * 1.6, cap.fittingWidth)
-            cap.frame = CGRect(x: x, y: 0, width: width, height: height); x += width + gap
-        }
-        scroll.contentSize = CGSize(width: max(scroll.bounds.width, x - gap), height: bounds.height)
-    }
-}
-
-/// A shortcut drawn as a key: the plugin's glyph and short name side by side on one cap.
-final class ShortcutCapButton: KeycapButton {
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        titleLabel?.font = .systemFont(ofSize: 13, weight: .medium)
-        setPreferredSymbolConfiguration(.init(pointSize: 13, weight: .medium), forImageIn: .normal)
-    }
-    required init?(coder: NSCoder) { fatalError() }
-    private var imageSize: CGSize { currentImage == nil ? .zero : (imageView?.intrinsicContentSize ?? .zero) }
-    private var textWidth: CGFloat { currentTitle == nil ? 0 : ceil(titleLabel?.intrinsicContentSize.width ?? 0) }
-    private var spacing: CGFloat { imageSize.width > 0 && textWidth > 0 ? 4 : 0 }
-    /// Glyph, title and 10 pt either side.
-    var fittingWidth: CGFloat { ceil(imageSize.width + spacing + textWidth) + 20 }
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        let cap = KeycapStyle.capRect(in: bounds, pressed: isHighlighted)
-        let image = imageSize, total = image.width + spacing + textWidth
-        var x = max(cap.minX + 6, cap.midX - total / 2)
-        imageView?.frame = CGRect(x: x, y: cap.midY - image.height / 2, width: image.width, height: image.height)
-        x += image.width + spacing
-        let textHeight = ceil(titleLabel?.font.lineHeight ?? 0)
-        titleLabel?.frame = CGRect(x: x, y: cap.midY - textHeight / 2, width: max(0, min(textWidth, cap.maxX - 6 - x)), height: textHeight)
-    }
-}
-
 /// One choice in the Buffer settings panel.
 struct PanelItem: Equatable {
     enum Role: Equatable { case choice, action, destructive }
@@ -726,8 +606,10 @@ final class PanelChip: UIControl {
     let label = UILabel()
     let icon = UIImageView()
     var item: PanelItem { didSet { apply() } }
-    init(_ item: PanelItem) {
-        self.item = item
+    /// What is selected is drawn as the entry row draws it. Without a theme, whichever of black and white reads better.
+    var selectedInk: UIColor? { didSet { apply() } }
+    init(_ item: PanelItem, selectedInk: UIColor? = nil) {
+        self.item = item; self.selectedInk = selectedInk
         super.init(frame: .zero)
         layer.cornerRadius = 9; layer.cornerCurve = .continuous
         label.textAlignment = .center; label.isUserInteractionEnabled = false
@@ -746,7 +628,7 @@ final class PanelChip: UIControl {
         label.text = item.title; label.font = Self.font
         icon.image = item.symbol.flatMap { UIImage(systemName: $0) }; icon.isHidden = item.symbol == nil
         let (fill, text, border): (UIColor, UIColor, UIColor?) = switch item.role {
-        case .choice: item.selected ? (tintColor ?? .systemBlue, KeyboardPalette.contrastingInk(on: tintColor ?? .systemBlue), nil) : (.secondarySystemGroupedBackground, .label, .separator)
+        case .choice: item.selected ? (tintColor ?? .systemBlue, selectedInk ?? KeyboardPalette.contrastingInk(on: tintColor ?? .systemBlue), nil) : (.secondarySystemGroupedBackground, .label, .separator)
         case .action: ((tintColor ?? .systemBlue).withAlphaComponent(0.14), .label, nil)
         case .destructive: (UIColor.systemRed.withAlphaComponent(0.12), .systemRed, nil)
         }
@@ -764,11 +646,15 @@ final class PanelChip: UIControl {
     }
 }
 
-/// Buffer and plugin settings, drawn over the keys: a header, then titled rows of
-/// wrapping chips. Rebuilt only when its content changes, keeping the scroll position.
+/// A panel drawn over the keys: a ribbon of icons on the left choosing what the right side shows, and
+/// there a header, then titled rows of wrapping chips. Rebuilt only when its content changes, keeping
+/// the scroll position.
 final class KeyboardPanel: UIView {
     var onClose: (() -> Void)?
-    var onPress: (() -> Void)?
+    var onPress: (() -> Void)? { didSet { ribbon.onPress = onPress } }
+    /// The left column. Hidden while it has nothing to choose from.
+    let ribbon = PanelRibbon()
+    private var page: String?
     private let titleLabel = UILabel(), closeButton = UIButton(type: .custom), scroll = UIScrollView()
     private var rows: [(title: UILabel, note: UILabel?, custom: UIView?, customHeight: CGFloat, chips: [PanelChip], pinned: Bool)] = []
     private var sections: [PanelSection] = []
@@ -778,7 +664,8 @@ final class KeyboardPanel: UIView {
         super.init(frame: frame)
         backgroundColor = .systemGroupedBackground
         titleLabel.font = .systemFont(ofSize: 16, weight: .semibold); titleLabel.textColor = .label
-        addSubview(titleLabel); addSubview(scroll)
+        addSubview(titleLabel); addSubview(scroll); addSubview(ribbon)
+        ribbon.isHidden = true
         closeButton.setImage(UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .bold)), for: .normal)
         closeButton.tintColor = .secondaryLabel; closeButton.backgroundColor = .tertiarySystemFill
         closeButton.layer.cornerRadius = 14; closeButton.accessibilityLabel = L("关闭设置", "Close settings")
@@ -790,10 +677,21 @@ final class KeyboardPanel: UIView {
         accessibilityIdentifier = "keyboard.panel"
     }
     required init?(coder: NSCoder) { fatalError() }
+    /// Sets the left column; no items hides it. Call before `show`.
+    func setRibbon(_ items: [RibbonItem], selected: String?, settings: RibbonItem? = nil) {
+        ribbon.show(items, selected: selected, settings: settings)
+        let hidden = items.isEmpty && settings == nil
+        if ribbon.isHidden != hidden { ribbon.isHidden = hidden; signature = ""; setNeedsLayout() }
+    }
+    var selectedInk: UIColor? { didSet { ribbon.selectedInk = selectedInk; chips.forEach { $0.selectedInk = selectedInk } } }
     func show(title: String, sections: [PanelSection]) {
         titleLabel.text = title
         self.sections = sections
-        let next = sections.map { "\($0.title)|\($0.note ?? "")|\($0.customKey)|" + $0.items.map { "\($0.id)\($0.title)\($0.symbol ?? "")\($0.selected)\($0.enabled)" }.joined(separator: ",") }.joined(separator: ";")
+        // Another page starts at its top.
+        let turned = ribbon.selected != page
+        page = ribbon.selected
+        if turned { scroll.contentOffset = .zero }
+        let next = "\(page ?? "")#" + sections.map { "\($0.title)|\($0.note ?? "")|\($0.customKey)|" + $0.items.map { "\($0.id)\($0.title)\($0.symbol ?? "")\($0.selected)\($0.enabled)" }.joined(separator: ",") }.joined(separator: ";")
         guard next != signature else { return }
         signature = next
         let offset = scroll.contentOffset
@@ -813,7 +711,7 @@ final class KeyboardPanel: UIView {
                 scroll.addSubview(label); note = label
             }
             let row = section.items.map { item -> PanelChip in
-                let chip = PanelChip(item)
+                let chip = PanelChip(item, selectedInk: selectedInk)
                 chip.accessibilityIdentifier = "keyboard.panel.\(index).\(item.id)"
                 chip.addAction(UIAction { [weak self] _ in self?.onPress?() }, for: .touchDown)
                 chip.addAction(UIAction { [weak self, weak chip] _ in
@@ -842,13 +740,16 @@ final class KeyboardPanel: UIView {
     }
     override func layoutSubviews() {
         super.layoutSubviews()
-        let inset: CGFloat = 12, width = bounds.width - 2 * inset
-        titleLabel.frame = CGRect(x: inset, y: 6, width: max(0, width - 36), height: 28)
-        closeButton.frame = CGRect(x: bounds.width - inset - 28, y: 6, width: 28, height: 28)
+        // The ribbon takes the left edge; everything else keeps its layout in what is left.
+        let left: CGFloat = ribbon.isHidden ? 0 : PanelRibbon.width + 5
+        ribbon.frame = CGRect(x: 5, y: 0, width: PanelRibbon.width, height: bounds.height)
+        let inset: CGFloat = ribbon.isHidden ? 12 : 8, width = max(0, bounds.width - left - inset - 12)
+        titleLabel.frame = CGRect(x: left + inset, y: 6, width: max(0, width - 36), height: 28)
+        closeButton.frame = CGRect(x: bounds.width - 12 - 28, y: 6, width: 28, height: 28)
         let pinned = rows.filter(\.pinned).flatMap(\.chips)
-        let footer = pinned.isEmpty ? 0 : place(pinned, from: 8, inset: inset, width: width) + 10
+        let footer = pinned.isEmpty ? 0 : place(pinned, from: 8, inset: left + inset, width: width) + 10
         pinned.forEach { $0.frame.origin.y += bounds.height - footer }
-        scroll.frame = CGRect(x: 0, y: 38, width: bounds.width, height: max(0, bounds.height - 38 - footer))
+        scroll.frame = CGRect(x: left, y: 38, width: max(0, bounds.width - left), height: max(0, bounds.height - 38 - footer))
         var y: CGFloat = 4
         for row in rows {
             if row.title.text?.isEmpty == false { row.title.frame = CGRect(x: inset, y: y, width: width, height: 18); y += 22 }
@@ -862,7 +763,7 @@ final class KeyboardPanel: UIView {
             if !row.pinned { y = place(row.chips, from: y, inset: inset, width: width) }
             y += row.pinned ? 0 : 14
         }
-        scroll.contentSize = CGSize(width: bounds.width, height: y)
+        scroll.contentSize = CGSize(width: scroll.bounds.width, height: y)
     }
 }
 
