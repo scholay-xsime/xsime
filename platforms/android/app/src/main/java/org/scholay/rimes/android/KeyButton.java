@@ -145,8 +145,23 @@ final class KeyButton extends Button {
             }
         }
     }
+    private boolean typingKey;
+    /** A key of the typing surface answers the finger when it lands. Every other button may be
+     *  the start of a scroll and answers when its click is certain. */
+    void typingKey() { typingKey=true; }
+    @Override public boolean dispatchTouchEvent(MotionEvent event) {
+        if(typingKey && event.getActionMasked()==MotionEvent.ACTION_DOWN && isEnabled()) tick();
+        return super.dispatchTouchEvent(event);
+    }
+    private void tick() { performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP); }
+    /** A held key acts again without a new touch. */
+    void repeatClick() { if(typingKey) tick(); performClick(); }
+    @Override public boolean performAccessibilityAction(int action,android.os.Bundle arguments) {
+        if(typingKey && action==android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK && isEnabled()) tick();
+        return super.performAccessibilityAction(action,arguments);
+    }
     // Accessibility clicks have no touch stream and remain a native, independent action.
-    @Override public boolean performClick() { performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP); return super.performClick(); }
+    @Override public boolean performClick() { if(!typingKey) tick(); return super.performClick(); }
     @Override protected void drawableStateChanged() { super.drawableStateChanged(); invalidate(); }
     @Override protected void onDraw(Canvas canvas) {
         // Single-line TextView centers its text in a horizontally scrolling layout.

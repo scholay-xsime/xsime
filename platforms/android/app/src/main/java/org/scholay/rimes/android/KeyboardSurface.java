@@ -81,7 +81,7 @@ final class KeyboardSurface extends ViewGroup {
             this.mode=mode; this.chinese=chinese; removeAllViews(); deleteRepeats.clear(); alternates.clear();
             spaces.clear(); marks=null; frames=keys(400);
             for(KeyboardLayout.Key key:frames) {
-                KeyButton button=new KeyButton(getContext());
+                KeyButton button=new KeyButton(getContext()); button.typingKey();
                 button.setOnClickListener(v -> handler.press(key));
                 if(key.action==KeyboardLayout.Action.SPACE && handler.spaceGestures()!=null) spaces.add(new SpaceKeyTouch(button,handler.spaceGestures()));
                 if(key.action==KeyboardLayout.Action.SHIFT) button.setOnLongClickListener(v -> { handler.holdShift(); return true; });
@@ -148,6 +148,9 @@ final class KeyboardSurface extends ViewGroup {
         return super.onInterceptTouchEvent(event);
     }
     @Override public boolean onTouchEvent(MotionEvent event) { return true; }
+    /** Keys never scroll. Android would otherwise wait 100 ms before it shows one as pressed,
+     *  which is longer than most taps last. */
+    @Override public boolean shouldDelayChildPressedState() { return false; }
     @Override public void onCancelPendingInputEvents() {
         super.onCancelPendingInputEvents(); cancelTouches();
     }

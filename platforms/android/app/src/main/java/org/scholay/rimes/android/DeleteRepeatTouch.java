@@ -115,13 +115,13 @@ final class DeleteRepeatTouch {
         repeating=true; long ticket=generation;
         // A busy serial engine must not accumulate held deletes behind its current work.
         // This gate applies only to repeats; Button still delivers every ordinary short tap.
-        if(canRepeat.getAsBoolean()) button.performClick();
+        if(canRepeat.getAsBoolean()) button.repeatClick();
         if(valid(ticket)) {
             pending=new Runnable() {
                 @Override public void run() {
                     if(!valid(ticket)) { if(generation==ticket) stop(); return; }
                     // Skip this tick while busy, with no debt to replay when work completes.
-                    if(canRepeat.getAsBoolean()) button.performClick();
+                    if(canRepeat.getAsBoolean()) button.repeatClick();
                     // The action can synchronously retire a target or replace this surface.
                     if(valid(ticket)) main.postDelayed(this,REPEAT_MILLIS);
                 }
