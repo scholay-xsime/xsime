@@ -29,7 +29,7 @@ constexpr std::size_t kMostConnections = 24;
 constexpr const char* kCalls[] = {"state", "showAccount", "load", "clearError", "signIn", "cancelSignIn", "answer", "signOut",
                                   "deleteAccount", "confirmDeletedOnSite", "setImprovement", "forgetConversations", "ask",
                                   "showDevices", "rename", "remove", "showCode", "allowPairing", "declinePairing", "closePairing", "send",
-                                  "setSync", "resetSync", "clearSync", "syncNow"};
+                                  "setSync", "resetSync", "clearSync", "syncNow", "useServer"};
 // How long a code may be nowhere on the screen: the page is drawn anew now and then.
 constexpr auto kPairingPatience = 2s;
 

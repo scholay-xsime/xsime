@@ -176,6 +176,41 @@ void AccountPane::DeleteWithPassword() {
         });
     });
 }
+// The service the account is with: the official one, or a server of the user's own. An empty
+// field is the official one. Whoever is signed in is told first that a change signs out.
+void AccountPane::ChangeServer() {
+    const auto& server = state_.at("server");
+    const bool is_signed_in = state_.at("phase") == "signedIn";
+    auto* dialog = Question(window_, String(words_, "serverTitle"),
+                            String(words_, "serverNote") + (is_signed_in ? "\n\n" + String(words_, "serverChangeWarning") : ""));
+    gtk_dialog_add_buttons(GTK_DIALOG(dialog), "取消", GTK_RESPONSE_CANCEL, String(words_, "serverSave").c_str(), GTK_RESPONSE_ACCEPT, nullptr);
+    auto* content = gtk_message_dialog_get_message_area(GTK_MESSAGE_DIALOG(dialog));
+    auto* address = gtk_entry_new();
+    gtk_entry_set_input_purpose(GTK_ENTRY(address), GTK_INPUT_PURPOSE_URL);
+    gtk_entry_set_placeholder_text(GTK_ENTRY(address), String(words_, "serverPlaceholder").c_str());
+    gtk_entry_set_activates_default(GTK_ENTRY(address), TRUE);
+    if (server.at("isOfficial") == false) gtk_entry_set_text(GTK_ENTRY(address), String(server, "address").c_str());
+    atk_object_set_name(gtk_widget_get_accessible(address), String(words_, "serverTitle").c_str());
+    gtk_container_add(GTK_CONTAINER(content), address);
+    auto* problem = Text("", "error");
+    gtk_container_add(GTK_CONTAINER(content), problem);
+    gtk_widget_show_all(content);
+    gtk_dialog_set_default_response(GTK_DIALOG(dialog), GTK_RESPONSE_ACCEPT);
+    Answer(dialog, [this, gone = gone_, dialog, address, problem](int response) {
+        if (response != GTK_RESPONSE_ACCEPT || gone->load()) return gtk_widget_destroy(dialog);
+        const std::string typed = gtk_entry_get_text(GTK_ENTRY(address));
+        gtk_label_set_text(GTK_LABEL(problem), "");
+        gtk_widget_set_sensitive(dialog, FALSE);
+        Ask("useServer", {{"address", typed}}, [weak = std::make_shared<Weak>(dialog), address, problem](const Reply& reply, const std::string& error) {
+            auto* open = weak->Get();
+            if (!open) return;
+            if (reply.ok && reply.result == true) return gtk_widget_destroy(open);
+            gtk_widget_set_sensitive(open, TRUE);
+            gtk_label_set_text(GTK_LABEL(problem), error.c_str());
+            gtk_widget_grab_focus(address);
+        });
+    });
+}
 // An account without a password is deleted on the service's page; then it is checked here.
 void AccountPane::DeleteOnSite() {
     constexpr int kOpen = 1;
@@ -260,9 +295,13 @@ void AccountPane::DrawSignedOut() {
     if (state_.at("deleted") == true) Add(box_, Card("账号已注销", "本机的词库和设置没有变化。", false));
     if (state_.at("error").is_object()) Add(box_, Card("", String(state_["error"], "message"), true));
     const bool is_waiting = state_.at("phase") == "signingIn";
-    const auto text = "登录后直接能用犀术AI，不用填 API Key。会员还可以在自己的手机和电脑之间传文字、同步设置。\n\n" + String(words_, "signedOutNote");
+    // A server of the user's own has neither 犀术AI nor members.
+    const auto pitch = state_.at("server").at("isOfficial") == true ? std::string("登录后直接能用犀术AI，不用填 API Key。会员还可以在自己的手机和电脑之间传文字、同步设置。")
+                                                                    : String(words_, "ownServerPitch");
+    const auto text = pitch + "\n\n" + String(state_, "signedOutNote");
     if (!is_waiting) {
         Add(box_, Card("登录犀术IME 账号", text, false, {Action("登录或注册…", [this] { SignIn(); })}));
+        if (page_ == Page::Account) DrawServer();
         return;
     }
     auto* waiting = Label("正在等待浏览器里的登录…", "gateway-detail");
@@ -290,9 +329,14 @@ void AccountPane::DrawAccount() {
     // Members only. Anybody else sees no row: a membership is granted.
     if (const auto membership = String(state_, "membership"); !membership.empty()) Add(box_, Entry("会员", membership, String(state_, "aiBenefit")));
     DrawBuiltInAI();
+    DrawServer();
     Add(box_, Heading("退出与注销"));
     Add(box_, Entry("退出登录", "", SignOutConsequences(), {Action("退出登录…", [this] { SignOut(); })}));
     Add(box_, Entry("注销账号", "", "永久删除这个账号", {Action("注销账号…", [this] { DeleteAccount(); })}));
+}
+void AccountPane::DrawServer() {
+    Add(box_, Heading("服务器"));
+    Add(box_, Entry(String(words_, "serverTitle"), String(state_.at("server"), "value"), "", {Action("更改…", [this] { ChangeServer(); })}));
 }
 void AccountPane::DrawBuiltInAI() {
     const auto& ai = state_.at("ai"); // null until the service has said what it offers

@@ -38,6 +38,8 @@ private:
     void DeleteAccount();
     void DeleteWithPassword();
     void DeleteOnSite();
+    void ChangeServer();
+    void DrawServer();
     void ForgetConversations();
     void ReportAnswer();
     void OpenPage(const std::string& page);
