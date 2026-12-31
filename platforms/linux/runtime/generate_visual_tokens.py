@@ -14,6 +14,11 @@ SOURCES = ["Sources/RimeBuffer/RimeUI.swift", "Sources/RimeBuffer/SettingsWindow
            "Sources/RimeBuffer/RimeFixedAccentSwitch.swift"]
 ACCOUNT_PAGES = "Sources/RimeBuffer/Account/AccountPageContent.swift"
 CATALOG = "Catalog/buffer-plugins.json"
+# macOS renamed its hosts in Chinese and replaced its settings sidebar with a narrow icon rail.
+# Linux keeps its own names and its text sidebar until its windows are aligned in turn.
+LINUX_TITLES = {"缓冲区": "Buffer", "信箱": "Mailbox", "胶囊": "Capsule",
+                "缓冲区插件": "缓冲插件", "胶囊插件": "Capsule 插件", "信箱插件": "Mailbox 插件"}
+LINUX_SIDEBAR_WIDTH = 160
 
 
 def extract():
@@ -56,7 +61,9 @@ def extract():
         if name == "plugins": pages = [(key, plugin_titles[field]) for field, key in plugin_ids]
         if name == "account": pages = account_pages
         if not pages: raise ValueError(f"Missing native subpages: {name}")
-        routes.append({"id": identity, "title": titles.get(name, "XSIME"), "icon": symbols[name], "subpages": pages})
+        pages = [(key, LINUX_TITLES.get(title, title)) for key, title in pages]
+        title = titles.get(name, "XSIME")
+        routes.append({"id": identity, "title": LINUX_TITLES.get(title, title), "icon": symbols[name], "subpages": pages})
     def number(pattern, source=settings):
         found = re.search(pattern, source)
         if not found: raise ValueError(f"Native layout contract changed: {pattern}")
@@ -68,7 +75,7 @@ def extract():
     metrics = {
         "settingsWidth": number(r"previewContentSize = NSSize\(width: (\d+)"),
         "settingsHeight": number(r"previewContentSize = NSSize\(width: \d+, height: (\d+)"),
-        "sidebarWidth": number(r"sidebarScrollView.widthAnchor.constraint\(equalToConstant: (\d+)"),
+        "sidebarWidth": LINUX_SIDEBAR_WIDTH,
         "tabsHeight": number(r"tabsBar.heightAnchor.constraint\(equalToConstant: (\d+)"),
         "headingHeight": 0,
         "contentWidth": number(r"grid.widthAnchor.constraint\(equalToConstant: (\d+)"),

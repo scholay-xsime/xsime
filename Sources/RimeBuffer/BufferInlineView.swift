@@ -3069,7 +3069,7 @@ final class BufferInlineView: NSView, NSGestureRecognizerDelegate {
                     rail.copyButton.image = RimeUI.symbol(
                         "tray.full", pointSize: 11, weight: .regular
                     )
-                    label = "打开 Mailbox 查看图片"
+                    label = "打开信箱查看图片"
                 }
                 rail.copyButton.toolTip = label
                 rail.copyButton.setAccessibilityLabel(label)

@@ -217,19 +217,19 @@ enum CapsuleContentStoreError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case let .unsafeStorage(path):
-            return "Capsule 本地目录不安全：\(path)"
+            return "胶囊本地目录不安全：\(path)"
         case let .invalidRequest(message):
-            return "Capsule 条目无效：\(message)"
+            return "胶囊条目无效：\(message)"
         case let .malformedDocument(path):
-            return "Capsule Markdown 格式无效：\(path)"
+            return "胶囊 Markdown 格式无效：\(path)"
         case .recordNotFound:
-            return "未找到 Capsule 条目"
+            return "未找到胶囊条目"
         case .retiredRecord:
-            return "该 Capsule 条目属于已下架的类型"
+            return "该胶囊条目属于已下架的类型"
         case .revisionConflict:
-            return "Capsule 条目已被其他窗口更新"
+            return "胶囊条目已被其他窗口更新"
         case let .fileOperation(message):
-            return "Capsule 本地文件操作失败：\(message)"
+            return "胶囊本地文件操作失败：\(message)"
         }
     }
 }

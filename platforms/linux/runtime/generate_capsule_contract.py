@@ -32,7 +32,8 @@ def extract():
         "height": number(r"defaultContentSize = NSSize\(width: \d+, height: (\d+)"),
         "minimumWidth": number(r"minimumContentSize = NSSize\(width: (\d+)"),
         "minimumHeight": number(r"minimumContentSize = NSSize\(width: \d+, height: (\d+)"),
-        "moduleWidth": number(r"equalToConstant: usesModules \? (\d+)"),
+        # macOS moved its modules into a narrow icon rail. Linux keeps its text column until its windows are aligned in turn.
+        "moduleWidth": 118.0,
         "rowHeight": number(r"tableView.rowHeight = (\d+)"),
         "listFraction": number(r"equalTo: root.widthAnchor,\s*multiplier: ([\d.]+)"),
         "headerInset": number(r"header.leadingAnchor.constraint\(equalTo: root.leadingAnchor, constant: (\d+)"),

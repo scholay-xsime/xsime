@@ -68,13 +68,13 @@ func runStatusMenuSmokeTest() -> Bool {
     let spy = StatusMenuActionSpy()
     let state = InputSourceMenuState(
         healthy: true,
-        bufferTitle: "Buffer…（⌃⌥B）",
-        clipboardTitle: "Capsule…（⌃⌥P）",
-        mailboxTitle: "Mailbox…（3 条未读 · ⌃⌥M）"
+        bufferTitle: "缓冲区…（⌃⌥B）",
+        clipboardTitle: "胶囊…（⌃⌥P）",
+        mailboxTitle: "信箱…（3 条未读 · ⌃⌥M）"
     )
     let sourceMenu = StatusMenu.makeInputSourceMenu(target: spy, state: state)
     let sourceTitles = [
-        "设置…", state.bufferTitle, state.clipboardTitle, "Capsule 管理…",
+        "设置…", state.bufferTitle, state.clipboardTitle, "胶囊管理…",
         state.mailboxTitle, "Codex 会话…", "", "维护…"
     ]
     guard sourceMenu.items.map(\.title) == sourceTitles,

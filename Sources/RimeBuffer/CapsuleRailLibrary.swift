@@ -37,7 +37,7 @@ enum CapsuleRailTab: Hashable {
             }
         }
         switch self {
-        case .recent: return "临时"
+        case .recent: return HostNames.clipboard
         case .captures: return "捕获"
         case .saved(.resource): return "资源"
         case let .saved(kind): return kind.tabLabel

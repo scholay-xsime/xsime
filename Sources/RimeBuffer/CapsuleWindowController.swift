@@ -1363,7 +1363,7 @@ final class CapsuleWindowController: NSObject, NSWindowDelegate {
             backing: .buffered,
             defer: false
         )
-        window.title = "\(ProductBrand.name) Capsule"
+        window.title = "\(ProductBrand.name) \(HostNames.capsule)"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
@@ -1474,14 +1474,17 @@ final class CapsulePaneViewController: NSViewController,
     /// Asked to close the manager and show the rail on the given tab.
     var onReturnToRail: ((CapsuleRailTab) -> Void)?
 
-    private let titleLabel = NSTextField(labelWithString: "Capsule")
+    /// Names the entry in the compact detail form; the library shows the
+    /// host switcher in its place.
+    private let titleLabel = NSTextField(labelWithString: HostNames.capsule)
+    private let hostSwitcher = HostSwitcherView(current: .capsule)
     private let countLabel = NSTextField(labelWithString: "")
     private let tabStrip = CapsuleRailTabStrip()
-    private let moduleScrollView = NSScrollView()
-    private let moduleStack = NSStackView()
-    private let pluginsButton = RimePointingHandButton(
-        title: "Capsule 插件…", target: nil, action: nil
-    )
+    /// The family's rail: one tile per enabled module.
+    private let moduleRail = HostRailView()
+    private let moduleDivider = NSView()
+    /// The chosen module's filters, above the list they narrow.
+    private let filterRow = NSStackView()
     private let railButton = RimePointingHandButton(title: "", target: nil, action: nil)
     private let closeButton = RimePointingHandButton(title: "", target: nil, action: nil)
     private let hintLabel = NSTextField(labelWithString: "⌘S SAVE   ESC BACK TO RAIL")
@@ -1655,7 +1658,7 @@ final class CapsulePaneViewController: NSViewController,
             .defaultLow,
             for: .horizontal
         )
-        syncStatusLabel.setAccessibilityLabel("Capsule 云端同步状态")
+        syncStatusLabel.setAccessibilityLabel("胶囊云端同步状态")
 
         for button in [syncNowButton, syncManageButton] {
             button.bezelStyle = .inline
@@ -1667,18 +1670,19 @@ final class CapsulePaneViewController: NSViewController,
         }
         syncNowButton.target = self
         syncNowButton.action = #selector(syncNow)
-        syncNowButton.setAccessibilityLabel("立即同步 Capsule")
+        syncNowButton.setAccessibilityLabel("立即同步胶囊")
         syncManageButton.target = self
         syncManageButton.action = #selector(manageCloudSync)
-        syncManageButton.setAccessibilityLabel("管理 Capsule 云端同步")
+        syncManageButton.setAccessibilityLabel("管理胶囊云端同步")
 
-        pluginsButton.bezelStyle = .inline
-        pluginsButton.font = MailboxTerminalTypography.font(
-            ofSize: 9, weight: .semibold
-        )
-        pluginsButton.target = self
-        pluginsButton.action = #selector(openCapsulePlugins)
-        pluginsButton.setAccessibilityLabel("管理 Capsule 插件")
+        moduleRail.setFooter(symbolName: "slider.horizontal.3",
+                             title: "管理\(HostNames.capsule)插件") { [weak self] in
+            self?.openCapsulePlugins()
+        }
+        moduleRail.onSelect = { [weak self] id in
+            guard let module = CapsuleModuleID(rawValue: id) else { return }
+            self?.moduleChosen(module)
+        }
 
         // The manager is the rail grown upward: the rail's header, with the
         // gear lit to show this is the manage view.
@@ -1690,26 +1694,27 @@ final class CapsulePaneViewController: NSViewController,
         railButton.layer?.cornerRadius = 6
         railButton.target = self
         railButton.action = #selector(returnToRailPressed)
-        railButton.toolTip = "返回 Capsule 底栏"
-        railButton.setAccessibilityLabel("返回 Capsule 底栏")
+        railButton.toolTip = "返回胶囊底栏"
+        railButton.setAccessibilityLabel("返回胶囊底栏")
         closeButton.image = RimeUI.symbol("xmark", pointSize: 11, weight: .bold)
         closeButton.image?.isTemplate = true
         closeButton.imagePosition = .imageOnly
         closeButton.isBordered = false
         closeButton.target = self
         closeButton.action = #selector(closePressed)
-        closeButton.setAccessibilityLabel("关闭 Capsule")
+        closeButton.setAccessibilityLabel("关闭胶囊")
         NSLayoutConstraint.activate([
             railButton.widthAnchor.constraint(equalToConstant: 22),
             railButton.heightAnchor.constraint(equalToConstant: 22),
             closeButton.widthAnchor.constraint(equalToConstant: 16),
             closeButton.heightAnchor.constraint(equalToConstant: 16),
         ])
+        titleLabel.isHidden = true
         let header = NSStackView(views: [
-            titleLabel, countLabel,
+            hostSwitcher, titleLabel, countLabel,
         ] + (usesModules ? [] : [tabStrip]) + [
             NSView(),
-            syncStatusLabel, syncNowButton, syncManageButton, pluginsButton,
+            syncStatusLabel, syncNowButton, syncManageButton,
             railButton, closeButton,
         ])
         header.orientation = .horizontal
@@ -1718,26 +1723,16 @@ final class CapsulePaneViewController: NSViewController,
         headerStack = header
         tabStrip.select(.saved(selectedKind))
 
-        moduleStack.orientation = .vertical
-        moduleStack.alignment = .leading
-        moduleStack.spacing = 3
-        moduleStack.edgeInsets = NSEdgeInsets(top: 10, left: 8, bottom: 10, right: 8)
-        moduleStack.translatesAutoresizingMaskIntoConstraints = false
-        moduleScrollView.documentView = moduleStack
-        NSLayoutConstraint.activate([
-            moduleStack.widthAnchor.constraint(
-                equalTo: moduleScrollView.contentView.widthAnchor),
-            moduleStack.heightAnchor.constraint(
-                greaterThanOrEqualTo: moduleScrollView.contentView.heightAnchor),
-        ])
-        moduleScrollView.drawsBackground = false
-        moduleScrollView.hasVerticalScroller = true
-        moduleScrollView.autohidesScrollers = true
-        moduleScrollView.wantsLayer = true
-        moduleScrollView.layer?.cornerRadius = 6
-        moduleScrollView.layer?.borderWidth = 1
-        moduleScrollView.translatesAutoresizingMaskIntoConstraints = false
-        moduleScrollView.isHidden = !usesModules
+        moduleDivider.wantsLayer = true
+        moduleDivider.translatesAutoresizingMaskIntoConstraints = false
+        moduleRail.isHidden = !usesModules
+        moduleDivider.isHidden = !usesModules
+        filterRow.orientation = .horizontal
+        filterRow.alignment = .centerY
+        filterRow.spacing = 2
+        filterRow.translatesAutoresizingMaskIntoConstraints = false
+        filterRow.isHidden = !usesModules
+        filterRow.setAccessibilityLabel("筛选")
         renderModuleSidebar()
 
         searchField.placeholderString = "搜索标题或内容"
@@ -1746,7 +1741,7 @@ final class CapsulePaneViewController: NSViewController,
         searchField.target = self
         searchField.action = #selector(searchChanged)
         searchField.font = MailboxTerminalTypography.font(ofSize: 11)
-        searchField.setAccessibilityLabel("搜索 Capsule")
+        searchField.setAccessibilityLabel("搜索胶囊")
 
         newButton.target = self
         newButton.action = #selector(createNew)
@@ -1779,7 +1774,7 @@ final class CapsulePaneViewController: NSViewController,
         tableView.dataSource = self
         tableView.delegate = self
         tableView.focusRingType = .none
-        tableView.setAccessibilityLabel("Capsule 条目列表")
+        tableView.setAccessibilityLabel("胶囊条目列表")
 
         listScrollView.documentView = tableView
         listScrollView.drawsBackground = false
@@ -1813,7 +1808,9 @@ final class CapsulePaneViewController: NSViewController,
         hintLabel.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(header)
         root.addSubview(toolbar)
-        root.addSubview(moduleScrollView)
+        root.addSubview(moduleRail)
+        root.addSubview(moduleDivider)
+        root.addSubview(filterRow)
         root.addSubview(listContainer)
         root.addSubview(divider)
         root.addSubview(editorContainer)
@@ -1828,18 +1825,31 @@ final class CapsulePaneViewController: NSViewController,
             toolbar.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 14),
             toolbar.widthAnchor.constraint(equalTo: listContainer.widthAnchor),
 
-            moduleScrollView.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 14),
-            moduleScrollView.topAnchor.constraint(equalTo: toolbar.topAnchor),
-            moduleScrollView.bottomAnchor.constraint(equalTo: listContainer.bottomAnchor),
-            moduleScrollView.widthAnchor.constraint(
-                equalToConstant: usesModules ? 118 : 0),
+            // The rail's first tile starts level with the search field.
+            moduleRail.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            moduleRail.topAnchor.constraint(equalTo: toolbar.topAnchor, constant: -8),
+            moduleRail.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            moduleDivider.leadingAnchor.constraint(equalTo: moduleRail.trailingAnchor),
+            moduleDivider.topAnchor.constraint(equalTo: toolbar.topAnchor),
+            moduleDivider.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -10),
+            moduleDivider.widthAnchor.constraint(equalToConstant: 1),
 
-            listContainer.leadingAnchor.constraint(
-                equalTo: moduleScrollView.trailingAnchor,
-                constant: usesModules ? 10 : 0),
-            listContainer.topAnchor.constraint(equalTo: toolbar.bottomAnchor, constant: 12),
+            filterRow.leadingAnchor.constraint(equalTo: listContainer.leadingAnchor),
+            filterRow.trailingAnchor.constraint(lessThanOrEqualTo: listContainer.trailingAnchor),
+            filterRow.topAnchor.constraint(equalTo: toolbar.bottomAnchor, constant: 8),
+            filterRow.heightAnchor.constraint(equalToConstant: HostFilterChip.height),
+
+            usesModules
+                ? listContainer.leadingAnchor.constraint(
+                    equalTo: moduleDivider.trailingAnchor, constant: 12)
+                : listContainer.leadingAnchor.constraint(
+                    equalTo: root.leadingAnchor, constant: 14),
+            usesModules
+                ? listContainer.topAnchor.constraint(equalTo: filterRow.bottomAnchor, constant: 8)
+                : listContainer.topAnchor.constraint(equalTo: toolbar.bottomAnchor, constant: 12),
             listContainer.bottomAnchor.constraint(equalTo: hintLabel.topAnchor, constant: -8),
-            listContainer.widthAnchor.constraint(greaterThanOrEqualToConstant: 170),
+            listContainer.widthAnchor.constraint(
+                greaterThanOrEqualToConstant: usesModules ? 232 : 170),
             listContainer.widthAnchor.constraint(lessThanOrEqualToConstant: 286),
 
             divider.leadingAnchor.constraint(equalTo: listContainer.trailingAnchor, constant: 12),
@@ -1853,7 +1863,7 @@ final class CapsulePaneViewController: NSViewController,
             editorContainer.bottomAnchor.constraint(equalTo: listContainer.bottomAnchor),
             editorContainer.widthAnchor.constraint(greaterThanOrEqualToConstant: 250),
 
-            hintLabel.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 14),
+            hintLabel.leadingAnchor.constraint(equalTo: listContainer.leadingAnchor),
             hintLabel.trailingAnchor.constraint(lessThanOrEqualTo: root.trailingAnchor, constant: -14),
             hintLabel.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -10),
         ]
@@ -1876,6 +1886,7 @@ final class CapsulePaneViewController: NSViewController,
         ]
 
         view = root
+        renderModuleSidebar()
         renderCloudSyncStatus()
         renderEditor()
         applyAppearance()
@@ -1968,42 +1979,29 @@ final class CapsulePaneViewController: NSViewController,
     private func renderModuleSidebar() {
         searchField.isEnabled = !CapsuleNavigationPolicy.usesModules
             || PluginRegistry.shared.allowsHostModuleAction(.search, for: selectedModule.pluginKey)
-        for view in moduleStack.arrangedSubviews {
-            moduleStack.removeArrangedSubview(view)
+        let entries: [HostRailEntry] = CapsuleModuleAvailability.enabled.map {
+            .item(HostRailItem(id: $0.rawValue, title: HostNames.title(for: $0),
+                               symbolName: $0.symbolName))
+        }
+        if entries != moduleRail.entries { moduleRail.setEntries(entries) }
+        moduleRail.selectedID = selectedModule.rawValue
+        for view in filterRow.arrangedSubviews {
+            filterRow.removeArrangedSubview(view)
             view.removeFromSuperview()
         }
-        for module in CapsuleModuleAvailability.enabled {
-            let header = RimePointingHandButton(
-                title: module.title, target: self, action: #selector(modulePressed(_:))
-            )
-            header.identifier = NSUserInterfaceItemIdentifier("module:\(module.rawValue)")
-            header.image = RimeUI.symbol(module.symbolName, pointSize: 11, weight: .medium)
-            header.imagePosition = .imageLeading
-            header.bezelStyle = .inline
-            header.font = .systemFont(ofSize: 12, weight: module == selectedModule ? .bold : .medium)
-            header.setAccessibilityLabel("Capsule \(module.title)模块")
-            moduleStack.addArrangedSubview(header)
-            guard module == selectedModule else { continue }
-            for filter in module.filters {
-                let button = RimePointingHandButton(
-                    title: filter.title, target: self, action: #selector(filterPressed(_:))
-                )
-                button.identifier = NSUserInterfaceItemIdentifier("filter:\(filter.rawValue)")
-                button.bezelStyle = .inline
-                button.font = .systemFont(ofSize: 10,
-                    weight: filter == selectedFilter ? .semibold : .regular)
-                button.contentTintColor = filter == selectedFilter
-                    ? RimeUI.accentTextColor : RimeUI.textSecondary
-                button.setAccessibilityLabel("\(module.title) · \(filter.title)")
-                moduleStack.addArrangedSubview(button)
-            }
+        let moduleTitle = HostNames.title(for: selectedModule)
+        for filter in selectedModule.filters {
+            let chip = HostFilterChip(title: filter.title, target: self,
+                                      action: #selector(filterPressed(_:)))
+            chip.identifier = NSUserInterfaceItemIdentifier("filter:\(filter.rawValue)")
+            chip.isChosen = filter == selectedFilter
+            chip.setAccessibilityLabel("\(moduleTitle) · \(filter.title)")
+            filterRow.addArrangedSubview(chip)
         }
     }
 
-    @objc private func modulePressed(_ sender: NSButton) {
-        guard let raw = sender.identifier?.rawValue.split(separator: ":").last,
-              let module = CapsuleModuleID(rawValue: String(raw)),
-              CapsuleModuleAvailability.enabled.contains(module),
+    private func moduleChosen(_ module: CapsuleModuleID) {
+        guard CapsuleModuleAvailability.enabled.contains(module),
               module != selectedModule,
               confirmDiscardChangesIfNeeded() else { return }
         selectedModule = module
@@ -2118,8 +2116,11 @@ final class CapsulePaneViewController: NSViewController,
         isCompactDetail = compact
         NSLayoutConstraint.deactivate(compact ? libraryLayout : detailLayout)
         NSLayoutConstraint.activate(compact ? detailLayout : libraryLayout)
-        [countLabel, tabStrip, moduleScrollView, syncStatusLabel, syncNowButton, syncManageButton, pluginsButton,
-         listContainer, hintLabel].forEach { $0.isHidden = compact }
+        [countLabel, tabStrip, syncStatusLabel, syncNowButton, syncManageButton,
+         listContainer, hintLabel, hostSwitcher].forEach { $0.isHidden = compact }
+        let hidesModules = compact || !CapsuleNavigationPolicy.usesModules
+        [moduleRail, moduleDivider, filterRow].forEach { $0.isHidden = hidesModules }
+        titleLabel.isHidden = !compact
         toolbarStack?.isHidden = compact
         listDivider?.isHidden = compact
         editorContainer.layer?.borderWidth = compact ? 0 : 1
@@ -2188,7 +2189,7 @@ final class CapsulePaneViewController: NSViewController,
         guard editorDirty else { return true }
         let alert = NSAlert()
         alert.messageText = "放弃未保存的更改？"
-        alert.informativeText = "当前 Capsule 条目尚未保存。放弃后无法恢复这些修改。"
+        alert.informativeText = "当前胶囊条目尚未保存。放弃后无法恢复这些修改。"
         alert.alertStyle = .warning
         alert.addButton(withTitle: "放弃更改")
         alert.addButton(withTitle: "继续编辑")
@@ -2207,8 +2208,10 @@ final class CapsulePaneViewController: NSViewController,
         countLabel.textColor = RimeUI.textMuted
         hintLabel.textColor = RimeUI.textMuted
         tabStrip.applyAppearance()
-        moduleScrollView.layer?.backgroundColor = RimeUI.surface2.cgColor
-        moduleScrollView.layer?.borderColor = RimeUI.border.cgColor
+        moduleDivider.layer?.backgroundColor = RimeUI.border.cgColor
+        moduleRail.refreshAppearance()
+        hostSwitcher.refreshAppearance()
+        filterRow.arrangedSubviews.forEach { $0.needsDisplay = true }
         railButton.contentTintColor = RimeUI.textPrimary
         railButton.layer?.backgroundColor = RimeUI.clipboardSelectedBackground.cgColor
         closeButton.contentTintColor = RimeUI.textSecondary
@@ -2292,7 +2295,7 @@ final class CapsulePaneViewController: NSViewController,
             return
         }
         let alert = NSAlert()
-        alert.messageText = "管理 Capsule 云端同步"
+        alert.messageText = "管理胶囊云端同步"
         alert.informativeText = "关闭只会停止自动同步，不会删除本机或云端文件夹中的内容。Password、Skill 路径与主密钥始终保留在本机。"
         alert.addButton(withTitle: "更换文件夹…")
         alert.addButton(withTitle: "关闭同步")
@@ -2439,7 +2442,7 @@ final class CapsulePaneViewController: NSViewController,
         let headerFrame = headerStack.map { $0.convert($0.bounds, to: view) } ?? .zero
         let toolbarFrame = toolbarStack.map { $0.convert($0.bounds, to: view) } ?? .zero
         let tabStripFrame = tabStrip.convert(tabStrip.bounds, to: view)
-        let moduleFrame = moduleScrollView.convert(moduleScrollView.bounds, to: view)
+        let moduleFrame = moduleRail.convert(moduleRail.bounds, to: view)
         let listFrame = listContainer.convert(listContainer.bounds, to: view)
         let editorFrame = editorContainer.convert(editorContainer.bounds, to: view)
         let actionsFrame = editorActions.map {
@@ -2606,6 +2609,11 @@ final class CapsulePaneViewController: NSViewController,
     }
 
     /// Put the isolated preview in the same selected state as the Linux fixture.
+    var hostFamilyPartsForSmoke: (switcher: HostSwitcherView, rail: HostRailView, filters: [HostFilterChip]) {
+        _ = view
+        return (hostSwitcher, moduleRail, filterRow.arrangedSubviews.compactMap { $0 as? HostFilterChip })
+    }
+
     func prepareManagerPreviewForSmoke() {
         guard !rows.isEmpty else { return }
         applyingSelection = true
@@ -2753,7 +2761,7 @@ final class CapsulePaneViewController: NSViewController,
             applyReloadResult(.success([]), kind: kind, preferredID: nil)
             return
         }
-        setStatus(query.isEmpty ? "正在读取本地 Capsule" : "正在本地搜索")
+        setStatus(query.isEmpty ? "正在读取本地胶囊" : "正在本地搜索")
         let repository = self.repository
         reloadQueue.async { [weak self] in
             let result = Result {
@@ -2970,7 +2978,7 @@ final class CapsulePaneViewController: NSViewController,
         passwordRevealButton = nil
 
         let mode = draft.id == nil ? "新建" : "编辑"
-        titleLabel.stringValue = isCompactDetail ? "\(mode)\(draft.kind.tabLabel)" : "Capsule"
+        titleLabel.stringValue = isCompactDetail ? "\(mode)\(draft.kind.tabLabel)" : HostNames.capsule
         let heading = NSTextField(
             labelWithString: "\(mode)\(draft.kind.tabLabel)"
         )
@@ -3175,7 +3183,7 @@ final class CapsulePaneViewController: NSViewController,
             view.removeFromSuperview()
         }
         editorActions?.isHidden = true
-        titleLabel.stringValue = "Capsule"
+        titleLabel.stringValue = HostNames.capsule
         let heading = NSTextField(labelWithString: row.title)
         heading.font = .systemFont(ofSize: 15, weight: .semibold)
         heading.textColor = RimeUI.textPrimary
@@ -3317,7 +3325,7 @@ final class CapsulePaneViewController: NSViewController,
         alert.alertStyle = .warning
         alert.messageText = "删除这条捕获？"
         alert.informativeText = collected
-            ? "这条捕获已收藏。删除会同时移除 Capsule 里的收藏条目和捕获文件，无法恢复。"
+            ? "这条捕获已收藏。删除会同时移除胶囊里的收藏条目和捕获文件，无法恢复。"
             : "这会移除未收藏的捕获文件。"
         alert.addButton(withTitle: "删除")
         alert.addButton(withTitle: "取消")
@@ -3526,8 +3534,8 @@ final class CapsulePaneViewController: NSViewController,
         let copyButton = makeFileCopyButton(
             title: kind == .image ? "复制图片" : "复制文件",
             accessibilityLabel: kind == .image
-                ? "复制 Capsule 图片"
-                : kind == .video ? "复制 Capsule 视频文件" : "复制 Capsule PDF 文件"
+                ? "复制胶囊图片"
+                : kind == .video ? "复制胶囊视频文件" : "复制胶囊 PDF 文件"
         )
         let pathRow = NSStackView(views: [pathField, chooseButton, copyButton])
         pathRow.orientation = .horizontal
@@ -3972,7 +3980,7 @@ final class CapsulePaneViewController: NSViewController,
         textView.textColor = RimeUI.textPrimary
         textView.backgroundColor = RimeUI.surface3
         textView.textContainerInset = NSSize(width: 8, height: 8)
-        textView.setAccessibilityLabel("Capsule 内容")
+        textView.setAccessibilityLabel("胶囊内容")
         textView.delegate = self
         return textView
     }
@@ -4153,7 +4161,7 @@ final class CapsulePaneViewController: NSViewController,
             draft = .empty(kind: row.kind)
             editorDirty = false
             renderReadOnlyDetail(row)
-            setStatus("已加载\(row.origin == .capture ? "捕获" : "临时")条目")
+            setStatus("已加载\(row.origin == .capture ? "捕获" : HostNames.clipboard)条目")
             return true
         }
         do {
@@ -4303,7 +4311,7 @@ final class CapsulePaneViewController: NSViewController,
                 selectTableRow(index)
             }
             reloadFromStore()
-            setStatus("已保存到本地 Capsule")
+            setStatus("已保存到本地胶囊")
         } catch {
             setStatus(error.localizedDescription, isError: true)
         }
@@ -4321,7 +4329,7 @@ final class CapsulePaneViewController: NSViewController,
               let window = view.window else { return }
         let alert = NSAlert()
         alert.messageText = "删除「\(row.title)」？"
-        alert.informativeText = "该操作会删除本地 Capsule 文件。"
+        alert.informativeText = "该操作会删除本地胶囊文件。"
         alert.alertStyle = .warning
         alert.addButton(withTitle: "删除")
         alert.addButton(withTitle: "取消")
@@ -4354,7 +4362,7 @@ final class CapsulePaneViewController: NSViewController,
         let panel = NSOpenPanel()
         panel.title = draft.kind == .resource
             ? "选择本机资源文件或目录" : "选择 Skill 文件或文件夹"
-        panel.message = "Capsule 会保存所选项目在当前电脑中的绝对路径。"
+        panel.message = "胶囊会保存所选项目在当前电脑中的绝对路径。"
         panel.prompt = "选择"
         panel.canChooseDirectories = true
         panel.canChooseFiles = true
@@ -4375,8 +4383,8 @@ final class CapsulePaneViewController: NSViewController,
         captureDraftFromFields()
         let kind = draft.kind
         let panel = NSOpenPanel()
-        panel.title = kind == .image ? "选择 Capsule 图片" : kind == .video ? "选择 Capsule 视频" : "选择 Capsule PDF"
-        panel.message = "Capsule 只保存该文件在当前电脑中的绝对路径。"
+        panel.title = kind == .image ? "选择胶囊图片" : kind == .video ? "选择胶囊视频" : "选择胶囊 PDF"
+        panel.message = "胶囊只保存该文件在当前电脑中的绝对路径。"
         panel.prompt = "选择"
         panel.canChooseDirectories = false
         panel.canChooseFiles = true

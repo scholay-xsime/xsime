@@ -161,7 +161,7 @@ extension AITextPluginWorkspace: DerivedBufferWorkspace,
     var generationProviderName: String { kind.displayName }
     var generationRequestDescription: String {
         if AITextSkillSelectionStore.shared.selected(for: kind) == .imagegen {
-            return "用 ChatGPT imagegen 生成图片，完成后存入 Mailbox"
+            return "用 ChatGPT imagegen 生成图片，完成后存入信箱"
         }
         return "把当前缓冲内容原样发送给 \(kind.displayName)"
     }

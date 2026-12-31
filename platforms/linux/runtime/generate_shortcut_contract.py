@@ -6,6 +6,8 @@ import pathlib
 import re
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
+# macOS renamed its hosts in Chinese. Linux keeps its own names until its windows are aligned in turn.
+LINUX_TITLES = {"显示或隐藏胶囊": "显示或隐藏 Capsule", "显示或隐藏信箱": "显示或隐藏 Mailbox"}
 
 
 def generate():
@@ -27,7 +29,7 @@ def generate():
             raise ValueError(f"Review Linux mapping of combined Command/Control for {native}")
         flags = set(mapped)
         chord = "+".join([m for m in ("CTRL", "ALT", "SHIFT", "LOGO") if m in flags] + [key[1].lower()])
-        actions.append({"id": action, "native": native, "title": title[1], "default": chord})
+        actions.append({"id": action, "native": native, "title": LINUX_TITLES.get(title[1], title[1]), "default": chord})
     return actions
 
 

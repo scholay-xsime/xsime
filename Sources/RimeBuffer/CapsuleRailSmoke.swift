@@ -281,13 +281,15 @@ enum CapsuleRailSmoke {
     ) {
         expect(CapsuleModuleID.allCases.map(\.title)
             == ["临时", "捕获", "笔记", "资源", "密码"], "module order")
+        expect(CapsuleModuleID.allCases.map(HostNames.title(for:))
+            == ["剪贴板", "捕获", "笔记", "资源", "密码"], "page names")
         let enabledTabs = CapsuleRailTab.ordered
         if CapsuleNavigationPolicy.usesModules {
             expect(Set(enabledTabs.map(\.label)).isSubset(of:
-                Set(["临时", "捕获", "笔记", "资源", "密码"])), "enabled tabs")
+                Set(["剪贴板", "捕获", "笔记", "资源", "密码"])), "enabled tabs")
         } else {
             expect(enabledTabs.map(\.label) == [
-                "临时", "捕获", "笔记", "图库", "影集", "文献", "技能", "密码",
+                "剪贴板", "捕获", "笔记", "图库", "影集", "文献", "技能", "密码",
             ], "legacy tabs")
         }
         if let first = enabledTabs.first, let last = enabledTabs.last {
@@ -574,11 +576,11 @@ enum CapsuleRailSmoke {
         )
 
         let id = UUID()
-        expect(CapsuleRailSaveRules.toast(for: [.saved(.note, id)]) == "已收入 Capsule · 笔记", "single save toast")
-        expect(CapsuleRailSaveRules.toast(for: [.saved(.note, id), .saved(.image, id)]) == "已收入 Capsule · 2 条", "multiple save toast")
-        expect(CapsuleRailSaveRules.toast(for: [.alreadySaved(.note, id)]) == "已在 Capsule 中", "duplicate toast")
-        expect(CapsuleRailSaveRules.toast(for: [.unsupported(.kind)]) == "此类型暂不能收入 Capsule", "unsupported toast")
-        expect(CapsuleRailSaveRules.toast(for: [.failed]) == "收入 Capsule 失败", "failure toast")
+        expect(CapsuleRailSaveRules.toast(for: [.saved(.note, id)]) == "已收入胶囊 · 笔记", "single save toast")
+        expect(CapsuleRailSaveRules.toast(for: [.saved(.note, id), .saved(.image, id)]) == "已收入胶囊 · 2 条", "multiple save toast")
+        expect(CapsuleRailSaveRules.toast(for: [.alreadySaved(.note, id)]) == "已在胶囊中", "duplicate toast")
+        expect(CapsuleRailSaveRules.toast(for: [.unsupported(.kind)]) == "此类型暂不能收入胶囊", "unsupported toast")
+        expect(CapsuleRailSaveRules.toast(for: [.failed]) == "收入胶囊失败", "failure toast")
     }
 
     private static func checkSaver(

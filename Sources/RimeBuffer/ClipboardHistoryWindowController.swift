@@ -341,7 +341,7 @@ final class ClipboardHistoryWindowController: NSObject, NSWindowDelegate {
             // A locked or sleeping session shows nothing. Secure input alone
             // leaves the user at the screen wondering why the shortcut died.
             if !sessionProtectionActive {
-                ClipboardCopyToast.notice("密码输入期间 Capsule 不可用",
+                ClipboardCopyToast.notice("密码输入期间胶囊不可用",
                                           symbolName: "lock.fill")
             }
             return
@@ -1396,7 +1396,7 @@ final class ClipboardHistoryWindowController: NSObject, NSWindowDelegate {
                 guard let self else { return }
                 guard let archives, archives.count == sources.count else {
                     self.capsuleSaveInFlight = false
-                    self.showCapsuleToast("收入 Capsule 失败")
+                    self.showCapsuleToast("收入胶囊失败")
                     return
                 }
                 let saver = CapsuleRailSaver.live()
@@ -1505,7 +1505,7 @@ final class ClipboardHistoryWindowController: NSObject, NSWindowDelegate {
                     DispatchQueue.main.async {
                         self.capsuleSaveInFlight = false
                         guard let draft else {
-                            self.showCapsuleToast("此类型暂不能收入 Capsule")
+                            self.showCapsuleToast("此类型暂不能收入胶囊")
                             return
                         }
                         self.hide()
@@ -1585,10 +1585,10 @@ final class ClipboardHistoryWindowController: NSObject, NSWindowDelegate {
                 $0.id == entry.id && $0.updatedAt == entry.updatedAt && $0.title == entry.title
             }) else { throw CapsuleWindowRepositoryError.staleRecord }
             let alert = NSAlert()
-            alert.messageText = migrate ? "将这条笔记迁移为密码？" : "删除这条 Capsule 内容？"
+            alert.messageText = migrate ? "将这条笔记迁移为密码？" : "删除这条胶囊内容？"
             alert.informativeText = migrate
                 ? "先加密保存，再移除原笔记。标题仍用于检索；此前同步或备份的明文副本不会因此被收回。"
-                : "只删除 Capsule 条目，不删除所引用的原始媒体文件。"
+                : "只删除胶囊条目，不删除所引用的原始媒体文件。"
             alert.addButton(withTitle: migrate ? "迁移为密码" : "删除")
             alert.addButton(withTitle: "取消")
             alert.beginSheetModal(for: panel) { [weak self] response in
@@ -1603,7 +1603,7 @@ final class ClipboardHistoryWindowController: NSObject, NSWindowDelegate {
                     DispatchQueue.main.async {
                         self.capsuleLibrary.reload()
                         switch result {
-                        case .success: self.showCapsuleToast(migrate ? "已加密迁移为密码" : "已删除 Capsule 条目")
+                        case .success: self.showCapsuleToast(migrate ? "已加密迁移为密码" : "已删除胶囊条目")
                         case .failure: self.showCapsuleToast("操作未完成，请刷新后重试；原内容不会被强制覆盖")
                         }
                     }
