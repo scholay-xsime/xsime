@@ -7,13 +7,30 @@ public enum ServiceAddress {
     /// The official service. Accounts and 犀术AI are this site's.
     public static let official = "https://xsime.com"
 
+    /// Where plain HTTP may go. The rule allows this device and the user's own network; a
+    /// platform that cannot reach those without HTTPS takes less, and says so.
+    public enum PlainHTTP: Sendable {
+        /// This device and the user's own network: all the rule allows.
+        case ownNetwork
+        /// This device only. The Apple apps: the system turns plain HTTP to other machines away.
+        case thisDevice
+        /// Nowhere.
+        case never
+    }
+
+    /// The four characters that count as space around an address, and nothing else.
+    static func isSpace(_ scalar: Unicode.Scalar) -> Bool { scalar == " " || scalar == "\t" || scalar == "\r" || scalar == "\n" }
+
     /// The origin to keep and to call: `scheme://host[:port]` in lower case. HTTPS, except
-    /// that a server on this device or on the user's own network may be plain HTTP.
-    public static func normalize(_ address: String) throws -> String {
-        var text = Substring(address)
-        let isSpace: (Character) -> Bool = { $0 == " " || $0 == "\t" || $0 == "\r" || $0 == "\n" }
-        while let first = text.first, isSpace(first) { text.removeFirst() }
-        while let last = text.last, isSpace(last) || last == "/" { text.removeLast() }
+    /// that a server on this device or on the user's own network may be plain HTTP where
+    /// `plainHTTP` has it. An address the rule takes and `plainHTTP` does not is refused as
+    /// `addressNeedsHTTPS`; any other that cannot be used as `invalidAddress`.
+    public static func normalize(_ address: String, plainHTTP: PlainHTTP = .ownNetwork) throws -> String {
+        // By scalars: a line end of two characters is one `Character`, and would not be seen.
+        var scalars = Substring(address).unicodeScalars
+        while let first = scalars.first, isSpace(first) { scalars.removeFirst() }
+        while let last = scalars.last, isSpace(last) || last == "/" { scalars.removeLast() }
+        var text = Substring(scalars)
         var scheme = "https"
         if let mark = text.range(of: "://") {
             scheme = text[..<mark.lowerBound].lowercased()
@@ -48,6 +65,13 @@ public enum ServiceAddress {
             if value != (scheme == "https" ? 443 : 80) { number = value }
         }
         guard scheme == "https" || isOnOwnNetwork(host: host) else { throw ServiceError.invalidAddress }
+        if scheme != "https" {
+            switch plainHTTP {
+            case .ownNetwork: break
+            case .thisDevice: guard isOnThisDevice(host: host) else { throw ServiceError.addressNeedsHTTPS }
+            case .never: throw ServiceError.addressNeedsHTTPS
+            }
+        }
         return scheme + "://" + host + (number.map { ":\($0)" } ?? "")
     }
 
@@ -86,6 +110,11 @@ public enum ServiceAddress {
         case (172, 16...31), (100, 64...127): return true
         default: return false
         }
+    }
+
+    /// A host, as `normalize` writes it, that is this device: `localhost`, 127/8 and `::1`.
+    static func isOnThisDevice(host: String) -> Bool {
+        host == "localhost" || host == "[::1]" || (host.hasPrefix("127.") && isOnOwnNetwork(host: host))
     }
 
     private static func isDigit(_ c: UInt8) -> Bool { c >= UInt8(ascii: "0") && c <= UInt8(ascii: "9") }

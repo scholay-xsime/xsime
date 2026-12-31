@@ -119,7 +119,7 @@ extension AccountPage {
     private func server(_ source: MacAccount, _ working: Bool) -> [AccountPageItem] {
         [.heading("服务器"),
          .row(AccountRow(symbol: "server.rack", title: ServiceText.serverTitle(chinese: true), value: ServiceText.serverValue(source.account.shownAddress, chinese: true),
-                         detail: ServiceText.serverNote(chinese: true), control: .button(AccountButton(title: "更改…", action: .changeServer, isEnabled: !working))))]
+                         control: .button(AccountButton(title: "更改…", action: .changeServer, isEnabled: !working))))]
     }
 
     // MARK: 账号
