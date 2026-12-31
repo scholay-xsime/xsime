@@ -82,10 +82,19 @@ TEST(service, AddressVectors) {
         CHECK_EQ_MSG(service_address::Normalize(origin), origin, "kept as it is: " + origin);
         CHECK_EQ_MSG(service_address::IsOfficial(input), entry.at("official").get<bool>(), input);
         CHECK_EQ_MSG(ServiceClient(input, nullptr).origin(), origin, input);
+        // What a platform takes that reaches other machines by HTTPS only.
+        const std::string plain = entry.value("plain", "");
+        CHECK_EQ_MSG(!plain.empty(), origin.rfind("http://", 0) == 0, input);
+        using service_address::PlainHttp;
+        for (const auto& [rule, taken] : {std::pair{PlainHttp::kThisDevice, plain.empty() || plain == "device"}, std::pair{PlainHttp::kNever, plain.empty()}}) {
+            if (taken) CHECK_EQ_MSG(service_address::Normalize(input, rule), origin, input);
+            else CHECK_EQ_MSG(CODE(service_address::Normalize(input, rule)), "address_needs_https", input);
+        }
     }
     for (const auto& entry : vectors.at("invalid")) {
         const auto input = entry.get<std::string>();
-        CHECK_EQ_MSG(CODE(service_address::Normalize(input)), "invalid_address", input);
+        for (const auto rule : {service_address::PlainHttp::kOwnNetwork, service_address::PlainHttp::kThisDevice, service_address::PlainHttp::kNever})
+            CHECK_EQ_MSG(CODE(service_address::Normalize(input, rule)), "invalid_address", input);
         CHECK_MSG(!service_address::IsOfficial(input), input);
     }
     CHECK_EQ(service_address::Shown("https://xsime.com"), "xsime.com");
@@ -105,6 +114,10 @@ TEST(service, TheServerTextsNameTheServer) {
         CHECK_EQ(service_text::ServerValue("https://ime.example.org:8443", chinese), "ime.example.org:8443");
         CHECK(service_text::ServerInvalid(chinese).find("https://") != std::string::npos);
         CHECK_EQ(service_text::Message(ServiceError::InvalidAddress(), chinese), service_text::ServerInvalid(chinese));
+        // Neither promises plain HTTP: where it may go differs by platform.
+        CHECK(service_text::ServerInvalid(chinese).find("http://") == std::string::npos);
+        CHECK(service_text::ServerNeedsHttps(chinese).find("https://") != std::string::npos);
+        CHECK_EQ(service_text::Message(ServiceError::AddressNeedsHttps(), chinese), service_text::ServerNeedsHttps(chinese));
     }
 }
 
@@ -320,7 +333,7 @@ TEST(service, MembershipTexts) {
 
 /// A code without a sentence of its own is shown in brackets. None of these may be.
 TEST(service, MessagesCoverTheServiceCodes) {
-    for (const char* code : {"network", "invalid_address", "bad_response", "sign_in_unavailable", "sign_in_mismatch", "account_client_unknown", "account_grant_invalid", "refresh_busy",
+    for (const char* code : {"network", "invalid_address", "address_needs_https", "bad_response", "sign_in_unavailable", "sign_in_mismatch", "account_client_unknown", "account_grant_invalid", "refresh_busy",
                              "account_rate_limited", "ai_rate_limited", "account_wrong_password", "account_reauth_required", "service_unavailable", "account_token_invalid", "signed_out"})
         for (const bool chinese : {true, false}) CHECK_MSG(texts::Message(ServiceError(400, code), chinese).find((chinese ? "（" : "(") + std::string(code)) == std::string::npos, code);
     CHECK_EQ(texts::Message(ServiceError(500, "new_code"), true), "操作失败（new_code）。");
@@ -1140,6 +1153,20 @@ TEST(model, ChangingTheServerSignsOutFirst) {
     // The same service, however it is written, changes nothing.
     CHECK(model.UseServer(" HTTPS://SVC.TEST/ "));
     CHECK(!model.state().error && model.state().phase == Phase::SignedIn && saved.empty());
+
+    // A line end counts as space, alone or around an address.
+    CHECK(model.UseServer("\r\n https://svc.test \r\n"));
+    CHECK(!model.state().error && model.state().phase == Phase::SignedIn && saved.empty());
+    {
+        // A platform that reaches other machines by HTTPS only says so, and nothing changes.
+        ServiceAccountModel strict(account, "https://svc.test", "", {}, [&] { return setting.clock.now(); }, "https://svc.test", service_address::PlainHttp::kNever);
+        strict.Load();
+        for (const char* needs_https : {"http://192.168.1.20:8080/", "http://nas.local", "http://127.0.0.1:8080"}) {
+            CHECK_MSG(!strict.UseServer(needs_https), needs_https);
+            CHECK_EQ_MSG(strict.state().error->code, "address_needs_https", needs_https);
+        }
+        CHECK(strict.state().phase == Phase::SignedIn && strict.state().address == "https://svc.test");
+    }
 
     CHECK(model.UseServer("http://192.168.1.20:8080/"));
     CHECK(model.state().phase == Phase::SignedOut && model.state().loaded && !model.state().busy);

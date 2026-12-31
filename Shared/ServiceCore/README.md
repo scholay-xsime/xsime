@@ -61,7 +61,7 @@ same on every platform (`service_address.hpp`, held to `vectors/service-address-
 - The page shows `page().state().address` with `service_text::ServerValue`, and changes it with
   `page().UseServer(text)`: an empty text is the official service. It signs out first, at the
   service the user was signed in at, and this device stops being one of that account's. It may
-  block like a sign-out; when it returns false, `state().error` says why (`invalid_address` is
+  block like a sign-out; when it returns false, `state().error` says why (`address_needs_https` where the platform's `plain_http` takes less than the rule, `invalid_address` is
   worded as `service_text::ServerInvalid`) and the address is as it was.
 - Ask first while someone is signed in: `service_text::ServerChangeWarning`.
 - `page().IsOfficial()` is false on a server of the user's own. There `page().Membership()` is

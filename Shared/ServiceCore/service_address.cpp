@@ -70,7 +70,11 @@ bool IsOnOwnNetwork(std::string_view host) {
     return a == 127 || a == 10 || (a == 192 && b == 168) || (a == 169 && b == 254) || (a == 172 && b >= 16 && b <= 31) || (a == 100 && b >= 64 && b <= 127);
 }
 
-std::string Normalize(std::string_view address) {
+bool IsOnThisDevice(std::string_view host) {
+    return host == "localhost" || host == "[::1]" || (host.rfind("127.", 0) == 0 && IsOnOwnNetwork(host));
+}
+
+std::string Normalize(std::string_view address, PlainHttp plain) {
     std::string_view text = address;
     while (!text.empty() && IsSpace(text.front())) text.remove_prefix(1);
     while (!text.empty() && (IsSpace(text.back()) || text.back() == '/')) text.remove_suffix(1);
@@ -113,6 +117,7 @@ std::string Normalize(std::string_view address) {
         if (number == (scheme == "https" ? 443 : 80)) number = 0;
     }
     if (scheme != "https" && !IsOnOwnNetwork(host)) throw ServiceError::InvalidAddress();
+    if (scheme != "https" && (plain == PlainHttp::kNever || (plain == PlainHttp::kThisDevice && !IsOnThisDevice(host)))) throw ServiceError::AddressNeedsHttps();
     return scheme + "://" + host + (number ? ":" + std::to_string(number) : std::string());
 }
 
