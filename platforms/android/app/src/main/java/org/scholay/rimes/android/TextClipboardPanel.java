@@ -17,12 +17,12 @@ final class TextClipboardPanel extends LinearLayout {
     private KeyboardTheme shownTheme;
     private boolean wasEnabled;
     private long presentation;
-    private final Consumer<String> select,other,remove;
+    private final Consumer<String> select,other,keep,remove;
     private final KeyboardItemMenu menu=new KeyboardItemMenu();
     private boolean toBuffer=true;
-    /** @param select a tap on an entry @param other the other thing to do with it, from the menu of a held entry */
-    TextClipboardPanel(Context context,Runnable capture,Consumer<String> select,Consumer<String> other,Consumer<String> remove,Runnable clearAction,Runnable closeAction) {
-        super(context); setOrientation(VERTICAL); this.select=select; this.other=other; this.remove=remove;
+    /** @param select a tap on an entry @param other the other thing to do with it, from the menu of a held entry @param keep 存进胶囊, from the same menu */
+    TextClipboardPanel(Context context,Runnable capture,Consumer<String> select,Consumer<String> other,Consumer<String> keep,Consumer<String> remove,Runnable clearAction,Runnable closeAction) {
+        super(context); setOrientation(VERTICAL); this.select=select; this.other=other; this.keep=keep; this.remove=remove;
         heading=new TextView(context); heading.setText(R.string.clipboard_history); heading.setTextSize(16); heading.setPadding(dp(8),dp(6),dp(8),dp(2)); addView(heading);
         LinearLayout actions=new LinearLayout(context); addView(actions,new LayoutParams(-1,dp(40)));
         collect=button(actions,getResources().getString(R.string.clipboard_collect),capture,2);
@@ -46,8 +46,8 @@ final class TextClipboardPanel extends LinearLayout {
             String preview=entry.text.length()>120?entry.text.substring(0,120)+"…":entry.text;
             KeyButton item=button(row,preview,() -> { if(token==presentation && wasEnabled) select.accept(entry.id); },1); item.setMaxLines(2); item.setSingleLine(false);
             item.setContentDescription((buffer?add:commit)+": "+preview); item.theme(theme); item.setEnabled(enabled); item.setTag("keyboard.clipboard.entry");
-            item.setOnLongClickListener(view -> { if(token==presentation && wasEnabled) menu.show(item,theme,buffer?commit:add,() -> { if(token==presentation && wasEnabled) other.accept(entry.id); },
-                    getResources().getString(R.string.item_delete),() -> { if(token==presentation && wasEnabled) remove.accept(entry.id); }); return true; });
+            item.setOnLongClickListener(view -> { if(token==presentation && wasEnabled) menu.show(item,theme,new String[]{buffer?commit:add,getResources().getString(R.string.capsule_keep),getResources().getString(R.string.item_delete)},new String[]{"other","keep","delete"},new Runnable[]{
+                    () -> { if(token==presentation && wasEnabled) other.accept(entry.id); },() -> { if(token==presentation && wasEnabled) keep.accept(entry.id); },() -> { if(token==presentation && wasEnabled) remove.accept(entry.id); }}); return true; });
             KeyButton delete=button(row,"×",() -> { if(token==presentation && wasEnabled) remove.accept(entry.id); },0); delete.getLayoutParams().width=dp(44);
             delete.setContentDescription(getResources().getString(R.string.clipboard_delete)); delete.theme(theme); delete.setEnabled(enabled);
         }

@@ -96,6 +96,7 @@ final class ServiceDeliveryContract {
             contract.idleDeleteKeepsPluginButtons(instrumentation);
             contract.entriesChooseWhere(instrumentation);
             contract.keysBesideTheTools(instrumentation);
+            contract.checks+=CapsuleNotesContract.run(instrumentation);
             contract.runningMockPolicy(instrumentation);
             contract.atomicSettingsPair(instrumentation);
             contract.deferredSettingsPair(instrumentation);

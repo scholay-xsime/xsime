@@ -1,5 +1,18 @@
 <resources>
     <string name="app_name">犀術IME</string>
+    <string name="capsule_notes">筆記</string>
+    <string name="capsule_keep">存進膠囊</string>
+    <string name="capsule_keep_buffer">存目前緩衝區文字</string>
+    <string name="capsule_kept">已存進膠囊</string>
+    <string name="capsule_full">筆記已滿 200 則</string>
+    <string name="capsule_notes_empty">還沒有筆記</string>
+    <string name="capsule_edit">編輯</string>
+    <string name="capsule_save_back">存回筆記</string>
+    <string name="capsule_saved_back">已存回筆記</string>
+    <string name="capsule_edit_busy">先清空緩衝區</string>
+    <string name="capsule_buffer_empty">緩衝區裡沒有文字</string>
+    <string name="capsule_unavailable">筆記暫時存不了</string>
+    <string name="capsule_note_gone">這則筆記已不在</string>
     <string name="item_commit">直接上屏</string>
     <string name="item_commit_failed">現在不能上屏</string>
     <string name="item_delete">刪除</string>

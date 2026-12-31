@@ -102,6 +102,11 @@ public final class RimesInputMethodService extends InputMethodService {
     /** Where the user is: the idle candidate row offers 键盘, 缓冲区, 胶囊 and 信箱, and each panel has its ribbon. */
     private KeyboardEntryBar entries;
     private KeyboardRibbon keyboardRibbon,capsuleRibbon,mailboxRibbon;
+    /** 胶囊 › 笔记. The list is read when 胶囊 opens and after each change, and forgotten when it closes. */
+    private CapsuleNotes notes; private CapsuleNotesPanel notesPanel; private List<CapsuleNotes.Note> noteList=java.util.Collections.emptyList();
+    private String capsulePage="clipboard";
+    /** The note whose text was loaded into the Buffer to be changed, until it is saved back or the Buffer is given up. */
+    private String editingNote; private KeyButton noteBack;
     /** The Buffer's tools, in a column beside the keys for as long as 缓冲区 is where the user is. */
     private KeyboardRibbon toolRibbon;
     private KeyButton toolsGear,toolButton,statsItem;
@@ -489,7 +494,7 @@ public final class RimesInputMethodService extends InputMethodService {
         cancelPlugin(); pluginSession.clear();
         // Clear the old composition before revoking its connection, never through the new target.
         if(target!=null && target==getCurrentInputConnection() && hostComposing) { target.setComposingText("",1); target.finishComposingText(); }
-        cancelChord(); appearanceOpen=false; pluginSettingsOpen=false; activePlugin=null; punctuationOpen=false;
+        cancelChord(); appearanceOpen=false; pluginSettingsOpen=false; activePlugin=null; punctuationOpen=false; editingNote=null;
         hostPreedit=""; target=null; hostComposing=false; composingStart=-1; selection=-1; selectionStart=-1;
         epoch.revoke(); pending=0; expectedSelections.clear(); snapshot=RimeEngine.Snapshot.EMPTY; retained=""; retainedResults.clear();
         if(outgoing!=null && buffer.beginsWith(outgoing.source)) outgoing.left=true;
@@ -823,11 +828,11 @@ public final class RimesInputMethodService extends InputMethodService {
         if(pluginSession.snapshot(buffer).status==PluginSession.Status.RUNNING) invalidatePlugin();
         closeDevices(); closeStats(); clipboardTicket=epoch.issue(); clipboardTarget=target; clipboardOpen=true;
         appearanceOpen=false; pluginSettingsOpen=false;
-        clipboardHistory.clear(); clipboardHistory.restore(clipboardStore.load()); render();
+        clipboardHistory.clear(); clipboardHistory.restore(clipboardStore.load()); noteList=notes().load(); render();
     }
     private void closeClipboard() {
-        clipboardOpen=false; clipboardTicket=null; clipboardTarget=null; clipboardHistory.clear();
-        if(clipboardPanel!=null) clipboardPanel.redact();
+        clipboardOpen=false; clipboardTicket=null; clipboardTarget=null; clipboardHistory.clear(); noteList=java.util.Collections.emptyList();
+        if(clipboardPanel!=null) clipboardPanel.redact(); if(notesPanel!=null) notesPanel.redact();
     }
     private boolean clipboardCurrent() {
         return clipboardOpen && clipboardTicket!=null && epoch.current(clipboardTicket)
@@ -971,6 +976,70 @@ public final class RimesInputMethodService extends InputMethodService {
         else { String trouble=devices().trouble(); boolean empty=devices().account().inbox().items().isEmpty(); devicePanel.inbox(devices().account().inbox(),freshTexts,trouble!=null?trouble:empty?devices().empty():"",theme,buffer.isEnabled()); }
     }
     /** A computer picked on the page 电脑. Held from the plane key, the list is only there with something to send. */
+    private CapsuleNotes notes() { if(notes==null) notes=new CapsuleNotes(this); return notes; }
+    /** A page of 胶囊, from its ribbon. */
+    private void showCapsule(String page) { capsulePage=page; if(clipboardOpen) render(); else openClipboard(); }
+    /** 存进胶囊: keeps a text as a note. Says what happened; the text stays where it was. */
+    private boolean keepNote(String title,String text) {
+        if(!CapsuleNotes.valid(text)) { notice(R.string.capsule_buffer_empty); return false; }
+        CapsuleNotes.Result result=notes().add(title,text,System.currentTimeMillis());
+        notice(result==CapsuleNotes.Result.SAVED?R.string.capsule_kept:result==CapsuleNotes.Result.FULL?R.string.capsule_full:R.string.capsule_unavailable);
+        if(clipboardOpen) noteList=notes().load();
+        return result==CapsuleNotes.Result.SAVED;
+    }
+    /** The Buffer's text as it stands, kept as a note. Nothing leaves the Buffer. */
+    private void keepBuffer() {
+        if(!ownsTarget() || privateField || pending!=0 || snapshot.composing()) return;
+        keepNote(null,buffer.isEnabled()?buffer.text():""); render();
+    }
+    private void keepClipboard(String id) {
+        if(!clipboardCurrent()) return;
+        for(TextClipboardHistory.Entry entry:clipboardHistory.entries()) if(entry.id.equals(id)) { keepNote(null,entry.text); render(); return; }
+    }
+    private void keepText(DeviceInbox.Item item) {
+        if(!devicesCurrent()) return;
+        String text=devices().account().inbox().text(item); if(text==null) { notice("这条读不出来。"); return; }
+        DeviceInbox.Preview preview=devices().account().inbox().preview(item);
+        keepNote(preview==null || preview.title.length()>CapsuleNotes.MAX_TITLE?null:preview.title,text); render();
+    }
+    private CapsuleNotes.Note note(String id) { for(CapsuleNotes.Note note:noteList) if(note.id.equals(id)) return note; return null; }
+    /** A tap on a note: into the Buffer while it is on, into the app while it is off. */
+    private void selectNote(String id) { useNote(id,buffer.isEnabled()); }
+    private void otherNote(String id) { useNote(id,!buffer.isEnabled()); }
+    private void useNote(String id,boolean toBuffer) {
+        CapsuleNotes.Note note=note(id); if(!isInputViewShown() || !clipboardCurrent() || note==null) return;
+        if(!toBuffer) { if(commitToHost(note.text)) closeClipboard(); else notice(R.string.item_commit_failed); render(); return; }
+        if(!buffer.isEnabled()) { toggleBuffer(); if(!buffer.isEnabled() || !clipboardCurrent()) return; }
+        ExplicitClipboardImport.Outcome outcome=ExplicitClipboardImport.read(buffer,this::clipboardCurrent,() -> note.text);
+        if(outcome==ExplicitClipboardImport.Outcome.IMPORTED) { invalidatePlugin(); closeClipboard(); notice(R.string.clipboard_pasted); }
+        else if(outcome==ExplicitClipboardImport.Outcome.TOO_LARGE) notice(R.string.buffer_limit);
+        render();
+    }
+    /** 编辑: the note's text goes into an empty Buffer, where the keys change it; 存回笔记 in the Buffer's lower row writes it back. */
+    private void editNote(String id) {
+        CapsuleNotes.Note note=note(id); if(!isInputViewShown() || !clipboardCurrent() || note==null) return;
+        if(buffer.isEnabled() && buffer.blockCount()!=0) { notice(R.string.capsule_edit_busy); return; }
+        if(!buffer.isEnabled()) { toggleBuffer(); if(!buffer.isEnabled() || !clipboardCurrent()) return; }
+        ExplicitClipboardImport.Outcome outcome=ExplicitClipboardImport.read(buffer,this::clipboardCurrent,() -> note.text);
+        if(outcome==ExplicitClipboardImport.Outcome.IMPORTED) { invalidatePlugin(); closePanels(); editingNote=note.id; }
+        else if(outcome==ExplicitClipboardImport.Outcome.TOO_LARGE) notice(R.string.buffer_limit);
+        render();
+    }
+    /** 存回笔记: what the Buffer holds becomes the note's text, and the Buffer is emptied. Nothing goes into the app. */
+    private void saveNoteBack() {
+        if(editingNote==null || !ownsTarget() || !buffer.isEnabled() || pending!=0 || snapshot.composing()) return;
+        String text=buffer.text(); if(!CapsuleNotes.valid(text)) { notice(R.string.capsule_buffer_empty); return; }
+        CapsuleNotes.Result result=notes().update(editingNote,null,text,System.currentTimeMillis());
+        if(result==CapsuleNotes.Result.SAVED) { editingNote=null; clearBuffer(); notice(R.string.capsule_saved_back); }
+        else if(result==CapsuleNotes.Result.INVALID) { editingNote=null; notice(R.string.capsule_note_gone); }
+        else notice(R.string.capsule_unavailable);
+        render();
+    }
+    private void deleteNote(String id) {
+        if(!clipboardCurrent()) return;
+        if(notes().remove(id)!=CapsuleNotes.Result.SAVED) notice(R.string.capsule_unavailable);
+        if(id.equals(editingNote)) editingNote=null; noteList=notes().load(); render();
+    }
     private void sendFromList(DeviceState.Device computer) {
         // Without a Buffer there is nothing to send yet: it is turned on, with the keys, to write in.
         if(!buffer.isEnabled()) { closePanels(); toggleBuffer(); render(); return; }
@@ -1081,7 +1150,7 @@ public final class RimesInputMethodService extends InputMethodService {
     private void toggleBuffer() {
         if(pending!=0 || snapshot.composing() || !retained.isEmpty()) return;
         cancelChord(); buffer.setEnabled(!buffer.isEnabled());
-        if(!buffer.isEnabled()) { cancelPlugin(); pluginSession.clear(); activePlugin=null; pluginSettingsOpen=false; }
+        if(!buffer.isEnabled()) { cancelPlugin(); pluginSession.clear(); activePlugin=null; pluginSettingsOpen=false; editingNote=null; }
         else {
             // It comes back with the tool it was last used with, kept across the keyboard's process; a tool that left the user's list is not brought back.
             String tool=settings.bufferTool();
@@ -1338,6 +1407,8 @@ public final class RimesInputMethodService extends InputMethodService {
         metrics=new TextView(this); metrics.setGravity(Gravity.CENTER); metrics.setSingleLine(true); metrics.setAutoSizeTextTypeUniformWithConfiguration(9,landscape()?13:14,1,android.util.TypedValue.COMPLEX_UNIT_SP); metrics.setPadding(dp(6),0,dp(6),0); metrics.setOnClickListener(v -> openStats());
         metrics.setTypeface(android.graphics.Typeface.create("sans-serif-medium",android.graphics.Typeface.NORMAL)); details.addView(metrics,new LinearLayout.LayoutParams(0,-1,1));
         pluginRunButton=button(details,"执行",this::runOrCancelPlugin,0); fixedWidth(pluginRunButton,32); gapLeft(pluginRunButton,4); pluginRunButton.icon(KeyboardIcon.PLAY);
+        // Only while a note is being changed in the Buffer.
+        noteBack=(KeyButton)button(details,getString(R.string.capsule_save_back),this::saveNoteBack,0); fixedWidth(noteBack,84); gapLeft(noteBack,4); noteBack.appearance(false,false,true); noteBack.setTag("keyboard.buffer.note"); noteBack.setVisibility(View.GONE);
         candidateRow=row(keyboard,32);
         layoutButton=button(candidateRow,theme.glyph,this::cycleTheme,0); fixedWidth(layoutButton,32); gapRight(layoutButton,4);
         layoutButton.setTag("keyboard.pet.candidate"); KeyboardPetButton.configure(layoutButton,this::cycleTheme,this::toggleAppearance);
@@ -1407,6 +1478,7 @@ public final class RimesInputMethodService extends InputMethodService {
         appearancePanel.schemes(schema,this::chooseSchema);
         appearancePanel.action("全部插入",getString(R.string.insert_all),() -> insert(true));
         appearancePanel.action("清空缓冲区",getString(R.string.clear),this::clearBuffer);
+        appearancePanel.action(getString(R.string.capsule_keep),getString(R.string.capsule_keep),this::keepBuffer);
         appearancePanel.action("粘贴剪贴板文字",getString(R.string.clipboard_paste),this::pasteClipboard);
         appearancePanel.action("系统键盘",getString(R.string.switch_keyboard),() -> { endTarget(); getSystemService(InputMethodManager.class).showInputMethodPicker(); });
         statsPanel=keyboardRibbon.page(new TypingStatsPanel(this,new TypingStatsPanel.Listener() {
@@ -1415,14 +1487,23 @@ public final class RimesInputMethodService extends InputMethodService {
         }));
         surfaceContainer.addView(keyboardRibbon,new FrameLayout.LayoutParams(-1,-1));
         capsuleRibbon=new KeyboardRibbon(this,"keyboard.capsule",low,column);
-        capsuleRibbon.item("clipboard",KeyboardIcon.CLIPBOARD,getString(R.string.clipboard_history),this::openClipboard);
-        clipboardPanel=capsuleRibbon.page(new TextClipboardPanel(this,this::collectClipboard,this::selectClipboard,this::otherClipboard,this::deleteClipboard,
+        capsuleRibbon.item("clipboard",KeyboardIcon.CLIPBOARD,getString(R.string.clipboard_history),() -> showCapsule("clipboard"));
+        capsuleRibbon.item("notes",KeyboardIcon.NOTE,getString(R.string.capsule_notes),() -> showCapsule("notes"));
+        clipboardPanel=capsuleRibbon.page(new TextClipboardPanel(this,this::collectClipboard,this::selectClipboard,this::otherClipboard,this::keepClipboard,this::deleteClipboard,
                 this::clearClipboardHistory,this::leavePanel));
+        notesPanel=capsuleRibbon.page(new CapsuleNotesPanel(this,new CapsuleNotesPanel.Listener() {
+            @Override public void select(String id) { selectNote(id); }
+            @Override public void other(String id) { otherNote(id); }
+            @Override public void edit(String id) { editNote(id); }
+            @Override public void remove(String id) { deleteNote(id); }
+            @Override public void keepBuffer() { RimesInputMethodService.this.keepBuffer(); }
+            @Override public void close() { leavePanel(); }
+        }));
         surfaceContainer.addView(capsuleRibbon,new FrameLayout.LayoutParams(-1,-1));
         mailboxRibbon=new KeyboardRibbon(this,"keyboard.mailbox",low,column);
         mailboxRibbon.item("inbox",KeyboardIcon.INBOX,"收件",() -> openDevices(DeviceList.INBOX));
         mailboxRibbon.item("computers",KeyboardIcon.COMPUTER,"电脑",() -> openDevices(DeviceList.COMPUTERS));
-        devicePanel=mailboxRibbon.page(new KeyboardDevicePanel(this,this::selectText,this::otherText,this::deleteText,this::sendFromList,this::leavePanel));
+        devicePanel=mailboxRibbon.page(new KeyboardDevicePanel(this,this::selectText,this::otherText,this::keepText,this::deleteText,this::sendFromList,this::leavePanel));
         surfaceContainer.addView(mailboxRibbon,new FrameLayout.LayoutParams(-1,-1));
         pluginPanel=new BufferPluginPanel(this,new BufferPluginPanel.Listener() {
             public void onPlugin(String id) { openPluginSettings(id); }
@@ -1579,7 +1660,7 @@ public final class RimesInputMethodService extends InputMethodService {
     }
     private void closeDrainedBuffer() {
         if(buffer.blockCount()!=0 || !retainedResults.isEmpty()) return;
-        buffer.setEnabled(false); cancelPlugin(); pluginSession.clear(); activePlugin=null; pluginSettingsOpen=false;
+        buffer.setEnabled(false); cancelPlugin(); pluginSession.clear(); activePlugin=null; pluginSettingsOpen=false; editingNote=null;
     }
     private void chordControl(KeyboardLayout.Action action) {
         cancelChord();
@@ -1802,7 +1883,12 @@ public final class RimesInputMethodService extends InputMethodService {
         pluginPanel.setVisibility(pluginSettingsOpen?View.VISIBLE:View.GONE);
         if(pluginSettingsOpen) pluginPanel.render(theme,activePlugin,translationDirection);
         capsuleRibbon.setVisibility(clipboardOpen?View.VISIBLE:View.GONE);
-        if(clipboardOpen) { capsuleRibbon.render(theme,"clipboard"); clipboardPanel.render(clipboardHistory.entries(),theme,true,buffer.isEnabled()); }
+        if(clipboardOpen) {
+            boolean notesPage=capsulePage.equals("notes"); capsuleRibbon.render(theme,capsulePage); clipboardPanel.setVisibility(notesPage?View.GONE:View.VISIBLE); notesPanel.setVisibility(notesPage?View.VISIBLE:View.GONE);
+            if(notesPage) notesPanel.render(noteList,theme,buffer.isEnabled(),buffer.isEnabled() && buffer.blockCount()!=0 && pending==0 && !snapshot.composing());
+            else clipboardPanel.render(clipboardHistory.entries(),theme,true,buffer.isEnabled());
+        }
+        if(noteBack!=null) { boolean editing=editingNote!=null && buffer.isEnabled(); noteBack.setVisibility(editing?View.VISIBLE:View.GONE); if(editing) { noteBack.theme(theme); noteBack.setEnabled(buffer.blockCount()!=0); } }
         // One panel at a time; the order of these views decides nothing.
         if(keyboardSettings) keyboardRibbon.bringToFront(); else if(clipboardOpen) capsuleRibbon.bringToFront(); else if(deviceList!=DeviceList.NONE) mailboxRibbon.bringToFront();
     }

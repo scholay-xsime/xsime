@@ -21,7 +21,7 @@ final class KeyboardDevicePanel extends LinearLayout {
     private final TextView heading,note;
     private final KeyButton close;
     private final ListView list;
-    private final Consumer<DeviceInbox.Item> select,other,remove;
+    private final Consumer<DeviceInbox.Item> select,other,keep,remove;
     private final KeyboardItemMenu menu=new KeyboardItemMenu();
     private boolean toBuffer=true;
     private final Consumer<DeviceState.Device> send;
@@ -39,8 +39,8 @@ final class KeyboardDevicePanel extends LinearLayout {
         @Override public View getView(int position,View old,ViewGroup parent) { Object item=rows.get(position); return item instanceof DeviceState.Device?computer((DeviceState.Device)item,(KeyButton)old):text((DeviceInbox.Item)item,old==null?new Row(getContext()):(Row)old); }
     };
 
-    KeyboardDevicePanel(Context context,Consumer<DeviceInbox.Item> select,Consumer<DeviceInbox.Item> other,Consumer<DeviceInbox.Item> remove,Consumer<DeviceState.Device> send,Runnable closeAction) {
-        super(context); setOrientation(VERTICAL); this.select=select; this.other=other; this.remove=remove; this.send=send; setTag("keyboard.devices");
+    KeyboardDevicePanel(Context context,Consumer<DeviceInbox.Item> select,Consumer<DeviceInbox.Item> other,Consumer<DeviceInbox.Item> keep,Consumer<DeviceInbox.Item> remove,Consumer<DeviceState.Device> send,Runnable closeAction) {
+        super(context); setOrientation(VERTICAL); this.select=select; this.other=other; this.keep=keep; this.remove=remove; this.send=send; setTag("keyboard.devices");
         LinearLayout top=new LinearLayout(context); top.setGravity(Gravity.CENTER_VERTICAL); addView(top,new LayoutParams(-1,dp(40)));
         heading=new TextView(context); heading.setTextSize(16); heading.setPadding(dp(8),0,dp(8),0); top.addView(heading,new LayoutParams(0,-2,1));
         close=new KeyButton(context); close.setText(R.string.clipboard_close); close.setContentDescription(context.getString(R.string.clipboard_close)); close.font(13); close.setTag("keyboard.devices.close"); close.setOnClickListener(view -> closeAction.run()); top.addView(close,new LayoutParams(dp(72),-1));
@@ -86,7 +86,8 @@ final class KeyboardDevicePanel extends LinearLayout {
         row.setTag("keyboard.devices.text"); String add=getResources().getString(R.string.clipboard_insert),commit=getResources().getString(R.string.item_commit); boolean buffer=toBuffer;
         row.setContentDescription((isNew?"新，":"")+(buffer?add:commit)+"："+(preview==null || preview.title.isEmpty()?"":preview.title+"，")+said+(from.isEmpty()?"":"，"+from));
         row.setOnClickListener(view -> { if(rows.contains(item)) select.accept(item); });
-        row.setOnLongClickListener(view -> { if(rows.contains(item)) menu.show(row,theme,buffer?commit:add,() -> { if(rows.contains(item)) other.accept(item); },getResources().getString(R.string.item_delete),() -> { if(rows.contains(item)) remove.accept(item); }); return true; }); row.delete.setOnClickListener(view -> { if(rows.contains(item)) remove.accept(item); }); return row;
+        row.setOnLongClickListener(view -> { if(rows.contains(item)) menu.show(row,theme,new String[]{buffer?commit:add,getResources().getString(R.string.capsule_keep),getResources().getString(R.string.item_delete)},new String[]{"other","keep","delete"},new Runnable[]{
+                () -> { if(rows.contains(item)) other.accept(item); },() -> { if(rows.contains(item)) keep.accept(item); },() -> { if(rows.contains(item)) remove.accept(item); }}); return true; }); row.delete.setOnClickListener(view -> { if(rows.contains(item)) remove.accept(item); }); return row;
     }
     private int dp(int value) { return Math.round(value*getResources().getDisplayMetrics().density); }
 }

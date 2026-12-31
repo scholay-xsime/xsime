@@ -21,7 +21,7 @@ final class KeyboardEntriesContract {
         for(boolean dark:new boolean[]{false,true}) {
             Configuration night=new Configuration(context.getResources().getConfiguration());
             night.uiMode=night.uiMode&~Configuration.UI_MODE_NIGHT_MASK|(dark?Configuration.UI_MODE_NIGHT_YES:Configuration.UI_MODE_NIGHT_NO);
-            Context themed=context.createConfigurationContext(night); test.entries(themed); test.ribbon(themed);
+            Context themed=context.createConfigurationContext(night); test.entries(themed); test.ribbon(themed); test.notes(themed);
         }
         return test.checks;
     }
@@ -114,6 +114,43 @@ final class KeyboardEntriesContract {
             ribbon.clearItems(); check(ribbon.ids().isEmpty(),"a column of the user's own items can be drawn again");
             boolean twice=false; try { ribbon.settings("设置",() -> {}); } catch(IllegalStateException expected) { twice=true; } check(twice,"a host has one settings entry");
         }
+    }
+    /** The page 笔记 of 胶囊: the list, the one line of an empty page, what a tap is said to do, and what is reported. */
+    private void notes(Context context) {
+        float density=context.getResources().getDisplayMetrics().density; List<String> said=new ArrayList<>();
+        CapsuleNotesPanel panel=new CapsuleNotesPanel(context,new CapsuleNotesPanel.Listener() {
+            public void select(String id) { said.add("select "+id); } public void other(String id) { said.add("other "+id); } public void edit(String id) { said.add("edit "+id); }
+            public void remove(String id) { said.add("remove "+id); } public void keepBuffer() { said.add("keep"); } public void close() { said.add("close"); }
+        });
+        String add=context.getString(R.string.clipboard_insert),commit=context.getString(R.string.item_commit);
+        for(boolean low:new boolean[]{false,true}) for(KeyboardTheme theme:new KeyboardTheme[]{KeyboardTheme.ALL[0],KeyboardTheme.ALL[KeyboardTheme.ALL.length-1]}) {
+            int width=Math.round((low?590:310)*density),height=Math.round((low?143:206)*density); FrameLayout parent=fixture(context,panel,width,height);
+            View keep=panel.findViewWithTag("keyboard.notes.keep"),close=panel.findViewWithTag("keyboard.notes.close"),empty=panel.findViewWithTag("keyboard.notes.empty");
+            panel.render(java.util.Collections.emptyList(),theme,false,false); layout(parent,width,height);
+            check(empty.getVisibility()==View.VISIBLE && empty.getHeight()>0 && ((android.widget.TextView)empty).getLineCount()==1 && panel.findViewWithTag("keyboard.notes.entry")==null,"an empty page says so in one line");
+            check(!keep.isEnabled() && close.isEnabled() && context.getString(R.string.capsule_keep_buffer).contentEquals(keep.getContentDescription()) && keep.getWidth()>close.getWidth(),"the action that keeps the Buffer's text is there and waits for a text");
+            Bitmap nothing=picture(parent,width,height);
+            List<CapsuleNotes.Note> two=java.util.Arrays.asList(new CapsuleNotes.Note("a","地址","上海市某路 1 号\n二单元",1,2),new CapsuleNotes.Note("b","","第一行\n第二行\n第三行",1,1));
+            panel.render(two,theme,false,true); layout(parent,width,height);
+            List<View> rows=new ArrayList<>(); collect(panel,"keyboard.notes.entry",rows);
+            check(rows.size()==2 && empty.getVisibility()==View.GONE && keep.isEnabled(),"the notes are listed, the line of the empty page is gone, and a text in the Buffer can be kept");
+            KeyButton first=(KeyButton)rows.get(0),second=(KeyButton)rows.get(1);
+            check(first.getText().toString().equals("地址\n上海市某路 1 号 二单元") && second.getText().toString().equals("第一行\n第二行 第三行"),"a row is the title or the first line, and one line of the rest");
+            check(first.getWidth()==panel.getWidth() && first.getHeight()>=Math.round(44*density) && top(second,panel)>=top(first,panel)+first.getHeight(),"a row has the width of the page and room for a finger");
+            check(String.valueOf(first.getContentDescription()).startsWith(commit) && first.isLongClickable(),"without the Buffer a tap is said to put the note into the app");
+            Bitmap listed=picture(parent,width,height); int changed=0; for(int y=0;y<height;y+=3) for(int x=0;x<width;x+=3) if(nothing.getPixel(x,y)!=listed.getPixel(x,y)) changed++;
+            check(changed>0,"the list is drawn"); nothing.recycle(); listed.recycle();
+            panel.render(two,theme,true,true); rows.clear(); collect(panel,"keyboard.notes.entry",rows);
+            check(rows.size()==2 && String.valueOf(rows.get(0).getContentDescription()).startsWith(add),"with the Buffer a tap is said to add it");
+            said.clear(); rows.get(1).performClick(); keep.performClick(); close.performClick(); check(said.equals(java.util.Arrays.asList("select b","keep","close")),"a tap, the keeping and the closing are reported, once each");
+            View stale=rows.get(0); panel.render(java.util.Collections.singletonList(two.get(1)),theme,true,false); said.clear(); stale.performClick(); check(said.isEmpty() && !keep.isEnabled(),"a row that is no longer shown does nothing");
+            panel.redact(); check(panel.findViewWithTag("keyboard.notes.entry")==null,"nothing of the notes stays in the views of a closed panel");
+            parent.removeAllViews();
+        }
+    }
+    private static void collect(View view,String tag,List<View> found) {
+        if(tag.equals(view.getTag())) found.add(view);
+        if(view instanceof ViewGroup) for(int i=0;i<((ViewGroup)view).getChildCount();i++) collect(((ViewGroup)view).getChildAt(i),tag,found);
     }
     private static int left(View view,View root) { int x=0; for(View v=view;v!=root;v=(View)v.getParent()) x+=v.getLeft(); return x; }
     private static int top(View view,View root) { int y=0; for(View v=view;v!=root;v=(View)v.getParent()) y+=v.getTop()-(v.getParent() instanceof View?((View)v.getParent()).getScrollY():0); return y; }

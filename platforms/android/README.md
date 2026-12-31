@@ -178,23 +178,52 @@ of the Buffer at its right.
 | Place | Tap | Tap again, or hold |
 |---|---|---|
 | 键盘 | the keys; closes whatever panel is open. Every new field starts here | the keyboard's settings, as a panel |
-| 胶囊 | a panel; its one page is 剪贴板, the local clipboard | closes the panel, back to 键盘 |
+| 胶囊 | a panel with the pages 剪贴板 (the local clipboard) and 笔记 (kept texts); it opens on the page it was left on | closes the panel, back to 键盘 |
 | 信箱 | a panel with the pages 收件 (texts that came) and 电脑 (the computers to send to, or what to do before one can) | closes the panel, back to 键盘 |
 
 Opening or closing a panel leaves the Buffer as it was. Without the Buffer a panel of
 胶囊 or 信箱 has the height the Buffer would take, so the keyboard is as high either way.
 
-What an item of 剪贴板 or 收件 does depends on the Buffer:
+What an item of 剪贴板, 笔记 or 收件 does depends on the Buffer:
 
 | | Tap | Hold: a menu with |
 |---|---|---|
-| Buffer on | adds the text to the Buffer | 直接上屏, 删除 |
-| Buffer off | puts the text into the app, once (上屏) | 加入缓冲区 (turns the Buffer on), 删除 |
+| Buffer on | adds the text to the Buffer | 直接上屏, then 存进胶囊 (a note: 编辑), 删除 |
+| Buffer off | puts the text into the app, once (上屏) | 加入缓冲区 (turns the Buffer on), then 存进胶囊 (a note: 编辑), 删除 |
 
 Only that tap or that menu item puts a text into the app; nothing that arrives or is
 collected is ever inserted by itself. Opening 收件 marks its texts read. On the page
 电脑, with the Buffer off, a tap on a computer turns the Buffer on with the keys, to write
 what is to be sent; with text in the Buffer it sends as before.
+
+### 胶囊 › 笔记
+
+缓冲区 is what is being typed now, 胶囊 what is kept and ready-made, 信箱 what comes in from
+outside. 笔记 are texts the user keeps to use again
+([CapsuleNotes](app/src/main/java/org/scholay/rimes/android/CapsuleNotes.java)).
+
+- **Storage.** One file, `capsule-notes/notes-v1.json`, in the app's `getNoBackupFilesDir()`,
+  beside the clipboard records and under the same rules: private to the app (directory 0700,
+  file 0600), on this phone only, left out of cloud backup and device transfer
+  (`allowBackup="false"`, and the data extraction rules exclude every domain), and deleted with
+  the app. No sync and no network in 1.2.3. Each note has an id, a text, an optional title
+  (80 characters), and the times it was made and last changed. At most 200 notes, each within the
+  Buffer's limit of 16,384 UTF-16 units. Writes are atomic (`AtomicFile`); a missing or damaged
+  file reads as no notes and is replaced by the next save; the 201st note is refused and none is
+  dropped for it; a text that is kept already moves to the front and is not kept twice.
+- **Keeping (存进胶囊).** In the menu of a held item of 剪贴板 or 收件; 存当前缓冲区文字 at the
+  top of the page 笔记, enabled while the Buffer holds text; and 存进胶囊 on 键盘's settings ›
+  更多操作, beside 清空缓冲区 and 全部插入. Keeping leaves the text where it was.
+- **Using.** The list shows the title, or the first line, and one line of the rest. Tap and
+  hold follow the table above.
+- **编辑.** The note's text is loaded into the Buffer, which must be empty (otherwise the
+  keyboard says 先清空缓冲区), and the panel closes. While it is being changed, the Buffer's
+  lower row has 存回笔记: it writes the Buffer's text back into the note and empties the Buffer;
+  nothing goes into the app. Switching the Buffer off, sending its text or changing the field
+  gives the change up and leaves the note as it was. Titles are changed in the app.
+- **In the app.** 插件 › 胶囊 lists the same notes, with 新建笔记, and a tap to change or
+  delete one.
+- An empty page shows one line, 还没有笔记, and the action that adds.
 
 Where everything went:
 

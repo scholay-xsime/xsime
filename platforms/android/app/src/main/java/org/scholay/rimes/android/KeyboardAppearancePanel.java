@@ -80,6 +80,7 @@ final class KeyboardAppearancePanel extends ScrollView {
         button.icon(description.equals("表情")?KeyboardIcon.SMILE:description.equals(getResources().getString(R.string.switch_keyboard))?KeyboardIcon.GLOBE
                 :description.equals(getResources().getString(R.string.insert_all))?KeyboardIcon.SEND_ALL
                 :description.equals(getResources().getString(R.string.clipboard_paste))?KeyboardIcon.WRITE
+                :description.equals(getResources().getString(R.string.capsule_keep))?KeyboardIcon.SAVE
                 :description.equals(getResources().getString(R.string.clipboard_history))?KeyboardIcon.STACK_LAYERS:KeyboardIcon.CLEAR,18,true);
         actions.add(button);
     }
