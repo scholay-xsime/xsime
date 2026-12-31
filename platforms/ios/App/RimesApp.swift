@@ -418,7 +418,8 @@ private struct MePage: View {
                     }
                 case .signedOut:
                     Text(L("登录或注册", "Sign in or register")).font(.headline)
-                    Text(L("登录后直接使用犀术AI", "Sign in to use XSIME AI")).font(.footnote).foregroundStyle(.secondary)
+                    // A server of the user's own has no 犀术AI.
+                    Text(account.isOfficial ? L("登录后直接使用犀术AI", "Sign in to use XSIME AI") : L("服务与账号", "Service & account")).font(.footnote).foregroundStyle(.secondary)
                 case .unknown:
                     // Keeps the row's height until the session is read, without saying something that may be wrong.
                     Text(L("登录或注册", "Sign in or register")).font(.headline).hidden()
@@ -485,7 +486,8 @@ struct ProvidersView: View {
     var body: some View {
         List {
             // Listed while signed out too, so the service that needs no key can be found here.
-            if ServiceFeature.isEnabled(), account.loaded, account.phase != .signedIn {
+            // Not on a server of the user's own: it has no 犀术AI.
+            if ServiceFeature.isEnabled(), account.loaded, account.phase != .signedIn, account.isOfficial {
                 Section {
                     NavigationLink { ServiceAccountView() } label: {
                         Label { VStack(alignment: .leading) { Text(L("犀术AI", "XSIME AI")); Text(L("登录后直接使用，不用填 API Key", "Sign in to use it. No API key needed")).font(.caption).foregroundStyle(.secondary) } }
