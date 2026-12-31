@@ -854,6 +854,12 @@ func L(_ zh: String, _ en: String) -> String { RIMES.L(zh, en) }
             XCTAssertEqual(frame(v.keys).height, wide.height, accuracy: 0.5)
             XCTAssertEqual(frame(entries).minX, 5, accuracy: 0.5); XCTAssertEqual(frame(entries).maxX, width - 5, accuracy: 0.5)
             XCTAssertEqual(frame(v.buffer).minX, 5, accuracy: 0.5); XCTAssertEqual(frame(v.buffer).maxX, width - 5, accuracy: 0.5)
+            // The narrower bottom keys still show their whole labels: "123" shrinks, it is never cut to "1…".
+            for button in v.bottom.subviews.compactMap({ $0 as? UIButton }) where button.title(for: .normal) == "123" && !button.isHidden {
+                let label = try XCTUnwrap(button.titleLabel)
+                XCTAssertTrue(label.adjustsFontSizeToFitWidth, "\(width)")
+                XCTAssertGreaterThanOrEqual(label.bounds.width + 0.5, ceil(label.intrinsicContentSize.width) * label.minimumScaleFactor, "\(width)")
+            }
             // Every key is inside the narrower surface, and a touch on a key's middle finds that key.
             let keys = v.keys.developmentKeyFrames.filter { $0.key != "emoji" && $0.key != "mode" }
             XCTAssertGreaterThanOrEqual(keys.count, 26, "\(width)")

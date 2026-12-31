@@ -1618,8 +1618,9 @@ final class KeyboardViewController: UIInputViewController {
                 button.titleLabel?.font = .systemFont(ofSize: !usesChordLayout && (action == .language || skin == .system) ? nativeSize : 14, weight: !usesChordLayout && skin == .system ? .regular : .medium)
                 button.setPreferredSymbolConfiguration(.init(pointSize: !usesChordLayout && skin == .system ? 21 : 17, weight: .medium), forImageIn: .normal)
                 button.titleHorizontalInset = 2
-                // Orthogonal keys keep one label size; the others may shrink a long label.
-                button.titleLabel?.adjustsFontSizeToFitWidth = !usesChordLayout && action == .enter
+                // Orthogonal keys keep one label size; the others may shrink a long label. "123" is one beside
+                // the Buffer's column of tools, where its key is narrower than its label.
+                button.titleLabel?.adjustsFontSizeToFitWidth = !usesChordLayout && (action == .enter || action == .numbers)
                 button.titleLabel?.minimumScaleFactor = 0.7
             }
             for button in [backButton, toolButton, insertButton, sendButton, stopButton, runButton, globe, chordDelete] { button.legacyKey = legacy; button.theme = theme }

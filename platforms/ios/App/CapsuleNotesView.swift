@@ -11,30 +11,27 @@ struct CapsuleHostPage: View {
 
     var body: some View {
         List {
-            if notes.isEmpty {
-                Section {
-                    Text(L("还没有笔记", "No notes yet")).foregroundStyle(.secondary).accessibilityIdentifier("capsule.empty")
-                    Button { add() } label: { Label(L("新建笔记", "New note"), systemImage: "plus") }.accessibilityIdentifier("capsule.add.first")
-                }
-            } else {
+            // The add action is a row of the list: the bar above belongs to the hosts' picker and has no room.
+            Section {
+                if notes.isEmpty { Text(L("还没有笔记", "No notes yet")).foregroundStyle(.secondary).accessibilityIdentifier("capsule.empty") }
+                Button { add() } label: { Label(L("新建笔记", "New note"), systemImage: "plus") }
+                    // The page itself reads `editing`: with a value that only the sheet read, the page was not drawn
+                    // again and the sheet never appeared (iOS 27.3; the same as 信箱's question).
+                    .disabled(editing != nil || notes.count >= CapsuleNoteStore.maximumNotes).accessibilityIdentifier("capsule.add")
+            }
+            if !notes.isEmpty {
                 Section {
                     ForEach(notes) { item in
                         Button { open(item.id) } label: {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(item.heading).font(.body).foregroundStyle(.primary).lineLimit(1)
-                                if !item.preview.isEmpty { Text(item.preview).font(.footnote).foregroundStyle(.secondary).lineLimit(1) }
+                                Text(item.heading).font(.body).foregroundStyle(Color(.label)).lineLimit(1)
+                                if !item.preview.isEmpty { Text(item.preview).font(.footnote).foregroundStyle(Color(.secondaryLabel)).lineLimit(1) }
                             }
                         }
                         .accessibilityIdentifier("capsule.note")
                     }
                     .onDelete { offsets in delete(offsets.map { notes[$0].id }) }
                 }
-            }
-        }
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button(L("新建笔记", "New note"), systemImage: "plus") { add() }.labelStyle(.iconOnly)
-                    .disabled(notes.count >= CapsuleNoteStore.maximumNotes).accessibilityIdentifier("capsule.add")
             }
         }
         .sheet(item: $editing) { draft in

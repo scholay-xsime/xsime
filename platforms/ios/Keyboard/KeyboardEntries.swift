@@ -61,7 +61,7 @@ final class EntryCapButton: KeycapButton {
 /// it shows, so this is drawn as a switch and not as one more key of that selector: a capsule, outlined
 /// while the Buffer is off and filled with the accent while it is on.
 final class BufferSwitchButton: UIControl {
-    private let icon = UIImageView(), label = UILabel(), fill = UIView()
+    private let icon = UIImageView(), label = UILabel(), fill = CAShapeLayer()
     var isOn = false { didSet { if oldValue != isOn { apply() } } }
     /// The symbol of the Buffer's plug-in while it is on; nil shows the Buffer's own.
     var toolSymbol: String? { didSet { if oldValue != toolSymbol { apply() } } }
@@ -72,8 +72,8 @@ final class BufferSwitchButton: UIControl {
         label.font = .systemFont(ofSize: 14, weight: .medium); label.text = KeyboardEntry.buffer.title
         label.adjustsFontSizeToFitWidth = true; label.minimumScaleFactor = 0.7; label.isUserInteractionEnabled = false
         icon.contentMode = .center; icon.isUserInteractionEnabled = false
-        fill.isUserInteractionEnabled = false; fill.layer.borderWidth = 1; fill.layer.cornerCurve = .continuous
-        addSubview(fill); addSubview(icon); addSubview(label)
+        fill.lineWidth = 1
+        layer.addSublayer(fill); addSubview(icon); addSubview(label)
         isAccessibilityElement = true; accessibilityLabel = KeyboardEntry.buffer.title
         accessibilityIdentifier = "keyboard.entry.buffer"
         accessibilityHint = L("打开或关闭缓冲区；按住打开它的设置", "Turns the Buffer on or off. Hold for its settings.")
@@ -92,8 +92,8 @@ final class BufferSwitchButton: UIControl {
         symbol = isOn ? toolSymbol ?? KeyboardEntry.buffer.symbol + ".fill" : KeyboardEntry.buffer.symbol
         icon.image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .medium))
         let palette = theme.palette, ink = isOn ? palette.accentInk : palette.ink
-        fill.backgroundColor = isOn ? palette.accent : .clear
-        fill.layer.borderColor = (isOn ? palette.accent : palette.ink.withAlphaComponent(0.32)).resolvedColor(with: traitCollection).cgColor
+        fill.fillColor = (isOn ? palette.accent : .clear).resolvedColor(with: traitCollection).cgColor
+        fill.strokeColor = (isOn ? palette.accent : palette.ink.withAlphaComponent(0.32)).resolvedColor(with: traitCollection).cgColor
         label.textColor = ink; icon.tintColor = ink
         accessibilityTraits = isOn ? [.button, .selected] : .button
         accessibilityValue = isOn ? L("开", "On") : L("关", "Off")
@@ -102,7 +102,10 @@ final class BufferSwitchButton: UIControl {
     override func layoutSubviews() {
         super.layoutSubviews()
         let cap = capsule
-        fill.frame = cap; fill.layer.cornerRadius = cap.height / 2
+        // A drawn outline: a layer's own border leaves a flat end where the corner is half the height.
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        fill.frame = bounds; fill.path = UIBezierPath(roundedRect: cap.insetBy(dx: 0.5, dy: 0.5), cornerRadius: (cap.height - 1) / 2).cgPath
+        CATransaction.commit()
         let glyph = icon.intrinsicContentSize, spacing: CGFloat = 3
         let wanted = ceil(label.intrinsicContentSize.width)
         let textWidth = min(wanted, max(0, cap.width - 16 - spacing - glyph.width))

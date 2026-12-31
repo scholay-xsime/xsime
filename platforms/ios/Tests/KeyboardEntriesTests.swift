@@ -629,6 +629,9 @@ import XCTest
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let clipboard = TextClipboardStore(root: root.appendingPathComponent("clipboard")); try clipboard.clear()
         for text in ["上海市徐汇区示例路 100 号 3 楼", "周五下午三点，会议室 B", "https://example.com/docs/keyboard"] { _ = try clipboard.collect(text) }
+        try notes.add("上海市徐汇区示例路 100 号 3 楼\n邮编 200000", title: "地址", now: Date(timeIntervalSince1970: 1_000))
+        try notes.add("name@example.com", title: "邮箱", now: Date(timeIntervalSince1970: 2_000))
+        try notes.add("好的，收到。\n我看一下，稍后回复你。", now: Date(timeIntervalSince1970: 3_000))
         for (name, width, style) in [("light", CGFloat(393), UIUserInterfaceStyle.light), ("dark", 393, .dark), ("landscape", 852, .light), ("narrow", 375, .light)] {
             // Each set starts with its own two unread texts: opening 信箱 in one set marks them read, and must not for the next.
             let inbox = DeviceInboxStore(root: root.appendingPathComponent("inbox-\(name)"))
@@ -651,29 +654,60 @@ import XCTest
                 let image = UIGraphicsImageRenderer(bounds: area, format: format).image { window.layer.render(in: $0.cgContext) }
                 try? image.pngData()?.write(to: folder.appendingPathComponent("\(name)-\(shot).png"))
             }
-            grab("01-keyboard")
+            var pitches: [String] = []
+            func pitch(_ state: String) {
+                window.layoutIfNeeded(); controller.view.layoutIfNeeded()
+                let keys = controller.layoutViews.keys.developmentKeyFrames
+                guard let q = keys["q"], let w = keys["w"] else { return }
+                pitches.append(String(format: "%@ %.0f pt wide, %@: key pitch %.2f pt, cap %.2f x %.2f pt, keys from x=%.2f to %.2f", name, Double(width), state,
+                                      Double(w.minX - q.minX), Double(q.width), Double(q.height), Double(controller.layoutViews.keys.frame.minX), Double(controller.layoutViews.keys.frame.maxX)))
+            }
+            grab("01-keyboard"); pitch("Buffer off")
             tap(.keyboard); grab("02-keyboard-settings-scheme")
             controller.developmentTurnRibbon("layout"); grab("03-keyboard-settings-layout")
             controller.developmentTurnRibbon("keys"); grab("04-keyboard-settings-keys")
             tap(.keyboard)
-            tap(.buffer); grab("05-buffer-plain-tools-away")
+            tap(.buffer); grab("05-buffer-on-plain-tools-away"); pitch("Buffer on, tools away")
             controller.developmentPlugin(.translate, source: "今天天气很好，我们去公园吧。", output: "The weather is nice today, let's go to the park.")
-            grab("06-buffer-tool-chosen-tools-away")
-            controller.developmentToolKey.sendActions(for: .touchUpInside); grab("07-buffer-tool-chosen-tools-open")
-            controller.developmentContent(preedit: "ni hao", candidates: ["你好", "你", "尼", "泥", "拟", "逆", "妮"]); grab("07b-buffer-candidates-tools-open")
+            grab("06-buffer-on-tool-chosen-tools-away")
+            controller.developmentToolKey.sendActions(for: .touchUpInside); grab("07-buffer-on-tool-chosen-tools-open"); pitch("Buffer on, tools open")
+            controller.developmentContent(preedit: "ni hao", candidates: ["你好", "你", "尼", "泥", "拟", "逆", "妮"]); grab("07b-buffer-on-candidates-tools-open")
             controller.developmentContent()
-            controller.developmentPlugin(nil, source: "这是一段草稿。"); grab("07c-buffer-plain-tools-open")
+            controller.developmentPlugin(nil, source: "这是一段草稿。"); grab("07c-buffer-on-plain-tools-open")
             controller.developmentPlugin(.translate, source: "今天天气很好，我们去公园吧。", output: "The weather is nice today, let's go to the park.")
             controller.developmentOpenSettings(); grab("08-buffer-settings-tool")
             controller.developmentTurnRibbon("plugins"); grab("09-buffer-settings-plugins")
             controller.developmentClosePanel()
-            tap(.capsule); grab("10-capsule-clipboard")
-            tap(.mailbox); grab("11-mailbox-received")
-            controller.developmentTurnRibbon("computers"); grab("12-mailbox-computers")
+            tap(.capsule); grab("10-capsule-clipboard-buffer-on")
+            controller.developmentTurnRibbon("notes"); grab("10b-capsule-notes-buffer-on")
+            controller.developmentTurnRibbon("clipboard")
+            tap(.mailbox); grab("11-mailbox-received-buffer-on")
+            controller.developmentTurnRibbon("computers"); grab("12-mailbox-computers-buffer-on")
+            // The switch under the open panel: the same lists with the Buffer off.
+            tap(.buffer); grab("12b-mailbox-computers-buffer-off")
+            controller.developmentTurnRibbon("inbox"); grab("12c-mailbox-received-buffer-off")
+            tap(.capsule); grab("12d-capsule-clipboard-buffer-off")
+            controller.developmentTurnRibbon("notes"); grab("12e-capsule-notes-buffer-off")
+            controller.developmentTurnRibbon("clipboard")
             tap(.keyboard)
             controller.developmentType("nihao"); grab("13-candidates-take-the-row")
             controller.developmentSpace(); grab("14-associations-with-back-key")
             controller.developmentClearAssociations()
+            let file = folder.appendingPathComponent("key-pitch.txt")
+            let earlier = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
+            try (earlier + pitches.joined(separator: "\n") + "\n").write(to: file, atomically: true, encoding: .utf8)
+        }
+        // An empty notes page.
+        do {
+            for item in notes.items() { try notes.remove(item.id) }
+            let (window, controller) = host(); defer { window.isHidden = true }
+            window.rootViewController?.view.backgroundColor = UIColor(red: 0.82, green: 0.83, blue: 0.85, alpha: 1)
+            controller.developmentEntries.button(.capsule).sendActions(for: .touchUpInside); controller.developmentTurnRibbon("notes")
+            window.layoutIfNeeded(); controller.view.layoutIfNeeded()
+            let area = controller.view.frame.insetBy(dx: 0, dy: -10).intersection(window.bounds)
+            let format = UIGraphicsImageRendererFormat(); format.scale = 3
+            let image = UIGraphicsImageRenderer(bounds: area, format: format).image { window.layer.render(in: $0.cgContext) }
+            try? image.pngData()?.write(to: folder.appendingPathComponent("light-16-capsule-notes-empty.png"))
         }
         // Nobody signed in: what 信箱 says then.
         let (window, controller) = host(); defer { window.isHidden = true }
