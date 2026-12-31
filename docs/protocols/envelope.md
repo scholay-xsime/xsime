@@ -69,6 +69,8 @@ signature  = Ed25519(发件方签名私钥, "xsime-envelope-sig-v1" ‖ 0x00 ‖
 | 4 | `device_removed` | `device` 16 ‖ `rotates` u8（`1` 表示已经有设备负责更换同步密钥，否则 `0`） |
 | 5 | `sync_key_request` | `key_id` 16 |
 | 6 | `sync_key` | 见[设置同步](settings-sync.md#把密钥交给另一台设备) |
+| 7 | `clipboard_request` | 见[在手机上取电脑的剪贴板](../architecture/clipboard-fetch.md#两种内容)。不进发件队列，没有回执 |
+| 8 | `clipboard_response` | 同上 |
 
 `text` 另有 20,000 字的上限，由收件方按自己平台的计法判断，超过时回 `too_large`。
 
