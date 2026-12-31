@@ -606,15 +606,15 @@ final class ServiceDeliveryContract {
             Fixture fixture=reference.get(); RimesInputMethodService service=fixture.service; View root=(View)get(service,"keyboard"); ViewGroup keys=(ViewGroup)get(service,"keys");
             check(engine.processed.equals(java.util.Arrays.asList((int)'q',(int)'p')),"the keys type their own letters at their whole width and beside the column");
             set(service,"snapshot",RimeEngine.Snapshot.EMPTY); set(service,"pending",0); invoke(service,"render",new Class<?>[0]);
-            KeyboardEntryBar bar=(KeyboardEntryBar)get(service,"entries"); bar.button(KeyboardEntryBar.Entry.KEYBOARD).performClick();
+            KeyboardEntryBar bar=(KeyboardEntryBar)get(service,"entries"); bar.button(KeyboardEntryBar.Entry.BUFFER).performClick();
             float density=context.getResources().getDisplayMetrics().density; int width=Math.round(360*density); layout(root,width);
-            check(!fixture.buffer.isEnabled() && keys.getLeft()==0 && keys.getWidth()==width-root.getPaddingLeft()-root.getPaddingRight() && Math.abs(keyNamed(keys,"q").getWidth()-keys.getWidth()/10f)<=1,"键盘 gives the keys their whole width back");
+            check(!fixture.buffer.isEnabled() && keys.getLeft()==0 && keys.getWidth()==width-root.getPaddingLeft()-root.getPaddingRight() && Math.abs(keyNamed(keys,"q").getWidth()-keys.getWidth()/10f)<=1,"without the Buffer the keys have their whole width back");
             set(service,"ready",false);
             });
         } finally { onMain(instrumentation,() -> { if(reference.get()!=null) reference.get().close(); }); engineIdle(instrumentation); }
     }
 
-    /** The four entries with the real input view: 键盘, 缓冲区 and its tools, the settings in their ribbon. 胶囊 and 信箱 need a shown keyboard and are checked with the devices. */
+    /** The idle row with the real input view: the switch of the Buffer and its tools, 键盘 and the settings in their ribbon. 胶囊 and 信箱 need a shown keyboard and are checked with the devices. */
     private void entriesChooseWhere(Instrumentation instrumentation) throws Exception {
         AtomicReference<Fixture> reference=new AtomicReference<>(); RecordingEngine engine=new RecordingEngine("");
         try {
@@ -628,7 +628,7 @@ final class ServiceDeliveryContract {
             check(root.findViewWithTag("keyboard.inbox")==null && root.findViewWithTag("keyboard.action.inbox")==null && root.findViewWithTag("keyboard.action.send")==null,"the old 信箱 button and the two actions of the pet's panel are gone");
             check(root.findViewWithTag("keyboard.buffer.tools")==null && get(service,"toolRibbon")==tools,"the list of tools has left the Buffer's lower row");
             // The fixture starts with an open Buffer that holds a sentence. The column of tools starts folded away.
-            check(shown(bar) && bufferEntry.isSelected() && !keyboard.isSelected() && !shown(pet) && !shown(tools) && shown(toolButton) && shown(keys),"an open Buffer selects 缓冲区; its tools are folded away behind their button");
+            check(shown(bar) && bufferEntry.isSelected() && keyboard.isSelected() && !capsule.isSelected() && !mailbox.isSelected() && !shown(pet) && !shown(tools) && shown(toolButton) && shown(keys),"an open Buffer fills its switch, and the place is 键盘; its tools are folded away behind their button");
             check("缓冲区工具：缓冲区".contentEquals(toolButton.getContentDescription()) && !toolButton.isSelected() && !fixture.settings.bufferToolsOpen(),"the button names the plain Buffer");
             toolButton.performClick(); check(shown(tools) && !shown(toolButton) && shown(keys) && fixture.settings.bufferToolsOpen(),"a tap unfolds the column beside the keys, hides the button, and is kept");
             tool(root,"collapse").performClick(); check(!shown(tools) && shown(toolButton) && !fixture.settings.bufferToolsOpen() && "收起工具栏".contentEquals(tool(root,"collapse").getContentDescription()),"the chevron folds it away again, and that is kept");
@@ -636,8 +636,8 @@ final class ServiceDeliveryContract {
             toolButton.performClick(); invoke(service,"countKey",new Class<?>[0]); invoke(service,"render",new Class<?>[0]); check(shown(tools),"and never folds it");
             check(tools.ids().equals(java.util.Arrays.asList("collapse","","translate","ask","polish","poem","art")) && tool(root,"").isSelected() && !tool(root,"translate").isSelected(),"the column holds the chevron, 缓冲区 and the tools in their order; 缓冲区 is the one in use");
             check("缓冲区".contentEquals(tool(root,"").getContentDescription()) && "缓冲区插件：翻译".contentEquals(tool(root,"translate").getContentDescription()) && gear.getContentDescription().length()>0,"every item of the column has words for TalkBack");
-            keyboard.performClick();
-            check(!fixture.buffer.isEnabled() && keyboard.isSelected() && !bufferEntry.isSelected() && !shown(settings) && shown(keys),"键盘 is plain typing: Buffer off, nothing over the keys");
+            bufferEntry.performClick();
+            check(!fixture.buffer.isEnabled() && keyboard.isSelected() && !bufferEntry.isSelected() && !shown(settings) && shown(keys) && !shown(tools) && !shown(toolButton),"the switch turns the Buffer off: plain typing, and neither the column nor its button");
             keyboard.performClick();
             check(shown(settings) && !shown(keys) && keyboard.isSelected() && (Boolean)get(service,"appearanceOpen"),"键盘 once more opens the keyboard's settings over the keys");
             check(shown(root.findViewWithTag("keyboard.settings.item.pets")) && root.findViewWithTag("keyboard.settings.item.pets").isSelected() && !root.findViewWithTag("keyboard.settings.item.stats").isEnabled(),"the ribbon starts with the pets; no figures without the Buffer");
@@ -649,18 +649,20 @@ final class ServiceDeliveryContract {
             check(shown(bar) && capsule.isEnabled() && mailbox.isEnabled(),"the entries stay above an open panel");
             keyboard.performClick(); check(!shown(settings) && shown(keys) && keyboard.isSelected() && !fixture.buffer.isEnabled(),"the selected entry closes its panel");
             keyboard.performLongClick(); check(shown(settings),"holding 键盘 opens the settings too");
-            bufferEntry.performClick(); check(!shown(settings) && fixture.buffer.isEnabled() && bufferEntry.isSelected() && shown(keys) && get(service,"activePlugin")==null,"缓冲区 leaves the settings and opens the Buffer; the keys stay");
+            bufferEntry.performClick(); check(shown(settings) && fixture.buffer.isEnabled() && bufferEntry.isSelected() && keyboard.isSelected() && !shown(tools) && get(service,"activePlugin")==null,"the switch turns the Buffer on above the settings, and changes nothing below");
+            keyboard.performClick(); check(!shown(settings) && shown(keys) && fixture.buffer.isEnabled() && bufferEntry.isSelected(),"键盘 closes the settings and leaves the Buffer as it is");
             // The column switches tools, and the last one is remembered, also by a keyboard that starts anew.
-            check(shown(tools) && !shown(plugin),"the column is there as soon as 缓冲区 is");
-            bufferEntry.performClick(); check(fixture.buffer.isEnabled() && shown(keys) && !shown(plugin),"缓冲区 once more changes nothing");
+            check(shown(tools) && !shown(plugin),"the column is there as soon as the Buffer is over the keys");
             tool(root,"translate").performClick(); check("translate".equals(get(service,"activePlugin")) && tool(root,"translate").isSelected() && !tool(root,"").isSelected() && shown(keys) && shown(tools),"a tap picks a tool, leaves the keys and leaves the column unfolded");
             check("translate".equals(fixture.settings.bufferTool()),"the tool is kept for a keyboard that starts anew");
             tool(root,"translate").performClick(); check("translate".equals(get(service,"activePlugin")),"the tool in use stays when tapped again");
-            keyboard.performClick(); check(!fixture.buffer.isEnabled() && get(service,"activePlugin")==null && !shown(tools) && shown(keys),"键盘 puts the tool away with the Buffer, and the column with it");
+            bufferEntry.performClick(); check(!fixture.buffer.isEnabled() && get(service,"activePlugin")==null && !shown(tools) && shown(keys),"the switch puts the tool away with the Buffer, and the column with it");
             bufferEntry.performClick(); check(fixture.buffer.isEnabled() && "translate".equals(get(service,"activePlugin")) && tool(root,"translate").isSelected(),"the Buffer opens with the tool it was last used with");
             tool(root,"").performClick(); check(get(service,"activePlugin")==null && fixture.buffer.isEnabled() && tool(root,"").isSelected() && fixture.settings.bufferTool()==null,"缓冲区 in the column returns to the plain Buffer, and that is remembered too");
-            keyboard.performClick(); bufferEntry.performLongClick(); check(fixture.buffer.isEnabled() && get(service,"activePlugin")==null && shown(tools),"holding 缓冲区 opens the plain Buffer that was left");
-            fixture.preferences.edit().putString(KeyboardSettings.KEY_BUFFER_TOOL,"gone").apply(); keyboard.performClick(); bufferEntry.performClick();
+            bufferEntry.performClick(); bufferEntry.performLongClick(); check(fixture.buffer.isEnabled() && get(service,"activePlugin")==null && shown(plugin) && shown(tools) && gear.isSelected() && keyboard.isSelected(),"holding the switch turns the Buffer on and opens its settings");
+            bufferEntry.performLongClick(); check(fixture.buffer.isEnabled() && shown(plugin),"held again, it stays on, with its settings");
+            gear.performClick(); check(!shown(plugin) && shown(keys) && fixture.buffer.isEnabled(),"the gear closes them");
+            fixture.preferences.edit().putString(KeyboardSettings.KEY_BUFFER_TOOL,"gone").apply(); bufferEntry.performClick(); bufferEntry.performClick();
             check(fixture.buffer.isEnabled() && get(service,"activePlugin")==null,"a remembered tool that is no longer in the list is not brought back");
             // Holding a tool opens its settings beside the same column; the gear opens and closes them.
             tool(root,"poem").performLongClick();
@@ -670,7 +672,9 @@ final class ServiceDeliveryContract {
             tool(root,"art").performClick(); check("art".equals(get(service,"activePlugin")) && shown(plugin) && tool(root,"art").isSelected(),"the column changes the tool whose settings are shown");
             gear.performClick(); check(!shown(plugin) && shown(keys) && "art".equals(get(service,"activePlugin")) && !gear.isSelected(),"the gear closes the settings and keeps the tool");
             gear.performClick(); check(shown(plugin) && gear.isSelected(),"and opens them again");
-            bufferEntry.performClick(); check(!shown(plugin) && shown(keys) && "art".equals(get(service,"activePlugin")),"缓冲区 closes the settings and keeps the tool");
+            keyboard.performClick(); check(!shown(plugin) && !shown(settings) && shown(keys) && "art".equals(get(service,"activePlugin")) && fixture.buffer.isEnabled(),"键盘 closes the settings and keeps the tool and the Buffer");
+            gear.performClick(); bufferEntry.performClick(); check(!fixture.buffer.isEnabled() && !shown(plugin) && shown(keys) && !shown(tools),"switched off, the Buffer takes its settings away with it");
+            bufferEntry.performClick(); check(fixture.buffer.isEnabled() && "art".equals(get(service,"activePlugin")) && shown(tools) && shown(keys),"and comes back with its tool and the unfolded column");
             // Folded away, the button shows the tool; held, it opens the tool's settings with the column beside them.
             tool(root,"collapse").performClick(); check(!shown(tools) && shown(toolButton) && toolButton.isSelected() && "缓冲区工具：画画".contentEquals(toolButton.getContentDescription()) && "art".equals(get(service,"activePlugin")),"folded away, the button shows the tool in use");
             toolButton.performLongClick(); check(shown(plugin) && shown(tools) && !shown(toolButton) && !fixture.settings.bufferToolsOpen(),"holding the button opens the tool's settings; the column stands beside them without being unfolded for good");

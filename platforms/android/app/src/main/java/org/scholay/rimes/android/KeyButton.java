@@ -193,7 +193,6 @@ final class KeyButton extends Button {
             paint.setColor(pressed || selected?palette.accent:(palette.ink&0xffffff)|(palette.dark?0x1a000000:0x10000000));
             if(!isEnabled()) paint.setAlpha(Math.round(paint.getAlpha()*0.4f));
             canvas.drawRoundRect(cap,7*density,7*density,paint);
-            if(dot) { paint.setColor(palette.dark?0xFFFF453A:0xFFFF3B30); canvas.drawCircle(x+width-7*density,y+7*density,3*density,paint); }
         } else if(plain) {
             if(pressed || selected) {
                 cap.set(x,y,x+width,y+height); paint.setColor(palette.accent); paint.setAlpha(alpha);
@@ -214,6 +213,7 @@ final class KeyButton extends Button {
             paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(density*0.7f);
             canvas.drawRoundRect(cap,radius,radius,paint); paint.setStyle(Paint.Style.FILL);
         }
+        if(dot) { paint.setStyle(Paint.Style.FILL); paint.setColor(palette.dark?0xFFFF453A:0xFFFF3B30); canvas.drawCircle(x+width-7*density,y+7*density,3*density,paint); }
         // Draw the native button's label at the cap centre; the touch cell may include a gap.
         // Button text/content descriptions still provide native accessibility and keyboard focus.
         String text=getText().toString(); Paint textPaint=getPaint(); float originalSize=textPaint.getTextSize();

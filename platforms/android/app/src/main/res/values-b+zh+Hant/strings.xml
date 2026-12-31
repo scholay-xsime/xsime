@@ -1,12 +1,17 @@
 <resources>
     <string name="app_name">犀術IME</string>
+    <string name="item_commit">直接上屏</string>
+    <string name="item_commit_failed">現在不能上屏</string>
+    <string name="item_delete">刪除</string>
+    <string name="entry_buffer_on">已開</string>
+    <string name="entry_buffer_off">已關</string>
     <string name="entry_keyboard">鍵盤</string>
     <string name="entry_buffer">緩衝區</string>
     <string name="entry_capsule">膠囊</string>
     <string name="entry_mailbox">信箱</string>
     <string name="entry_mailbox_unread">%1$s，%2$d 條新的</string>
     <string name="entry_keyboard_settings">再點一次或長按，打開鍵盤設定</string>
-    <string name="entry_buffer_tools">再點一次或長按，選擇緩衝區工具</string>
+    <string name="entry_buffer_tools">按住打開緩衝區和插件設定</string>
     <string name="typing_stats_empty">先在緩衝區打幾個字，再點這裡</string>
     <string name="typing_stats_failed">圖片產生失敗，請重試</string>
 </resources>

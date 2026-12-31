@@ -127,7 +127,7 @@ leaves the own one at once; nothing is deleted.
   input remain available while Chinese resources initialize; failures show Retry.
 - The footer 中/英 control changes language. The idle candidate row holds the four
   entries described under [The four entries](#the-four-entries): 键盘 opens layout, Chinese
-  schema and palette choices, and 缓冲区 opens Buffer. There
+  schema and palette choices, and 缓冲区 switches the Buffer. There
   are nine candidates per page, with tap selection and previous/next buttons.
   Composing text is displayed through the host's `InputConnection` when Buffer
   is off, and in the Buffer input rail when it is on. Hosts that publish `TYPE_NULL`
@@ -160,32 +160,67 @@ leaves the own one at once; nothing is deleted.
 
 ## The four entries
 
-One rule: the top row chooses where, the left column chooses what, the right side
-is the content, and the paper plane sends away.
+One rule: the top row chooses the host, the left column chooses that host's plug-in or
+page, the right side is the content, and the paper plane sends away. A horizontal bar
+appears only for filters inside a page; no list of plug-ins stands in the top row.
 
-With nothing being composed, the candidate row holds four entries, of which exactly
-one is selected: **键盘 · 缓冲区 · 胶囊 · 信箱** (Keyboard, Buffer, Capsule, Mailbox on
-an English system). While the user composes, candidates take the row as before,
-with the pet at its left and the mark of the Buffer at its right.
+With nothing being composed, the candidate row holds a switch and a selector. While the
+user composes, candidates take the row as before, with the pet at its left and the mark
+of the Buffer at its right.
 
-| Entry | Tap | Tap again, or hold |
+- **缓冲区** (Buffer) at the left is a switch, filled while the Buffer is on. The Buffer
+  is a layer above the lower area and not a place: a tap turns it on or off and changes
+  nothing below; a hold turns it on and opens the Buffer's and its plug-ins' settings.
+  The mark of the Buffer beside the candidates toggles the same layer.
+- **键盘 · 胶囊 · 信箱** (Keyboard, Capsule, Mailbox), set apart in one track, choose what
+  fills the lower area. Exactly one is selected.
+
+| Place | Tap | Tap again, or hold |
 |---|---|---|
-| 键盘 | plain typing: Buffer off, panels closed. Every new field starts here | the keyboard's settings, as a panel |
-| 缓冲区 | Buffer on, with the tool it was last used with. The keys stay, beside a column of its tools | nothing more; held, it opens the Buffer |
-| 胶囊 | a panel; its one page is 剪贴板, the local clipboard | closes the panel |
-| 信箱 | a panel with the pages 收件 (texts that came) and 电脑 (the computers to send to, or what to do before one can) | closes the panel |
+| 键盘 | the keys; closes whatever panel is open. Every new field starts here | the keyboard's settings, as a panel |
+| 胶囊 | a panel; its one page is 剪贴板, the local clipboard | closes the panel, back to 键盘 |
+| 信箱 | a panel with the pages 收件 (texts that came) and 电脑 (the computers to send to, or what to do before one can) | closes the panel, back to 键盘 |
+
+Opening or closing a panel leaves the Buffer as it was. Without the Buffer a panel of
+胶囊 or 信箱 has the height the Buffer would take, so the keyboard is as high either way.
+
+What an item of 剪贴板 or 收件 does depends on the Buffer:
+
+| | Tap | Hold: a menu with |
+|---|---|---|
+| Buffer on | adds the text to the Buffer | 直接上屏, 删除 |
+| Buffer off | puts the text into the app, once (上屏) | 加入缓冲区 (turns the Buffer on), 删除 |
+
+Only that tap or that menu item puts a text into the app; nothing that arrives or is
+collected is ever inserted by itself. Opening 收件 marks its texts read. On the page
+电脑, with the Buffer off, a tap on a computer turns the Buffer on with the keys, to write
+what is to be sent; with text in the Buffer it sends as before.
+
+Where everything went:
+
+| Before | Now |
+|---|---|
+| Pet in the idle row → panel with skins, layout, actions | 键盘, tapped while selected, or held |
+| Buffer mark in the idle row | the switch 缓冲区 |
+| Tool row above the Buffer (翻译, 快问, …) | the column beside the keys while the Buffer is on; folded away, the button at the left of the Buffer's lower row |
+| 插件 button → plug-in settings | the gear of that column; a held tool; the held switch 缓冲区 |
+| 信箱 button in the idle row | 信箱 › 收件 |
+| Held paper plane → computers | unchanged, and 信箱 › 电脑 |
+| Pet panel › 剪贴板 | 胶囊 › 剪贴板 |
+| Pet panel › 打字统计 | 键盘's settings › 打字统计 (with the Buffer on) |
+| Pet panel › emoji, Insert all, Clear Buffer, paste, keyboard picker | 键盘's settings › 更多操作 |
+| Picking a clipboard entry or a received text: always into the Buffer | into the Buffer while it is on, into the app while it is off; the other one in the held item's menu |
 
 - A panel covers the key surface and has a **ribbon**: a 44 dp column of icons at the
   left, the selected one highlighted, each with a description for TalkBack, and the
   content to its right. A host's own settings, where it has any, is a gear pinned at
   the bottom of the column ([KeyboardRibbon](app/src/main/java/org/scholay/rimes/android/KeyboardRibbon.java)).
-  The selected entry, or 键盘, closes a panel. A Buffer that was opened only for a panel
-  and left empty is closed with it.
 - The keyboard's settings have the pages 宠物与皮肤, 键位与方案, 打字统计 and 更多操作
   (emoji, Insert all, Clear Buffer, paste the clipboard into Buffer, the system keyboard picker).
-- While a panel of 键盘, 胶囊 or 信箱 is open over an open Buffer, the Buffer's lower row
-  is hidden and the panel has its height.
-- Buffer keeps the keys. Its tools are a column that the user unfolds and folds away; it
+- While a panel of 键盘, 胶囊 or 信箱 is open under a Buffer that is on, the Buffer's lower
+  row is hidden and the panel has its height.
+- The Buffer's tools exist only while the Buffer is on and the lower area is the keys.
+  They are a column that the user unfolds and folds away; it
   starts folded away, the choice is stored (`buffer_tools_open_v1`), and nothing but a tap
   changes it. Folded away, the keys have the whole width and a button at the left of the
   Buffer's lower row shows the tool in use: a tap unfolds the column, a hold opens that
@@ -196,7 +231,8 @@ with the pet at its left and the mark of the Buffer at its right.
   A tap picks a tool; holding a tool opens its settings in the place of the keys, with the
   column still beside them; the gear opens and closes the settings of the tool in use, or
   of all tools while the Buffer is plain. The keys are laid out in the width that is left,
-  every row in proportion, and 键盘 gives them the whole width back. With a chord layout
+  every row in proportion (26 keys at 393 dp: 38.3 dp a key folded, 33.7 dp unfolded; at
+  360 dp: 35.0 and 30.8 dp). With a chord layout
   the column stands beside the chord keys; the row of 123, Shift, Space, 中/英 and Return
   below them keeps the whole width. The tool last used is stored (`buffer_tool_v1`, its
   name only) and returns with the Buffer, also after the keyboard's process ended.
@@ -276,7 +312,7 @@ independent of their hit areas. Nine-key Return spans two visible rows (98 / 69 
   press feedback, natural widths and horizontal scrolling. With no composition,
   candidates or held chord, this row shows the four entries, each with its picture and
   its name. The Buffer plugin shortcuts (翻译, 快问, 润色, 作诗 and 画画 by default) are
-  the icons of the column beside the keys while 缓冲区 is selected.
+  the icons of the column beside the keys while the Buffer is on.
   A tap selects the plugin; 缓冲区, at the top of the column, returns to ordinary
   Buffer. Long-press opens its settings; switching keeps source blocks intact.
   Translation defaults to the bundled local Chinese–English dictionary. Configure

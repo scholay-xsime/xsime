@@ -199,8 +199,8 @@ class DevicesContract extends UserAccountContract {
         String buffered() { AtomicReference<String> text=new AtomicReference<>(); instrumentation.runOnMainSync(() -> text.set(buffer().text())); return text.get(); }
         void delete() { instrumentation.runOnMainSync(() -> { try { java.lang.reflect.Method delete=RimesInputMethodService.class.getDeclaredMethod("delete"); delete.setAccessible(true); delete.invoke(service); } catch(ReflectiveOperationException impossible) { throw new AssertionError(impossible); } }); instrumentation.waitForIdleSync(); }
         private int letters;
-        /** Puts a text into the Buffer the way a user can: from 信箱. */
-        void write(String text) throws Exception { account().receive(letter("w"+System.nanoTime()+letters++,text,"")); press("keyboard.entry.mailbox"); until("the text in the list",() -> keyText("keyboard.devices").contains(text)); press("keyboard.devices.text"); until("in the Buffer",() -> buffered().endsWith(text)); }
+        /** Puts a text into the Buffer the way a user can: from 信箱, with the Buffer on. */
+        void write(String text) throws Exception { account().receive(letter("w"+System.nanoTime()+letters++,text,"")); if(!selected("keyboard.entry.buffer")) { press("keyboard.entry.buffer"); until("the Buffer on",() -> selected("keyboard.entry.buffer")); } press("keyboard.entry.mailbox"); until("the text in the list",() -> keyText("keyboard.devices").contains(text)); press("keyboard.devices.text"); until("in the Buffer",() -> buffered().endsWith(text)); }
         void plane() { press("发送到“书房的电脑”"); }
     }
     private PracticeComputer sender(PracticeSite site) throws Exception { UserAccount account=fresh(site); signIn(account); until("a device",() -> site.record!=null && account.devices().loaded && account.devices().signedIn); show(account); keyboardUp(); SystemClock.sleep(1000); return new PracticeComputer(); }
@@ -273,9 +273,9 @@ class DevicesContract extends UserAccountContract {
             press("keyboard.settings.item.more"); until("the page of actions",() -> selected("keyboard.settings.item.more") && key(context.getString(R.string.switch_keyboard))!=null); picture("16-keyboard-settings-more");
             check(key("keyboard.action.inbox")==null && key("keyboard.action.send")==null && key(context.getString(R.string.clipboard_history))==null,"信箱, sending and the clipboard have left the settings");
             press("keyboard.entry.keyboard"); until("back at the keys",() -> key("keyboard.settings")==null && key("q")!=null && selected("keyboard.entry.keyboard"));
-            // 缓冲区 keeps the keys and puts its tools in a column beside them.
-            int full=key("q").getWidth();
-            press("keyboard.entry.buffer"); until("the Buffer",() -> selected("keyboard.entry.buffer") && key("q")!=null && (key("keyboard.buffer.tool")!=null || key("keyboard.tools")!=null));
+            // 缓冲区 is a switch: on, the Buffer stands above the keys, and the place below stays 键盘.
+            int full=key("q").getWidth(); check(!selected("keyboard.entry.buffer") && key("keyboard.pet.buffer")==null,"the Buffer starts off");
+            press("keyboard.entry.buffer"); until("the Buffer",() -> selected("keyboard.entry.buffer") && selected("keyboard.entry.keyboard") && key("q")!=null && (key("keyboard.buffer.tool")!=null || key("keyboard.tools")!=null));
             // The column of tools is folded away until the user unfolds it; an earlier run may have left it unfolded.
             if(key("keyboard.tools")!=null) press("keyboard.tools.item.collapse");
             until("the folded column",() -> key("keyboard.tools")==null && key("缓冲区工具：缓冲区")!=null && key("q").getWidth()==full); picture("16-keyboard-buffer-folded");
@@ -287,30 +287,59 @@ class DevicesContract extends UserAccountContract {
             for(String letter:new String[]{"q","p","m"}) check(touched(letter),"the finger finds "+letter+" beside the column");
             until("letters are being written",() -> key("keyboard.entries")==null); press(context.getString(R.string.backspace)); press(context.getString(R.string.backspace)); press(context.getString(R.string.backspace));
             until("the letters are gone",() -> key("keyboard.entries")!=null && selected("keyboard.entry.buffer"));
-            press("缓冲区插件：翻译"); until("the tool in use",() -> selected("keyboard.tools.item.translate") && !selected("keyboard.tools.item.")); picture("16-keyboard-buffer-tool");
-            press("keyboard.entry.keyboard"); until("plain typing",() -> selected("keyboard.entry.keyboard") && key("keyboard.tools")==null && key("q").getWidth()==full);
+            press("缓冲区插件：翻译"); until("the tool in use",() -> selected("keyboard.tools.item.translate") && !selected("keyboard.tools.item.") && key("keyboard.tools")!=null); picture("16-keyboard-buffer-tool");
+            press("keyboard.entry.buffer"); until("the Buffer off",() -> !selected("keyboard.entry.buffer") && selected("keyboard.entry.keyboard") && key("keyboard.tools")==null && key("q").getWidth()==full);
             press("keyboard.entry.buffer"); until("the tool is remembered",() -> selected("keyboard.entry.buffer") && selected("keyboard.tools.item.translate"));
             hold("缓冲区插件：作诗");
             until("the settings of a tool",() -> key("keyboard.plugin")!=null && selected("keyboard.tools.item.poem") && selected("keyboard.tools.settings") && selected("keyboard.entry.buffer")); picture("16-keyboard-plugin-settings");
             press("keyboard.tools.settings"); until("the keys again",() -> key("keyboard.plugin")==null && key("q")!=null && selected("keyboard.tools.item.poem"));
-            press("keyboard.entry.capsule"); until("a panel over the Buffer",() -> key("keyboard.capsule")!=null && key("keyboard.tools")==null); press("keyboard.entry.buffer"); until("back in the Buffer",() -> key("keyboard.capsule")==null && key("keyboard.tools")!=null && key("q")!=null);
+            // A panel over a Buffer that is on: the Buffer stays, the column and the Buffer's lower row make room.
+            press("keyboard.entry.capsule"); until("a panel under the Buffer",() -> key("keyboard.capsule")!=null && key("keyboard.tools")==null && selected("keyboard.entry.capsule") && selected("keyboard.entry.buffer") && key("keyboard.pet.buffer")!=null); picture("18-keyboard-capsule-buffer");
+            press("keyboard.entry.keyboard"); until("back at the keys",() -> key("keyboard.capsule")==null && key("keyboard.tools")!=null && key("q")!=null && selected("keyboard.entry.buffer") && selected("keyboard.entry.keyboard"));
             press("keyboard.tools.item."); until("the plain Buffer",() -> selected("keyboard.tools.item."));
             press("keyboard.tools.item.collapse"); until("folded away again",() -> key("keyboard.tools")==null && key("keyboard.buffer.tool")!=null && key("q").getWidth()==full);
-            press("keyboard.entry.keyboard"); until("plain typing again",() -> key("keyboard.plugin")==null && selected("keyboard.entry.keyboard") && key("keyboard.tools")==null && key("q")!=null); check(written().isEmpty(),"choosing where types nothing");
+            press("keyboard.entry.buffer"); until("plain typing again",() -> !selected("keyboard.entry.buffer") && key("keyboard.pet.buffer")==null && selected("keyboard.entry.keyboard") && key("q")!=null); check(written().isEmpty(),"choosing where types nothing");
             until("the dot on 信箱",() -> unread(1)); picture("17-keyboard-unread"); check(written().isEmpty(),"a text that comes is not typed");
+            // 信箱 with the Buffer off: the panel brings no Buffer with it.
             press("keyboard.entry.mailbox"); until("the texts",() -> keyText("keyboard.devices").contains("从电脑来的一句话")); until("seen",() -> account.inbox().unread()==0); picture("18-keyboard-inbox"); check(written().isEmpty(),"nor when the list is open");
             until("the dot is gone",() -> !unread(1)); check(selected("keyboard.entry.mailbox") && !selected("keyboard.entry.keyboard") && selected("keyboard.mailbox.item.inbox"),"信箱 is selected, on the page 收件");
+            check(!selected("keyboard.entry.buffer") && key("keyboard.pet.buffer")==null,"opening 信箱 does not turn the Buffer on");
             // The ribbon: the computers, of which there is none yet, and back.
             press("keyboard.mailbox.item.computers"); until("the page 电脑",() -> selected("keyboard.mailbox.item.computers") && !keyText("keyboard.devices.note").isEmpty()); picture("18-keyboard-computers-none"); check(key("keyboard.devices.text")==null && key("keyboard.devices.computer")==null,"no computer is paired: the page says what to do");
             press("keyboard.mailbox.item.inbox"); until("the texts again",() -> selected("keyboard.mailbox.item.inbox") && keyText("keyboard.devices").contains("从电脑来的一句话"));
-            // The selected entry closes its panel, and the user is where they were: plain typing.
-            press("keyboard.entry.mailbox"); until("closed by its entry",() -> key("keyboard.devices")==null && selected("keyboard.entry.keyboard")); check(key("keyboard.pet.buffer")==null,"a Buffer that was opened for the panel and left empty is closed again");
-            press("keyboard.entry.capsule"); until("胶囊",() -> selected("keyboard.entry.capsule") && selected("keyboard.capsule.item.clipboard")); picture("18-keyboard-capsule"); check(keyText("keyboard.capsule").contains(context.getString(R.string.clipboard_collect)),"the clipboard is the page of 胶囊");
+            // The selected place closes its panel: back to 键盘, the Buffer as it was.
+            press("keyboard.entry.mailbox"); until("closed by its entry",() -> key("keyboard.devices")==null && selected("keyboard.entry.keyboard")); check(!selected("keyboard.entry.buffer") && key("keyboard.pet.buffer")==null,"the Buffer is as it was: off");
+            press("keyboard.entry.capsule"); until("胶囊",() -> selected("keyboard.entry.capsule") && selected("keyboard.capsule.item.clipboard")); picture("18-keyboard-capsule"); check(keyText("keyboard.capsule").contains(context.getString(R.string.clipboard_collect)) && !selected("keyboard.entry.buffer"),"the clipboard is the page of 胶囊, without the Buffer");
             press("keyboard.entry.keyboard"); until("键盘 closes it",() -> key("keyboard.capsule")==null && selected("keyboard.entry.keyboard") && key("keyboard.pet.buffer")==null); check(written().isEmpty(),"none of this typed anything");
-            press("keyboard.entry.mailbox"); until("the texts",() -> keyText("keyboard.devices").contains("从电脑来的一句话"));
-            press("keyboard.devices.text"); until("the list is closed",() -> key("keyboard.devices")==null); check(written().isEmpty(),"picking it only fills the Buffer"); picture("19-keyboard-picked");
+            // A held text offers the other thing to do with it, and deleting it. With the Buffer off the other thing is the Buffer, which it turns on.
+            String add=context.getString(R.string.clipboard_insert),commit=context.getString(R.string.item_commit),text="从电脑来的一句话";
+            press("keyboard.entry.mailbox"); until("the texts",() -> keyText("keyboard.devices").contains(text)); check(String.valueOf(key("keyboard.devices.text").getContentDescription()).contains(commit),"without the Buffer a tap is said to put the text into the app");
+            hold("keyboard.devices.text"); until("the menu",() -> key("keyboard.item.menu")!=null && key(add)!=null && key(context.getString(R.string.item_delete))!=null); picture("19-keyboard-item-menu");
+            press("keyboard.item.menu.other"); until("the list is closed",() -> key("keyboard.devices")==null && key("keyboard.item.menu")==null && selected("keyboard.entry.buffer") && selected("keyboard.entry.keyboard")); check(written().isEmpty(),"加入缓冲区 turns the Buffer on and only fills it"); picture("19-keyboard-picked");
             // No computer to send to: the plane key inserts, as it always did.
-            press(context.getString(R.string.insert_next)); until("now it is in the field",() -> written().equals("从电脑来的一句话")); check(account.devices().transfers.isEmpty(),"and nothing was sent");
+            press(context.getString(R.string.insert_next)); until("now it is in the field",() -> written().equals(text)); check(account.devices().transfers.isEmpty(),"and nothing was sent");
+            // With the Buffer on a tap adds the text to it, and the menu offers the app.
+            if(!selected("keyboard.entry.buffer")) { press("keyboard.entry.buffer"); until("the Buffer on",() -> selected("keyboard.entry.buffer")); }
+            press("keyboard.entry.mailbox"); until("the texts",() -> keyText("keyboard.devices").contains(text) && String.valueOf(key("keyboard.devices.text").getContentDescription()).contains(add));
+            hold("keyboard.devices.text"); until("the menu",() -> key("keyboard.item.menu")!=null && key(commit)!=null);
+            press("keyboard.item.menu.other"); until("straight into the app",() -> written().equals(text+text) && key("keyboard.devices")==null); check(selected("keyboard.entry.buffer") && key(context.getString(R.string.insert_next))!=null && !key(context.getString(R.string.insert_next)).isEnabled(),"直接上屏 leaves the Buffer on and adds nothing to it");
+            press("keyboard.entry.mailbox"); until("the texts",() -> keyText("keyboard.devices").contains(text)); press("keyboard.devices.text");
+            until("added to the Buffer",() -> key("keyboard.devices")==null && key(context.getString(R.string.insert_next))!=null && key(context.getString(R.string.insert_next)).isEnabled()); check(written().equals(text+text),"with the Buffer on a tap goes into the Buffer and not into the app");
+            press(context.getString(R.string.backspace)); until("the Buffer is empty",() -> !key(context.getString(R.string.insert_next)).isEnabled());
+            // With the Buffer off a tap puts the text into the app, once, and into nothing else.
+            press("keyboard.entry.buffer"); until("the Buffer off",() -> !selected("keyboard.entry.buffer") && key("keyboard.pet.buffer")==null);
+            press("keyboard.entry.mailbox"); until("the texts",() -> keyText("keyboard.devices").contains(text)); press("keyboard.devices.text");
+            until("into the app",() -> written().equals(text+text+text) && key("keyboard.devices")==null && selected("keyboard.entry.keyboard")); SystemClock.sleep(400); check(written().equals(text+text+text) && !selected("keyboard.entry.buffer") && key("keyboard.pet.buffer")==null,"exactly once, and the Buffer stays off and empty");
+            // 胶囊 does the same with what the user collected.
+            String kept="剪贴板里的话"; instrumentation.runOnMainSync(() -> context.getSystemService(android.content.ClipboardManager.class).setPrimaryClip(android.content.ClipData.newPlainText("",kept)));
+            press("keyboard.entry.capsule"); until("胶囊",() -> selected("keyboard.capsule.item.clipboard")); press(context.getString(R.string.clipboard_collect)); until("collected",() -> key("keyboard.clipboard.entry")!=null && keyText("keyboard.capsule").contains(kept)); picture("18-keyboard-capsule-entry");
+            press("keyboard.clipboard.entry"); until("into the app",() -> written().equals(text+text+text+kept) && key("keyboard.capsule")==null); check(!selected("keyboard.entry.buffer"),"the Buffer stays off");
+            press("keyboard.entry.buffer"); until("the Buffer on",() -> selected("keyboard.entry.buffer")); press("keyboard.entry.capsule"); until("the entry",() -> key("keyboard.clipboard.entry")!=null); press("keyboard.clipboard.entry");
+            until("added to the Buffer",() -> key("keyboard.capsule")==null && key(context.getString(R.string.insert_next)).isEnabled()); check(written().equals(text+text+text+kept),"with the Buffer on it goes into the Buffer");
+            press(context.getString(R.string.backspace)); until("the Buffer is empty",() -> !key(context.getString(R.string.insert_next)).isEnabled());
+            press("keyboard.entry.capsule"); until("the entry",() -> key("keyboard.clipboard.entry")!=null); press(context.getString(R.string.clipboard_delete)); until("deleted",() -> key("keyboard.clipboard.entry")==null);
+            press("keyboard.entry.keyboard"); until("the keys",() -> key("keyboard.capsule")==null && key("q")!=null); press("keyboard.entry.buffer"); until("the Buffer off",() -> !selected("keyboard.entry.buffer"));
+            instrumentation.runOnMainSync(() -> context.getSystemService(android.content.ClipboardManager.class).clearPrimaryClip());
             // The service hangs. Every key goes on.
             CountDownLatch hold=new CountDownLatch(1); site.hold=hold; account.refreshDevices(); SystemClock.sleep(200); openInbox(); check(EngineWorker.QUEUE.submit(() -> true).get(2,TimeUnit.SECONDS),"typing goes on while the service does not answer"); press("keyboard.devices.close"); hold.countDown(); site.hold=null;
         } catch(AssertionError failed) { picture("failed"); throw failed; } finally { UserAccount open=UserAccount.of(context); finish(open); }
