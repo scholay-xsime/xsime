@@ -1233,14 +1233,16 @@ final class TestDevice: @unchecked Sendable {
     let link: DeviceLink
     let platform: DevicePlatform
     let name: String
+    let clipboard: DeviceClipboardSource?
     private let pace: TimeInterval
 
-    convenience init(_ cloud: MemoryDeviceCloud, _ platform: DevicePlatform, _ name: String, settings: [String: SyncedSettingValue] = [:]) {
-        self.init(TestConnection(cloud.signIn()), platform, name, settings: settings)
+    convenience init(_ cloud: MemoryDeviceCloud, _ platform: DevicePlatform, _ name: String, settings: [String: SyncedSettingValue] = [:],
+                     clipboard: DeviceClipboardSource? = nil, pace: TimeInterval = 0.03) {
+        self.init(TestConnection(cloud.signIn()), platform, name, settings: settings, clipboard: clipboard, pace: pace)
     }
 
     init(_ connection: TestConnection, _ platform: DevicePlatform, _ name: String, settings: [String: SyncedSettingValue] = [:], storage: DeviceLinkStorage? = nil,
-         backgroundTime: BackgroundTime = .unlimited, clock: TestClock = TestClock(), pace: TimeInterval = 0.03) {
+         backgroundTime: BackgroundTime = .unlimited, clock: TestClock = TestClock(), clipboard: DeviceClipboardSource? = nil, pace: TimeInterval = 0.03) {
         self.connection = connection
         self.storage = storage ?? DeviceLinkStorage(secrets: MemoryDeviceSecretStore(),
                                                     directory: FileManager.default.temporaryDirectory.appendingPathComponent("rimes-device-tests-" + UUID().uuidString))
@@ -1251,8 +1253,9 @@ final class TestDevice: @unchecked Sendable {
         self.platform = platform
         self.name = name
         self.pace = pace
-        link = DeviceLink(cloud: connection, storage: self.storage, platform: platform, name: name, inbox: inbox, settings: self.settings, backgroundTime: backgroundTime,
-                          pace: pace, now: { clock.now })
+        self.clipboard = clipboard
+        link = DeviceLink(cloud: connection, storage: self.storage, platform: platform, name: name, inbox: inbox, settings: self.settings, clipboard: clipboard,
+                          backgroundTime: backgroundTime, pace: pace, now: { clock.now })
     }
 
     private init(_ other: TestDevice, connection: TestConnection, inbox: TestInbox) {
@@ -1265,7 +1268,9 @@ final class TestDevice: @unchecked Sendable {
         platform = other.platform
         name = other.name
         pace = other.pace
-        link = DeviceLink(cloud: connection, storage: storage, platform: platform, name: name, inbox: inbox, settings: settings, pace: pace, now: { [clock] in clock.now })
+        clipboard = other.clipboard
+        link = DeviceLink(cloud: connection, storage: storage, platform: platform, name: name, inbox: inbox, settings: settings, clipboard: clipboard, pace: pace,
+                          now: { [clock] in clock.now })
     }
 
     /// The app after a restart: same sign-in, same storage, nothing in memory.

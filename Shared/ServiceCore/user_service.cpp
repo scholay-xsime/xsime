@@ -14,17 +14,36 @@ std::shared_ptr<ServiceAccount> MakeAccount(const UserServiceParts& parts) {
     options.now = parts.now;
     return std::make_shared<ServiceAccount>(parts.secrets, parts.transport, options);
 }
+
+/// Where the address of the user's own server is kept. There is no such file for the official service.
+std::filesystem::path AddressFile(const std::filesystem::path& folder) { return folder / "server-address"; }
+
+/// The service a sign-in goes to. A file that cannot be read, or that holds no address, is the
+/// official service: the page shows that, and the user sets the address again.
+std::string Address(const UserServiceParts& parts) {
+    if (parts.address) return *parts.address;
+    try {
+        if (const auto kept = ReadPrivateFile(AddressFile(parts.folder))) return service_address::Normalize(std::string(kept->begin(), kept->end()));
+    } catch (const SystemError&) {
+    } catch (const ServiceError&) {
+    }
+    return parts.official;
+}
 } // namespace
 
 UserService::UserService(UserServiceParts parts)
     : devices_folder_(parts.folder / "devices"), account_(MakeAccount(parts)),
       devices_(std::make_unique<DeviceLink>(std::make_shared<SiteDeviceCloud>(account_, parts.now), DeviceStorage(parts.device_secrets, devices_folder_, parts.machine), parts.platform,
                                             parts.device_name, parts.inbox, parts.settings, parts.pace, parts.now)),
-      page_(std::make_unique<ServiceAccountModel>(account_, parts.address, parts.device_name,
+      page_(std::make_unique<ServiceAccountModel>(account_, Address(parts), parts.device_name,
                                                   ServiceAccountListener{[this] { Changed(); },
                                                                          // Signed out by the user, or the account is gone. What belonged to it here goes as well.
-                                                                         [this] { devices_->SignedOut(); }},
-                                                  parts.now)) {
+                                                                         [this] { devices_->SignedOut(); },
+                                                                         [file = AddressFile(parts.folder)](const std::optional<std::string>& address) {
+                                                                             if (address) WritePrivateFile(file, *address);
+                                                                             else RemoveFile(file);
+                                                                         }},
+                                                  parts.now, parts.official, parts.plain_http)) {
     teller_ = std::thread([this] { Tell(); });
     follower_ = std::thread([this] { Follow(); });
     devices_->Observe([this](const DeviceLinkState&) { Changed(); });

@@ -28,6 +28,7 @@ add_library(XsimeServiceCore STATIC
     qr_code.cpp
     service_account.cpp
     service_account_model.cpp
+    service_address.cpp
     service_ai.cpp
     service_bridge.cpp
     service_client.cpp

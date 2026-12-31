@@ -21,6 +21,7 @@ final class MailboxWindowController: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     private var contentController: MailboxWorkspaceViewController?
     private var appearanceObserver: NSObjectProtocol?
+    private var hostSwitcher: HostSwitcherView?
 
     deinit {
         if let appearanceObserver {
@@ -72,6 +73,17 @@ final class MailboxWindowController: NSObject, NSWindowDelegate {
         }
     }
 
+    /// For `host-family-smoke`: the window as built, without presenting it.
+    func hostFamilyWindowForSmoke() -> (window: NSWindow, switcher: HostSwitcherView, rail: HostRailView)? {
+        if window == nil { build() }
+        applyAppearance()
+        contentController?.show(selecting: nil)
+        guard let window, let hostSwitcher, let rail = contentController?.navigationRailForSmoke else {
+            return nil
+        }
+        return (window, hostSwitcher, rail)
+    }
+
     func windowDidBecomeKey(_ notification: Notification) {
         contentController?.windowBecameKey()
     }
@@ -92,7 +104,8 @@ final class MailboxWindowController: NSObject, NSWindowDelegate {
             backing: .buffered,
             defer: false
         )
-        win.title = "\(ProductBrand.name) Mailbox"
+        win.title = "\(ProductBrand.name) \(HostNames.mailbox)"
+        hostSwitcher = HostSwitcherView.install(in: win, current: .mailbox, palette: { .mailbox })
         win.isReleasedWhenClosed = false
         win.contentMinSize = MailboxUI.minimumSize
         win.appearance = RimeUI.appKitAppearance
@@ -126,6 +139,7 @@ final class MailboxWindowController: NSObject, NSWindowDelegate {
     private func applyAppearance() {
         window?.appearance = RimeUI.appKitAppearance
         contentController?.applyAppearance()
+        hostSwitcher?.refreshAppearance()
     }
 }
 

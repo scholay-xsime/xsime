@@ -307,10 +307,12 @@ extension DeviceLink {
     /// `name` is what the system calls the device. `inbox` takes received texts, and `settings`
     /// reads and changes the settings that sync; a process that has no part in one leaves it out.
     /// `backgroundTime` is for a process that the system may suspend: while this holds the lock on
-    /// what is stored, it must not be.
+    /// what is stored, it must not be. `clipboard` is this computer's clipboard for the phones
+    /// of its user; without one, a phone that asks is told that this device gives nothing.
     public init(account: ServiceAccount, storage: DeviceLinkStorage, platform: DevicePlatform, name: String,
-                inbox: DeviceTextInbox? = nil, settings: SyncedSettingsSource? = nil, backgroundTime: BackgroundTime = .unlimited) {
+                inbox: DeviceTextInbox? = nil, settings: SyncedSettingsSource? = nil, clipboard: DeviceClipboardSource? = nil,
+                backgroundTime: BackgroundTime = .unlimited) {
         self.init(cloud: SiteDeviceCloud(account: account), storage: storage, platform: platform, name: name, inbox: inbox, settings: settings,
-                  backgroundTime: backgroundTime)
+                  clipboard: clipboard, backgroundTime: backgroundTime)
     }
 }

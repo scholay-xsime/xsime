@@ -11,6 +11,8 @@ struct AccountQuestion: Equatable {
     var cancel: String? = "取消"
     /// A text to change, for a question that asks for one.
     var field: String?
+    /// What an empty field shows.
+    var placeholder: String?
 }
 
 @MainActor
@@ -31,6 +33,18 @@ extension MacAccount {
             guard await ask(AccountQuestion(title: "退出登录？", text: AccountPage.signOutConsequences, action: "退出登录")) != nil else { return }
             await signOut()
         case .deleteAccount: break
+        case .changeServer:
+            let signedIn = account.phase == .signedIn
+            let question = AccountQuestion(
+                title: ServiceText.serverTitle(chinese: true),
+                text: ServiceText.serverNote(chinese: true) + (signedIn ? "\n\n" + ServiceText.serverChangeWarning(chinese: true) : ""),
+                action: ServiceText.serverSave(chinese: true), field: account.isOfficial ? "" : address, placeholder: ServiceText.serverPlaceholder())
+            guard let typed = await ask(question) else { return }
+            guard await account.useServer(typed) else {
+                guard let error = account.error else { return }
+                account.clearError()
+                return await tell("没有更改", ServiceText.message(for: error, chinese: true), ask)
+            }
 
         case .useBuiltInAI: useBuiltInAI()
         case .showPrivacyNotice: if let page = account.privacyPage { _ = open(page) }
@@ -66,6 +80,9 @@ extension MacAccount {
             guard await ask(question) != nil else { return }
             await link.remove(device)
         case .showProtection: await tell("文字怎样保护", DeviceLinkText.protection(chinese: true), ask)
+        case .setClipboardFetch(let isOn):
+            objectWillChange.send()
+            clipboardFetch.isAllowed = isOn
 
         case .setSync(let isOn): await link.setSync(isOn)
         case .explainSync: await tell("怎样同步和保护", DeviceLinkText.syncExplanation(chinese: true), ask)

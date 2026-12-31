@@ -364,7 +364,8 @@ extension DeviceLink {
     /// A device over a service in memory. Two of them on one `cloud` are two devices of one
     /// account and work with each other for real, down to the encryption. Nothing is kept.
     public static func inMemory(_ cloud: MemoryDeviceCloud, platform: DevicePlatform, name: String,
-                                inbox: DeviceTextInbox? = nil, settings: SyncedSettingsSource? = nil) -> DeviceLink {
-        DeviceLink(cloud: cloud.signIn(), storage: .temporary(), platform: platform, name: name, inbox: inbox, settings: settings, pace: 0.2)
+                                inbox: DeviceTextInbox? = nil, settings: SyncedSettingsSource? = nil,
+                                clipboard: DeviceClipboardSource? = nil) -> DeviceLink {
+        DeviceLink(cloud: cloud.signIn(), storage: .temporary(), platform: platform, name: name, inbox: inbox, settings: settings, clipboard: clipboard, pace: 0.2)
     }
 }

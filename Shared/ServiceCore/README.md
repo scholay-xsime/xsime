@@ -50,6 +50,31 @@ if (user.WasUsed()) user.Start();
 - Call `devices().SettingsChanged()` after the user changed one of them, and
   `devices().InboxHasRoom()` after `Later` was returned for want of room.
 
+## The server address (服务器地址)
+
+The official service is the default. A user who runs a server of their own sets its address on
+the account page; the rule for what may be typed is `docs/protocols/service-address.md`, the
+same on every platform (`service_address.hpp`, held to `vectors/service-address-v1.json`).
+
+- Leave `parts.address` unset. The core then keeps the user's choice in `folder` and reads it at
+  the next start. Set it only for a test's practice service, which wins over the choice.
+- The page shows `page().state().address` with `service_text::ServerValue`, and changes it with
+  `page().UseServer(text)`: an empty text is the official service. It signs out first, at the
+  service the user was signed in at, and this device stops being one of that account's. It may
+  block like a sign-out; when it returns false, `state().error` says why (`address_needs_https` where the platform's `plain_http` takes less than the rule, `invalid_address` is
+  worded as `service_text::ServerInvalid`) and the address is as it was.
+- Ask first while someone is signed in: `service_text::ServerChangeWarning`.
+- `page().IsOfficial()` is false on a server of the user's own. There `page().Membership()` is
+  always nothing, so no membership is shown or asked for, and the card that invites to sign in
+  says `service_text::OwnServerPitch` and `service_text::SignedOutNote(chinese, address)` in
+  place of the sentences about 犀术AI and members. What the account may do still comes from the
+  server's answer alone.
+- Nor is there 犀术AI there: the server is not asked for it, `state().ai`, `ai_allowance` and
+  `ai_model` stay empty and `state().Improvement()` is nothing, whatever the server answers. A
+  page that draws from these needs no check of its own.
+- Plain HTTP is taken only for this machine and the user's own network, so a browser that is
+  handed the sign-in page must not refuse `http://` outright.
+
 ## Rules
 
 1. **Nothing on the thread that draws or types.** Every call may wait for the network. Only
@@ -176,6 +201,7 @@ and the activity for `xsime://sign-in` calls `answer`.
 | `answer` | `address` | whether a sign-in waited for it; at once |
 | `cancelSignIn`, `clearError` | | at once |
 | `signOut`, `confirmDeletedOnSite`, `forgetConversations` | | |
+| `useServer` | `address` (left out or empty: the official service) | whether that is the address now; if not, see `account.error` |
 | `deleteAccount` / `setImprovement` | `password` / `on` | whether it was done; if not, see `account.error` |
 | `ask` | `source`, `instruction`, `chat`, `thinking` (`off`, `minimal`, `low`, `medium`, `high`, `auto`) | the answer; takes a `Progress` and a `Cancellation` |
 | `wasUsed`, `start`, `stop`, `look`, `refresh` | | |

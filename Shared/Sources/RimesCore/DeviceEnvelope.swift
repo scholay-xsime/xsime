@@ -70,6 +70,10 @@ enum DeviceMessage: Equatable, Sendable {
     case deviceRemoved(DeviceID, rotates: Bool)
     case syncKeyRequest(keyID: Data)
     case syncKey(DeviceSyncKeyGrant)
+    /// A phone asks a computer for the text on its clipboard: docs/architecture/clipboard-fetch.md.
+    /// The request's number is that of its envelope.
+    case clipboardRequest(limit: Int)
+    case clipboardResponse(request: Data, DeviceClipboardAnswer)
 
     /// Whether this is the content of a receipt, well formed or not. A receipt is never answered:
     /// two versions that do not understand each other would go on for ever.
@@ -116,6 +120,15 @@ enum DeviceMessage: Equatable, Sendable {
             }
             writer.integer(UInt8(grant.removed.count))
             grant.removed.forEach { writer.raw($0.bytes) }
+        case .clipboardRequest(let limit):
+            guard (1...DeviceClipboard.maximumItems).contains(limit) else { throw DeviceProtocolError.badContent }
+            writer.integer(UInt8(7))
+            writer.integer(UInt8(limit))
+        case .clipboardResponse(let request, let answer):
+            guard request.count == DeviceEnvelope.idLength else { throw DeviceProtocolError.badContent }
+            writer.integer(UInt8(8))
+            writer.raw(request)
+            try answer.write(to: &writer)
         }
         writer.fill(to: Self.block)
         return writer.data
@@ -166,6 +179,13 @@ enum DeviceMessage: Equatable, Sendable {
                     removed.append(device)
                 }
                 self = .syncKey(.init(key: key, versions: versions, removed: removed))
+            case 7:
+                let limit = Int(try reader.integer(UInt8.self))
+                guard (1...DeviceClipboard.maximumItems).contains(limit) else { throw DeviceProtocolError.badContent }
+                self = .clipboardRequest(limit: limit)
+            case 8:
+                let request = try reader.raw(DeviceEnvelope.idLength)
+                self = .clipboardResponse(request: request, try DeviceClipboardAnswer(reading: &reader))
             default:
                 throw DeviceProtocolError.unsupportedContent
             }

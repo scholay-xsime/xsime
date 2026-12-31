@@ -154,12 +154,12 @@ enum AITextGenerationPlanError: LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
-        case .emptySource: return "Buffer 没有可生成的内容"
+        case .emptySource: return "缓冲区没有可生成的内容"
         case .sourceTooLarge: return "生成来源超过大小限制"
         case .unreviewedPluginContent: return "请先审阅插件内容"
         case .invalidModel: return "模型名称无效"
         case .promptTooLarge: return "会话上下文超过大小限制"
-        case .invalidConversation: return "Mailbox 会话内容无效"
+        case .invalidConversation: return "信箱会话内容无效"
         }
     }
 }

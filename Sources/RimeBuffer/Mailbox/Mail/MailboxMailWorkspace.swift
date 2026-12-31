@@ -350,8 +350,8 @@ final class MailboxMailWorkspace: NSViewController, NSSearchFieldDelegate, NSTex
             [add, write].forEach(toolbar.addArrangedSubview)
             let unread = store.unreadCount
             setDetail(placeholder(symbol: "envelope.open", title: "选择一封邮件",
-                text: unread > 0 ? "左侧有 \(unread) 封未读邮件。阅读时可以回复，或把内容「加入 Buffer」。"
-                    : "阅读时可以回复，或把内容「加入 Buffer」。点左上角的铅笔写新邮件。"))
+                text: unread > 0 ? "左侧有 \(unread) 封未读邮件。阅读时可以回复，或把内容「加入缓冲区」。"
+                    : "阅读时可以回复，或把内容「加入缓冲区」。点左上角的铅笔写新邮件。"))
             return
         }
         let account = store.account(message.accountID)
@@ -403,10 +403,10 @@ final class MailboxMailWorkspace: NSViewController, NSSearchFieldDelegate, NSTex
 
         let reply = MailboxActionButton("回复", symbol: "arrowshape.turn.up.left") { [weak self] in self?.compose(message) }
         let quote = "\(message.fromName)：\(message.subject)\n\n\(body.text)"
-        let stage = MailboxActionButton("加入 Buffer", symbol: "text.badge.plus") { [weak self] in
+        let stage = MailboxActionButton("加入缓冲区", symbol: "text.badge.plus") { [weak self] in
             guard let self else { return }
             BufferModel.shared.stageExternalSemantic(quote, origin: .plugin(id: self.pluginID))
-            self.feedback.stringValue = "已加入 Buffer，打开 Buffer 后可继续编辑"
+            self.feedback.stringValue = "已加入缓冲区，打开缓冲区后可继续编辑"
         }
         let copy = MailboxActionButton("", symbol: "doc.on.doc") { [weak self] in
             NSPasteboard.general.clearContents(); NSPasteboard.general.setString(body.text, forType: .string)
@@ -514,8 +514,8 @@ final class MailboxMailWorkspace: NSViewController, NSSearchFieldDelegate, NSTex
         }
         sendButton = MailboxActionButton(sending ? "正在发送…" : "发送", symbol: "paperplane.fill") { [weak self] in self?.send() }
         sendButton.emphasized = true; sendButton.isEnabled = !sending
-        let fromBuffer = MailboxActionButton("从 Buffer 带入", symbol: "text.insert") { [weak self] in self?.insertFromBuffer() }
-        fromBuffer.toolTip = "把 Buffer 里的文字插入到正文光标处"
+        let fromBuffer = MailboxActionButton("从缓冲区带入", symbol: "text.insert") { [weak self] in self?.insertFromBuffer() }
+        fromBuffer.toolTip = "把缓冲区里的文字插入到正文光标处"
         let cancel = MailboxActionButton("", symbol: "xmark") { [weak self] in
             guard let self, self.confirmDiscardDraft() else { return }
             self.composing = false; self.refreshUI()
@@ -553,9 +553,9 @@ final class MailboxMailWorkspace: NSViewController, NSSearchFieldDelegate, NSTex
 
     private func insertFromBuffer() {
         let text = BufferModel.shared.stagedText
-        guard !text.isEmpty else { composeFeedback.stringValue = "Buffer 里没有文字"; return }
+        guard !text.isEmpty else { composeFeedback.stringValue = "缓冲区里没有文字"; return }
         composeBody.insertText(text, replacementRange: composeBody.selectedRange())
-        composeFeedback.stringValue = "已插入 Buffer 里的 \(text.count) 个字"
+        composeFeedback.stringValue = "已插入缓冲区里的 \(text.count) 个字"
     }
 
     private func send() {
@@ -654,8 +654,8 @@ final class MailboxMailWorkspace: NSViewController, NSSearchFieldDelegate, NSTex
             icon.addSubview(glyph)
             NSLayoutConstraint.activate([glyph.centerXAnchor.constraint(equalTo: icon.centerXAnchor),
                                          glyph.centerYAnchor.constraint(equalTo: icon.centerYAnchor)])
-            let title = MailboxUI.label("把常用邮箱收进 Mailbox", size: 18, weight: .semibold)
-            let text = MailboxUI.paragraph("用邮箱网页里生成的授权码登录，就能在这里收信、回复，并把邮件内容加入 Buffer。", size: 13)
+            let title = MailboxUI.label("把常用邮箱收进信箱", size: 18, weight: .semibold)
+            let text = MailboxUI.paragraph("用邮箱网页里生成的授权码登录，就能在这里收信、回复，并把邮件内容加入缓冲区。", size: 13)
             rows.append(MailboxUI.stack([MailboxUI.stack([icon, MailboxUI.spacer()], vertical: false), title, text], spacing: 8))
         }
 

@@ -175,6 +175,7 @@ int Run(const std::string& address, const std::filesystem::path& folder, Platfor
     parts.inbox = std::make_shared<Inbox>(folder / "inbox.json");
     parts.settings = settings;
     parts.address = address;
+    parts.official = address; // the stand-in plays the official service
     UserService service(std::move(parts));
     service.Observe([&] { Show(service); });
     SignInPage page([](const std::string& url) {

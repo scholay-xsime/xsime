@@ -57,6 +57,7 @@ struct Program {
       made_parts.platform = Platform::Windows;
       made_parts.device_name = "书房的电脑";
       made_parts.address = "https://svc.test";
+      made_parts.official = "https://svc.test"; // the stand-in plays the official service
       made_parts.pace = 0.03;
       return made_parts;
     };

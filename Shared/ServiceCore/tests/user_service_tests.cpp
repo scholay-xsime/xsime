@@ -23,7 +23,8 @@ struct Program {
         parts.device_name = name;
         parts.inbox = inbox;
         parts.settings = settings;
-        parts.address = "https://svc.test";
+        if (is_address_fixed) parts.address = "https://svc.test";
+        parts.official = "https://svc.test"; // the stand-in plays the official service
         parts.pace = 0.03;
         service = std::make_unique<UserService>(std::move(parts));
     }
@@ -41,6 +42,8 @@ struct Program {
     const std::shared_ptr<MemoryDeviceSecretStore> device_secrets = std::make_shared<MemoryDeviceSecretStore>();
     const std::shared_ptr<TestInbox> inbox = std::make_shared<TestInbox>();
     const std::shared_ptr<TestSettings> settings = std::make_shared<TestSettings>(SettingValues{});
+    /// Off: the service is the one the user set, as in an app.
+    bool is_address_fixed = true;
     /// In place of those two, from the next `Open`.
     std::shared_ptr<ServiceSecretStore> store;
     std::shared_ptr<DeviceSecretStore> device_store;
@@ -73,6 +76,48 @@ TEST(user_service, NothingRunsBeforeAnybodySignsIn) {
     Sleep(0.1);
     CHECK_MSG(devices->paths().empty(), "nothing was asked");
     CHECK_MSG(!program.service->WasUsed(), "and nothing was written");
+}
+
+/// 服务器地址 is kept for the next start, and going there takes the device out of the account
+/// it was in: its keys and what it knew of the other devices are gone.
+TEST(user_service, TheUsersOwnServerIsKept) {
+    const auto devices = std::make_shared<ContractSite>();
+    Program program(devices, Platform::Linux, "书房的电脑");
+    program.is_address_fixed = false;
+    program.Open();
+    CHECK_EQ(program.service->page().state().address, "https://svc.test");
+    program.SignIn();
+    EVENTUALLY(program.service->WasUsed());
+
+    CHECK(!program.service->page().UseServer("http://own.example"));
+    CHECK(program.service->page().state().phase == Phase::SignedIn);
+
+    CHECK(program.service->page().UseServer("https://own.example:8443/"));
+    CHECK(program.service->page().state().phase == Phase::SignedOut);
+    CHECK_MSG(!program.devices().is_signed_in, "it is no device of the old account any more");
+    CHECK(!program.secrets->Read("site-credentials"));
+    program.Open();
+    CHECK_EQ(program.service->page().state().address, "https://own.example:8443");
+    CHECK(!program.service->page().IsOfficial());
+    program.service->page().SignIn([&](const std::string& page) {
+        CHECK(page.rfind("https://own.example:8443/account/authorize/?", 0) == 0);
+        return program.site->account.Agree(page);
+    });
+    CHECK(program.service->page().state().phase == Phase::SignedIn);
+    CHECK_MSG(!program.service->page().Membership(), "nobody is called a member on a server of their own");
+
+    // Back to the official service: nothing is kept, and the next start is there again.
+    CHECK(program.service->page().UseServer(""));
+    CHECK(program.service->page().IsOfficial());
+    program.Open();
+    CHECK_EQ(program.service->page().state().address, "https://svc.test");
+    CHECK(program.service->page().state().phase == Phase::SignedOut);
+
+    // A fixed address (a test's practice service) wins over what was kept.
+    CHECK(program.service->page().UseServer("https://own.example"));
+    program.is_address_fixed = true;
+    program.Open();
+    CHECK_EQ(program.service->page().state().address, "https://svc.test");
 }
 
 /// Signing in is all the user does: the others list this machine from then on.

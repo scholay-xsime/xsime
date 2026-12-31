@@ -4252,17 +4252,17 @@ final class BufferWindowController: NSObject, NSWindowDelegate {
         let fullTitle: String
         let help: String
         let unlockedHelp = FocusedInputBoxProbe.isPermitted
-            ? "没能确认 \(appName ?? "当前应用") 中的具体输入框，Buffer 不会发送。可复制后自行粘贴，或点选输入框后再点 Buffer 锁定它。"
-            : "未授权辅助功能，无法确认具体输入框，Buffer 不会发送。可复制后自行粘贴；授权后点选输入框再点 Buffer 即可锁定。"
+            ? "没能确认 \(appName ?? "当前应用") 中的具体输入框，缓冲区不会发送。可复制后自行粘贴，或点选输入框后再点缓冲区锁定它。"
+            : "未授权辅助功能，无法确认具体输入框，缓冲区不会发送。可复制后自行粘贴；授权后点选输入框再点缓冲区即可锁定。"
         switch state {
         case .capturing:
-            fullTitle = "\(appName ?? "当前应用") · 输入到 Buffer"
-            help = "Buffer 正在接收按键；发送会返回到 \(appName ?? "当前应用") 中锁定的输入框。"
+            fullTitle = "\(appName ?? "当前应用") · 输入到缓冲区"
+            help = "缓冲区正在接收按键；发送会返回到 \(appName ?? "当前应用") 中锁定的输入框。"
         case .ready:
             fullTitle = "\(appName ?? "当前应用") · 发送目标"
-            help = "Buffer 可发送到 \(appName ?? "当前应用") 当前聚焦的输入框。"
+            help = "缓冲区可发送到 \(appName ?? "当前应用") 当前聚焦的输入框。"
         case .capturingWithoutBox:
-            fullTitle = "\(appName ?? "当前应用") · 输入到 Buffer · 未锁定输入框"
+            fullTitle = "\(appName ?? "当前应用") · 输入到缓冲区 · 未锁定输入框"
             help = unlockedHelp
         case .boxUnidentified:
             fullTitle = "\(appName ?? "当前应用") · 未锁定输入框"
@@ -4275,7 +4275,7 @@ final class BufferWindowController: NSObject, NSWindowDelegate {
             help = "请先点选要接收内容的输入框。"
         case .detached:
             fullTitle = "剪贴板模式"
-            help = "当前不是 RIMES 输入法；Buffer 只允许剪贴板导入与复制。"
+            help = "当前不是 RIMES 输入法；缓冲区只允许剪贴板导入与复制。"
         case .protected:
             fullTitle = "安全输入"
             help = "受保护状态下不显示或保留目标输入框信息。"
@@ -4637,14 +4637,14 @@ final class BufferWindowController: NSObject, NSWindowDelegate {
         copyResultButton.toolTip = available
             ? (stagedLabel
                 ? (detachedClipboardMode
-                    ? "复制 Buffer 内容并关闭"
-                    : "复制 Buffer 内容并关闭（⌘C）")
-                : "复制当前生成结果并关闭 Buffer（⌘C）")
+                    ? "复制缓冲区内容并关闭"
+                    : "复制缓冲区内容并关闭（⌘C）")
+                : "复制当前生成结果并关闭缓冲区（⌘C）")
             : nil
         copyResultButton.setAccessibilityLabel(
             stagedLabel
-                ? "复制 Buffer 内容并关闭"
-                : "复制当前生成结果并关闭 Buffer"
+                ? "复制缓冲区内容并关闭"
+                : "复制当前生成结果并关闭缓冲区"
         )
     }
 
@@ -4666,9 +4666,9 @@ final class BufferWindowController: NSObject, NSWindowDelegate {
         )
         functionMenuButton.isEnabled = !contentProtected
         functionMenuButton.toolTip = contentProtected
-            ? "受保护状态下不能切换 Buffer 功能"
-            : "当前功能：\(entry.title)；点按选择 Buffer 功能"
-        functionMenuButton.setAccessibilityLabel("Buffer 功能：\(entry.title)")
+            ? "受保护状态下不能切换缓冲区功能"
+            : "当前功能：\(entry.title)；点按选择缓冲区功能"
+        functionMenuButton.setAccessibilityLabel("缓冲区功能：\(entry.title)")
         functionMenuButton.refreshInteractionAppearance()
         contextualStatusControl.isHidden = contextualStatusControl.arrangedSubviews.isEmpty
     }
@@ -4815,7 +4815,7 @@ final class BufferWindowController: NSObject, NSWindowDelegate {
         configurePrimaryButton(
             copyResultButton,
             "rectangle.portrait.and.arrow.forward",
-            "复制当前生成结果并关闭 Buffer（⌘C）",
+            "复制当前生成结果并关闭缓冲区（⌘C）",
             #selector(copyResultTapped)
         )
         copyResultButton.isHidden = true
@@ -4834,7 +4834,7 @@ final class BufferWindowController: NSObject, NSWindowDelegate {
         configureIconButton(
             functionMenuButton,
             PluginVisualIdentity.defaultWorkbenchSymbolName,
-            "选择 Buffer 功能",
+            "选择缓冲区功能",
             #selector(functionMenuTapped)
         )
         configureIconButton(
@@ -4883,7 +4883,7 @@ final class BufferWindowController: NSObject, NSWindowDelegate {
         pluginSelector.imagePosition = .noImage
         pluginSelector.target = self
         pluginSelector.action = #selector(bufferPluginSelectionChanged)
-        pluginSelector.toolTip = "切换缓冲插件（\(pluginSwitchShortcutTitle)）"
+        pluginSelector.toolTip = "切换缓冲区插件（\(pluginSwitchShortcutTitle)）"
         pluginSelector.translatesAutoresizingMaskIntoConstraints = false
         let pluginSelectorMinimumWidth = pluginSelector.widthAnchor.constraint(
             greaterThanOrEqualToConstant: 64
@@ -5561,7 +5561,7 @@ final class BufferWindowController: NSObject, NSWindowDelegate {
             names.append(presentation.pluginName)
         }
         pluginSelector.toolTip = pluginNames.isEmpty
-            ? "切换缓冲插件（\(pluginSwitchShortcutTitle)）"
+            ? "切换缓冲区插件（\(pluginSwitchShortcutTitle)）"
             : "当前插件：\(pluginNames.joined(separator: "、"))（\(pluginSwitchShortcutTitle) 切换）"
 
         let keys = presentations.map(\.presentationKey)
@@ -5895,7 +5895,7 @@ final class BufferWindowController: NSObject, NSWindowDelegate {
                 in: aiSkillPopup
             )
             aiSkillPopup.isEnabled = !lastSecureInputState && !sessionProtectionActive
-            aiSkillPopup.toolTip = "选择文字或 imagegen；图片完成后保存在 Mailbox"
+            aiSkillPopup.toolTip = "选择文字或 imagegen；图片完成后保存在信箱"
         } else if aiSkillPopup.superview != nil {
             pluginButtonRow.removeArrangedSubview(aiSkillPopup)
             aiSkillPopup.removeFromSuperview()
@@ -6048,7 +6048,7 @@ final class BufferWindowController: NSObject, NSWindowDelegate {
         pluginButtonRow.isHidden = false
         let threadID = UUID()
         let block = TranslationOutputBlock(
-            id: threadID, text: "图片已生成，点击右侧按钮到 Mailbox 查看。"
+            id: threadID, text: "图片已生成，点击右侧按钮到信箱查看。"
         )
         let snapshot = TranslationRailSnapshot(
             sourceText: "画一颗红色的星星",

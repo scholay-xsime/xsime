@@ -559,6 +559,7 @@ public struct DeviceLinkStorage: Sendable {
     private static let seenFile = "seen-v1"
     private static let outboxFile = "outbox-v1.json"
     private static let baseFile = "settings-v1"
+    private static let asksFile = "clipboard-asks-v1.json"
 
     func lock() async throws -> DeviceFileLock {
         do {
@@ -632,7 +633,7 @@ public struct DeviceLinkStorage: Sendable {
         } catch {
             throw DeviceStorageError.unavailable
         }
-        [Self.seenFile, Self.outboxFile, Self.baseFile].forEach(remove)
+        [Self.seenFile, Self.outboxFile, Self.baseFile, Self.asksFile].forEach(remove)
     }
 
     // MARK: Files
@@ -700,6 +701,30 @@ public struct DeviceLinkStorage: Sendable {
     }
 
     func save(_ outbox: DeviceOutbox) throws { try write(try JSONEncoder().encode(outbox), Self.outboxFile) }
+
+    // MARK: Clipboard requests under way
+
+    private struct ClipboardAsk: Codable {
+        var id: Data
+        var at: UInt64
+    }
+
+    private func storedAsks(now: UInt64) throws -> [ClipboardAsk] {
+        guard let data = try read(Self.asksFile) else { return [] }
+        // A time still to come is from a clock that has been put right since.
+        return ((try? JSONDecoder().decode([ClipboardAsk].self, from: data)) ?? []).filter { $0.at <= now && now - $0.at <= DeviceClipboard.askLifetime }
+    }
+
+    /// The numbers of the requests for a computer's clipboard that some process of this app
+    /// waits on. The answer to one is left for the process that asked. Numbers and times only.
+    func clipboardAsks(now: UInt64) throws -> [Data] { try storedAsks(now: now).map(\.id) }
+
+    /// Notes that this process asks, or that it is done with it. Only while holding the lock.
+    func setClipboardAsk(_ id: Data, isOpen: Bool, now: UInt64) throws {
+        var asks = try storedAsks(now: now).filter { $0.id != id }
+        if isOpen { asks.append(ClipboardAsk(id: id, at: now)) }
+        if asks.isEmpty { remove(Self.asksFile) } else { try write(try JSONEncoder().encode(asks), Self.asksFile) }
+    }
 
     /// What this device had at its last sync, or nil when it has not joined yet.
     func syncBase() throws -> SettingsSyncBase? { try read(Self.baseFile).flatMap { try? SettingsSyncBase(decoding: $0) } }
