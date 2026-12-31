@@ -4,15 +4,23 @@ import RimesCore
 
 /// Files a text from another device of the account with everything else that waits for the
 /// user's decision, and in the Mailbox. It is never put into the Buffer, let alone typed,
-/// until the user takes it.
+/// until the user takes it, unless it is from a phone that the user lets type at the cursor.
 final class MacDeviceInbox: DeviceTextInbox, @unchecked Sendable {
     // Used on the main thread only.
     private let bus: () -> InboundBus
+    private let typing: DirectTyping?
     private(set) var isWaitingForRoom = false
 
-    init(bus: @escaping () -> InboundBus = { .shared }) { self.bus = bus }
+    /// Without `typing` no phone can type, whatever the user has allowed.
+    init(bus: @escaping () -> InboundBus = { .shared }, typing: DirectTyping? = nil) {
+        self.bus = bus
+        self.typing = typing
+    }
 
-    func receive(_ text: ReceivedDeviceText) async -> DeviceInboxAnswer { await MainActor.run { file(text) } }
+    func receive(_ text: ReceivedDeviceText) async -> DeviceInboxAnswer {
+        if let typing, await typing.type(text) == nil { return .accepted }
+        return await MainActor.run { file(text) }
+    }
 
     private func file(_ text: ReceivedDeviceText) -> DeviceInboxAnswer {
         let result = bus().submitDetailed(

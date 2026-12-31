@@ -92,10 +92,20 @@ final class KeyboardViewController: UIInputViewController {
     /// for the next block and a hold for all of it, as the plane key does for everyone else.
     private let sendButton = KeycapButton()
     /// What the plane key offers; its menu is made anew only when this changes.
-    private struct SendTargets: Equatable { var computers: [KeyboardDevices.Computer], direct: KeyboardDevices.Computer? }
+    private struct SendTargets: Equatable {
+        var computers: [KeyboardDevices.Computer], direct: KeyboardDevices.Computer?
+        /// Whether there is a text to send, and where 连续打 can go. With neither the key is off.
+        var hasText: Bool, macs: [KeyboardDevices.Computer]
+        /// The Mac 连续打 goes to while it is on. The key then does nothing but end it.
+        var typesOn: KeyboardDevices.Computer?
+    }
     private var sendTargets: SendTargets?
+    private var planeSymbol = "paperplane"
     /// Set while the plane key shows that a text has gone.
     private var sentMark: DispatchWorkItem?
+    /// 连续打, kept until the last of it has gone. While it is on nothing goes into the app by itself.
+    private var continuous: ContinuousTyping?
+    private var isContinuous: Bool { continuous?.isOn == true }
     /// AI plugins never run on their own: Run is the only trigger.
     private let runButton = KeycapButton()
     /// Experimental schemes that replace the keys (each opted into in the app; voice also needs Full Access).
@@ -264,7 +274,7 @@ final class KeyboardViewController: UIInputViewController {
     /// running on into the app's text.
     private var deletingBuffer = false
     private let returnKey = KeycapButton()
-    private enum ReturnAction: Equatable { case confirm, insertBuffer, waiting, host }
+    private enum ReturnAction: Equatable { case confirm, insertBuffer, sendBuffer, waiting, host }
     private struct ReturnPressContext: Equatable {
         var action: ReturnAction
         var insertion: InsertionContext
@@ -275,6 +285,7 @@ final class KeyboardViewController: UIInputViewController {
     /// The same state drives the label and action in every layout and theme.
     private var returnAction: ReturnAction {
         if hasComposition || !engine.rawInput.isEmpty { return .confirm }
+        if isContinuous { return .sendBuffer }
         if bufferEnabled && !bufferIsEmpty {
             if buffer.generating { return .waiting }
             return (needsPluginResult ? buffer.pluginPending : buffer.pending).isEmpty ? .waiting : .insertBuffer
@@ -284,12 +295,13 @@ final class KeyboardViewController: UIInputViewController {
     private var returnPressContext: ReturnPressContext {
         .init(action: returnAction, insertion: insertionContext, rawInput: engine.rawInput, buffered: bufferEnabled)
     }
-    /// With the Buffer on but empty, Delete and Return act on the app's field directly.
+    /// With the Buffer on but empty, Delete and Return act on the app's field directly. Not during
+    /// 连续打: whoever writes on the Mac does not mean the text in the phone's app.
     private var bufferIsEmpty: Bool {
         buffer.source.isEmpty && !hasComposition && !buffer.generating && engine.rawInput.isEmpty
             && (needsPluginResult ? buffer.pluginPending : buffer.pending).isEmpty
     }
-    private var editsHost: Bool { !bufferEnabled || bufferIsEmpty }
+    private var editsHost: Bool { !isContinuous && (!bufferEnabled || bufferIsEmpty) }
     /// App text before the caret when it was last known to be ours; nil until read.
     private var hostSnapshot: String?
     /// App text after the caret at that time; dictation never changes it, a caret move does.
@@ -491,9 +503,12 @@ final class KeyboardViewController: UIInputViewController {
             self.cancelRequest(); self.status.text = self.realtime ? L("已停止；继续编辑后重新翻译", "Stopped; edit to translate again") : L("已停止；点 ▶ 重新执行", "Stopped; tap ▶ to run again"); self.render()
         }
         stopButton.symbol("stop.fill", label: L("停止处理", "Stop processing"))
-        configure(sendButton, "") { [weak self] in if let self, let computer = self.sendTargets?.direct { self.sendToComputer(computer) } }
-        sendButton.symbol("paperplane", label: L("发送到电脑", "Send to computer"))
-        sendButton.accessibilityHint = L("按住可以选电脑", "Hold to choose a computer")
+        configure(sendButton, "") { [weak self] in
+            guard let self else { return }
+            if self.isContinuous { self.endContinuousTyping(); self.render() }
+            else if let computer = self.sendTargets?.direct { self.sendToComputer(computer) }
+        }
+        sendButton.symbol(planeSymbol, label: L("发送到电脑", "Send to computer"))
         insertionSlot.addSubview(insertButton); insertionSlot.addSubview(sendButton); insertionSlot.addSubview(stopButton)
         candidateStrip.onSelect = { [weak self] index in
             guard let self else { return }; self.collapseCandidates(); self.surface.cancel()
@@ -594,7 +609,7 @@ final class KeyboardViewController: UIInputViewController {
             delete.onDelete = { [weak self] in
                 guard let self, self.onscreen, self.deletionTarget == self.currentDocument,
                       self.currentDocument == DocumentIdentity.read(self.textDocumentProxy) else { return false }
-                if self.deletingBuffer && self.editsHost { return false }
+                if self.deletingBuffer && (self.editsHost || self.bufferIsEmpty) { return false }
                 self.surface.feedback.send(.press); self.backspace(); return self.onscreen
             }
         }
@@ -793,11 +808,13 @@ final class KeyboardViewController: UIInputViewController {
     /// The app lost focus for a moment (a system alert, Notification Center): text is still
     /// cleared, but the Buffer and the open plugin stay, so you carry on where you were.
     @objc private func hostResigned() {
-        let mode = (bufferEnabled, selectedPlugin)
+        let mode = (bufferEnabled, selectedPlugin), wasContinuous = isContinuous
         var paste = pendingPaste
         protect()
         if paste != nil { paste?.restoreBuffer = true; paste?.expectedRevision = buffer.sourceRevision; pendingPaste = paste }
-        bufferEnabled = mode.0; selectedPlugin = mode.1; refreshPluginMenu(); render()
+        bufferEnabled = mode.0; selectedPlugin = mode.1; refreshPluginMenu()
+        if wasContinuous { status.text = ContinuousTyping.ended() }
+        render()
     }
     @objc private func protect() {
         // The owned host proxy is valid only while this keyboard is active.
@@ -815,6 +832,8 @@ final class KeyboardViewController: UIInputViewController {
         cancelBufferImport(); pendingPaste = nil
         dismissTypingCard(resume: false)
         breakAssociationChain(); saveAssociationHistory()
+        // What is finished still goes, like a text sent a moment ago. Nothing starts after that.
+        endContinuousTyping(); continuous = nil
         stopDefaultAutoSend(); liveTyping.reset()
         returnKey.cancelTracking(with: nil); pressedReturn = nil
         cancelDeletes(); shiftState = .off; punctuationOpen = false
@@ -836,6 +855,7 @@ final class KeyboardViewController: UIInputViewController {
             cancelDeletes(); delivery.abandonMarkedText(); cancelRequest(); engine.clear(); snapshot = .init(); chordPreview = ""; surface.retire()
             dismissTypingCard(resume: false)
             stopDefaultAutoSend(); autoSuspended = true; liveTyping.reset(); breakAssociationChain()
+            if isContinuous { endContinuousTyping(); status.text = ContinuousTyping.ended() }
             currentDocument = DocumentIdentity.read(textDocumentProxy); render()
         }
         if !hasFullAccess && selectedPlugin?.isAI == true { cancelRequest(); render() }
@@ -1116,6 +1136,7 @@ final class KeyboardViewController: UIInputViewController {
             let previousRevision = buffer.sourceRevision
             cancelRequest(); buffer.insert(text)
             sourceChanged(ordinaryEdit: ordinaryEdit && buffer.sourceRevision != previousRevision)
+            if ordinaryEdit { passOnToMac() }
         } else if let target = currentDocument { _ = delivery.insert(text,target:target) }
     }
     private func type(_ text: String, chord: Bool = false) {
@@ -1322,6 +1343,8 @@ final class KeyboardViewController: UIInputViewController {
             } else { commitRawInput(); render() }
         case .insertBuffer:
             _ = deliver(all: false, activelySent: true)
+        case .sendBuffer:
+            passOnToMac(all: true); render()
         case .waiting:
             break
         case .host:
@@ -1390,6 +1413,10 @@ final class KeyboardViewController: UIInputViewController {
             title = L("上屏", "Insert")
             hint = L("将下一块内容放入输入框", "Insert the next block into the app")
             selected = true; enabled = true
+        case .sendBuffer:
+            title = L("发送", "Send")
+            hint = L("没写完的这句也发到电脑", "Send the unfinished sentence to the computer as well")
+            selected = !bufferIsEmpty; enabled = selected
         case .waiting:
             title = buffer.generating ? L("生成中", "Working") : L("上屏", "Insert")
             hint = L("结果就绪后可上屏", "Insert when the result is ready")
@@ -1433,9 +1460,9 @@ final class KeyboardViewController: UIInputViewController {
             cancelRequest(); if isDefaultBuffer { buffer.deleteBlockBackward() } else { buffer.backspace() }
             sourceChanged(ordinaryEdit: buffer.sourceRevision != previousRevision); render()
         }
-        else if let target = currentDocument { _ = delivery.deleteBackward(target:target) }
+        else if !isContinuous, let target = currentDocument { _ = delivery.deleteBackward(target:target) }
     }
-    private func toggleBuffer() { closeClipboard(); cancelBufferImport(); pendingPaste = nil; breakAssociationChain(); stopDefaultAutoSend(); autoSuspended = false; autoAwaitingOrdinaryEdit = false; liveTyping.reset(); cancelDeletes(); surface.cancel(); settle(); bufferEnabled.toggle(); if !bufferEnabled { cancelRequest(); selectedPlugin = nil; panelOpen = false; refreshPluginMenu() }; bufferButton.isSelected = bufferEnabled; render() }
+    private func toggleBuffer() { endContinuousTyping(); closeClipboard(); cancelBufferImport(); pendingPaste = nil; breakAssociationChain(); stopDefaultAutoSend(); autoSuspended = false; autoAwaitingOrdinaryEdit = false; liveTyping.reset(); cancelDeletes(); surface.cancel(); settle(); bufferEnabled.toggle(); if !bufferEnabled { cancelRequest(); selectedPlugin = nil; panelOpen = false; refreshPluginMenu() }; bufferButton.isSelected = bufferEnabled; render() }
     private func render() {
         guard !preparingPresentation else { return }
         if let pending = pendingAIConsent, !isCurrentConsent(pending) { dismissAIConsent() }
@@ -1700,16 +1727,41 @@ final class KeyboardViewController: UIInputViewController {
             insertButton.isHidden = buffer.generating; sendButton.isHidden = true; sendButton.isEnabled = false; return
         }
         insertButton.isHidden = true; sendButton.isHidden = buffer.generating
-        sendButton.isEnabled = sentMark != nil || (bufferEnabled && insertButton.isEnabled && !computers.isEmpty && !devices.isSending)
-        sendButton.isSelected = sendButton.isEnabled
-        let targets = SendTargets(computers: computers, direct: computers.count == 1 ? computers[0] : computers.first { $0.id == devices.lastComputer })
+        let targets = SendTargets(computers: computers, direct: computers.count == 1 ? computers[0] : computers.first { $0.id == devices.lastComputer },
+                                  hasText: bufferEnabled && insertButton.isEnabled && !computers.isEmpty && !devices.isSending,
+                                  macs: isDefaultBuffer && !devices.isSending ? computers.filter(\.canType) : [],
+                                  typesOn: isContinuous ? continuous?.computer : nil)
+        // Lit when a tap sends, or ends 连续打. That starts with an empty Buffer too, from the menu.
+        sendButton.isSelected = isContinuous || sentMark != nil || targets.hasText
+        sendButton.isEnabled = sendButton.isSelected || !targets.macs.isEmpty
+        let symbol = sentMark != nil ? "checkmark" : isContinuous ? "paperplane.fill" : "paperplane"
+        if symbol != planeSymbol { planeSymbol = symbol; sendButton.setImage(UIImage(systemName: symbol), for: .normal) }
         guard targets != sendTargets else { return }
         sendTargets = targets
+        if let mac = targets.typesOn {
+            sendButton.accessibilityLabel = L("正在连续打到“\(mac.name)”", "Typing on “\(mac.name)”"); sendButton.accessibilityHint = L("点一下停下", "Tap to stop")
+            sendButton.showsMenuAsPrimaryAction = false; sendButton.menu = nil
+            return
+        }
         sendButton.accessibilityLabel = targets.direct.map { L("发送到“\($0.name)”", "Send to “\($0.name)”") } ?? L("发送到电脑", "Send to computer")
-        // Several, and none of them used yet: the first tap asks which.
-        sendButton.showsMenuAsPrimaryAction = targets.direct == nil && !computers.isEmpty
-        sendButton.menu = computers.isEmpty ? nil : UIMenu(title: L("发送到", "Send to"), children: computers.map { computer in
-            UIAction(title: computer.name, image: UIImage(systemName: DevicePlatform.macos.symbol), state: computer == targets.direct ? .on : .off) { [weak self] _ in self?.sendToComputer(computer) }
+        sendButton.accessibilityHint = L("按住可以选电脑", "Hold to choose a computer")
+        // Several, and none of them used yet: the first tap asks which. Without a text the menu is all there is.
+        sendButton.showsMenuAsPrimaryAction = !computers.isEmpty && (targets.direct == nil || !targets.hasText)
+        var items: [UIMenuElement] = computers.map { computer in
+            UIAction(title: computer.name, image: UIImage(systemName: DevicePlatform.macos.symbol), attributes: targets.hasText ? [] : .disabled,
+                     state: computer == targets.direct ? .on : .off) { [weak self] _ in self?.sendToComputer(computer) }
+        }
+        if !targets.macs.isEmpty { items.append(UIMenu(options: .displayInline, children: [continuousMenu(targets.macs)])) }
+        sendButton.menu = computers.isEmpty ? nil : UIMenu(title: L("发送到", "Send to"), children: items)
+    }
+    private func continuousMenu(_ macs: [KeyboardDevices.Computer]) -> UIMenuElement {
+        let title = L("连续打", "Continuous typing"), image = UIImage(systemName: "paperplane.fill")
+        func start(_ mac: KeyboardDevices.Computer) -> UIActionHandler { { [weak self] _ in self?.startContinuousTyping(on: mac) } }
+        guard macs.count > 1 else {
+            return UIAction(title: title, subtitle: L("写完一句，自动发到“\(macs[0].name)”", "Each finished sentence goes to “\(macs[0].name)” by itself"), image: image, handler: start(macs[0]))
+        }
+        return UIMenu(title: title, subtitle: L("写完一句，自动发一句", "Each finished sentence goes by itself"), image: image, children: macs.map {
+            UIAction(title: $0.name, image: UIImage(systemName: DevicePlatform.macos.symbol), handler: start($0))
         })
     }
     /// A tick on the plane key itself: words would cover the keys while the next sentence is being typed.
@@ -1717,10 +1769,9 @@ final class KeyboardViewController: UIInputViewController {
         sentMark?.cancel()
         let done = DispatchWorkItem { [weak self] in
             guard let self else { return }
-            self.sentMark = nil; self.sendButton.setImage(UIImage(systemName: "paperplane"), for: .normal); self.refreshPlane()
+            self.sentMark = nil; self.refreshPlane()
         }
-        sentMark = done
-        sendButton.setImage(UIImage(systemName: "checkmark"), for: .normal)
+        sentMark = done; refreshPlane()
         UIAccessibility.post(notification: .announcement, argument: message)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: done)
     }
@@ -2100,7 +2151,7 @@ final class KeyboardViewController: UIInputViewController {
         if !liveTyping.isEmpty, let idle = liveTyping.idleSeconds(at: now), idle >= 1 {
             items.append(Item(symbol: "hourglass", value: "\(Int(idle))s", spoken: L("停顿秒数", "Idle seconds")))
         }
-        let enabled = [1.0, 2, 3, 5].contains(defaultDelay) && !autoSuspended
+        let enabled = [1.0, 2, 3, 5].contains(defaultDelay) && !autoSuspended && !isContinuous
         if enabled { items.append(Item(symbol: "timer", value: String(format: "%.1fs", max(0, defaultDelay - autoClock.headAge)), spoken: L("自动上屏倒计时", "Auto-send countdown"))) }
         typingStats.update(items)
     }
@@ -2115,7 +2166,7 @@ final class KeyboardViewController: UIInputViewController {
             }
             statsTimer = timer; RunLoop.main.add(timer, forMode: .common)
         }
-        let enabled = [1.0, 2, 3, 5].contains(defaultDelay) && !autoSuspended
+        let enabled = [1.0, 2, 3, 5].contains(defaultDelay) && !autoSuspended && !isContinuous
         guard typingCardPreview == nil, enabled, !buffer.pending.isEmpty, buffer.retainedResults.isEmpty, buffer.result == nil, let target = currentDocument,
               target == DocumentIdentity.read(textDocumentProxy) else { stopDefaultAutoSend(); return }
         guard !autoAwaitingOrdinaryEdit else { stopDefaultAutoSend(); return }
@@ -2132,7 +2183,7 @@ final class KeyboardViewController: UIInputViewController {
         autoTimer = timer; RunLoop.main.add(timer, forMode: .common)
     }
     private func tickDefaultBuffer() {
-        guard typingCardPreview == nil, onscreen, isDefaultBuffer, !autoSuspended,
+        guard typingCardPreview == nil, onscreen, isDefaultBuffer, !autoSuspended, !isContinuous,
               !autoAwaitingOrdinaryEdit, let target = autoTarget,
               target == currentDocument, target == DocumentIdentity.read(textDocumentProxy) else { stopDefaultAutoSend(); return }
         autoClock.synchronize(buffer.pending)
@@ -2622,6 +2673,7 @@ final class KeyboardViewController: UIInputViewController {
             status.text = L("请在 \(ProductBrand.name) App 的“插件 → 缓冲区 → 官方插件”里重新添加。", "Add it again in \(ProductBrand.name): Plugins → Buffer → Official plugins.")
             return
         }
+        if plugin != nil { endContinuousTyping() }
         closeClipboard(); cancelBufferImport(); pendingPaste = nil
         cancelRequest(); buffer.invalidateResult(); selectedPlugin = plugin
         if plugin != .translate { speaker.stop() }
@@ -2715,7 +2767,8 @@ final class KeyboardViewController: UIInputViewController {
         cancelRequest(); stopDefaultAutoSend(); autoSuspended = true
         buffer.insert(text); buffer.invalidateResult()
         closeClipboard(); panelOpen = false
-        status.text = L("已加入 Buffer，确认后再上屏", "Added to Buffer. Insert when ready."); render()
+        status.text = isContinuous ? L("已加入 Buffer，点“发送”发到电脑", "Added to Buffer. Tap Send to pass it on.") : L("已加入 Buffer，确认后再上屏", "Added to Buffer. Insert when ready.")
+        render()
     }
     private func deleteClipboard(_ id: UUID, presentation: UUID) {
         guard isCurrentClipboard(presentation), pendingPaste == nil else { return }
@@ -2743,6 +2796,7 @@ final class KeyboardViewController: UIInputViewController {
     }
     private func devicesChanged() {
         guard onscreen else { return }
+        if isContinuous, let obstacle = continuousObstacle { endContinuousTyping(); status.text = ContinuousTyping.ended(obstacle); render() }
         seeInbox(); renderShortcuts(); refreshMoreMenu(); refreshPlane(); renderPanel()
     }
     private func seeInbox() {
@@ -2827,8 +2881,9 @@ final class KeyboardViewController: UIInputViewController {
         guard bufferEnabled, !buffer.generating else { return "" }
         return (needsPluginResult ? buffer.pluginPending : buffer.pending).joined()
     }
-    /// Sends all of the Buffer to one of the user's computers, where it waits to be confirmed. The
-    /// Buffer lets go of it only once it has been handed over.
+    /// Sends all of the Buffer to one of the user's computers. It waits there to be confirmed, or is
+    /// typed at the cursor if the computer allows this phone to. The Buffer lets go of it only once
+    /// it has been handed over.
     private func sendToComputer(_ computer: KeyboardDevices.Computer) {
         guard onscreen, !devices.isSending else { return }
         surface.cancel(); settle(); cancelDeletes(); insertButton.cancelPress()
@@ -2858,6 +2913,46 @@ final class KeyboardViewController: UIInputViewController {
             // The Buffer stays open, since one sentence for the computer is often followed by another.
             if outcome == .sent { self.status.text = ""; self.showSent(message) } else { self.status.text = message }
             self.render()
+        }
+    }
+    /// 连续打: from now on each sentence that is finished in the Buffer goes to the Mac by itself.
+    private func startContinuousTyping(on mac: KeyboardDevices.Computer) {
+        guard onscreen, isDefaultBuffer, !isContinuous, !devices.isSending else { return }
+        surface.cancel(); settle(); cancelDeletes(); insertButton.cancelPress()
+        closeClipboard(); panelOpen = false; stopDefaultAutoSend()
+        let typing = ContinuousTyping(to: mac, through: devices)
+        typing.onSent = { [weak self] message in
+            guard let self, self.onscreen else { return }
+            self.surface.feedback.send(.commit); self.showSent(message)
+        }
+        typing.onProblem = { [weak self] unsent, words in
+            guard let self, self.onscreen else { return }
+            self.autoAwaitingOrdinaryEdit = true
+            self.buffer.putBack(unsent); self.status.text = words; self.render()
+        }
+        continuous = typing
+        surface.feedback.send(.press); status.text = L("点纸飞机停下。", "Tap the paper plane to stop.")
+        passOnToMac(); render()
+    }
+    /// Takes what is finished out of the Buffer and hands it over. The rest stays, unless the user sends `all`.
+    private func passOnToMac(all: Bool = false) {
+        guard isContinuous, isDefaultBuffer else { return }
+        let text = all ? buffer.takeAll() : buffer.takeFinished()
+        if !text.isEmpty { continuous?.add(text) }
+    }
+    /// What is finished still goes. The rest stays in the Buffer, and waits there for the user.
+    private func endContinuousTyping() {
+        guard isContinuous else { return }
+        continuous?.finish(); autoAwaitingOrdinaryEdit = true
+    }
+    /// Why 连续打 cannot go on: nothing can be sent any more, or the Mac has gone.
+    private var continuousObstacle: String? {
+        switch computerSending {
+        case .hidden: return DeviceLinkText.sending(.signedOut, chinese: showsChinese)
+        case .blocked(_, let full): return full
+        case .ready(let computers):
+            guard devices.state.isLoaded, !computers.contains(where: { $0.id == continuous?.computer.id }) else { return nil }
+            return DeviceLinkText.sending(.notPaired, chinese: showsChinese)
         }
     }
     @objc private func bufferHeld(_ recognizer: UILongPressGestureRecognizer) {
@@ -3244,6 +3339,7 @@ final class KeyboardViewController: UIInputViewController {
     var developmentSelectedPlugin: KeyboardPlugin? { selectedPlugin }
     var developmentPluginControls: (run: KeycapButton, plugin: KeycapButton, settings: KeycapButton) { (runButton, aiButton, settingsButton) }
     func developmentHostResigned() { hostResigned() }
+    func developmentToggleBuffer() { toggleBuffer() }
     func developmentAIProvider(_ provider: ProviderConfiguration) {
         config.providers = [provider]; config.selectedProvider = provider.id; config.consents = []; render()
     }

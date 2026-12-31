@@ -92,8 +92,8 @@ private final class SentAIRequests: URLProtocol, URLSessionDataDelegate {
 /// address is XSIME_E2E_URL: rssd-center's `rssd/local-site/serve.cjs --client
 /// xsime=xsime://sign-in`, which answers with the Center's own code. The requests, the keys,
 /// the encryption, the keychain and the pages are the real ones. Made up are the sign-in page's
-/// part, played over HTTP with a throwaway account, and the phone's screen. Pictures of the
-/// pages go to the folder.
+/// part, played over HTTP with a throwaway account, the phone's screen, and the app that has the
+/// cursor. Pictures of the pages go to the folder.
 @MainActor
 func runAccountEndToEnd(to directory: String) async -> Bool {
     let place = MacServicePlace.current
@@ -135,6 +135,11 @@ private final class AccountEndToEnd {
     private let phoneInbox = AccountPreviewInbox()
     private let phoneSettings = AccountPreviewSettings()
 
+    /// The app in front of this Mac, and how far this Mac's clock is ahead when it looks how old a text is.
+    private let field = FieldStandIn()
+    private let clock = Clock()
+    private final class Clock { var ahead: TimeInterval = 0 }
+
     init(address: String, place: MacServicePlace, pictures: URL) throws {
         let site = SitePageVisitor(address: address)
         self.site = site
@@ -148,7 +153,7 @@ private final class AccountEndToEnd {
         habits = InputHabitsStore(root: RimesPaths.userDirectory())
         catalog = AIProviderProfileCatalogStore(rootDirectory: files, legacyConfigurationStore: OpenAICompatibleConfigurationStore(rootDirectory: files))
         selection = AITextConnectorSelectionStore(defaults: defaults)
-        let inbox = MacDeviceInbox(bus: { bus })
+        let inbox = MacDeviceInbox(bus: { bus }, typing: DirectTyping(cursor: MacCursor(system: field.system), now: { [clock] in Date() + clock.ahead }))
         let link = DeviceLink(
             account: MacBuiltInAI.account,
             storage: DeviceLinkStorage(secrets: KeychainDeviceSecretStore(service: place.devicesItem), directory: place.devices, host: DeviceHost.digest()),
@@ -264,6 +269,7 @@ private final class AccountEndToEnd {
         try await signIn()
         try await pair()
         try await exchange("第一段文字，有换行\n和表情🙂。")
+        try await typeHere()
         try await whileTheMacIsAway()
         try await syncSettings()
         try await afterAnHour()
@@ -312,6 +318,57 @@ private final class AccountEndToEnd {
         try await wait("both are paired") { mac.devices.state.phones.first?.status == .paired && phone.state.computers.first?.status == .paired }
         await phone.link.closePairing()
         try await picture("paired", .devices)
+    }
+
+    /// The user lets the phone type at the cursor.
+    private func letPhoneType(_ isAllowed: Bool) async throws {
+        guard let target = mac.devices.state.phones.first else { throw Failure(description: "no phone") }
+        await mac.perform(.setTyping(target.id, isAllowed)) { _ in nil }
+        try await wait("the phone \(isAllowed ? "may" : "may not") type") { mac.devices.state.phones.first?.mayType == isAllowed }
+    }
+
+    private func typeHere() async throws {
+        guard let computer = phone.state.computers.first else { throw Failure(description: "no Mac") }
+        let filed = bus.pendingCount, client = field.client
+        try await letPhoneType(true)
+        try await picture("may-type", .devices)
+
+        // Sentence by sentence, each once the one before is there.
+        try await site.call("/local/counts/clear", body: [:])
+        var expected: [String] = [], times: [TimeInterval] = []
+        for number in 1...20 {
+            let start = Date()
+            expected.append("第 \(number) 句话，从手机直接打到光标处。")
+            try await phone.link.send(expected.last!, to: computer.id)
+            guard await AccountPreview.wait(until: { client.texts.count == number }) else { throw Failure(description: "sentence \(number) is not at the cursor") }
+            times.append(client.arrivedAt.timeIntervalSince(start))
+        }
+        times.sort()
+        print(String(format: "ok            from sending to the cursor: half within %.0f ms, 19 of 20 within %.0f ms, all within %.0f ms", times[9] * 1000, times[18] * 1000, times[19] * 1000))
+
+        // All at once.
+        try await site.call("/local/counts/clear", body: [:])
+        for number in 21...30 {
+            expected.append("第 \(number) 句，一句接一句。")
+            try await phone.link.send(expected.last!, to: computer.id)
+        }
+        try await wait("ten sentences in a row are at the cursor") { client.texts.count == 30 }
+        try check(client.texts == expected && bus.pendingCount == filed, "typed in another order, twice, or into the Mailbox as well: \(client.texts)")
+        try await wait("the phone hears that they arrived") { phone.state.transfers.prefix(10).allSatisfy { $0.state == .delivered } }
+
+        // The user is typing. After that a text comes too late, then into a field the cursor has just come to, and then it is over.
+        try await site.call("/local/counts/clear", body: [:])
+        let cases: [(String, () async throws -> Void)] = [
+            ("while the user types", { self.field.isInUse = true }), ("too late", { self.field.isInUse = false; self.clock.ahead = 40 }),
+            ("into a new field", { self.clock.ahead = 0; self.field.enter(ago: 0) }), ("turned off", { self.field.enter(); try await self.letPhoneType(false) }),
+        ]
+        for (index, (name, change)) in cases.enumerated() {
+            try await change()
+            try await phone.link.send(name, to: computer.id)
+            try await wait("a text goes to the Mailbox: \(name)") { bus.pendingCount == filed + index + 1 }
+        }
+        try check(client.texts == expected, "typed all the same: \(client.texts.suffix(4))")
+        try field.draw(to: pictures.appendingPathComponent("typed.png"))
     }
 
     private func whileTheMacIsAway() async throws {
@@ -463,6 +520,7 @@ private final class AccountEndToEnd {
 
     private func removePhone() async throws {
         guard let old = mac.devices.state.phones.first?.id else { throw Failure(description: "no phone") }
+        try await letPhoneType(true)
         await mac.link.remove(old)
         try await wait("the phone is signed out") { !phone.state.isSignedIn }
         try check(PhoneSending(mac) == nil, "a removed phone can be sent to")
@@ -472,7 +530,7 @@ private final class AccountEndToEnd {
         await mac.link.loadDevices()
         try await wait("it comes back as a new device") { mac.devices.state.unpaired.first.map { $0.id != old } == true && mac.devices.state.phones.isEmpty }
         try check(phone.state.computers.isEmpty, "the removed phone still trusts the Mac")
-        // Its new keys work like any other's.
+        // Its new keys work like any other's. It may not type any more, so its text goes to the Mailbox.
         try await pair()
         try await exchange("重新配对以后")
     }
@@ -487,5 +545,22 @@ private final class AccountEndToEnd {
                 && (try? KeychainDeviceSecretStore(service: place.devicesItem).read()) == .some(nil)
         }
         try await picture("deleted", .account)
+    }
+}
+
+private extension FieldStandIn {
+    /// What the user would see: the texts in the order they came.
+    func draw(to file: URL) throws {
+        let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 560, height: 240))
+        text.font = .systemFont(ofSize: 13)
+        text.textContainerInset = NSSize(width: 12, height: 12)
+        text.string = client.texts.joined()
+        let window = NSWindow(contentRect: text.frame, styleMask: [.titled, .closable], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.title = "测试用的输入框"
+        window.contentView = text
+        guard let view = window.contentView?.superview, let picture = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { throw ServiceError.badResponse }
+        view.cacheDisplay(in: view.bounds, to: picture)
+        try picture.representation(using: .png, properties: [:])?.write(to: file)
     }
 }

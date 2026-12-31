@@ -44,6 +44,9 @@ final class AccountSettingsPage: NSView {
         // These say that something is about to change: look a moment later.
         source.objectWillChange.merge(with: source.account.objectWillChange, source.devices.objectWillChange).receive(on: DispatchQueue.main)
             .sink { [weak self] in self?.update() }.store(in: &watching)
+        // Back from the system's settings, where a permission may have been given.
+        NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification).filter { [weak self] in $0.object as? NSWindow === self?.window }
+            .sink { [weak self] _ in self?.update() }.store(in: &watching)
         update()
         source.show(page)
     }

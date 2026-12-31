@@ -119,6 +119,9 @@ final class AccountPreview {
         /// Whether there is an app for what is opened.
         var canOpen = true
         var opened: [URL] = []
+        /// Whether macOS lets the input method see where the cursor of another app is.
+        var maySeeCursor = true
+        var timesAskedForCursor = 0
         /// What was kept as the user's own server, in order: nil for the official service.
         var keptAddresses: [String?] = []
     }
@@ -143,7 +146,8 @@ final class AccountPreview {
             open: { [surroundings] in
                 surroundings.opened.append($0)
                 return surroundings.canOpen
-            })
+            },
+            typingPermission: TypingPermission(isGranted: { [surroundings] in surroundings.maySeeCursor }, ask: { [surroundings] in surroundings.timesAskedForCursor += 1 }))
     }
 
     /// Another phone of the account, which the Mac trusts.
@@ -247,6 +251,13 @@ func renderAccountPages(to directory: String) async -> Bool {
             for text in ["一段文字", "又一段文字"] { _ = try? await preview.demo.computer.link.send(text, to: phone.id) }
         }
         await preview.demo.computer.link.loadDevices()
+    }
+    for maySeeCursor in [true, false] {
+        await render(maySeeCursor ? "devices-may-type" : "devices-may-type-without-permission", .devices) { preview in
+            await preview.demo.pair()
+            if let phone = preview.demo.computer.state.phones.first { await preview.demo.computer.link.setMayType(true, for: phone.id) }
+            preview.surroundings.maySeeCursor = maySeeCursor
+        }
     }
     for page in [AccountPage.devices, .sync] {
         await render(page == .sync ? "sync-clock" : "devices-clock", page) { preview in

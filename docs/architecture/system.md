@@ -104,6 +104,7 @@ ZIP、带编码 TXT/TSV、词库增量及个人短语具有不同语义，不能
 [OfficialPlugins](../../OfficialPlugins/) 子模块及 [plugins.lock.json](../../plugins.lock.json) 固定已审查源码；[prepare-official-plugins.py](../../scripts/prepare-official-plugins.py) 生成各端导入文件并拒绝覆盖本地改动。
 原生插件随宿主编译和签名，下载包只声明宿主支持的配置、提示词和资源，不能授予任意原生执行能力。
 提供 Mailbox/Capsule 的前端须保持它们与 Buffer 的独立生命周期；内容从 Mailbox 加入 Buffer 必须是明确操作，不能因后台结果到达就投递前台。
+唯一的例外是同一账号里用户自己的手机：用户在收字的 Mac 上允许它直接打字以后，它发来的文字不经 Mailbox 和 Buffer 打到光标处。这个开关默认关闭，只存在这台 Mac 上；[条件](../plans/device-transfer-lan-relay.md#例外允许这台手机直接打字)有一条不满足，文字就照常进 Mailbox。
 插件停用、卸载、更新或目标失效需要取消工作并撤销相关权限；来源内容、AI 回复和外部工具输入都不能自行扩大交付权限。
 
 ## 权限、隐私与持久化

@@ -3,6 +3,14 @@ import AuthenticationServices
 import Combine
 import RimesCore
 
+/// macOS's permission to see whether the cursor of another app is in a text box. Without it
+/// nothing that a phone sends is typed.
+struct TypingPermission {
+    var isGranted: () -> Bool = { FocusedInputBoxProbe.isPermitted }
+    /// Shows the user how to give it.
+    var ask: () -> Void = { SystemPermissionAudit.requestOrReveal(.accessibility) }
+}
+
 /// The account on this Mac, and this Mac as one of the account's devices. A process has one.
 ///
 /// Typing never waits for anything here. Nothing is read from the keychain and nothing is
@@ -19,6 +27,7 @@ final class MacAccount: ObservableObject {
     let devices: DeviceLinkModel
     /// Opens a page of the site, or a new mail. Says whether something could.
     let open: (URL) -> Bool
+    let typingPermission: TypingPermission
     /// Why the Provider list could not be brought in line with the account.
     private(set) var providerProblem: String?
     /// The keychain does not give out the sign-in now. Whether there is one is not known then.
@@ -40,7 +49,8 @@ final class MacAccount: ObservableObject {
     init(account: ServiceAccountModel, devices: DeviceLinkModel, inbox: MacDeviceInbox? = nil,
          selection: AITextConnectorSelectionStore = .shared, catalog: AIProviderProfileCatalogStore = .shared,
          usesDefaultAI: @escaping () -> Bool = { AITextConnectorRegistry.shared.codexHasStoredChatGPTCredential },
-         browser: ServiceAccountModel.Browser? = nil, open: @escaping (URL) -> Bool = { NSWorkspace.shared.open($0) }) {
+         browser: ServiceAccountModel.Browser? = nil, open: @escaping (URL) -> Bool = { NSWorkspace.shared.open($0) },
+         typingPermission: TypingPermission = TypingPermission()) {
         let window = ServiceSignInBrowser { NSApp.keyWindow ?? NSApp.windows.first { $0.isVisible } ?? ASPresentationAnchor() }
         self.browser = browser ?? { try await window.open($0, scheme: $1) }
         self.account = account
@@ -50,6 +60,7 @@ final class MacAccount: ObservableObject {
         self.catalog = catalog
         self.usesDefaultAI = usesDefaultAI
         self.open = open
+        self.typingPermission = typingPermission
         // Published values arrive before they are stored: look at them a moment later.
         account.$ai.combineLatest(account.$aiChecked).receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.updateProviders() }.store(in: &watching)
@@ -71,7 +82,7 @@ final class MacAccount: ObservableObject {
 
     private convenience init() {
         let place = MacServicePlace.current
-        let name = MacServicePlace.computerName, inbox = MacDeviceInbox()
+        let name = MacServicePlace.computerName, inbox = MacDeviceInbox(typing: DirectTyping(cursor: MacCursor()))
         let link = DeviceLink(
             account: MacBuiltInAI.account,
             storage: DeviceLinkStorage(secrets: KeychainDeviceSecretStore(service: place.devicesItem), directory: place.devices, host: DeviceHost.digest()),

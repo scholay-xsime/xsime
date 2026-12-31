@@ -13,6 +13,8 @@ import UIKit
     struct Computer: Equatable {
         let id: DeviceID
         let name: String
+        /// Whether it can be allowed to type what comes in. Any other would only pile it up.
+        let canType: Bool
     }
 
     /// One for the process: iOS makes a new controller each time the keyboard comes up.
@@ -28,7 +30,10 @@ import UIKit
     private(set) var state = DeviceLinkState()
     /// Where a text can go, the one used last first.
     private(set) var computers: [Computer] = []
-    private(set) var isSending = false
+    var isSending: Bool { underWay > 0 }
+    private var underWay = 0
+    /// Ends once the text handed over last has been sealed, or never will be.
+    private var lastSealed: AsyncStream<Never>?
     /// Whether a text could be sent to a computer when that was last known: what the plane key does
     /// has to be clear before the devices have been read.
     private(set) var couldSend: Bool
@@ -140,7 +145,7 @@ import UIKit
     private(set) var lastComputer: DeviceID?
 
     private func orderComputers() {
-        let all = state.computers.map { Computer(id: $0.id, name: $0.name) }, last = defaults.string(forKey: Self.lastComputerKey)
+        let all = state.computers.map { Computer(id: $0.id, name: $0.name, canType: $0.platform == .macos) }, last = defaults.string(forKey: Self.lastComputerKey)
         lastComputer = all.first { $0.id.text == last }?.id
         computers = all.filter { $0.id == lastComputer } + all.filter { $0.id != lastComputer }
     }
@@ -149,23 +154,44 @@ import UIKit
     /// there or on its way. `waiting`: it is kept, to be sent later. `refused`: it went nowhere.
     /// `isSending` is true from this call to that one: with it set only once the task ran, two taps
     /// in a row sent the text twice.
-    func send(_ text: String, title: String, to computer: Computer,
+    ///
+    /// As long as `whileWaiting` says so, a text that has to wait is tried again every two seconds.
+    func send(_ text: String, title: String, to computer: Computer, whileWaiting: @escaping @MainActor () -> Bool = { false },
               completion: @escaping @MainActor (_ outcome: Outcome, _ message: String) -> Void) {
-        isSending = true
+        let order = (before: lastSealed, own: AsyncStream<Never>.makeStream())
+        lastSealed = order.own.stream
+        underWay += 1
         onChange?()
         Task {
-            let (outcome, message) = await passOn(text, title: title, to: computer)
-            isSending = false
+            defer { order.own.continuation.finish() }
+            let (outcome, message) = await passOn(text, title: title, to: computer, after: order.before, sealed: order.own.continuation, whileWaiting: whileWaiting)
+            underWay -= 1
             onChange?()
             completion(outcome, message)
         }
     }
 
-    private func passOn(_ text: String, title: String, to computer: Computer) async -> (Outcome, String) {
+    private func passOn(_ text: String, title: String, to computer: Computer, after before: AsyncStream<Never>?,
+                        sealed: AsyncStream<Never>.Continuation, whileWaiting: @MainActor () -> Bool) async -> (Outcome, String) {
         let chinese = L("zh", "en") == "zh"
         guard let link = model?.link else { return (.refused, DeviceLinkText.sending(.signedOut, chinese: chinese)) }
         do {
-            let transfer = try await Self.keepingAwake { try await link.send(text, title: title, to: computer.id) }
+            var transfer = try await Self.keepingAwake {
+                // However long the one before takes to leave, this one is only sealed after it.
+                if let before { for await _ in before {} }
+                return try await link.send(text, title: title, to: computer.id) { sealed.finish() }
+            }
+            while transfer.state == .waiting, whileWaiting() {
+                try await Task.sleep(nanoseconds: 2_000_000_000)
+                guard whileWaiting() else { break }
+                let id = transfer.id, next = try await Self.keepingAwake {
+                    await link.refresh()
+                    return await link.currentState.transfers.first { $0.id == id }
+                }
+                // Signing out takes with it what has not been sent.
+                guard let next else { throw DeviceSendError.signedOut }
+                transfer = next
+            }
             let message = DeviceLinkText.transfer(transfer, chinese: chinese)
             switch transfer.state {
             case .waiting, .sent, .delivered:
