@@ -484,7 +484,7 @@ def shortcut(desk, _service):
 
 
 def places(desk, _service):
-    """From the menu of the Buffer to 信箱, and from the left column of each window on to the next one."""
+    """From the menu of the Buffer to 信箱, and by the names at the top of each window on to the next one."""
     for identity in ("builtin.capsule.notes", "builtin.mailbox.inbox"):
         desk.plugin(identity)
     desk.host()
@@ -511,6 +511,11 @@ def places(desk, _service):
         desk.wait(lambda: capsule() != before, "胶囊 did not follow the press")
         if capsule():
             desk.picture("places-capsule")
+    # Two fast presses on a name in the title bar of 设置 leave the mouse and the keys free.
+    x, y, width, height = next(iter(desk.look("rimes-settings", "打开信箱", "push button"))).box
+    desk.point(x + width + 16, y + height // 2)
+    desk.run("xdotool", "click", "--repeat", "2", "--delay", "80", "1")
+    desk.wait(lambda: desk.focus()[1] == settings, "设置 is not in front")
     # Leave as the other parts do: the host has the keys again and the Buffer is closed.
     desk.activate(desk.host_window)
     desk.wait(lambda: desk.focus()[1] == desk.host_window, "the host did not get the keys back")

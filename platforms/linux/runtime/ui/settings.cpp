@@ -205,7 +205,11 @@ struct Settings {
     g_signal_connect(
         titlebar, "button-press-event",
         G_CALLBACK(+[](GtkWidget *, GdkEventButton *e, gpointer p) -> gboolean {
-          if (e->button == 1)
+          // Only a first press moves the window. The second of two fast
+          // presses on a name in the row comes here too, as a double press
+          // that its button does not take; a move begun by it had no end
+          // under xfwm4, which then kept the mouse and the keys.
+          if (e->type == GDK_BUTTON_PRESS && e->button == 1)
             gtk_window_begin_move_drag(
                 GTK_WINDOW(static_cast<Settings *>(p)->window), 1, e->x_root,
                 e->y_root, e->time);
