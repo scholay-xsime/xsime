@@ -180,6 +180,8 @@ final class DeviceProtocolTests: XCTestCase {
             XCTAssertEqual(grant.key, try SettingsSyncKey(generation: 2, secret: hex(content["adk"])), name)
             XCTAssertEqual(grant.versions, [.init(className: "settings", object: "shared", version: 41)], name)
             XCTAssertEqual(grant.removed.map(\.bytes), try (content["removed"] as? [String])?.map(hex), name)
+        case .clipboardRequest, .clipboardResponse:
+            XCTFail("in the vectors of its own: DeviceClipboardTests", file: #filePath, line: #line)
         }
     }
 

@@ -615,12 +615,12 @@ def clipboard_vectors():
         invalid.append({"name": name, "from": sender.platform, "now": NOW, "error": error,
                         "envelope": seal(sender, recipient, filled(plaintext), *fresh())["envelope"].hex()})
 
+    # Content that stops early reads on into the zeros that fill it up, as everywhere in the envelope:
+    # a request without its number asks for none, which is refused; an answer without its count gives nothing.
     bad("request for none", PHONE, MAC, clip_request(0))
     bad("request for eleven", PHONE, MAC, clip_request(11))
     bad("request without a number", PHONE, MAC, u8(7))
     bad("request with a trailing byte", PHONE, MAC, clip_request(10) + b"\1")
-    bad("answer cut off in the request's number", MAC, PHONE, u8(8) + asked[:15])
-    bad("answer without a count", MAC, PHONE, u8(8) + asked + u8(0))
     bad("refusal with a text", MAC, PHONE, clip_response(asked, 1, [("x", 0)]))
     bad("refusal with a count and no text", MAC, PHONE, clip_response(asked, 1, count=1))
     bad("eleven texts", MAC, PHONE, clip_response(asked, 0, [("%d" % n, 0) for n in range(11)]))
@@ -644,6 +644,8 @@ def clipboard_vectors():
     def spec(text):
         if len(text) > 64 and text == text[0] * len(text):
             return {"repeat": text[0], "count": len(text)}
+        if len(text) > 64 and text[:-1] == text[0] * (len(text) - 1):
+            return {"repeat": text[0], "count": len(text) - 1, "then": text[-1]}
         return {"text": text}
 
     def fit(name, max_items, texts):
@@ -654,7 +656,10 @@ def clipboard_vectors():
         return {"name": name, "max_items": max_items, "offered": [dict(spec(text), copied_at=at) for text, at in offered],
                 "kept": kept, "plaintext_length": len(answer), "plaintext_sha256": hashlib.sha256(answer).hexdigest()}
 
-    rest = CLIP_MAX_PLAIN - 19 - (12 + CLIP_MAX_TEXT) - 12
+    # The long ones stay under 20,000 characters however a platform counts them: a computer leaves
+    # out longer texts by its own count, which is no part of these vectors.
+    first, rest = "甲" * 15_000, "乙" * 7_087
+    assert 19 + 12 + len(first.encode()) + 12 + len(rest.encode()) == CLIP_MAX_PLAIN
     fitting = [
         fit("all of them", 10, ["甲", "乙", "丙"]),
         fit("as many as were asked for", 2, ["甲", "乙", "丙", "丁", "戊"]),
@@ -662,9 +667,9 @@ def clipboard_vectors():
         fit("empty and blank texts are left out and not counted", 2, ["", " \n\t", "甲", "\u3000", "乙", "丙"]),
         fit("a text over the limit is left out, the rest follows", 10, ["a" * (CLIP_MAX_TEXT + 1), "甲", "乙"]),
         fit("the same text is given once", 10, ["甲", "乙", "甲", "丙"]),
-        fit("the list ends at the first text that does not fit", 10, ["a" * 30_000, "b" * 30_000, "c" * 30_000, "丁"]),
-        fit("exactly full", 10, ["a" * CLIP_MAX_TEXT, "b" * rest]),
-        fit("one byte too many", 10, ["a" * CLIP_MAX_TEXT, "b" * (rest + 1)]),
+        fit("the list ends at the first text that does not fit", 10, ["甲" * 10_000, "乙" * 10_000, "丙" * 10_000, "丁"]),
+        fit("exactly full", 10, [first, rest]),
+        fit("one byte too many", 10, [first, rest + "a"]),
     ]
     assert fitting[7]["kept"] == [0, 1] and fitting[7]["plaintext_length"] == CLIP_MAX_PLAIN and fitting[8]["kept"] == [0]
     assert fitting[6]["kept"] == [0, 1]
