@@ -1,5 +1,6 @@
 // The service for Java: `ServiceCore.java` calls in here. See README.md.
 #include "java.hpp"
+#include "../../service_address.hpp"
 #include "../../service_bridge.hpp"
 #include "../platform.hpp"
 #include <map>
@@ -98,6 +99,9 @@ jlong Open(JNIEnv* java, jclass, jbyteArray folder, jbyteArray name, jbyteArray 
         // A practice service, for a debug build: it plays the official one.
         // Only that: the address the user has set is still read from the folder.
         if (address != nullptr) parts.official = Visit::Take(java, address);
+        // The app sends no plain HTTP (usesCleartextTraffic is false, and Android cannot allow it for a
+        // range of addresses), so an address the user types has to be https://.
+        parts.plain_http = service_address::PlainHttp::kNever;
         const auto open_page = [app](const std::string& url) {
             const Visit visit;
             const jboolean is_open = visit.java->CallStaticBooleanMethod(methods.core, methods.open_page, app->get(), visit.Give(url));

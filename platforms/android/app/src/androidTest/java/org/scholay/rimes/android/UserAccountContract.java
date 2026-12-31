@@ -61,7 +61,13 @@ class UserAccountContract {
     }
     void reset() { preferences.edit().remove(BuiltInAi.KEY).remove(OpenAiSettings.KEY).commit(); }
     File folder() { File folder=new File(context.getNoBackupFilesDir(),"practice-"+java.util.UUID.randomUUID()); folders.add(folder); return folder; }
-    org.scholay.xsime.service.HttpClient http() { return new UrlHttpClient(); }
+    /** A server of the user's own has an https:// address, and the app sends no plain HTTP. What is asked of this one goes to a stand-in on this phone instead. */
+    static final String OWN="https://home.example.test";
+    volatile String ownStandIn;
+    org.scholay.xsime.service.HttpClient http() {
+        UrlHttpClient system=new UrlHttpClient();
+        return (method,url,headers,body,idle,total) -> { String there=ownStandIn; return system.exchange(method,there!=null && url.startsWith(OWN+"/")?there+url.substring(OWN.length()):url,headers,body,idle,total); };
+    }
     UserAccount account(String address,File folder) { return new UserAccount(context,folder,address,http(),new KeystoreSecrets(new File(folder,"secrets"))); }
     BuiltInAi.Note note() { return new BuiltInAi(preferences).note(); }
     private OpenAiSettings.Snapshot service() { return new OpenAiSettings(preferences).snapshot(); }
@@ -131,29 +137,32 @@ class UserAccountContract {
     }
     /** 服务器地址: a server of the user's own. Nobody is called a member there, and there is no 犀术AI. */
     private void ownServer() throws Exception {
-        // Android allows plain HTTP for the whole app or not at all, so the client keeps it to this phone and the user's own network.
-        for(String host:new String[]{"localhost","printer.local","127.0.0.1","10.0.0.2","172.16.0.1","172.31.255.255","192.168.1.20","169.254.1.1","100.64.0.1","[::1]","[fd00::1]","[fe80::1]"}) check(UrlHttpClient.isOnOwnNetwork(host),"plain HTTP may go to "+host);
-        for(String host:new String[]{"example.org","xsime.com","8.8.8.8","172.32.0.1","192.169.1.1","100.128.0.1","010.0.0.1","10.0.0","local","evil.localhost","[2001:db8::1]","[::]",""}) check(!UrlHttpClient.isOnOwnNetwork(host),"plain HTTP never goes to "+host);
-        boolean refused=false; try { http().exchange("GET","http://example.org/",new String[0],new byte[0],1000,1000).run(null); } catch(java.io.IOException no) { refused="HTTPS alone, but for this device and the user's own network".equals(no.getMessage()); } check(refused,"the client itself refuses plain HTTP to the world");
         try(PracticeSite official=new PracticeSite(); PracticeSite own=new PracticeSite()) {
-            File folder=folder(); UserAccount account=account(official.address,folder); signIn(account); check(account.state().official && account.state().member,"the official service is the start");
+            ownStandIn=own.address; File folder=folder(); UserAccount account=account(official.address,folder); signIn(account); check(account.state().official && account.state().member,"the official service is the start");
             // An address that cannot be used changes nothing, and says why.
             AtomicReference<Boolean> done=new AtomicReference<>(); account.useServer("http://example.org",done::set); until("refused",() -> done.get()!=null && !account.state().busy);
-            check(!done.get() && account.state().signedIn() && account.state().official && account.state().error!=null && account.state().error.contains("https://"),"an address that cannot be used changes nothing"); check(!new File(folder,"server-address").exists(),"and nothing is kept");
+            String invalid=account.state().error; check(!done.get() && account.state().signedIn() && account.state().official && invalid!=null && invalid.contains("https://"),"an address that cannot be used changes nothing"); check(!new File(folder,"server-address").exists(),"and nothing is kept");
             account.clearError(); until("forgotten",() -> account.state().error==null);
+            // The app sends no plain HTTP, so a server on the user's own network is turned down too, with a sentence of its own, and the stand-in is not even tried.
+            for(String plain:new String[]{"http://192.168.1.20:8080",own.address,"http://localhost:8080"}) {
+                done.set(null); account.useServer(plain,done::set); until("turned down: "+plain,() -> done.get()!=null && !account.state().busy); String needs=account.state().error;
+                check(!done.get() && account.state().signedIn() && account.state().official && account.state().member && needs!=null && needs.contains("https://") && !needs.equals(invalid),"plain HTTP is turned down in words of its own: "+plain); check(!new File(folder,"server-address").exists() && own.requests.isEmpty() && official.asked("POST /api/account/token/revoke")==0,"and nothing changed: "+plain);
+                account.clearError(); until("forgotten",() -> account.state().error==null);
+            }
             // Changing it signs out where the account was.
-            done.set(null); account.useServer(" "+own.address+"/ ",done::set); until("changed",() -> done.get()!=null && !account.state().signedIn() && !account.state().busy);
-            check(done.get() && !account.state().official && account.state().serverAddress.equals(own.address) && account.state().error==null,"the server is the user's own"); check(account.state().signedOutNote.contains(own.address.substring(7)),"the page says where a sign-in goes");
+            done.set(null); account.useServer(" "+OWN+"/ ",done::set); until("changed",() -> done.get()!=null && !account.state().signedIn() && !account.state().busy);
+            check(done.get() && !account.state().official && account.state().serverAddress.equals(OWN) && account.state().error==null,"the server is the user's own"); check(account.state().signedOutNote.contains(OWN.substring(8)),"the page says where a sign-in goes");
             until("the service that was left was told",() -> official.asked("POST /api/account/token/revoke")==1); check(!note().signedIn && !service().enabled,"犀术AI went with the sign-in"); int heard=official.requests.size();
             // Another start of the app goes there too.
-            account.close(); UserAccount again=account(official.address,folder); again.load(); until("kept",() -> again.state().loaded && !again.state().official && again.state().serverAddress.equals(own.address));
+            account.close(); UserAccount again=account(official.address,folder); again.load(); until("kept",() -> again.state().loaded && !again.state().official && again.state().serverAddress.equals(OWN));
             AtomicReference<String> page=new AtomicReference<>(); again.signIn(url -> { page.set(url); again.answer(answer(url)); return true; }); until("signed in there",() -> again.state().signedIn() && !again.state().busy);
-            check(page.get().startsWith(own.address+"/account/authorize/?"),"the sign-in page is the server's"); again.load(); until("asked again",() -> !again.state().busy && own.asked("GET /api/account/me")>=1); SystemClock.sleep(300);
+            check(page.get().startsWith(OWN+"/account/authorize/?"),"the sign-in page is the server's"); again.load(); until("asked again",() -> !again.state().busy && own.asked("GET /api/account/me")>=1); SystemClock.sleep(300);
             UserAccount.State state=again.state(); check(state.signedIn() && !state.member && state.membership==null && state.benefit==null,"nobody is called a member there"); check(!state.aiKnown && !state.aiOffered && state.none==null && state.improvement==null && state.allowance.isEmpty(),"and there is no 犀术AI");
             check(note().signedIn && !note().offered && !service().enabled,"the keyboard is offered none"); for(String request:own.requests) check(!request.contains("/api/ai/"),"the server is not asked for 犀术AI: "+request); check(official.requests.size()==heard,"the official service hears nothing of it");
             // Nothing typed is the official service again.
             done.set(null); again.useServer(" ",done::set); until("back",() -> done.get()!=null && again.state().official && !again.state().signedIn() && !again.state().busy); until("the server was told",() -> own.asked("POST /api/account/token/revoke")==1);
             check(done.get() && !new File(folder,"server-address").exists(),"nothing is kept for the official service"); again.close(); reset();
+        } finally { ownStandIn=null;
         }
     }
     private void notMember() throws Exception {
@@ -327,19 +336,20 @@ class UserAccountContract {
     private void server(UserAccount account) throws Exception {
         java.lang.reflect.Field field=SetupActivity.class.getDeclaredField("account"); field.setAccessible(true); AccountPages pages=(AccountPages)field.get(activity);
         try(PracticeSite own=new PracticeSite()) {
+            ownStandIn=own.address;
             // In the phone's language, whichever it is: the sentences are compared with what the page was given, never with a literal.
-            String host=own.address.substring(7),title=account.words().optString("serverTitle"),pitch=account.words().optString("ownServerPitch"); check(!title.isEmpty() && text().contains(title),"the row is there before signing in");
+            String host=OWN.substring(8),title=account.words().optString("serverTitle"),pitch=account.words().optString("ownServerPitch"); check(!title.isEmpty() && text().contains(title),"the row is there before signing in");
             check(!pitch.isEmpty() && find("service.pitch")!=null && !((TextView)find("service.pitch")).getText().toString().equals(pitch),"the official service speaks of 犀术AI");
             tap("service.server"); until("the question",() -> pages.serverQuestion!=null && pages.serverQuestion.isShowing()); check(pages.serverField.length()==0,"nothing stands for the official service"); picture("04a-server-question");
-            instrumentation.runOnMainSync(() -> { pages.serverField.setText(own.address); pages.serverQuestion.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick(); });
+            instrumentation.runOnMainSync(() -> { pages.serverField.setText(OWN); pages.serverQuestion.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick(); });
             until("the user's own server",() -> !account.state().official && !account.state().busy && find("service.pitch")!=null && ((TextView)find("service.pitch")).getText().toString().equals(pitch) && text().contains(host)); check(!text().contains("API Key") && !text().contains("API key"),"nothing of 犀术AI before signing in there"); picture("04b-own-server-signed-out");
             account.signIn(page -> { account.answer(answer(page)); return true; }); until("signed in there",() -> account.state().signedIn() && !account.state().busy && text().contains(PracticeSite.EMAIL) && find("service.server")!=null && find("service.signOut")!=null);
             check(find("service.membership")==null && find("account.member")==null,"no member on a server of the user's own"); check(find("service.ai.use")==null && find("service.ai.none")==null && find("service.ai.improve")==null && find("service.ai.notice")==null && find("service.ai.forget")==null,"and nothing of 犀术AI"); picture("04c-own-server-signed-in");
             // The field holds the address in use; emptied, it is the official service again.
-            tap("service.server"); until("the question again",() -> pages.serverQuestion!=null && pages.serverQuestion.isShowing()); check(pages.serverField.getText().toString().equals(own.address),"the address in use stands in the field"); picture("04d-server-question-signed-in");
+            tap("service.server"); until("the question again",() -> pages.serverQuestion!=null && pages.serverQuestion.isShowing()); check(pages.serverField.getText().toString().equals(OWN),"the address in use stands in the field"); picture("04d-server-question-signed-in");
             instrumentation.runOnMainSync(() -> { pages.serverField.setText(""); pages.serverQuestion.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick(); });
             until("the official service again",() -> account.state().official && !account.state().signedIn() && !account.state().busy && find("service.signIn")!=null && find("service.signIn").isEnabled() && find("service.pitch")!=null && !((TextView)find("service.pitch")).getText().toString().equals(pitch)); until("the server was told",() -> own.asked("POST /api/account/token/revoke")==1);
-        }
+        } finally { ownStandIn=null; }
     }
     /** Deleted in the browser. Coming back asks nothing: "我已注销" does, and then clears this phone. */
     private void deletedOnSite() throws Exception {
