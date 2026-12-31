@@ -333,7 +333,7 @@ bool CaptureStore::Remove(const std::string& id, const std::string& revision) {
     if (!r || r->revision != revision)
         return false;
     if (!r->collection_id.empty() || References(root_).count(File(*r)))
-        throw std::runtime_error("已收藏内容请在 Capsule 管理中处理");
+        throw std::runtime_error("已收藏内容请在胶囊管理中处理");
     if (!Retire(root_, *r))
         throw std::runtime_error("捕获正在预览或复制，请稍后再删除");
     return true;

@@ -127,7 +127,7 @@ void ManagerWindowTest(const std::filesystem::path& root) {
     gtk_button_clicked(GTK_BUTTON(manage));
     Check(sent.empty(), "cancel changes nothing");
     WhenAsked([](GtkWidget* dialog) {
-        Check(Find(dialog, "管理 Capsule 云端同步") && Find(dialog, "更换文件夹…"), "the question");
+        Check(Find(dialog, "管理胶囊云端同步") && Find(dialog, "更换文件夹…"), "the question");
         gtk_button_clicked(GTK_BUTTON(Find(dialog, "关闭同步")));
         return true;
     });

@@ -10,6 +10,8 @@
 #include "capsule_text.hpp"
 #include "cloud_dialogs.hpp"
 #include "desktop.hpp"
+#include "host_rail.hpp"
+#include <map>
 #include "official_catalog.hpp"
 #include "private_files.hpp"
 #include <algorithm>
@@ -59,7 +61,11 @@ struct ManagerWindow::Impl {
     std::optional<Record> suspended_resource;
     std::string suspended_resource_key;
     bool suspended_resource_import = false;
-    GtkWidget *window, *root, *header, *modules, *modules_scroll, *toolbar, *list, *list_scroll, *editor;
+    GtkWidget *window, *root, *header, *toolbar, *list, *list_scroll, *editor;
+    std::unique_ptr<HostBar> hosts;
+    std::unique_ptr<HostRail> rail;
+    GtkWidget* filters=nullptr;
+    std::string rail_pages, filter_kinds; std::map<std::string,GtkWidget*> filter_buttons;
     GtkWidget *count, *search, *create, *hint, *title, *summary, *format, *body, *status, *save, *remove, *divider, *heading;
     GtkCssProvider* css = gtk_css_provider_new();
     Snapshot state;
@@ -181,7 +187,7 @@ struct ManagerWindow::Impl {
     Impl(Send callback, bool fixture, CopyFile file, CopyText text, std::function<void()> capture) : send(std::move(callback)), copy_file(std::move(file)), copy_text(std::move(text)), open_capture(std::move(capture)), preview(fixture) {
         if (!preview) packages=std::make_unique<plugins::PackageStore>(runtime::UserRoot()/"plugins", plugins::OfficialCatalog(), plugins::BundledPackages(), plugins::CompiledAdapters(), RIMES_PRODUCT_VERSION);
         window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-        gtk_window_set_title(GTK_WINDOW(window), "Capsule");
+        gtk_window_set_title(GTK_WINDOW(window), "胶囊");
         gtk_window_set_decorated(GTK_WINDOW(window),FALSE);
         gtk_window_set_default_size(GTK_WINDOW(window),940,660);
         GdkGeometry geometry{}; geometry.min_width=620; geometry.min_height=430;
@@ -190,11 +196,13 @@ struct ManagerWindow::Impl {
         g_signal_connect(root,"draw",G_CALLBACK(+[](GtkWidget* widget,cairo_t* cr,gpointer)->gboolean {
             gtk_render_background(gtk_widget_get_style_context(widget),cr,0,0,gtk_widget_get_allocated_width(widget),gtk_widget_get_allocated_height(widget)); return FALSE;
         }),nullptr);
-        header = Row(9); auto* caption=Label("Capsule","capsule-heading"); Add(header,caption);
+        // Where to go stands at the top of the window, as on the phone; 胶囊 is the one in front.
+        hosts=std::make_unique<HostBar>(Host::Capsule,
+            [this,life=alive](const std::string& message) { if(life->load()) gtk_label_set_text(GTK_LABEL(status),message.c_str()); });
+        header = Row(9); Add(header,hosts->Widget());
         count=Label("0 ITEMS","capsule-count"); Add(header,count); Add(header,gtk_label_new(""),true);
-        auto* plugins_button=Button("Capsule 插件…",[this] { g_spawn_command_line_async("rimes-settings",nullptr); },"capsule-link");
-        auto* rail_button=Class(IconButton("gearshape","返回 Capsule 底栏",[this] { Navigate({{"v",1},{"op","rail"}}); }),"capsule-gear");
-        auto* close_button=Class(IconButton("xmark","关闭 Capsule",[this] { Navigate({{"v",1},{"op","close"}}); }),"capsule-close");
+        auto* rail_button=Class(IconButton("gearshape","返回胶囊底栏",[this] { Navigate({{"v",1},{"op","rail"}}); }),"capsule-gear");
+        auto* close_button=Class(IconButton("xmark","关闭胶囊",[this] { Navigate({{"v",1},{"op","close"}}); }),"capsule-close");
         sync_status=Label("","capsule-hint"); gtk_label_set_ellipsize(GTK_LABEL(sync_status),PANGO_ELLIPSIZE_END);
         sync_now=Button("立即同步",[this] { Sync("sync-now"); },"capsule-link");
         sync_manage=Button("云端同步…",[this] { ManageSync(); },"capsule-link");
@@ -206,16 +214,16 @@ struct ManagerWindow::Impl {
         gtk_widget_set_name(sync_status,"capsule-sync-status"); gtk_widget_set_name(sync_now,"capsule-sync-now");
         gtk_widget_set_name(sync_manage,"capsule-sync-manage");
         for(auto* button:{sync_now,sync_manage}) gtk_widget_set_size_request(button,-1,18);
-        gtk_widget_set_size_request(plugins_button,-1,18);
-        for(auto* action:{plugins_button,rail_button,close_button}) {
+        for(auto* action:{rail_button,close_button}) {
             gtk_widget_set_valign(action,GTK_ALIGN_CENTER); Add(header,action);
         }
-        modules=Column(3); modules_scroll=Class(Scroll(modules),"capsule-modules");
-        gtk_widget_set_margin_start(modules,8); gtk_widget_set_margin_end(modules,8);
-        gtk_widget_set_margin_top(modules,10); gtk_widget_set_margin_bottom(modules,10);
+        // The modules of 胶囊 at the left, its plug-ins at the foot; the kinds of the module in front in a row above the list.
+        rail=std::make_unique<HostRail>([this](const std::string& id) { Navigate({{"v",1},{"op","module"},{"text",id}}); });
+        rail->SetFoot("slider.horizontal.3","胶囊插件…",[] { g_spawn_command_line_async("rimes-settings",nullptr); });
+        filters=Row(2); gtk_widget_set_name(filters,"capsule-filters");
         toolbar=Row(8); search=gtk_search_entry_new(); gtk_entry_set_placeholder_text(GTK_ENTRY(search),"搜索标题或内容");
         Class(search,"capsule-search");
-        gtk_widget_set_tooltip_text(search,"搜索 Capsule"); Add(toolbar,search,true);
+        gtk_widget_set_tooltip_text(search,"搜索胶囊"); Add(toolbar,search,true);
         create=Button("＋ 新建",[this] { NewNote(); }); Add(toolbar,create);
         gtk_widget_set_size_request(create,57,20);
         gtk_widget_set_valign(create,GTK_ALIGN_CENTER);
@@ -320,7 +328,7 @@ struct ManagerWindow::Impl {
         note_form = Scroll(form);
         Add(editor, note_form, true);
         auto* actions=Row(8); gtk_widget_set_margin_start(actions,16); gtk_widget_set_margin_end(actions,16); gtk_widget_set_margin_bottom(actions,12);
-        status=FormLabel("选择一条 Capsule 内容","capsule-status",11); Add(actions,status,true);
+        status=FormLabel("选择一条胶囊内容","capsule-status",11); Add(actions,status,true);
         remove=Button("删除",[this] { Remove(); },"capsule-link"); Add(actions,remove);
         gtk_widget_set_valign(remove,GTK_ALIGN_CENTER);
         save = Button("保存", [this] { Save(); });
@@ -426,7 +434,7 @@ struct ManagerWindow::Impl {
         Add(capture_form,capture_title);Add(capture_form,capture_meta);Add(capture_form,capture_picture,true);
         auto* capture_actions=Row(8);
         auto* capture_copy=Button("复制",[this]{CaptureCommand("copy");});Add(capture_actions,capture_copy);
-        capture_collect=Button("收藏到 Capsule",[this]{CaptureCommand("favorite");});Add(capture_actions,capture_collect);
+        capture_collect=Button("收藏到胶囊",[this]{CaptureCommand("favorite");});Add(capture_actions,capture_collect);
         capture_remove=Button("删除",[this]{if(ConfirmCurrent("删除这条捕获？","未收藏的捕获文件会从本机历史移除。")) CaptureCommand("remove");});Add(capture_actions,capture_remove);
         Add(capture_form,capture_actions);
         Add(capture_form,Button("截图 / 录屏…",[this]{if(open_capture) open_capture();}));
@@ -444,13 +452,13 @@ struct ManagerWindow::Impl {
         for(const auto& item:std::initializer_list<std::pair<GtkWidget*,const char*>>{
             {title,"capsule-title"},{summary,"capsule-summary"},{body,"capsule-body"},{format,"capsule-format"},
             {save,"capsule-save"},{remove,"capsule-delete"},{create,"capsule-new"},{status,"capsule-status"},
-            {modules_scroll,"capsule-modules"},{list_scroll,"capsule-list"},{editor,"capsule-editor"},
+            {list_scroll,"capsule-list"},{editor,"capsule-editor"},
             {header,"capsule-header"},{toolbar,"capsule-toolbar"},
                  {rich_bar, "capsule-rich-tools"},
                  {bullet_bar, "capsule-bullet-tools"}})
             gtk_widget_set_name(item.first,item.second);
-        hint=Label("管理本机 Capsule","capsule-hint"); gtk_label_set_xalign(GTK_LABEL(hint),0);
-        for (auto* child : {header,modules_scroll,toolbar,list_scroll,divider,editor,hint}) gtk_layout_put(GTK_LAYOUT(root),child,0,0);
+        hint=Label("管理本机胶囊","capsule-hint"); gtk_label_set_xalign(GTK_LABEL(hint),0);
+        for (auto* child : {rail->Widget(),header,toolbar,filters,list_scroll,divider,editor,hint}) gtk_layout_put(GTK_LAYOUT(root),child,0,0);
         g_signal_connect(root,"size-allocate",G_CALLBACK(+[](GtkWidget*,GtkAllocation* bounds,gpointer data) {
             auto* self=static_cast<Impl*>(data);
             if(self->layout_width==bounds->width && self->layout_height==bounds->height) return;
@@ -519,17 +527,17 @@ struct ManagerWindow::Impl {
         gtk_layout_set_size(GTK_LAYOUT(root),width,height);
         if (state.sync) gtk_widget_set_visible(sync_status, width >= 760);
         const auto& metrics=ModuleContract().at("metrics");
-        const int inset=metrics.at("headerInset"); const int module_width=metrics.at("moduleWidth");
+        const int inset=metrics.at("headerInset");
         const int list_width=std::clamp(static_cast<int>(width*metrics.at("listFraction").get<double>()),170,286);
-        const int list_x=inset+module_width+10, rule_x=list_x+list_width+12, editor_x=rule_x+15;
+        const int list_x=kHostRailWidth+10, rule_x=list_x+list_width+12, editor_x=rule_x+15;
         auto place=[&](GtkWidget* child,int x,int y,int w,int h) { gtk_layout_move(GTK_LAYOUT(root),child,x,y); gtk_widget_set_size_request(child,std::max(w,1),std::max(h,1)); };
-        place(header,inset,12,width-2*inset,30); place(modules_scroll,inset,56,module_width,height-86);
-        place(toolbar,list_x,56,list_width,22); place(list_scroll,list_x,90,list_width,height-119);
+        place(rail->Widget(),0,0,kHostRailWidth,height); place(header,list_x,12,width-list_x-inset,30);
+        place(toolbar,list_x,56,list_width,22); place(filters,list_x,86,list_width,20); place(list_scroll,list_x,114,list_width,height-143);
         place(divider,rule_x,56,1,height-85); place(editor,editor_x,56,width-editor_x-inset,height-85);
-        place(hint,inset,height-20,width-2*inset,10);
+        place(hint,list_x,height-20,width-list_x-inset,10);
     }
     void SetTheme(const std::string& name) {
-        theme=name; Theme(name,gtk_widget_get_screen(window));
+        theme=name; Theme(name,gtk_widget_get_screen(window)); rail->SetTheme(name); hosts->SetTheme(name);
         const auto& palette=Visuals().at("palettes").at(name=="liquidGlass"?"day":name);
         auto c=[&](const char* key){ return palette.at(key).get<std::string>(); };
         const bool light=name=="day" || name=="liquidGlass";
@@ -555,7 +563,6 @@ struct ManagerWindow::Impl {
             ".capsule-list,.capsule-editor { background: " +
             c("surfaceSecondary") + "; border: 0; box-shadow: inset 0 0 0 1px " + c("border") +
             "; border-radius: 6px; }"
-            ".capsule-modules { background: transparent; border: 0; }"
             ".capsule-manager textview,.capsule-manager textview text { "
             "font-family: monospace; font-size: 12px; background: " +
             c("surfaceTertiary") + "; color: " + c("textPrimary") +
@@ -599,25 +606,19 @@ struct ManagerWindow::Impl {
             "font-size: 9px; font-weight: 600; color: " +
             c("textSecondary") +
             "; }"
-            ".capsule-module,.capsule-filter,.capsule-link { background: alpha(" +
+            ".capsule-link { background: alpha(" +
             c("textSecondary") +
             ",0.10); padding: 0 5px; min-height: 16px; border-radius: 12px; }"
+            ".capsule-manager .capsule-filter { background: transparent; padding: 0 7px; min-height: 18px; min-width: 0; border-radius: 9px; }"
+            ".capsule-manager .capsule-filter label { font-size: 10px; color: " + c("textSecondary") + "; }"
+            ".capsule-manager .capsule-filter.selected { background: alpha(" + c("accentText") + ",0.16); }"
+            ".capsule-manager .capsule-filter.selected label { color: " + c("accentText") + "; font-weight: 600; }"
             ".capsule-manager .capsule-gear { min-width: 22px; min-height: 22px; "
             "background: alpha(" +
             c("accentGreen") +
             ",0.2); border-radius: 6px; }"
             ".capsule-manager .capsule-gear .glyph { color: " + c("textPrimary") + "; }"
             ".capsule-manager .capsule-close { min-width: 16px; min-height: 16px; }"
-            ".capsule-module label { font-size: 12px; font-weight: 500; color: " +
-            c("textPrimary") +
-            "; }"
-            ".capsule-module.selected label { font-weight: bold; } .capsule-filter "
-            "label { font-size: 10px; color: " +
-            c("textSecondary") +
-            "; }"
-            ".capsule-filter.selected label { color: " +
-            c("accentText") +
-            "; font-weight: 600; }"
             ".capsule-entry { background: transparent; border-radius: 0; padding: "
             "0 10px; min-height: 0; }"
             ".capsule-entry.selected { background: alpha(" +
@@ -854,7 +855,7 @@ struct ManagerWindow::Impl {
                     gtk_widget_queue_draw(clipboard_image);
                     gtk_widget_show(clipboard_image);
                 }
-                gtk_label_set_text(GTK_LABEL(clipboard_status), "已加载临时条目");
+                gtk_label_set_text(GTK_LABEL(clipboard_status), "已加载剪贴板条目");
             });
         })) gtk_label_set_text(GTK_LABEL(clipboard_status), "读取正忙，请重新选择此条目");
     }
@@ -1022,18 +1023,30 @@ struct ManagerWindow::Impl {
     }
 
     void ShowModules() {
-        Clear(modules);
+        std::vector<HostRail::Page> pages; std::string shown, kinds;
+        const Json* choices=nullptr;
         for (auto module : state.modules) {
-            const auto& definition=ModuleDefinition(module); const bool selected=state.module==ModuleRaw(module);
-            auto* button=Button(definition.at("title"),[this,module] { Navigate({{"v",1},{"op","module"},{"text",ModuleRaw(module)}}); },"capsule-module");
-            gtk_button_set_image(GTK_BUTTON(button),Icon(definition.at("icon"),11)); gtk_button_set_always_show_image(GTK_BUTTON(button),TRUE);
-            if(selected) Class(button,"selected");
-            gtk_widget_set_halign(button,GTK_ALIGN_START); Add(modules,button);
-            if(selected) for(const auto& filter:definition.at("filters")) {
-                auto* choice=Button(filter.at("title"),[this,id=filter.at("id").get<std::string>()] { Navigate({{"v",1},{"op","filter"},{"text",id}}); },"capsule-filter");
-                if(state.filter==filter.at("id").get<std::string>()) Class(choice,"selected");
-                gtk_widget_set_halign(choice,GTK_ALIGN_START); Add(modules,choice);
+            const auto& definition=ModuleDefinition(module);
+            pages.push_back({ModuleRaw(module),definition.at("title"),definition.at("icon")}); shown+=ModuleRaw(module)+std::string("\n");
+            if (state.module==ModuleRaw(module)) choices=&definition.at("filters");
+        }
+        // A new button under a pressed mouse would lose the click.
+        if (std::exchange(rail_pages,shown)!=shown) rail->SetPages(pages);
+        rail->Select(state.module);
+        if (choices) for(const auto& filter:*choices) kinds+=filter.at("id").get<std::string>()+"\n";
+        if (std::exchange(filter_kinds,kinds)!=kinds) {
+            Clear(filters); filter_buttons.clear();
+            if (choices) for(const auto& filter:*choices) {
+                const auto id=filter.at("id").get<std::string>();
+                auto* choice=Button(filter.at("title"),[this,id] { Navigate({{"v",1},{"op","filter"},{"text",id}}); },"capsule-filter");
+                gtk_widget_set_name(choice,("capsule-filter-"+id).c_str());
+                Add(filters,choice); filter_buttons[id]=choice;
             }
+            gtk_widget_show_all(filters);
+        }
+        for(const auto& [id,button]:filter_buttons) {
+            auto* style=gtk_widget_get_style_context(button);
+            if(id==state.filter) gtk_style_context_add_class(style,"selected"); else gtk_style_context_remove_class(style,"selected");
         }
     }
     void Apply(const Snapshot& snapshot) {

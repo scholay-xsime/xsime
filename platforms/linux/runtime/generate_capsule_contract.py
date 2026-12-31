@@ -21,6 +21,8 @@ def extract():
     labels = dict(re.findall(r'case \.(\w+): return "([^"]+)"', filter_part))
     if names != ["temporary", "capture", "notes", "resources", "passwords"]:
         raise ValueError("Review the native Capsule module contract")
+    # The page of the clipboard history is 剪贴板 on every platform, whichever word the imported module still has.
+    titles["temporary"] = "剪贴板"
     navigation = [{"id": name, "plugin": "builtin.capsule." + name, "title": titles[name], "icon": icons[name],
                    "filters": [{"id": f.strip().removeprefix("."), "title": labels[f.strip().removeprefix(".")]} for f in filters[name].split(",")]} for name in names]
     def number(pattern):
@@ -32,7 +34,8 @@ def extract():
         "height": number(r"defaultContentSize = NSSize\(width: \d+, height: (\d+)"),
         "minimumWidth": number(r"minimumContentSize = NSSize\(width: (\d+)"),
         "minimumHeight": number(r"minimumContentSize = NSSize\(width: \d+, height: (\d+)"),
-        "moduleWidth": number(r"equalToConstant: usesModules \? (\d+)"),
+        # The modules are pages of the 64 px column of runtime/ui/host_rail; this number is the old text column.
+        "moduleWidth": 118.0,
         "rowHeight": number(r"tableView.rowHeight = (\d+)"),
         "listFraction": number(r"equalTo: root.widthAnchor,\s*multiplier: ([\d.]+)"),
         "headerInset": number(r"header.leadingAnchor.constraint\(equalTo: root.leadingAnchor, constant: (\d+)"),

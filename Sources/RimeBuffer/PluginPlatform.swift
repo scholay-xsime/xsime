@@ -17,7 +17,7 @@ enum PluginSource: String, Codable, CaseIterable {
 
     var title: String {
         switch self {
-        case .builtIn: return "官方内置"
+        case .builtIn: return HostNames.official
         case .external: return "外部插件"
         }
     }
@@ -63,8 +63,8 @@ enum PluginCapability: String, Codable, CaseIterable, Hashable {
         case .lexiconLearning: return "词库学习"
         case .localStorage: return "本地数据"
         case .connector: return "连接器"
-        case .capsuleModule: return "Capsule 模块"
-        case .mailboxModule: return "Mailbox 模块"
+        case .capsuleModule: return "胶囊模块"
+        case .mailboxModule: return "信箱模块"
         case .hostModule: return "内容模块"
         }
     }
@@ -79,10 +79,10 @@ enum PluginKind: String, Codable, CaseIterable {
 
     var title: String {
         switch self {
-        case .buffer: return "缓冲插件"
-        case .capsule: return "Capsule 插件"
-        case .mailbox: return "Mailbox 插件"
-        case .extensionModule: return "内置扩展"
+        case .buffer: return "缓冲区插件"
+        case .capsule: return "胶囊插件"
+        case .mailbox: return "信箱插件"
+        case .extensionModule: return HostNames.builtInExtensions
         }
     }
 }
@@ -131,7 +131,7 @@ struct PluginDescriptor: Identifiable, Hashable {
         case "scholay": return "Scholay"
         case "openai": return "OpenAI"
         case "anthropic": return "Anthropic"
-        default: return "XSIME 官方"
+        default: return HostNames.official
         }
     }
 }
@@ -317,11 +317,11 @@ enum BufferPluginActivationError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case let .unavailable(key):
-            return "缓冲插件不可用：\(key)"
+            return "缓冲区插件不可用：\(key)"
         case let .notInstalled(key):
-            return "请先下载并安装缓冲插件：\(key)"
+            return "请先下载并安装缓冲区插件：\(key)"
         case let .stateChanged(key):
-            return "缓冲插件状态已经变化，请重试：\(key)"
+            return "缓冲区插件状态已经变化，请重试：\(key)"
         }
     }
 }

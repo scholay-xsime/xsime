@@ -334,7 +334,7 @@ struct TerminalWorkspace::Impl {
             Add(empty, Paragraph("你的终端，也有一个工作台", "terminal-welcome"));
             Add(empty, Paragraph("从左侧选择 Codex、Claude Code 或 "
                                  "Shell，\n新建会话后即可直接操作终端。\n\n右侧可以预览文件，把选中"
-                                 "的成果收入 Mailbox。",
+                                 "的成果收入信箱。",
                                  "terminal-hint"));
             Add(empty, gtk_label_new(""), true);
             // Wrapped guidance must not impose a minimum window height when

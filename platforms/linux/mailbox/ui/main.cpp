@@ -54,7 +54,7 @@ int RenderFixture(const std::filesystem::path& input, const std::filesystem::pat
         Json result = Json::array();
         for (const auto& theme : {"night", "day", "quiet", "rasta"})
             for (const auto& scene : {"inbox", "chat", "terminal", "image", "accepted", "rejected",
-                                      "chat-new", "chat-running", "chat-failed"})
+                                      "chat-new", "chat-running", "chat-failed", "phone"})
                 for (bool compact : {false, true}) {
                     Workspace workspace(nullptr, true);
                     const int width = compact ? 680 : 1000, height = compact ? 500 : 700;
@@ -63,6 +63,7 @@ int RenderFixture(const std::filesystem::path& input, const std::filesystem::pat
                     const std::string name = scene;
                     const std::string module = name.rfind("chat", 0) == 0 ? "chat"
                                                : name == "terminal"       ? "terminal"
+                                               : name == "phone"          ? "phone"
                                                                           : "inbox";
                     const std::string thread =
                         name == "inbox"  ? sample.at("selectedInbox").get<std::string>()

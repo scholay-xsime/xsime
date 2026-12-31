@@ -164,7 +164,7 @@ void BufferService::ReceiveMailbox(const rimes::buffer::Command& command) {
     }
     const auto lease = plugins_->Authorize("builtin.mailbox." + command.module, "mailbox.navigate");
     if (!lease) {
-        result(false, "Mailbox 插件已停用");
+        result(false, "信箱插件已停用");
         return;
     }
     auto receipt = std::make_shared<Receipt>();
@@ -224,7 +224,7 @@ void BufferService::ReceiveMailbox(const rimes::buffer::Command& command) {
                                                     receipt->candidate = std::move(candidate);
                                                     return true;
                                                 }))
-                                        throw std::runtime_error("Buffer 容量不足或输入状态已变化");
+                                        throw std::runtime_error("缓冲区容量不足或输入状态已变化");
                                 });
                             });
                         const auto accepted = store.BeginBufferTransfer(
@@ -280,7 +280,7 @@ void BufferService::ReceiveMailbox(const rimes::buffer::Command& command) {
                     return;
                 if (state->active == receipt)
                     state->active.reset();
-                result(delivered, delivered ? "已加入 Buffer，打开 Buffer 后可继续编辑" : failure);
+                result(delivered, delivered ? "已加入缓冲区，打开缓冲区后可继续编辑" : failure);
                 Publish();
                 if (!state->cleanup.empty() && instance_) {
                     state->retry = instance_->eventLoop().addTimeEvent(
@@ -354,7 +354,7 @@ void BufferService::ReceiveMail(const rimes::buffer::Command& command) {
     if (!state->jobs.Run(std::make_shared<std::atomic<bool>>(false), [this, state, life, receipt,
                                                                       current, result] {
             bool delivered = false;
-            std::string failure = "未能加入 Buffer，原邮件不受影响；请重试";
+            std::string failure = "未能加入缓冲区，原邮件不受影响；请重试";
             try {
                 rimes::mail::MailStore store(rimes::runtime::UserRoot() / "mail");
                 store.Load();
@@ -396,7 +396,7 @@ void BufferService::ReceiveMail(const rimes::buffer::Command& command) {
                     Publish();
                     return true;
                 });
-                if (!delivered) failure = "Buffer 容量不足或输入状态已变化";
+                if (!delivered) failure = "缓冲区容量不足或输入状态已变化";
             } catch (const std::exception& error) {
                 failure = error.what();
             }
@@ -405,7 +405,7 @@ void BufferService::ReceiveMail(const rimes::buffer::Command& command) {
                     return;
                 if (state->active == receipt)
                     state->active.reset();
-                result(delivered, delivered ? "已加入 Buffer，打开 Buffer 后可继续编辑" : failure);
+                result(delivered, delivered ? "已加入缓冲区，打开缓冲区后可继续编辑" : failure);
                 Publish();
             });
         })) {

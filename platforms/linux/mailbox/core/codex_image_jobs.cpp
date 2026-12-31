@@ -95,11 +95,11 @@ ImageState CodexImageJobs::State() const {
         value.message = "正在向 ChatGPT 提交图片任务 · " + seconds + " 秒";
     else if (value.phase == ImagePhase::Generating)
         value.message =
-            "任务已提交 · 生成中 " + seconds + " 秒。可以关闭 Buffer；完成后 Mailbox 会通知你。";
+            "任务已提交 · 生成中 " + seconds + " 秒。可以关闭缓冲区；完成后信箱会通知你。";
     else if (value.phase == ImagePhase::Saving)
-        value.message = "图片已生成，正在保存到 Mailbox…";
+        value.message = "图片已生成，正在保存到信箱…";
     else if (value.phase == ImagePhase::Ready)
-        value.message = "图片已生成，点击右侧按钮到 Mailbox 查看。";
+        value.message = "图片已生成，点击右侧按钮到信箱查看。";
     return value;
 }
 void CodexImageJobs::Update(ImageState state, const std::function<void()>& changed) {
@@ -162,18 +162,18 @@ bool CodexImageJobs::Start(runtime::CodexRequest request, Commit authorize,
                     if (event.finished)
                         final = std::move(event);
                     else if (event.image_started)
-                        Update({ImagePhase::Generating, thread, "图片生成中；可以关闭 Buffer"},
+                        Update({ImagePhase::Generating, thread, "图片生成中；可以关闭缓冲区"},
                                changed);
                 });
                 if (final.error != runtime::CodexError::None)
                     throw std::runtime_error(runtime::CodexErrorMessage(final.error));
                 if (cancelled->load() || !final.image_started || final.image_path.empty())
                     throw std::runtime_error("图片任务已取消或未返回产物");
-                Update({ImagePhase::Saving, thread, "正在保存图片到 Mailbox"}, changed);
+                Update({ImagePhase::Saving, thread, "正在保存图片到信箱"}, changed);
                 const auto bytes = ReadCodexImage(request.root, final.image_path);
                 RetryStorage(
                     [&] { store.CompleteGeneration(thread, generation, "图片已生成。", bytes); });
-                Update({ImagePhase::Ready, thread, "图片已存入 Mailbox"}, changed);
+                Update({ImagePhase::Ready, thread, "图片已存入信箱"}, changed);
             } catch (const std::exception&) {
                 // The durable generation owns its failure marker even when the
                 // provider grant was revoked. No partial image/text is published.

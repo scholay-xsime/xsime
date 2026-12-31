@@ -42,8 +42,8 @@ def scenario(desktop):
     window = desktop.program("rimes-mailbox")
 
     def badge(expected):
-        wait(lambda: [row["text"] for row in window.find(cls="mailbox-badge") if row["text"]] == expected,
-             lambda: f"badge {[row['text'] for row in window.find(cls='mailbox-badge')]} instead of {expected}")
+        wait(lambda: [row["text"] for row in window.find(cls="xsime-rail-badge") if row["text"]] == expected,
+             lambda: f"badge {[row['text'] for row in window.find(cls='xsime-rail-badge')]} instead of {expected}")
 
     def titles():
         return [row["text"] for row in window.find(cls="mailbox-list-name")]
@@ -77,7 +77,7 @@ def scenario(desktop):
     # The long message opens at its start and can be read to its end.
     window.click(cls="mailbox-list-row", label="公开长文")
     wait(lambda: any(LONG in row["text"] for row in window.find(inside="mailbox-transcript", shown=False)), "long message")
-    end = {"type": "GtkButton", "label": "加入 Buffer"}
+    end = {"type": "GtkButton", "label": "加入缓冲区"}
     wait(lambda: not window.find(**end), "the end of the message is already in view")
     badge(["1"])
     window.reveal("mailbox-transcript", notches=5, **end)
@@ -118,9 +118,9 @@ def scenario(desktop):
     assert desktop.shows_color(page, "#1e1e1e")
     desktop.configure(theme="day")
     wait(lambda: desktop.shows_color(window.one(name="mailbox-transcript"), "#ffffff"), "the open window keeps the old theme")
-    desktop.run("xdotool", "windowsize", desktop.window("^Mailbox$"), 200, 150)
-    wait(lambda: window.find(title="Mailbox")[0]["box"][2:] != [1000, 700], "no new size")
-    wait(lambda: window.find(title="Mailbox")[0]["box"][2:] == [680, 500], lambda: str(window.find(title="Mailbox")[0]["box"]))
+    desktop.run("xdotool", "windowsize", desktop.window("^信箱$"), 200, 150)
+    wait(lambda: window.find(title="信箱")[0]["box"][2:] != [1000, 700], "no new size")
+    wait(lambda: window.find(title="信箱")[0]["box"][2:] == [680, 500], lambda: str(window.find(title="信箱")[0]["box"]))
 
 
 main(scenario)

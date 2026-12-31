@@ -43,10 +43,10 @@ def scenario(desktop):
 
     def join():
         """加入 Buffer, once the message is there and marked as read."""
-        mailbox.one(label="加入 Buffer", type="GtkButton")
+        mailbox.one(label="加入缓冲区", type="GtkButton")
         mailbox.gone(cls="mailbox-unread")
-        mailbox.click(label="加入 Buffer", type="GtkButton")
-        mailbox.one(contains="已加入 Buffer")
+        mailbox.click(label="加入缓冲区", type="GtkButton")
+        mailbox.one(contains="已加入缓冲区")
 
     def delete():
         mailbox.click(label="删除会话")
@@ -58,7 +58,7 @@ def scenario(desktop):
     mailbox.one(name="mail-reader", contains="邮件正文第一行")
     assert not mailbox.nameless(), mailbox.nameless()
     mailbox.click(name="mail-buffer")
-    mailbox.one(name="mail-feedback", contains="已加入 Buffer")
+    mailbox.one(name="mail-feedback", contains="已加入缓冲区")
     send("邮件正文第一行。", "\n", "邮件第二行。")
 
     # A receipt through the gateway of the live add-on.
@@ -80,7 +80,7 @@ def scenario(desktop):
     desktop.modules(MAIL, "builtin.mailbox.inbox", "builtin.mailbox.chat")
     wait(lambda: gateway()["state"] == "running", lambda: f"gateway: {gateway()}", 15)
     assert receive("收件正文第一行。", "公开收件") == 200
-    desktop.activate("^Mailbox$")
+    desktop.activate("^信箱$")
     mailbox.click(name="mailbox-nav-inbox")
     mailbox.click(type="GtkButton", label="公开收件")
     join()
@@ -89,7 +89,7 @@ def scenario(desktop):
     send("收件正文第一行。")
 
     # An answer of a conversation.
-    desktop.activate("^Mailbox$")
+    desktop.activate("^信箱$")
     mailbox.click(name="mailbox-nav-chat")
     mailbox.click(cls="combo")
     mailbox.click(contains="Claude Code")

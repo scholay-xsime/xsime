@@ -40,7 +40,7 @@ class PracticeService;
 
 FCITX_CONFIGURATION(RimesConfiguration,
     Option<bool> verticalCandidates{this, "VerticalCandidates", "竖向排列候选", true};
-    Option<bool> capsuleNotes{this, "CapsuleNotes", "启用 Capsule 笔记", true};
+    Option<bool> capsuleNotes{this, "CapsuleNotes", "启用胶囊笔记", true};
     ExternalOption settings{this, "Settings", "XSIME 设置", "rimes-settings"};
     ExternalOption schemes{this, "Schemes", "导入与管理输入方案", "rimes-schemes"};)
 class RimesState;

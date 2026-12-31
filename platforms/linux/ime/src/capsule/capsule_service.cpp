@@ -1296,7 +1296,7 @@ void CapsuleService::Publish() {
             snapshot.hint =
                 model_.cards().empty()
                     ? (clipboard_capture_ ? "复制新的内容后将在此显示"
-                                          : "剪贴板历史收录已关闭，可在 Capsule 设置中开启")
+                                          : "剪贴板历史收录已关闭，可在胶囊设置中开启")
                     : "↩ INSERT / RESTORE   Ctrl+C COPY   ESC CLOSE";
     }
     if (detail_) {

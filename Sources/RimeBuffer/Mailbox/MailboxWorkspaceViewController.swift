@@ -9,12 +9,12 @@ final class MailboxWorkspaceViewController: NSViewController {
     private let chatModelOptions: () -> [MailboxNewConversationModelOption]
     private let rail = MailboxSurface(MailboxUI.sidebar)
     private let content = NSView()
-    private let navigation = NSStackView()
+    /// The family's rail in Mailbox's own colours.
+    private let navigation = HostRailView(palette: { .mailbox })
     private var observation: MailboxStoreObservation?
     private var registryObserver: NSObjectProtocol?
     private var mailObserver: NSObjectProtocol?
     private(set) var selectedModule: MailboxModuleID
-    private var buttons: [MailboxModuleID: MailboxNavigationButton] = [:]
     private lazy var chat = MailboxMessagesWorkspace(module: .chat, store: store, modelOptionsProvider: chatModelOptions)
     private lazy var inbox = MailboxMessagesWorkspace(module: .inbox, store: store)
     private(set) lazy var terminal = MailboxTerminalWorkspace(store: store)
@@ -43,25 +43,14 @@ final class MailboxWorkspaceViewController: NSViewController {
         MailboxUI.pin(layout, to: view)
         rail.translatesAutoresizingMaskIntoConstraints = false
         rail.widthAnchor.constraint(equalToConstant: MailboxUI.railWidth).isActive = true
-        let brand = MailboxUI.label("M", size: 22, weight: .semibold)
-        brand.textColor = MailboxUI.accent
-        brand.alignment = .center
-        navigation.orientation = .vertical; navigation.alignment = .centerX; navigation.spacing = 8
-        let settings = MailboxActionButton("", symbol: "slider.horizontal.3") {
+        navigation.setFooter(symbolName: "slider.horizontal.3", title: "管理\(HostNames.mailbox)插件") {
             SettingsWindowController.shared.showMailboxPlugins()
         }
-        settings.toolTip = "管理 Mailbox 插件"
-        let settingsRow = NSView()
-        settingsRow.addSubview(settings)
-        NSLayoutConstraint.activate([
-            settingsRow.heightAnchor.constraint(equalToConstant: 28),
-            settings.centerXAnchor.constraint(equalTo: settingsRow.centerXAnchor),
-            settings.centerYAnchor.constraint(equalTo: settingsRow.centerYAnchor),
-        ])
-        let railStack = MailboxUI.stack([brand, navigation, MailboxUI.spacer(), settingsRow], spacing: 20)
-        railStack.alignment = .centerX
-        railStack.edgeInsets = NSEdgeInsets(top: 8, left: 0, bottom: 4, right: 0)
-        MailboxUI.pin(railStack, to: rail, inset: 8)
+        navigation.onSelect = { [weak self] id in
+            guard let module = MailboxModuleID(rawValue: id) else { return }
+            self?.selectModule(module)
+        }
+        MailboxUI.pin(navigation, to: rail)
         inbox.returnToTerminal = { [weak self] id in
             guard let self, self.isEnabled(.terminal), self.terminal.selectSession(id) else { return false }
             self.selectModule(.terminal); return true
@@ -79,37 +68,32 @@ final class MailboxWorkspaceViewController: NSViewController {
     }
 
     private func rebuildNavigation() {
-        MailboxUI.clear(navigation); buttons.removeAll()
-        for module in MailboxModuleID.allCases where isEnabled(module) {
-            let button = MailboxNavigationButton(module) { [weak self] in
-                self?.selectModule(module)
-            }
-            navigation.addArrangedSubview(button); buttons[module] = button
-        }
+        navigation.setEntries(MailboxModuleID.allCases.filter(isEnabled).map {
+            .item(HostRailItem(id: $0.rawValue, title: $0.title, symbolName: $0.symbol))
+        })
+        navigation.selectedID = selectedModule.rawValue
         updateBadges()
     }
     private func updateBadges() {
         let count = store.snapshot.threads.filter { $0.contentWorkspace == .inbox && $0.unread && $0.archivedAt == nil }.count
-        buttons[.inbox]?.unreadCount = count
-        buttons[.inbox]?.setAccessibilityLabel(count > 0 ? "收件，\(count) 条未读" : "收件")
-        if let button = buttons[.mail] {
+        navigation.setBadge(count, for: MailboxModuleID.inbox.rawValue,
+                            accessibilityLabel: count > 0 ? "收件，\(count) 条未读" : "收件")
+        if navigation.buttons[MailboxModuleID.mail.rawValue] != nil {
             let unread = MainActor.assumeIsolated { MailStore.shared.unreadCount }
-            button.unreadCount = unread
-            button.setAccessibilityLabel(unread > 0 ? "邮箱，\(unread) 封未读" : "邮箱")
+            navigation.setBadge(unread, for: MailboxModuleID.mail.rawValue,
+                                accessibilityLabel: unread > 0 ? "邮箱，\(unread) 封未读" : "邮箱")
         }
     }
     func selectModule(_ requested: MailboxModuleID) {
         _ = view
         content.subviews.forEach { $0.removeFromSuperview() }
         guard let module = isEnabled(requested) ? requested : MailboxModuleID.allCases.first(where: isEnabled) else {
-            let empty = MailboxUI.paragraph("Mailbox 插件已停用。打开左下角的插件管理，启用工作区。")
+            let empty = MailboxUI.paragraph("\(HostNames.mailbox)插件已停用。打开左下角的插件管理，启用工作区。")
             MailboxUI.pin(MailboxUI.padded(empty, inset: 40), to: content); return
         }
         selectedModule = module
         if remembersModule { UserDefaults.standard.set(module.rawValue, forKey: "mailbox.workspace") }
-        for (id, button) in buttons {
-            button.selected = id == module
-        }
+        navigation.selectedID = module.rawValue
         let controller: NSViewController
         switch module { case .terminal: controller = terminal; case .chat: controller = chat; case .inbox: controller = inbox; case .mail: controller = mail }
         if controller.parent == nil { addChild(controller) }
@@ -133,4 +117,5 @@ final class MailboxWorkspaceViewController: NSViewController {
         switch selectedModule { case .terminal: break; case .chat: chat.markVisibleRead(); case .inbox: inbox.markVisibleRead(); case .mail: mail.refreshIfStale() }
     }
     func applyAppearance() { guard isViewLoaded else { return }; view.needsDisplay = true; rebuildNavigation(); selectModule(selectedModule) }
+    var navigationRailForSmoke: HostRailView { _ = view; return navigation }
 }

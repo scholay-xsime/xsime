@@ -89,7 +89,7 @@ def main():
                             empty=False, width=760, close_after_last=True, theme="night", blocks=[],
                             caret=dict(x=0, y=0, w=0, h=0, valid=False))
             send(snapshot)
-            panel = wait_for(lambda: windows("^XSIME Buffer$"), "Buffer did not open")[0]
+            panel = wait_for(lambda: windows("^XSIME 缓冲区$"), "Buffer did not open")[0]
             wait_for(lambda: (root / "geometry.json").exists(), "missing UI geometry")
             time.sleep(0.2)
             layout = json.loads((root / "geometry.json").read_text())

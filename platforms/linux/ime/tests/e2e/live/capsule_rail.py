@@ -34,7 +34,7 @@ def scenario(desktop):
     # The mouse: modules, filters, a card.
     desktop.open("alt+shift+c")
     shows(titles, ["公开笔记乙", "公开笔记甲", "公开清单"])
-    for module in ("临时", "捕获", "密码", "资源"):
+    for module in ("剪贴板", "捕获", "密码", "资源"):
         rail.click(cls="rimes-tab", label=module)
         shows(tab, [module])
         assert not rail.nameless(), rail.nameless()
@@ -78,7 +78,7 @@ def scenario(desktop):
     desktop.key("Escape")
     rail.gone(name="rimes-chrome")
     desktop.open("alt+shift+c")
-    rail.click(label="关闭 Capsule")
+    rail.click(label="关闭胶囊")
     rail.gone(name="rimes-chrome")
     assert desktop.active_title() == HOST and host() == "第二行甲只有一行乙"
 
@@ -86,7 +86,7 @@ def scenario(desktop):
     desktop.open("alt+shift+c")
     rail.click(type="GtkButton", label="管理")
     rail.one(name="capsule-list")
-    wait(lambda: desktop.active_title() == "Capsule", "the manager is not in front")
+    wait(lambda: desktop.active_title() == "胶囊", "the manager is not in front")
     desktop.key("Escape")
     rail.one(name="rimes-chrome")
     rail.gone(name="capsule-list")

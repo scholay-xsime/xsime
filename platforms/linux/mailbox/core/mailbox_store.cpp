@@ -10,7 +10,7 @@ namespace rimes::mailbox {
 namespace {
 using capsule::CharacterCount;
 using capsule::TrimText;
-void Need(bool valid, const char* message = "Mailbox 数据文件已损坏") {
+void Need(bool valid, const char* message = "信箱数据文件已损坏") {
     if (!valid)
         throw std::runtime_error(message);
 }
@@ -100,10 +100,10 @@ Json& Find(Json& document, const std::string& id) {
     for (auto& thread : document.at("threads"))
         if (thread.at("id") == id)
             return thread;
-    throw std::runtime_error("Mailbox 会话不存在");
+    throw std::runtime_error("信箱会话不存在");
 }
 void Expected(const Json& thread, const std::string& expected) {
-    Need(!expected.empty() && expected == Revision(thread), "Mailbox 会话已被更新，请刷新后重试");
+    Need(!expected.empty() && expected == Revision(thread), "信箱会话已被更新，请刷新后重试");
 }
 constexpr char kDevice[] = "device:";
 // What arrives by itself waits for the user, and only so much of it. Nobody has to decide about a
@@ -133,7 +133,7 @@ void Validate(Json& document, const Limits& limits) {
         Object(document);
         Need(limits.threads && limits.messages && limits.characters && limits.bytes);
         Need(document.at("schemaVersion").is_number_integer() && document.at("schemaVersion") == 1,
-             "Mailbox 数据版本不受支持");
+             "信箱数据版本不受支持");
         Need(document.at("threads").is_array() && document.at("threads").size() <= limits.threads);
         Need(document.at("nextSequence").is_number_integer() &&
              document.at("nextSequence").get<std::int64_t>() > 0);
@@ -207,7 +207,7 @@ void Validate(Json& document, const Limits& limits) {
         }
         Need(document.at("nextSequence").get<std::int64_t>() > maximum);
     } catch (const Json::exception&) {
-        throw std::runtime_error("Mailbox 数据格式无效");
+        throw std::runtime_error("信箱数据格式无效");
     }
 }
 bool FromDevice(const Json& source) {
@@ -253,7 +253,7 @@ std::string Preview(const Json& thread) {
 }
 std::string Status(const Json& thread) {
     if (!Optional(thread, "linuxBufferTransfer"))
-        return "正在加入 Buffer";
+        return "正在加入缓冲区";
     if (!Optional(thread, "archivedAt"))
         return "已归档";
     if (!Optional(thread, "generation")) {
@@ -324,7 +324,7 @@ Snapshot Store::Load() const {
             raw ? Json::parse(*raw)
                 : Json{{"schemaVersion", 1}, {"nextSequence", 1}, {"threads", Json::array()}};
     } catch (const Json::exception&) {
-        throw std::runtime_error("Mailbox 数据文件已损坏，未覆盖原文件");
+        throw std::runtime_error("信箱数据文件已损坏，未覆盖原文件");
     }
     Validate(document, limits_);
     return {document, runtime::Sha256(raw.value_or(""))};
@@ -343,10 +343,10 @@ Json Store::Get(const std::string& id) const {
 void Store::Save(Json document) const {
     Validate(document, limits_);
     const auto raw = document.dump(2);
-    Need(raw.size() + 1 <= limits_.bytes, "Mailbox 已达到本地容量上限");
+    Need(raw.size() + 1 <= limits_.bytes, "信箱已达到本地容量上限");
     bool saved = false;
     const auto publish = [&] {
-        Need(!saved, "Mailbox 重复提交");
+        Need(!saved, "信箱重复提交");
         try {
             files_.Write("mailbox.json", raw + "\n");
         } catch (...) {
@@ -362,7 +362,7 @@ void Store::Save(Json document) const {
         commit_(publish);
     else
         publish();
-    Need(saved, "Mailbox 操作已取消");
+    Need(saved, "信箱操作已取消");
 }
 Json Store::Create(const Json& source, const std::string& title, const std::string& body,
                    const std::string& module, const std::string& png) {
@@ -431,7 +431,7 @@ Json Store::CreateReceipt(const Json& source, const std::string& title, const st
         Need(HasRoomForReview(document, body), "待审核收件已达到上限");
     }
     Need(document.at("nextSequence").get<std::int64_t>() < std::numeric_limits<std::int64_t>::max(),
-         "Mailbox 会话序号超过上限");
+         "信箱会话序号超过上限");
     Need(!AI(source) && module == "inbox", "单向来源只能创建收件");
     const auto date = Now();
     Json thread{{"id", id.empty() ? capsule::NewUuidV4() : id},
@@ -455,7 +455,7 @@ Json Store::CreateReceipt(const Json& source, const std::string& title, const st
     if (!png.empty()) {
         Need(png.size() >= 24 && png.size() <= 24 * 1048576 &&
                  png.compare(0, 8, std::string("\x89PNG\r\n\x1a\n", 8)) == 0,
-             "Mailbox 仅接收不超过 24 MiB 的 PNG 附件");
+             "信箱仅接收不超过 24 MiB 的 PNG 附件");
         attachment = capsule::NewUuidV4() + ".png";
         runtime::PrivateDirectory(files_.Path() / "images").Write(attachment, png);
         thread["messages"][0]["imageFileName"] = attachment;
@@ -473,12 +473,12 @@ Json Store::CreateReceipt(const Json& source, const std::string& title, const st
 std::optional<std::string> Store::Image(const std::string& filename) const {
     Need(filename.size() == 40 && filename.substr(36) == ".png" &&
              capsule::LooksLikeUuid(filename.substr(0, 36)),
-         "Mailbox 附件名称无效");
+         "信箱附件名称无效");
     const auto bytes =
         runtime::PrivateDirectory(files_.Path() / "images").Read(filename, 24 * 1048576);
     if (bytes)
         Need(bytes->size() >= 24 && bytes->compare(0, 8, std::string("\x89PNG\r\n\x1a\n", 8)) == 0,
-             "Mailbox 附件格式无效");
+             "信箱附件格式无效");
     return bytes;
 }
 
@@ -490,7 +490,7 @@ Json Store::BeginGeneration(const Json& source, const std::string& title, const 
     auto state = Load();
     Need(limits_.messages >= 2 && state.document.at("threads").size() < limits_.threads &&
          state.document.at("nextSequence").get<std::int64_t>() < std::numeric_limits<std::int64_t>::max(),
-         "Mailbox 已达到本地容量上限");
+         "信箱已达到本地容量上限");
     const auto date = Now();
     Json thread{{"id", capsule::NewUuidV4()}, {"sequence", state.document.at("nextSequence")},
         {"source", source}, {"workspace", workspace}, {"messages", Json::array({NewMessage("user", "content", prompt, date)})},
@@ -644,7 +644,7 @@ void Store::WithMessage(
     bool applied = false;
     const Commit gate = [&](const std::function<void()>& write) {
         const auto publish = [&] {
-            Need(!applied, "Mailbox 重复操作");
+            Need(!applied, "信箱重复操作");
             write();
             applied = true;
         };
@@ -654,7 +654,7 @@ void Store::WithMessage(
             publish();
     };
     action(thread, *found, gate);
-    Need(applied, "Mailbox 操作已取消");
+    Need(applied, "信箱操作已取消");
 }
 Json Store::ResolveReview(const std::string& id, const std::string& expected,
                           const std::string& message, bool accept) {
@@ -678,7 +678,7 @@ Json Store::BeginBufferTransfer(const std::string& id, const std::string& expect
                                 const std::string& message, const std::string& transfer) {
     Need(capsule::LooksLikeUuid(transfer), "无效的接收标识");
     return Change(id, expected, [&](Json& thread) {
-        Need(Optional(thread, "linuxBufferTransfer"), "这条收件正在加入 Buffer");
+        Need(Optional(thread, "linuxBufferTransfer"), "这条收件正在加入缓冲区");
         Need(Optional(thread, "generation") || thread.at("generation").at("phase") != "generating",
              "消息尚未完成");
         const auto& messages = thread.at("messages");
@@ -686,7 +686,7 @@ Json Store::BeginBufferTransfer(const std::string& id, const std::string& expect
                                         [&](const Json& row) { return row.at("id") == message; });
         Need(found != messages.end() && found->at("kind") == "content" &&
                  found->at("role") == "inbound" && Optional(*found, "imageFileName"),
-             "消息无法加入 Buffer");
+             "消息无法加入缓冲区");
         Json journal{{"id", transfer},
                      {"messageID", message},
                      {"previousUpdatedAt", thread.at("updatedAt")}};

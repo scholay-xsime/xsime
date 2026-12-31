@@ -319,10 +319,10 @@ void CapsuleModel::RefreshHint() {
         return;
     }
     if (!ModuleEnabled(module_)) {
-        hint_ = "请在插件管理中启用 Capsule 模块";
+        hint_ = "请在插件管理中启用胶囊模块";
         return;
     }
-    if (loading_) { hint_ = "正在读取 Capsule…"; return; }
+    if (loading_) { hint_ = "正在读取胶囊…"; return; }
     if (managing_) { hint_ = module_==Module::Capture ? "管理捕获 · Esc 返回底栏" : "Ctrl+S SAVE   ESC BACK TO RAIL"; return; }
     if (!armed_) {
         hint_ = "Disarmed — use the Capsule shortcut on this field to re-arm; press again to close";

@@ -26,7 +26,7 @@ SettingsSection::SettingsSection(GtkWindow* window, Say say, bool rendering)
     Add(row, words, true);
     badge_ = Label("", "name");
     gtk_widget_set_valign(badge_, GTK_ALIGN_CENTER);
-    atk_object_set_name(gtk_widget_get_accessible(badge_), "Capsule 云端同步状态");
+    atk_object_set_name(gtk_widget_get_accessible(badge_), "胶囊云端同步状态");
     Add(row, badge_);
     Add(box_, row);
     detail_ = Text("", "caption");
@@ -34,14 +34,14 @@ SettingsSection::SettingsSection(GtkWindow* window, Say say, bool rendering)
     Add(box_, Text(Providers(), "caption"));
     auto* actions = Row(8);
     sync_ = Button("立即同步", [this] {
-        say_("正在同步 Capsule…");
+        say_("正在同步胶囊…");
         Ask({{"op", "now"}});
     });
     choose_ = Button("选择云端文件夹…", [this] { Choose(); });
     off_ = Button("停用自动同步", [this] {
         const auto life = alive_;
         if (!dialogs_.ConfirmOff() || !*life) return;
-        say_("已停用 Capsule 云端自动同步");
+        say_("已停用胶囊云端自动同步");
         Ask({{"op", "off"}});
     });
     for (auto* button : {sync_, choose_, off_}) {
@@ -62,7 +62,7 @@ void SettingsSection::Choose() {
     const auto life = alive_;
     const auto folder = dialogs_.ChooseFolder();
     if (!folder || !*life) return;
-    say_("正在配置 Capsule 云端同步…");
+    say_("正在配置胶囊云端同步…");
     waiting_ = status_.request;
     Ask({{"op", "folder"}, {"path", *folder}});
 }
@@ -91,10 +91,10 @@ void SettingsSection::Receive(const Json& reply, bool own) {
     if (!waiting_ || status->request <= *waiting_) return;
     waiting_.reset();
     if (status->error.empty()) {
-        say_("已启用 Capsule 云端自动同步");
+        say_("已启用胶囊云端自动同步");
     } else {
         say_(status->error);
-        dialogs_.ShowError("Capsule 云端同步配置失败", status->error);
+        dialogs_.ShowError("胶囊云端同步配置失败", status->error);
     }
 }
 void SettingsSection::Show(const SyncStatus& status) {

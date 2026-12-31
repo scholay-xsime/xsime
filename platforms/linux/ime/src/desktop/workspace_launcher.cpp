@@ -98,7 +98,7 @@ WorkspaceLauncher::Json WorkspaceLauncher::Open(const std::string& action) {
     if ((ic && ProtectedInput(ic->capabilityFlags())) || buffer_.model().password_field())
         return fail("protected", "当前输入框受保护，请切换到普通输入框。");
     if (action == "mailbox") {
-        if (!open_mailbox_ || !open_mailbox_()) return fail("unavailable", "Mailbox 插件已停用或程序未安装，请检查设置。");
+        if (!open_mailbox_ || !open_mailbox_()) return fail("unavailable", "信箱插件已停用或程序未安装，请检查设置。");
         return result_ = {{"ok", true}, {"request", request_id_}, {"status", "requested"}};
     }
     if (action == "music") {

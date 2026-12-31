@@ -41,7 +41,7 @@ bool SaveToCapsule(Store& store, const std::string& thread, const std::string& r
             Need(destination.SaveReceived(capsule::CharacterPrefix(Title(row), 200),
                                           content.at("body"), png, nullptr, &duplicate, &error,
                                           gate) == capsule::StoreStatus::Ok,
-                 "未能存入 Capsule，请检查存储状态");
+                 "未能存入胶囊，请检查存储状态");
         });
     return duplicate;
 }

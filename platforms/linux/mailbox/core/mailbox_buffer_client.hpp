@@ -9,4 +9,7 @@ std::string ReceiveInBuffer(const Json& thread, const std::string& message,
 // revision hash the host checks against its own read of the mail cache.
 std::string ReceiveMailInBuffer(const std::string& account_id, std::uint32_t uid,
                                 const std::string& text, const std::function<bool()>& current);
+// The text that waits in the Buffer right now, as its own window shows it; empty when there is none.
+// Throws with the reason when the Buffer cannot be asked or the input is a protected one.
+std::string BufferText(const std::function<bool()>& current);
 }

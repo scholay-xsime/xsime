@@ -38,6 +38,8 @@ public:
     // or from the submenu of the item. The item is null when nothing is offered.
     void SendFrom(GtkWidget* button, const std::string& except, Fetch fetch, Report report, const Popup& popup = {});
     GtkWidget* MenuItem(Fetch fetch, Report report);
+    // A text for a phone the user chose in a page of its own (手机 in 信箱).
+    void SendText(const Phone& phone, const Text& text, const Report& report) { Send(phone, text, report); }
 
 private:
     void Follow();

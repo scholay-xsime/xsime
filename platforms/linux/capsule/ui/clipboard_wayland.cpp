@@ -165,7 +165,7 @@ class WaylandBackend final : public ClipboardBackend {
     static void Finished(void* raw, wl_proxy*) {
         auto* self = static_cast<WaylandBackend*>(raw);
         self->CancelRead();
-        self->state_.status("桌面已撤销剪贴板访问，请重新打开 Capsule");
+        self->state_.status("桌面已撤销剪贴板访问，请重新打开胶囊");
         self->healthy_ = false;
         self->state_.available.store(false);
         self->state_.epoch.fetch_add(1);

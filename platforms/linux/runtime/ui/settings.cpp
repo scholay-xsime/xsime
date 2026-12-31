@@ -2,6 +2,7 @@
 #include "application_update.hpp"
 #include "native_buffer_metrics.hpp"
 #include "desktop.hpp"
+#include "host_rail.hpp"
 #include "official_catalog.hpp"
 #include "reference_core.hpp"
 #include "shortcuts.hpp"
@@ -57,8 +58,9 @@ struct Settings {
   std::unique_ptr<LexiconHost> lexicon_host; // outlives the page: the review window and a round of scoring go on
   std::unique_ptr<LexiconReview> lexicon_review;
   std::unique_ptr<LexiconPane> lexicon_pane;
-  GtkWidget *window = nullptr, *root = nullptr, *content = nullptr,
-            *sidebar = nullptr, *feedback = nullptr;
+  GtkWidget *window = nullptr, *root = nullptr, *content = nullptr, *feedback = nullptr;
+  std::unique_ptr<HostBar> hosts;
+  std::unique_ptr<HostRail> rail;
   std::string route = "core.rimes", subpage = "about", message;
   std::string gateway_client = "cursor";
   ClaudeWorker claude_worker;
@@ -80,7 +82,6 @@ struct Settings {
 #ifdef RIMES_GATEWAY_CLIPBOARD
   std::unique_ptr<rimes::capsule::DesktopClipboard> gateway_clipboard;
 #endif
-  std::map<std::string, GtkWidget *> navigation;
   std::map<std::string, GtkWidget *> shortcut_buttons;
   GtkWidget *shortcut_status = nullptr;
   std::string recording_action, recording_token;
@@ -144,6 +145,8 @@ struct Settings {
     const bool cleaned = config.Save(next, saved.at("revision"), secrets);
     saved = config.Load();
     Theme(saved.at("theme"));
+    if (rail) rail->SetTheme(saved.at("theme"));
+    if (hosts) hosts->SetTheme(saved.at("theme"));
     if (lexicon_review) lexicon_review->Refresh();
     Message(cleaned ? "已保存" : "已保存；旧密钥清理未完成，请检查目录权限。");
   }
@@ -202,58 +205,42 @@ struct Settings {
     g_signal_connect(
         titlebar, "button-press-event",
         G_CALLBACK(+[](GtkWidget *, GdkEventButton *e, gpointer p) -> gboolean {
-          if (e->button == 1)
+          // Only a first press moves the window. The second of two fast
+          // presses on a name in the row comes here too, as a double press
+          // that its button does not take; a move begun by it had no end
+          // under xfwm4, which then kept the mouse and the keys.
+          if (e->type == GDK_BUTTON_PRESS && e->button == 1)
             gtk_window_begin_move_drag(
                 GTK_WINDOW(static_cast<Settings *>(p)->window), 1, e->x_root,
                 e->y_root, e->time);
           return TRUE;
         }),
         this);
-    if (!offscreen) {
-      auto *bar = Row(6);
-      gtk_widget_set_margin_start(bar, 10);
-      gtk_widget_set_valign(bar, GTK_ALIGN_CENTER);
+    // Where to go stands at the top of the window, as on the phone.
+    hosts = std::make_unique<HostBar>(Host::Settings, [this, life = alive](const std::string &text) { if (life->load()) Message(text); });
+    hosts->SetTheme(saved.at("theme"));
+    auto *bar = Row(8);
+    gtk_widget_set_margin_start(bar, 10);
+    gtk_widget_set_valign(bar, GTK_ALIGN_CENTER);
+    if (!offscreen)
       Add(bar, IconButton("xmark", "关闭设置",
                           [this] { if ((!chord_pane || chord_pane->CanLeave()) && (!practice_pane || practice_pane->CanLeave())) gtk_widget_destroy(window); }));
-      Add(bar, Label("XSIME 设置", "tiny"), true);
-      gtk_container_add(GTK_CONTAINER(titlebar), bar);
-    }
+    Add(bar, hosts->Widget());
+    gtk_container_add(GTK_CONTAINER(titlebar), bar);
     Add(root, titlebar);
     auto *body = Row(0);
     Add(root, body, true);
-    auto *scroll = Class(gtk_scrolled_window_new(nullptr, nullptr), "sidebar");
-    gtk_widget_set_size_request(scroll, Metric("sidebarWidth") + 1, -1);
-    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll),
-                                   GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
-    Add(body, scroll);
-    sidebar = Column(4);
-    gtk_widget_set_margin_top(sidebar, 16);
-    gtk_widget_set_margin_start(sidebar, 12);
-    gtk_widget_set_margin_end(sidebar, 12);
-    gtk_widget_set_margin_bottom(sidebar, 16);
-    gtk_container_add(GTK_CONTAINER(scroll), sidebar);
-    auto *group = Label("设置", "sidebar-heading");
-    gtk_widget_set_margin_start(group, 8);
-    gtk_widget_set_size_request(group, -1, 19);
-    Add(sidebar, group);
+    rail = std::make_unique<HostRail>([this](const std::string &id) { Select(id); });
+    rail->SetTheme(saved.at("theme"));
+    std::vector<HostRail::Page> pages;
+    bool extensions = false;
     for (const auto &r : routes) {
-      const std::string id = r.at("id"), title = r.at("title"),
-                        icon = r.at("icon");
-      auto *button = Button("", [this, id] { Select(id); }, "navigation");
-      gtk_container_remove(GTK_CONTAINER(button),
-                           gtk_bin_get_child(GTK_BIN(button)));
-      auto *row = Row(8);
-      gtk_widget_set_margin_start(row, 10);
-      gtk_widget_set_margin_end(row, 10);
-      auto *glyph = Icon(icon);
-      gtk_widget_set_valign(glyph, GTK_ALIGN_CENTER);
-      Add(row, glyph);
-      Add(row, Label(title), true);
-      gtk_container_add(GTK_CONTAINER(button), row);
-      atk_object_set_name(gtk_widget_get_accessible(button), title.c_str());
-      Add(sidebar, button);
-      navigation[id] = button;
+      const bool extension = r.at("id").get<std::string>().rfind("extension.", 0) == 0;
+      pages.push_back({r.at("id"), r.at("title"), r.at("icon"), "", extension && !extensions ? "内置扩展" : ""});
+      extensions = extensions || extension;
     }
+    rail->SetPages(pages);
+    Add(body, Class(rail->Widget(), "sidebar"));
     content = Column(0);
     Add(body, content, true);
     Select(route, subpage);
@@ -309,13 +296,7 @@ struct Settings {
     route = std::move(next);
     const auto &r = Route();
     subpage = page.empty() ? r.at("subpages")[0][0].get<std::string>() : page;
-    for (const auto &[id, button] : navigation) {
-      auto *style = gtk_widget_get_style_context(button);
-      if (id == route)
-        gtk_style_context_add_class(style, "selected");
-      else
-        gtk_style_context_remove_class(style, "selected");
-    }
+    rail->Select(route);
     Clear(content);
     feedback = nullptr;
     auto *tabs = Class(Row(0), "tabs");
@@ -812,10 +793,10 @@ struct Settings {
       Add(body, actions);
     }
     const std::vector<std::pair<std::string, std::string>> kinds{
-        {"mailbox", "Mailbox 插件"},
-        {"capsule", "Capsule 插件"},
+        {"mailbox", "信箱插件"},
+        {"capsule", "胶囊插件"},
         {"extension", "内置扩展"},
-        {"buffer", "缓冲插件"}};
+        {"buffer", "缓冲区插件"}};
     const std::map<std::string, std::string> tabs{
         {"mailbox", "mailbox-plugins"},
         {"capsule", "capsule-plugins"},
@@ -1347,11 +1328,11 @@ struct Settings {
       Add(body,
           Label("文字通过输入法直接上屏；图片、文件和富文本可复制后在目标应用粘贴。", "caption"));
       Add(body, Label("本地资料库", "section"));
-      Add(body, Label("剪贴板原始格式与 Capsule 内容保存在本机，卸载程序时保留。", "caption"));
+      Add(body, Label("剪贴板原始格式与胶囊内容保存在本机，卸载程序时保留。", "caption"));
       Add(body, Button("打开数据目录…", [this] { OpenPath(UserRoot() / "capsule"); }));
       Add(body,
           Label("X11 使用剪贴板所有权事件；Wayland 需要桌面开放 data-control 接口。", "caption"));
-      Add(body, Button("管理 Capsule 插件…", [this] { Select("core.plugins"); }));
+      Add(body, Button("管理胶囊插件…", [this] { Select("core.plugins"); }));
       capsule_sync = std::make_unique<rimes::capsule::cloud::SettingsSection>(GTK_WINDOW(window),
           [this](const std::string& text) { Message(text); }, rendering);
       Add(body, capsule_sync->Widget());

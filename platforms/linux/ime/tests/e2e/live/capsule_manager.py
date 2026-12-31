@@ -80,7 +80,7 @@ def scenario(desktop):
     assert damaged.read_bytes() == before, "the damaged file was changed"
 
     # The kinds of resources, and what a file looks like.
-    window.click(cls="capsule-module", label="资源")
+    window.click(cls="xsime-rail-page", label="资源")
     lists("公开图片", "公开文档", "公开文献", "公开技能")
     for name, title in (("文献", "公开文献"), ("文档", "公开文档"), ("Skills", "公开技能"), ("其他", "公开图片")):
         window.click(cls="capsule-filter", label=name)
@@ -107,7 +107,7 @@ def scenario(desktop):
     wait(lambda: 'title: "改名的技能"' in skill.read_text(), lambda: skill.read_text())
     lists("改名的技能")
     assert "capsule: skill\n" in skill.read_text() and 'x_public: "保留"' in skill.read_text(), skill.read_text()
-    window.click(cls="capsule-module", label="捕获")
+    window.click(cls="xsime-rail-page", label="捕获")
     window.click(cls="capsule-filter", label="图片")
     lists()
     window.click(cls="capsule-filter", label="视频")

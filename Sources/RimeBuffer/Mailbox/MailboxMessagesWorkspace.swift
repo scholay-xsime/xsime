@@ -210,7 +210,7 @@ final class MailboxMessagesWorkspace: NSViewController, NSSearchFieldDelegate {
             source.stringValue = module == .chat ? "选择连接器，开始一个独立会话" : "让完成的工作，有一个落点"
             let welcome = MailboxUI.stack([
                 MailboxUI.label(module == .chat ? "今天想一起做什么？" : "等待下一份收件", size: 23, weight: .medium),
-                MailboxUI.paragraph(module == .chat ? "继续思考、整理文字，或开始一项新任务。\n每个会话独立保留模型、上下文和草稿。" : "从终端收取产物，接收 Buffer 生成的图片，\n或查看已连接来源推送的消息。", size: 14)
+                MailboxUI.paragraph(module == .chat ? "继续思考、整理文字，或开始一项新任务。\n每个会话独立保留模型、上下文和草稿。" : "从终端收取产物，接收缓冲区生成的图片，\n或查看已连接来源推送的消息。", size: 14)
             ], spacing: 18)
             transcript.addArrangedSubview(MailboxUI.padded(welcome, inset: MailboxUI.contentInset))
             return
@@ -279,7 +279,7 @@ final class MailboxMessagesWorkspace: NSViewController, NSSearchFieldDelegate {
                 actions.addArrangedSubview(MailboxActionButton("复制", symbol: "doc.on.doc") {
                     NSPasteboard.general.clearContents(); NSPasteboard.general.setString(message.body, forType: .string)
                 })
-                let stage = MailboxActionButton("加入 Buffer", symbol: "text.badge.plus") { [weak self] in self?.stage(message, threadID: thread.id) }
+                let stage = MailboxActionButton("加入缓冲区", symbol: "text.badge.plus") { [weak self] in self?.stage(message, threadID: thread.id) }
                 if thread.review != nil {
                     let adapter = MailboxBufferReviewAdapter.shared
                     stage.isEnabled = adapter.review(threadID: thread.id).map { adapter.canSendToBuffer(reviewID: $0.id) } ?? false
@@ -297,7 +297,7 @@ final class MailboxMessagesWorkspace: NSViewController, NSSearchFieldDelegate {
                     actions.addArrangedSubview(phone)
                 }
             }
-            actions.addArrangedSubview(MailboxActionButton("存入 Capsule", symbol: "archivebox") { [weak self] in self?.saveToCapsule(message, title: thread.displayTitle) })
+            actions.addArrangedSubview(MailboxActionButton("存入胶囊", symbol: "archivebox") { [weak self] in self?.saveToCapsule(message, title: thread.displayTitle) })
             if thread.review?.state == .pending {
                 actions.addArrangedSubview(MailboxActionButton("忽略", symbol: "xmark") { [weak self] in
                     let adapter = MailboxBufferReviewAdapter.shared
@@ -450,13 +450,13 @@ final class MailboxMessagesWorkspace: NSViewController, NSSearchFieldDelegate {
         if thread.review != nil {
             let adapter = MailboxBufferReviewAdapter.shared
             guard let review = adapter.review(threadID: threadID), adapter.canSendToBuffer(reviewID: review.id),
-                  adapter.sendToBuffer(reviewID: review.id) else { feedback.stringValue = "这条外部消息当前无法加入 Buffer"; return }
+                  adapter.sendToBuffer(reviewID: review.id) else { feedback.stringValue = "这条外部消息当前无法加入缓冲区"; return }
         } else {
             // An AI's answer is one from a conversation, whichever page shows it, and keeps its label.
             let from = AIGeneratedLabel.isNeeded(for: message, in: thread) ? MailboxModuleID.chat : module
             BufferModel.shared.stageExternalSemantic(message.body, origin: .plugin(id: from.pluginKey.rawID))
         }
-        feedback.stringValue = "已加入 Buffer，打开 Buffer 后可继续编辑"
+        feedback.stringValue = "已加入缓冲区，打开缓冲区后可继续编辑"
     }
     private func saveImage(_ message: MailboxMessage) {
         guard let data = store.imageData(for: message), let window = view.window else { return }
@@ -471,9 +471,9 @@ final class MailboxMessagesWorkspace: NSViewController, NSSearchFieldDelegate {
         if let data = store.imageData(for: message) { plan = .imageData(title: title, data: data, fileExtension: "png") }
         else { plan = .note(title: title, text: message.body) }
         switch CapsuleRailSaver.live().save([plan]).first {
-        case .saved?: feedback.stringValue = "已存入 Capsule"
-        case .alreadySaved?: feedback.stringValue = "Capsule 中已有这份内容"
-        default: feedback.stringValue = "未能存入 Capsule，请检查存储状态"
+        case .saved?: feedback.stringValue = "已存入胶囊"
+        case .alreadySaved?: feedback.stringValue = "胶囊中已有这份内容"
+        default: feedback.stringValue = "未能存入胶囊，请检查存储状态"
         }
     }
 }

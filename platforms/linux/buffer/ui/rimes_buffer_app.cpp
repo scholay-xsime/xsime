@@ -3,6 +3,7 @@
 #include "buffer_placement.hpp"
 #include "buffer_protocol.hpp"
 #include "desktop.hpp"
+#include "host_rail.hpp"
 #include "panel_window.hpp"
 #include "launcher_client.hpp"
 #include "native_buffer_metrics.hpp"
@@ -443,7 +444,7 @@ void Refresh(App* app) {
     gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(app->progress), CLAMP(s.hold_progress, 0.0, 1.0));
     gtk_widget_set_visible(app->progress, s.hold_progress > 0);
     const auto result = std::find_if(s.results.begin(), s.results.end(), [&](const auto& r) { return r.id == s.selected_result; });
-    const std::string text = s.secure ? "" : s.mailbox_image ? (s.message.empty() ? "图片将保存到 Mailbox" : s.message) : result == s.results.end() ? (s.phase == rimes::buffer::DerivedPhase::Failed ? "生成失败，可重试" : s.morse.shown ? rimes::morse::kEmptyText : "等待结果…") : result->text;
+    const std::string text = s.secure ? "" : s.mailbox_image ? (s.message.empty() ? "图片将保存到信箱" : s.message) : result == s.results.end() ? (s.phase == rimes::buffer::DerivedPhase::Failed ? "生成失败，可重试" : s.morse.shown ? rimes::morse::kEmptyText : "等待结果…") : result->text;
     gtk_label_set_text(GTK_LABEL(app->result_text), text.c_str());
     gtk_widget_set_tooltip_text(app->result_text, text.c_str());
     auto* old_chips = gtk_container_get_children(GTK_CONTAINER(app->result_chips));
@@ -889,18 +890,22 @@ void FeatureMenu(App* app) {
             add(display_menu, names[i], [app, i] { app->panel->SelectMonitor(i); });
         if (!app->panel->CanPosition()) add(menu, app->panel->Backend(), [] {}, false);
     }
-    add(menu, "设置…", [app] {
-        rimes::desktop::LauncherCall("Open", "settings", nullptr, [app](const auto& result) {
-            if (!result.value("ok", false)) Notice(app, "无法打开设置，请从应用菜单重试");
+    // The other places, as the column of their windows offers them; the input line keeps its shape.
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
+    using rimes::desktop::Host;
+    for (const auto host : {Host::Capsule, Host::Mailbox, Host::Settings})
+        add(menu, rimes::desktop::HostTitle(host) + (host == Host::Settings ? "…" : ""), [app, host] {
+            rimes::desktop::OpenHost(host, [app, host](const std::string& message) {
+                Notice(app, host == Host::Settings ? "无法打开设置，请从应用菜单重试" : message);
+            });
         });
-    });
     Popup(app, menu, app->features);
 }
 
 void BuildUi(App* app) {
     using namespace rimes::desktop;
     app->window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-    gtk_window_set_title(GTK_WINDOW(app->window), rimes::branding::Title(" Buffer").c_str());
+    gtk_window_set_title(GTK_WINDOW(app->window), rimes::branding::Title(" 缓冲区").c_str());
     gtk_window_set_icon_name(GTK_WINDOW(app->window), "rimes");
     gtk_window_set_default_size(GTK_WINDOW(app->window), kWindowWidth, kWindowHeight);
     gtk_widget_set_size_request(app->window, kWindowWidth, kWindowHeight);
@@ -946,7 +951,7 @@ void BuildUi(App* app) {
     gtk_widget_set_margin_end(tools, rimes::native::shelfHorizontalInset);
     gtk_widget_set_valign(tools, GTK_ALIGN_CENTER);
     gtk_container_add(GTK_CONTAINER(toolbar), tools);
-    app->features = Action("square.grid.2x2", "Buffer 功能", [app] { FeatureMenu(app); });
+    app->features = Action("square.grid.2x2", "缓冲区功能", [app] { FeatureMenu(app); });
     Add(tools, app->features);
     app->selector = Button("Default  ⌄", [app] { PluginMenu(app, app->selector); }, "rimes-selector");
     gtk_widget_set_can_focus(app->selector, FALSE);
@@ -1072,7 +1077,7 @@ void BuildUi(App* app) {
         app->pending_copy = app->snapshot.selected_result;
         SendCommand(app, rimes::runtime::Json{{"v",1},{"op","copy_result"},{"id",app->pending_copy}}.dump());
     });
-    app->mailbox_open = Action("tray", "打开 Mailbox 查看图片", [app] {
+    app->mailbox_open = Action("tray", "打开信箱查看图片", [app] {
         SendCommand(app, rimes::runtime::Json{{"v", 1}, {"op", "open_mailbox_image"}, {"id", app->snapshot.mailbox_thread}}.dump());
     });
     Add(app->result_actions, app->mailbox_open);
@@ -1126,7 +1131,7 @@ int RenderFixtures(App* app, const std::filesystem::path& output) {
             if (state == "codex-image") {
                 s.active_plugin = "builtin.codex-cli"; s.plugins = {{"builtin.codex-cli", "ChatGPT"}};
                 s.live_expand = false; s.mailbox_image = true; s.mailbox_thread = "fixture-image-thread";
-                s.message = "图片已生成，点击右侧按钮到 Mailbox 查看。";
+                s.message = "图片已生成，点击右侧按钮到信箱查看。";
                 s.results.clear(); s.result_blocks.clear(); s.selected_result.clear(); s.can_deliver = false;
                 s.plugin_options = {{"model", "模型", "gpt-6-sol", {{"gpt-6-sol", "GPT-6 Sol"}}},
                                     {"effort", "推理深度", "medium", {{"medium", "medium"}}},
