@@ -106,7 +106,7 @@ enum Control {
   // 信箱 › 手机: the phones of the account, and a text for one of them.
   PhoneNav = 330,
   PhoneList,
-  PhoneText,
+  PhoneField,
   PhoneTake,
   PhoneSend,
   PhoneLine
@@ -610,8 +610,8 @@ void Windows::Impl::Pane::Create() {
   if (mail) {
     make(PhoneNav, L"BUTTON", L"手机", BS_OWNERDRAW);
     make(PhoneList, L"LISTBOX", L"", LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_VSCROLL);
-    make(PhoneText, L"EDIT", L"", ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | WS_VSCROLL);
-    SendMessageW(C(PhoneText), EM_SETLIMITTEXT, 256 * 1024, 0);
+    make(PhoneField, L"EDIT", L"", ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | WS_VSCROLL);
+    SendMessageW(C(PhoneField), EM_SETLIMITTEXT, 256 * 1024, 0);
     make(PhoneTake, L"BUTTON", L"取缓冲区的文字", BS_OWNERDRAW);
     make(PhoneSend, L"BUTTON", L"发送", BS_OWNERDRAW);
     make(PhoneLine, L"STATIC", L"", SS_LEFT | SS_NOPREFIX);
@@ -866,7 +866,7 @@ void Windows::Impl::Pane::Layout() {
     const int x = 80, width = w - x - 16;
     place(PhoneList, x, 60, width, 112);
     composer_rect = {x, 184, x + width, h - 90};
-    place(PhoneText, x + 10, 192, width - 20, h - 290);
+    place(PhoneField, x + 10, 192, width - 20, h - 290);
     place(PhoneTake, x, h - 78, 150, 28);
     place(PhoneSend, w - 104, h - 78, 88, 28);
     place(PhoneLine, x, h - 38, width, 18);
@@ -2824,7 +2824,7 @@ bool Windows::Impl::Pane::Key(MSG* m) {
       PostMessageW(hwnd, WM_CLOSE, 0, 0);
       return true;
     }
-    if (m->wParam == VK_RETURN && (GetKeyState(VK_CONTROL) & 0x8000) && m->hwnd == C(PhoneText)) {
+    if (m->wParam == VK_RETURN && (GetKeyState(VK_CONTROL) & 0x8000) && m->hwnd == C(PhoneField)) {
       PhoneAct(PhoneSend);
       return true;
     }
@@ -3462,7 +3462,7 @@ LRESULT CALLBACK Windows::Impl::Pane::Proc(HWND hwnd, UINT message, WPARAM wp,
         } else if ((id == Title || id == Summary || id == Body) &&
                    notification == EN_CHANGE)
           self->dirty = true;
-        else if (id == PhoneText && notification == EN_CHANGE)
+        else if (id == PhoneField && notification == EN_CHANGE)
           self->UpdatePhoneSend();
         else if (id == PhoneList && notification == LBN_SELCHANGE) {
           const auto chosen = static_cast<std::size_t>(SendMessageW(self->C(PhoneList), LB_GETCURSEL, 0, 0));
@@ -3583,7 +3583,7 @@ LRESULT CALLBACK Windows::Impl::Pane::Proc(HWND hwnd, UINT message, WPARAM wp,
         const auto id = GetDlgCtrlID(reinterpret_cast<HWND>(lp));
         const auto bg =
             id == Status || id == PhoneLine ? c.background
-            : (self->mail && (id == Compose || id == List || id == PhoneText ||
+            : (self->mail && (id == Compose || id == List || id == PhoneField ||
                               id == InspectorList || id == InspectorBody))
                 ? c.sidebar
                 : c.field;
@@ -3855,7 +3855,7 @@ void Windows::Impl::Pane::UpdatePhoneSend() {
   const auto page = workbench::ShowPhonePage(host.phones.Offer());
   const auto chosen = static_cast<int>(SendMessageW(C(PhoneList), LB_GETCURSEL, 0, 0));
   EnableWindow(C(PhoneSend), host.phones.send && static_cast<std::size_t>(chosen) < phone_rows.size() &&
-                                 workbench::CanSendToPhone(page, chosen, Text(C(PhoneText))));
+                                 workbench::CanSendToPhone(page, chosen, Text(C(PhoneField))));
   EnableWindow(C(PhoneTake), page.allowed);
   InvalidateRect(C(PhoneSend), nullptr, FALSE);
   InvalidateRect(C(PhoneTake), nullptr, FALSE);
@@ -3871,7 +3871,7 @@ void Windows::Impl::Pane::PhoneAct(int id) {
     drawer = inspector_drawer = false;
     ShowPhones();
     Layout();
-    SetFocus(C(PhoneText));
+    SetFocus(C(PhoneField));
     return;
   }
   if (!phones_page) return;
@@ -3884,7 +3884,7 @@ void Windows::Impl::Pane::PhoneAct(int id) {
     }
     phone_taken = outgoing->text;
     phone_taken_by_ai = outgoing->by_ai;
-    SetWindowTextW(C(PhoneText), Wide(phone_taken).c_str());
+    SetWindowTextW(C(PhoneField), Wide(phone_taken).c_str());
     note(L"");
     UpdatePhoneSend();
     return;
@@ -3893,7 +3893,7 @@ void Windows::Impl::Pane::PhoneAct(int id) {
     const auto chosen = static_cast<std::size_t>(SendMessageW(C(PhoneList), LB_GETCURSEL, 0, 0));
     const auto send = host.phones.send;
     if (!IsWindowEnabled(C(PhoneSend)) || !send || chosen >= phone_rows.size()) return;
-    auto text = Utf8(Text(C(PhoneText)));
+    auto text = Utf8(Text(C(PhoneField)));
     // A text an AI wrote says so on the phone as well, while it is still that text.
     auto title = workbench::PhoneTitle({}, phone_taken_by_ai && text == phone_taken);
     note(L"正在发送…");
