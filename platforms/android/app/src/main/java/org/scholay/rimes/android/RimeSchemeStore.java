@@ -49,6 +49,11 @@ final class RimeSchemeStore {
         } catch(Exception ignored) {}
         return null;
     }
+    /** The published files of one package, or null when it is missing. */
+    File resources(String packageID) {
+        File path=uuid(packageID)?new File(root,"packages/"+packageID):null;
+        return path!=null && path.isDirectory() && !Files.isSymbolicLink(path.toPath())?path:null;
+    }
     void activate(String packageID,String schemaID) throws Exception {
         JSONObject next=new JSONObject();
         if(packageID!=null) {

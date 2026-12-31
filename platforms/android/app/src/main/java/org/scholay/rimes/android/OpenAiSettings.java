@@ -23,25 +23,40 @@ final class OpenAiSettings {
     static final String LEGACY_MODEL="deepseek-v4-flash";
     private static final String ALIAS="rimes.comet-api.v1";
     private final SharedPreferences preferences;
+    private final BuiltInAi builtIn;
 
     OpenAiSettings(Context context) {
         this(context.getSharedPreferences(KeyboardSettings.PREFERENCES_NAME,Context.MODE_PRIVATE));
     }
-    OpenAiSettings(SharedPreferences preferences) { this.preferences=preferences; }
+    OpenAiSettings(SharedPreferences preferences) { this.preferences=preferences; builtIn=new BuiltInAi(preferences); }
     static final class Snapshot {
         final boolean enabled,translation;
+        /** 犀术AI of the signed-in account: it has no key, and UserAccount asks it. */
+        final boolean builtIn;
         final String baseURL,model;
+        /** Who translates: never 犀术AI, so the user's own service beside it. */
+        private final Snapshot translator;
         private final String encryptedKey,iv;
-        Snapshot(boolean enabled,boolean translation,String baseURL,String model,String encryptedKey,String iv) {
-            this.enabled=enabled; this.translation=translation; this.baseURL=baseURL; this.model=model;
+        Snapshot(boolean enabled,boolean translation,String baseURL,String model,String encryptedKey,String iv) { this(null,enabled,translation,baseURL,model,encryptedKey,iv); }
+        private Snapshot(Snapshot own,boolean enabled,boolean translation,String baseURL,String model,String encryptedKey,String iv) {
+            translator=own; builtIn=own!=null; this.enabled=enabled; this.translation=translation; this.baseURL=baseURL; this.model=model;
             this.encryptedKey=encryptedKey; this.iv=iv;
         }
         String endpoint() { return baseURL+"/chat/completions"; }
         boolean hasKey() { return !encryptedKey.isEmpty() && !iv.isEmpty(); }
-        boolean remote(String plugin) { return enabled && (!"translate".equals(plugin) || translation); }
+        /** The service that does what this plug-in asks for. */
+        Snapshot forPlugin(String plugin) { return builtIn && "translate".equals(plugin)?translator:this; }
+        boolean remote(String plugin) { Snapshot asked=forPlugin(plugin); return asked.enabled && (!"translate".equals(plugin) || asked.translation); }
     }
     static Snapshot disabled() { return new Snapshot(false,false,DEFAULT_BASE_URL,DEFAULT_MODEL,"",""); }
+    BuiltInAi.Note account() { return builtIn.note(); }
+    /** The AI service in use: 犀术AI, or the user's own. {@link Snapshot#forPlugin} says who translates. */
     Snapshot snapshot() {
+        Snapshot own=own(); BuiltInAi.Note note=builtIn.note();
+        return note.inUse(own.enabled)?new Snapshot(own,true,false,BuiltInAi.SITE,"犀术AI · "+note.model,"",""):own;
+    }
+    /** The service the user has set up with a key of their own, in use or not. */
+    Snapshot own() {
         try {
             String raw=preferences.getString(KEY,null);
             if(raw==null) return disabled();
@@ -80,7 +95,7 @@ final class OpenAiSettings {
         baseURL=normalizeBaseURL(baseURL);
         model=model.trim();
         if(!validModel(model)) throw failure("模型名称无效。");
-        Snapshot previous=snapshot(); String ciphertext=previous.encryptedKey,iv=previous.iv;
+        Snapshot previous=own(); String ciphertext=previous.encryptedKey,iv=previous.iv;
         if(previous.hasKey() && !recipient(previous.baseURL).equals(recipient(baseURL))
                 && (replacementKey==null || replacementKey.trim().isEmpty()))
             throw failure("API 地址已换到其他服务，请填写该服务的密钥。");
@@ -97,11 +112,14 @@ final class OpenAiSettings {
             String json=new JSONObject().put("baseURL",baseURL).put("model",model).put("enabled",enabled).put("translation",translation)
                     .put("ciphertext",ciphertext).put("iv",iv).toString();
             if(!preferences.edit().putString(KEY,json).commit()) throw failure("AI 设置无法保存，请重试。");
+            // Turning on one's own is the choice for it.
+            if(enabled && !previous.enabled) builtIn.choose(null);
         } catch(OpenAiChatCodec.Failure error) { throw error; }
         catch(Exception ignored) { throw failure("密钥无法安全保存，请重试。"); }
     }
     void clear() throws OpenAiChatCodec.Failure {
         if(!preferences.edit().remove(KEY).commit()) throw failure("AI 设置无法移除，请重试。");
+        builtIn.choose(null);
     }
     String credential(Snapshot snapshot) throws OpenAiChatCodec.Failure {
         if(!snapshot.enabled || !snapshot.hasKey()) throw failure("请在 犀术IME 主应用的 AI 服务中配置密钥。");

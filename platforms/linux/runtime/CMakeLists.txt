@@ -15,6 +15,10 @@ execute_process(COMMAND "${Python3_EXECUTABLE}" "${RIMES_REPOSITORY_ROOT}/script
 if(NOT RIMES_PLUGIN_IMPORT_RESULT EQUAL 0)
     message(FATAL_ERROR "Initialize the pinned OfficialPlugins dependency and resolve import errors before building")
 endif()
+if(NOT DEFINED RIMES_PRODUCT_VERSION)
+    file(READ "${RIMES_REPOSITORY_ROOT}/VERSION" RIMES_PRODUCT_VERSION)
+    string(STRIP "${RIMES_PRODUCT_VERSION}" RIMES_PRODUCT_VERSION)
+endif()
 add_subdirectory("${RIMES_REPOSITORY_ROOT}/Shared/ProductDocuments" "product-documents")
 add_library(RimesRuntimeStorage STATIC core/private_files.cpp)
 target_compile_features(RimesRuntimeStorage PUBLIC cxx_std_17)
@@ -22,6 +26,11 @@ target_include_directories(RimesRuntimeStorage PUBLIC "${CMAKE_CURRENT_SOURCE_DI
 target_link_libraries(RimesRuntimeStorage PUBLIC OpenSSL::Crypto)
 set_target_properties(RimesRuntimeStorage PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_compile_options(RimesRuntimeStorage PRIVATE -Wall -Wextra -Wpedantic -Werror)
+
+# Settings and the Fcitx host both show the Capsule cloud-folder sync.
+add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../capsule/sync" "capsule-sync")
+# The settings, the Fcitx host and Mailbox all ask the one account service.
+add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../account" "account")
 
 add_library(RimesProcess STATIC core/process.cpp core/background_jobs.cpp core/cli_session.cpp)
 target_compile_features(RimesProcess PUBLIC cxx_std_17)
@@ -73,7 +82,7 @@ execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../
 if(NOT RIMES_GATEWAY_IMPORT_RESULT EQUAL 0)
     message(FATAL_ERROR "Regenerate the actual native gateway and settings contracts")
 endif()
-add_library(RimesPluginCore STATIC core/plugin_registry.cpp core/plugin_store.cpp core/package_binding.cpp core/official_catalog.cpp core/http_download.cpp core/configuration.cpp core/shortcuts.cpp core/gateway_access.cpp)
+add_library(RimesPluginCore STATIC core/plugin_registry.cpp core/plugin_store.cpp core/package_binding.cpp core/official_catalog.cpp core/http_download.cpp core/configuration.cpp core/built_in_ai.cpp core/shortcuts.cpp core/gateway_access.cpp)
 target_compile_features(RimesPluginCore PUBLIC cxx_std_17)
 target_include_directories(RimesPluginCore PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/core" "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_include_directories(RimesPluginCore PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/generated")
@@ -169,10 +178,6 @@ if(RIMES_BUILD_TESTS)
     add_test(NAME metrics-private-storage COMMAND rimes-metrics-storage-tests)
 endif()
 
-if(NOT DEFINED RIMES_PRODUCT_VERSION)
-    file(READ "${RIMES_REPOSITORY_ROOT}/VERSION" RIMES_PRODUCT_VERSION)
-    string(STRIP "${RIMES_PRODUCT_VERSION}" RIMES_PRODUCT_VERSION)
-endif()
 add_executable(rimes-plugins ctl/plugin_ctl.cpp)
 target_link_libraries(rimes-plugins PRIVATE RimesPluginCore)
 target_compile_definitions(rimes-plugins PRIVATE RIMES_PRODUCT_VERSION="${RIMES_PRODUCT_VERSION}")
@@ -213,7 +218,7 @@ endif()
 add_library(RimesAI STATIC core/ai_api.cpp ../ai/chat_codec.cpp)
 target_compile_features(RimesAI PUBLIC cxx_std_17)
 target_include_directories(RimesAI PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/../ai")
-target_link_libraries(RimesAI PUBLIC RimesPluginCore RimesProcess PRIVATE PkgConfig::RuntimeCurl)
+target_link_libraries(RimesAI PUBLIC RimesPluginCore RimesProcess PRIVATE RimesAccountClient PkgConfig::RuntimeCurl)
 target_compile_options(RimesAI PRIVATE -Wall -Wextra -Wpedantic -Werror)
 set_target_properties(RimesAI PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
@@ -281,6 +286,45 @@ if(RIMES_BUILD_TESTS)
     add_test(NAME codex-channel COMMAND rimes-codex-tests "${CMAKE_CURRENT_SOURCE_DIR}/tests/codex_fixture.py")
 endif()
 
+# The rules of the plug-ins that write into the Buffer, shared with other hosts.
+set(RIMES_SHARED_PLUGINS "${RIMES_REPOSITORY_ROOT}/OfficialPlugins/native/shared")
+add_library(RimesSharedPlugins STATIC
+    "${RIMES_SHARED_PLUGINS}/latex/latex_core.cpp"
+    "${RIMES_SHARED_PLUGINS}/scholay/reference_core.cpp"
+    "${RIMES_SHARED_PLUGINS}/stream-input/stream_core.cpp"
+    "${RIMES_SHARED_PLUGINS}/stream-input/stream_session.cpp"
+    "${RIMES_SHARED_PLUGINS}/stream-input/pinyin_hints.cpp"
+    "${RIMES_SHARED_PLUGINS}/stream-input/semantic_segments.cpp"
+    "${RIMES_SHARED_PLUGINS}/stream-input/unicode_text.cpp"
+    "${RIMES_SHARED_PLUGINS}/morse/morse_core.cpp")
+target_compile_features(RimesSharedPlugins PUBLIC cxx_std_17)
+target_include_directories(RimesSharedPlugins PUBLIC "${RIMES_SHARED_PLUGINS}/latex" "${RIMES_SHARED_PLUGINS}/scholay"
+    "${RIMES_SHARED_PLUGINS}/stream-input" "${RIMES_SHARED_PLUGINS}/morse")
+target_link_libraries(RimesSharedPlugins PUBLIC RimesPluginCore)
+target_compile_options(RimesSharedPlugins PRIVATE -Wall -Wextra -Wpedantic -Werror)
+set_target_properties(RimesSharedPlugins PROPERTIES POSITION_INDEPENDENT_CODE ON)
+add_library(RimesAIPlugins STATIC core/connector.cpp core/ai_plugins.cpp)
+target_link_libraries(RimesAIPlugins PUBLIC RimesSharedPlugins RimesCodex RimesClaude PRIVATE PkgConfig::RuntimeCurl)
+target_compile_options(RimesAIPlugins PRIVATE -Wall -Wextra -Wpedantic -Werror)
+set_target_properties(RimesAIPlugins PROPERTIES POSITION_INDEPENDENT_CODE ON)
+if(RIMES_BUILD_TESTS)
+    foreach(core "latex/latex_core;latex/fixtures/mac" "scholay/reference_core;scholay/fixtures/reference_mac"
+            "stream-input/stream_core;stream-input/fixtures/mac" "morse/morse_core;morse/fixtures/morse_mac")
+        list(GET core 0 source)
+        list(GET core 1 fixture)
+        get_filename_component(name "${source}" NAME)
+        string(REPLACE "_" "-" name "${name}")
+        add_executable(rimes-shared-${name}-tests "${RIMES_SHARED_PLUGINS}/${source}_tests.cpp")
+        target_link_libraries(rimes-shared-${name}-tests PRIVATE RimesSharedPlugins)
+        target_compile_options(rimes-shared-${name}-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+        add_test(NAME shared-${name} COMMAND rimes-shared-${name}-tests "${RIMES_SHARED_PLUGINS}/${fixture}.json")
+    endforeach()
+    add_executable(rimes-ai-plugins-tests tests/ai_plugins_tests.cpp)
+    target_link_libraries(rimes-ai-plugins-tests PRIVATE RimesAIPlugins)
+    target_compile_options(rimes-ai-plugins-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    add_test(NAME ai-plugins COMMAND rimes-ai-plugins-tests)
+endif()
+
 pkg_check_modules(RuntimeGtk REQUIRED IMPORTED_TARGET gtk+-3.0)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${RIMES_REPOSITORY_ROOT}/Sources/RimeBuffer/RimeUI.swift"
@@ -290,6 +334,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${RIMES_REPOSITORY_ROOT}/Sources/RimeBuffer/BufferInlineView.swift"
     "${RIMES_REPOSITORY_ROOT}/Sources/RimeBuffer/RimeFixedAccentSwitch.swift"
     "${RIMES_REPOSITORY_ROOT}/Sources/RimeBuffer/ShortcutPreferences.swift"
+    "${RIMES_REPOSITORY_ROOT}/Sources/RimeBuffer/Account/AccountPageContent.swift"
     "${RIMES_REPOSITORY_ROOT}/Catalog/buffer-plugins.json"
     "${RIMES_REPOSITORY_ROOT}/Sources/RimeBuffer/Resources/PluginIcons/chatgpt.png"
     "${RIMES_REPOSITORY_ROOT}/Sources/RimeBuffer/Resources/PluginIcons/claude.png"
@@ -305,7 +350,8 @@ target_link_libraries(RimesWindowGeometry PUBLIC RimesPluginCore)
 target_compile_options(RimesWindowGeometry PRIVATE -Wall -Wextra -Wpedantic -Werror)
 set_target_properties(RimesWindowGeometry PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
-add_library(RimesDesktopUI STATIC ui/desktop.cpp ui/translation_resources.cpp ui/launcher_client.cpp ui/panel_window.cpp)
+add_library(RimesDesktopUI STATIC ui/desktop.cpp ui/translation_resources.cpp ui/launcher_client.cpp ui/panel_window.cpp
+    ../capsule/sync/cloud_dialogs.cpp ../capsule/sync/cloud_settings.cpp)
 target_include_directories(RimesDesktopUI PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/ui" PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_link_libraries(RimesDesktopUI PUBLIC RimesWindowGeometry)
 pkg_check_modules(DesktopLayerShell IMPORTED_TARGET gtk-layer-shell-0)
@@ -313,7 +359,7 @@ if(DesktopLayerShell_FOUND)
     target_link_libraries(RimesDesktopUI PRIVATE PkgConfig::DesktopLayerShell)
     target_compile_definitions(RimesDesktopUI PRIVATE HAVE_GTK_LAYER_SHELL=1)
 endif()
-target_link_libraries(RimesDesktopUI PUBLIC RimesPluginCore PkgConfig::RuntimeGtk)
+target_link_libraries(RimesDesktopUI PUBLIC RimesPluginCore RimesCapsuleCloud PkgConfig::RuntimeGtk)
 target_compile_options(RimesDesktopUI PRIVATE -Wall -Wextra -Wpedantic -Werror)
 add_library(RimesChordUI STATIC ui/chord_editor.cpp)
 target_link_libraries(RimesChordUI PUBLIC RimesDesktopUI RimesChordCore)
@@ -326,13 +372,19 @@ add_library(RimesPracticeUI STATIC ../typing-practice/ui/practice_editor.cpp ../
 target_include_directories(RimesPracticeUI PUBLIC ../typing-practice/ui PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_link_libraries(RimesPracticeUI PUBLIC RimesStatisticsUI RimesPracticeCore RimesTypingMaterials)
 target_compile_options(RimesPracticeUI PRIVATE -Wall -Wextra -Wpedantic -Werror)
-add_executable(rimes-settings ui/settings.cpp ui/application_update.cpp)
-target_link_libraries(rimes-settings PRIVATE RimesProductDocuments PkgConfig::RuntimeCurl RimesDesktopUI RimesCodex RimesClaude RimesChordUI RimesStatisticsUI RimesPracticeUI RimesSchemeImport yaml-cpp::yaml-cpp)
+add_subdirectory(../lexicon "${CMAKE_CURRENT_BINARY_DIR}/lexicon")
+# 发送到手机 in the Buffer, Mailbox and Capsule, and what the pages of the account are made of.
+add_library(RimesAccountUI STATIC ../account/account_widgets.cpp ../account/phone_sending.cpp)
+target_link_libraries(RimesAccountUI PUBLIC RimesAccountClient RimesDesktopUI)
+target_compile_options(RimesAccountUI PRIVATE -Wall -Wextra -Wpedantic -Werror)
+add_executable(rimes-settings ui/settings.cpp ui/application_update.cpp
+    ../account/account_pane.cpp ../account/device_pages.cpp)
+target_link_libraries(rimes-settings PRIVATE RimesAccountUI XsimeServiceCore RimesProductDocuments PkgConfig::RuntimeCurl RimesDesktopUI RimesSharedPlugins RimesCodex RimesClaude RimesChordUI RimesStatisticsUI RimesPracticeUI RimesLexiconUI RimesSchemeImport yaml-cpp::yaml-cpp)
 target_compile_definitions(rimes-settings PRIVATE RIMES_PRODUCT_VERSION="${RIMES_PRODUCT_VERSION}")
 add_dependencies(rimes-settings rimes-translation)
 target_compile_options(rimes-settings PRIVATE -Wall -Wextra -Wpedantic -Werror)
 install(TARGETS rimes-settings DESTINATION "${CMAKE_INSTALL_BINDIR}")
-install(FILES ui/org.scholay.rimes.settings.desktop DESTINATION "${CMAKE_INSTALL_DATADIR}/applications")
+install(FILES ui/org.scholay.rimes.settings.desktop ui/org.scholay.rimes.sign-in.desktop DESTINATION "${CMAKE_INSTALL_DATADIR}/applications")
 add_executable(rimes-launch ctl/launch_ctl.cpp)
 target_link_libraries(rimes-launch PRIVATE RimesDesktopUI)
 target_compile_options(rimes-launch PRIVATE -Wall -Wextra -Wpedantic -Werror)
@@ -374,7 +426,8 @@ if(BUILD_TESTING OR RIMES_BUILD_TESTS)
     add_test(NAME plugin-registry COMMAND rimes-plugin-registry-tests)
     add_executable(rimes-plugin-store-tests tests/plugin_store_tests.cpp)
     target_link_libraries(rimes-plugin-store-tests PRIVATE RimesPluginCore Threads::Threads)
-    add_test(NAME plugin-store COMMAND rimes-plugin-store-tests)
+    target_compile_definitions(rimes-plugin-store-tests PRIVATE RIMES_PRODUCT_VERSION="${RIMES_PRODUCT_VERSION}")
+    add_test(NAME plugin-store COMMAND rimes-plugin-store-tests "${CMAKE_CURRENT_SOURCE_DIR}/../../../OfficialPlugins/plugins")
     add_executable(rimes-configuration-tests tests/configuration_tests.cpp)
     target_link_libraries(rimes-configuration-tests PRIVATE RimesPluginCore)
     add_test(NAME configuration COMMAND rimes-configuration-tests)
@@ -411,6 +464,14 @@ if(BUILD_TESTING OR RIMES_BUILD_TESTS)
         add_dependencies(rimes-translation-ui-tests rimes-translation)
         add_test(NAME translation-ui COMMAND "${RIMES_XVFB_RUN}" -a $<TARGET_FILE:rimes-translation-ui-tests>)
         add_test(NAME settings-ui COMMAND "${RIMES_XVFB_RUN}" -a $<TARGET_FILE:rimes-settings> --smoke)
+        find_program(RIMES_XFWM4 xfwm4)
+        find_program(RIMES_XDOTOOL xdotool)
+        if(RIMES_XFWM4 AND RIMES_XDOTOOL AND TARGET rimes-plugins)
+            # /usr/bin/python3 is the one with the distribution's PyGObject.
+            add_test(NAME settings-window COMMAND dbus-run-session -- "${RIMES_XVFB_RUN}" -a -s "-screen 0 1280x900x24"
+                /usr/bin/python3 "${CMAKE_CURRENT_SOURCE_DIR}/tests/settings_window_test.py" "${CMAKE_BINARY_DIR}")
+            set_tests_properties(settings-window PROPERTIES TIMEOUT 90)
+        endif()
         add_test(NAME claude-settings-ui COMMAND "${RIMES_XVFB_RUN}" -a $<TARGET_FILE:rimes-settings> --claude-smoke "${CMAKE_CURRENT_SOURCE_DIR}/tests/claude_fixture.py")
         add_test(NAME codex-settings-ui COMMAND "${RIMES_XVFB_RUN}" -a $<TARGET_FILE:rimes-settings> --codex-smoke "${CMAKE_CURRENT_SOURCE_DIR}/tests/codex_fixture.py")
     endif()

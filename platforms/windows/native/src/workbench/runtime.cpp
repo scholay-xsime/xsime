@@ -2,15 +2,81 @@
 #include "runtime.hpp"
 #include "local_translation.hpp"
 #include "translation_languages.hpp"
+#include "lexicon_review.hpp"
 #include "official_features.hpp"
 #include "connector_ui.hpp"
+#include "claude_cli.hpp"
 #include "codex_cli.hpp"
+#include "../plugin_core/latex_core.hpp"
 #include "../core/buffer_keys.hpp"
 
 #include <algorithm>
 #include <chrono>
 namespace rimes::windows::workbench {
 using core::Json;
+namespace {
+std::string DefaultPlugin(const Settings& settings) {
+  return settings.ai_connector == kCodexKind ? official::kCodex
+      : settings.ai_connector == kClaudeKind ? official::kClaude : official::kAI;
+}
+// Which connector a Buffer plug-in works through.
+std::string PluginConnector(const Settings& settings, const std::string& plugin) {
+  if (plugin == official::kCodex) return kCodexKind;
+  if (plugin == official::kClaude) return kClaudeKind;
+  if (plugin == official::kAI) return kApiKind;
+  if (plugin == official::kStream) return settings.stream_connector;
+  const auto& chosen = plugin == official::kPolisher ? settings.polisher_connector
+      : plugin == official::kReference ? settings.reference_connector : settings.latex_connector;
+  return official::Academic(plugin) && !chosen.empty() ? chosen : settings.ai_connector;
+}
+// The connection for a kind of connector: the one in use, or the first that is
+// set up. 意识流输入 never uses 犀术AI and takes the first, as it always has.
+const ConnectionProfile* PickConnection(const Settings& settings, const std::string& kind, const std::string& plugin) {
+  const auto usable = [&](const ConnectionProfile& p) {
+    return p.kind == kind && (plugin != official::kStream || p.id != kServiceAiConnection);
+  };
+  const ConnectionProfile *first = nullptr, *ready = nullptr;
+  for (const auto& profile : settings.connections) {
+    if (!usable(profile)) continue;
+    if (settings.ai_connector == kind && profile.id == settings.active_connection) return &profile;
+    if (!first) first = &profile;
+    if (!ready && plugin != official::kStream && (kind != kApiKind || (!profile.base_url.empty() && !profile.model.empty()))) ready = &profile;
+  }
+  return ready ? ready : first;
+}
+// The connector's own official package must be allowed as well.
+std::string ConnectorPlugin(const std::string& kind) {
+  return kind == kCodexKind ? official::kCodex : kind == kClaudeKind ? official::kClaude : "";
+}
+}
+Runtime::Readiness Runtime::ConnectorReadiness(const Settings& config, const std::function<bool()>& cancelled) {
+  if (config.ai_connector == "codex-cli") {
+    try {
+      const auto exe = ResolveCodex(config.codex_path);
+      std::string error, said;
+      if (RunCodexControl(exe, {L"login", L"status"}, cancelled, &error, 10000, [&](std::string_view part) { if (said.size() < 4096) said.append(part); }))
+        return {true, {}};
+      // It fails in the same way when it is slow, broken or out of date.
+      return {false, "请在设置 > 连接器中登录 ChatGPT。", said.find("Not logged in") != std::string::npos};
+    } catch (...) {
+      // Where the user named the program themselves it may only be out of reach.
+      return {false, "未找到 Codex CLI，请在设置 > 连接器中配置。", config.codex_path.empty()};
+    }
+  }
+  if (config.ai_connector == kClaudeKind) {
+    try {
+      const auto state = CheckClaude(ResolveClaude(config.claude_path), cancelled);
+      return {state.ready, state.ready ? "" : state.supported ? "请在设置 > 连接器中登录 Claude。"
+                                                              : "Claude Code 版本过旧，请先更新。"};
+    } catch (...) { return {false, "未找到 Claude Code，请在设置 > 连接器中配置。"}; }
+  }
+  if (!ValidConnectionURL(config.base_url) || config.model.empty())
+    return {false, "请在设置 > 连接器中配置地址和模型。"};
+  ConnectionProfile profile{CredentialIdentity(config), {}, "openai-compatible", config.base_url, config.model, {}};
+  if (!config.base_url.starts_with("http://") && !HasConnectionSecret(profile))
+    return {false, "请在设置 > 连接器中填写此 Provider 的 API Key。"};
+  return {true, {}};
+}
 Runtime::Runtime(APIGenerator generate, TranslationResources resources,
                  std::function<std::uint64_t()> clock, std::function<std::uint32_t()> foreground,
                  ReadinessProbe readiness)
@@ -25,22 +91,7 @@ Runtime::Runtime(APIGenerator generate, TranslationResources resources,
   // An injected generator is a complete transport fixture. Production always
   // probes its real connector off the UI/engine threads before enabling send.
   if (!readiness_probe_ && native && *native == GenerateText) {
-    readiness_probe_ = [](const Settings& config, const std::function<bool()>& cancelled) -> Readiness {
-      if (config.ai_connector == "codex-cli") {
-        try {
-          const auto exe = ResolveCodex(config.codex_path);
-          std::string error;
-          if (RunCodexControl(exe, {L"login", L"status"}, cancelled, &error)) return {true, {}};
-          return {false, "请在设置 > 连接器中登录 ChatGPT。"};
-        } catch (...) { return {false, "未找到 Codex CLI，请在设置 > 连接器中配置。"}; }
-      }
-      if (!ValidConnectionURL(config.base_url) || config.model.empty())
-        return {false, "请在设置 > 连接器中配置地址和模型。"};
-      ConnectionProfile profile{CredentialIdentity(config), {}, "openai-compatible", config.base_url, config.model, {}};
-      if (!config.base_url.starts_with("http://") && !HasConnectionSecret(profile))
-        return {false, "请在设置 > 连接器中填写此 Provider 的 API Key。"};
-      return {true, {}};
-    };
+    readiness_probe_ = ConnectorReadiness;
   }
   std::string error;
   settings_valid_ = LoadSettings(&settings_, &error);
@@ -53,11 +104,14 @@ Runtime::Runtime(APIGenerator generate, TranslationResources resources,
 }
 Runtime::~Runtime() {
   Stop();
+  lexicon_review.reset();
   readiness_worker_.request_stop();
   if (readiness_worker_.joinable()) readiness_worker_.join();
   if (api_worker_.joinable()) api_worker_.join();
   if (plugin_worker_.joinable()) plugin_worker_.join();
   if (translation_worker_.joinable()) translation_worker_.join();
+  for (auto& worker : stream_workers_) worker.thread.request_stop();
+  stream_workers_.clear();
 }
 void Runtime::PrepareTranslationResources() {
   if (stopping_ || !settings_valid_ || !translation_resources_.ready ||
@@ -88,6 +142,7 @@ void Runtime::PrepareTranslationResources() {
   });
 }
 void Runtime::Changed() {
+  CheckStream();
   auto_clock_.Synchronize(model_.source);
   if (notify_) notify_();
 }
@@ -200,6 +255,7 @@ void Runtime::CaptureChanged(bool follow_focus) {
          {"openingRevision", opening_revision_},
          {"focusRequest", focus_request_ && focus_request_->target == entry.target ? focus_request_->request : 0},
          {"focusFollow", focus_follow_ && model_.visible},
+         {"arrows", stream_arrows_ && entry.target == model_.bound},
          {"font", settings_.font_size},
          {"candidateWidth", settings_.candidate_width}, {"candidateHeight", settings_.candidate_height},
          {"candidateLabelSize", settings_.candidate_label_size},
@@ -331,7 +387,8 @@ bool Runtime::BeforeKey(Target target, const core::KeyEvent& key,
       modifiers == static_cast<unsigned>(core::KeyModifiers::kControl) &&
       (key.virtual_key == 'A' || key.virtual_key == 'V' || key.virtual_key == 'C')) {
     if (down && !composing) {
-      if (key.virtual_key == 'A') model_.SelectAll();
+      if (key.virtual_key == 'A' && StreamSelected()) ApplyStream(stream_.SelectAll());
+      else if (key.virtual_key == 'A') model_.SelectAll();
       else { clipboard_action_ = key.virtual_key; clipboard_target_ = target; }
       Changed();
     }
@@ -340,6 +397,8 @@ bool Runtime::BeforeKey(Target target, const core::KeyEvent& key,
   if (core::HasHostCommandModifier(key.modifiers) && !send) return false;
   if (!model_.capture || model_.bound != target || model_.live != target)
     return false;
+  if (StreamSelected())
+    if (const auto owned = StreamKey(key, down, composing, send)) return *owned;
   if (!composing && !core::HasHostCommandModifier(key.modifiers) &&
       (key.virtual_key == VK_LEFT || key.virtual_key == VK_RIGHT ||
        key.virtual_key == VK_HOME || key.virtual_key == VK_END || key.virtual_key == VK_DELETE)) {
@@ -427,10 +486,14 @@ void Runtime::CaptureLocked(Target target, engine::EngineSnapshot* snapshot, boo
   }
   if (!model_.capture || model_.bound != target || model_.live != target)
     return;
-  if (ai_mode_ && (!snapshot->composition.empty() || !snapshot->commit_text.empty()) &&
+  if (ai_mode_ && !StreamSelected() && (!snapshot->composition.empty() || !snapshot->commit_text.empty()) &&
       (model_.busy || !model_.result.empty())) model_.ReturnToEdit();
   model_.preedit = snapshot->composition;
   preedit_caret_ = snapshot->caret_utf16;
+  if (StreamSelected() && !snapshot->commit_text.empty()) {
+    StreamInsert(std::exchange(snapshot->commit_text, {}), direct_input);
+    edited_at_ = clock_();
+  }
   if (!snapshot->commit_text.empty()) {
     if (!model_.Append(snapshot->commit_text,
                        direct_input ? InputKind::kDirect : InputKind::kCommit))
@@ -504,7 +567,7 @@ Json Runtime::Control(const Json& message, std::uint32_t process) {
     const auto request = message.value("request", 0ULL);
     const bool peripheral = request && peripheral_delivery_ == request && peripheral_target_ == target && model_.live == target;
     const bool buffer = model_.visible && model_.capture && model_.bound == target && model_.live == target &&
-        delivery_opening_revision_ == opening_revision_ && model_.OwnsDelivery(request, target);
+        delivery_opening_revision_ == opening_revision_ && model_.OwnsDelivery(request, target) && StreamDeliveryCurrent(request);
     return {{"kind", peripheral || buffer ? "ok" : "stale"}};
   }
   if (op == "geometry") {
@@ -578,12 +641,13 @@ Json Runtime::Control(const Json& message, std::uint32_t process) {
     const auto spoken = !model_.result.empty() ? model_.result.front() : Block{};
     Queue(model_.Acknowledge(message.value("request", 0ULL), target,
                              message.value("accepted", false)));
+    if (was_pending && !model_.Pending()) StreamDelivered(message.value("request", 0ULL), message.value("accepted", false));
     const bool speak_delivered = was_pending && same_opening && spoken.id && model_.translate &&
         settings_.translation_speech && message.value("accepted", false) &&
         std::none_of(model_.result.begin(), model_.result.end(),
                      [&](const Block& block) { return block.id == spoken.id; });
     CheckPluginAuthorization();
-    if (was_pending && same_opening && settings_.close_after_send && !model_.Pending() && !model_.busy &&
+    if (was_pending && same_opening && !StreamSelected() && settings_.close_after_send && !model_.Pending() && !model_.busy &&
         model_.source.empty() && model_.result.empty() && model_.preedit.empty()) {
       model_.Close(); CaptureChanged();
     }
@@ -613,15 +677,19 @@ Json Runtime::Snapshot() {
   std::lock_guard lock(mutex_);
   if (model_.visible && (ai_mode_ || model_.translate)) RefreshReadinessLocked(model_.translate);
   const auto readiness = GenerationReadinessLocked(model_.translate);
+  const auto* connection = ai_mode_ && PluginConnector(settings_, SelectedBufferPluginLocked()) == kApiKind
+      ? PickConnection(settings_, kApiKind, SelectedBufferPluginLocked()) : nullptr;
+  const bool service_ai = connection && connection->id == kServiceAiConnection;
   Json source = Json::array(), result = Json::array(), streaming = Json::array();
   for (const auto& b : model_.source)
     source.push_back({{"id", b.id}, {"text", b.text}, {"age_ms", auto_clock_.Age(b.id)}});
   for (const auto& b : model_.result)
     result.push_back({{"id", b.id}, {"text", b.text}});
   for (const auto& b : model_.streaming) streaming.push_back({{"id", b.id}, {"text", b.text}});
-  return {{"generation_ready", readiness.ready}, {"generation_unavailable", readiness.message},
+  Json out{{"generation_ready", readiness.ready}, {"generation_unavailable", readiness.message},
           {"waiting_seconds", model_.busy ? (clock_() - generation_started_) / 1000 : 0},
           {"stream_blocks", streaming}, {"reasoning_summary", model_.reasoning_summary},
+          {"ai_text", model_.ShowsAIText()},
           {"source_blocks", source},
           {"result_blocks", result},
           {"visible", model_.visible},
@@ -650,6 +718,9 @@ Json Runtime::Snapshot() {
           {"auto_send_seconds", settings_.auto_send_seconds},
           {"close_after_send", settings_.close_after_send},
           {"chatgpt_model", settings_.chatgpt_model}, {"chatgpt_effort", settings_.chatgpt_effort},
+          {"claude_model", settings_.claude_model}, {"claude_effort", settings_.claude_effort},
+          {"connector", ai_mode_ ? PluginConnector(settings_, SelectedBufferPluginLocked()) : ""},
+          {"service_ai", service_ai},
           {"source_language", settings_.source_language},
           {"target_language", settings_.target_language},
           {"translation_speech", settings_.translation_speech},
@@ -665,6 +736,8 @@ Json Runtime::Snapshot() {
           {"placement_revision", placement_revision_},
           {"target_pid", model_.capture && model_.bound == model_.live
                              ? model_.bound.process : 0}};
+  if (StreamSelected()) ShowStream(&out);
+  return out;
 }
 Target Runtime::PlacementTarget() {
   std::lock_guard lock(mutex_);
@@ -712,10 +785,14 @@ bool Runtime::Configure(Settings value, const std::wstring& key,
   }
   if (!imported_schema_.empty()) value.schema = settings_.schema;
   MigrateConnections(&value);
+  const auto wanted = value.active_connection;
+  KeepServiceAi(settings_, &value);
   if (!SelectConnection(&value, value.active_connection)) {
     if (error) *error = "连接器配置无效。";
     return false;
   }
+  if (wanted != settings_.active_connection && wanted == value.active_connection)
+    value.text_ai_choice = AsksServiceAi(value) ? "service" : "own";
   value.revision = settings_.revision + 1;
   if (!SaveSettings(value, error)) return false;
   auto updates = secrets;
@@ -738,7 +815,11 @@ bool Runtime::Configure(Settings value, const std::wstring& key,
     }
     return false;
   }
-  settings_ = std::move(value);
+  AdoptLocked(std::move(value));
+  return true;
+}
+void Runtime::AdoptLocked(Settings next) {
+  settings_ = std::move(next);
   readiness_worker_.request_stop();
   readiness_cache_.clear();
   RevokePeripheral();
@@ -754,6 +835,53 @@ bool Runtime::Configure(Settings value, const std::wstring& key,
   model_.capture = false;
   CaptureChanged();
   Changed();
+}
+void Runtime::ServiceAiOffered(const std::optional<std::string>& offer) {
+  Settings config;
+  ReadinessProbe probe;
+  {
+    std::lock_guard lock(mutex_);
+    if (offer && settings_.text_ai_choice.empty() && settings_.ai_connector == kCodexKind) probe = readiness_probe_;
+    config = settings_;
+  }
+  // Nobody chose ChatGPT here, it is what a new installation starts with. Who
+  // is signed in to it uses it all the same.
+  std::optional<bool> in_use = false;
+  if (probe) {
+    in_use.reset();
+    try {
+      const auto state = probe(config, [this] { std::lock_guard lock(mutex_); return stopping_; });
+      if (state.ready || state.certain) in_use = state.ready;
+    } catch (...) {}
+  }
+  std::lock_guard lock(mutex_);
+  service_ai_wish_ = {offer, in_use};
+  ApplyServiceAiLocked();
+}
+void Runtime::ApplyServiceAiLocked() {
+  if (!service_ai_wish_ || stopping_ || !settings_valid_ || model_.Pending()) return;
+  const auto wish = std::move(*service_ai_wish_);
+  service_ai_wish_.reset();
+  auto next = settings_;
+  if (!SyncServiceAi(&next, wish.offer, wish.in_use)) return;
+  // Another entry in the list ends nothing that is under way.
+  const bool other = next.active_connection != settings_.active_connection || AsksServiceAi(next);
+  if (other) ++next.revision;
+  if (!SaveSettings(next, nullptr)) return;
+  if (other) { AdoptLocked(std::move(next)); return; }
+  settings_ = std::move(next);
+  readiness_cache_.clear();
+  Changed();
+}
+bool Runtime::UseServiceAi() {
+  std::lock_guard lock(mutex_);
+  if (stopping_ || !settings_valid_ || model_.Pending()) return false;
+  auto next = settings_;
+  if (!SelectConnection(&next, kServiceAiConnection)) return false;
+  next.text_ai_choice = "service";
+  ++next.revision;
+  if (!SaveSettings(next, nullptr)) return false;
+  AdoptLocked(std::move(next));
   return true;
 }
 void Runtime::BindLocked(std::uint32_t foreground_process) {
@@ -972,6 +1100,7 @@ void Runtime::DiscardBuffer() {
 }
 void Runtime::Paste(std::string text) {
   std::lock_guard lock(mutex_);
+  if (model_.visible && StreamSelected()) { StreamInsert(text, false); Changed(); return; }
   if (model_.visible) {
     if (!model_.Append(std::move(text), InputKind::kExternal))
       model_.status = "Paste exceeds Buffer capacity or delivery is pending.";
@@ -979,14 +1108,16 @@ void Runtime::Paste(std::string text) {
     Changed();
   }
 }
-bool Runtime::StageExternal(std::string text) {
+bool Runtime::StageExternal(std::string text, bool by_ai) {
   std::lock_guard lock(mutex_);
   if (text.empty() || model_.Pending() || !model_.preedit.empty() || model_.uncertain ||
       model_.SourceText().size() + text.size() > Model::kLimit) return false;
+  // Staged text is sent as it is; 意识流输入 would hide it.
+  if (StreamSelected() && !SelectBufferPluginLocked("")) return false;
   RevokePeripheral();
   model_.selected = false;
   model_.SetInsertion(model_.source.size());
-  if (!model_.Append(std::move(text), InputKind::kExternal)) return false;
+  if (!model_.Append(std::move(text), by_ai ? InputKind::kExternalAI : InputKind::kExternal)) return false;
   model_.capture = false;
   model_.bound = {};
   model_.visible = true;
@@ -1029,7 +1160,7 @@ void Runtime::ShortcutUp() {
 }
 void Runtime::SetInsertion(std::size_t index) {
   std::lock_guard lock(mutex_);
-  if (model_.preedit.empty() && model_.capture) {
+  if (model_.preedit.empty() && model_.capture && !StreamSelected()) {
     model_.SetInsertion(index); Changed();
   }
 }
@@ -1054,6 +1185,7 @@ unsigned Runtime::TakeClipboardAction() {
 }
 Json Runtime::CopyTicketLocked() {
   CheckPluginAuthorization();
+  if (StreamSelected()) return CopyStreamTicket();
   if (!model_.visible || model_.busy || model_.Pending() || model_.uncertain || !model_.preedit.empty()) return {};
   const bool result = !model_.result.empty();
   if (result && !model_.CompleteResult()) return {};
@@ -1093,11 +1225,16 @@ void Runtime::PublishCaret(const RECT& caret) {
 bool Runtime::EffectiveGenerationSettings(bool translation, Settings* effective) {
   *effective = settings_;
   if (translation || ai_plugin_.empty()) return true;
-  const std::string kind = ai_plugin_ == official::kCodex ? "codex-cli" : "openai-compatible";
-  if (effective->ai_connector == kind) return true;
-  const auto found = std::find_if(effective->connections.begin(), effective->connections.end(),
-      [&](const auto& p) { return p.kind == kind; });
-  return found != effective->connections.end() && SelectConnection(effective, found->id);
+  const std::string kind = PluginConnector(settings_, ai_plugin_);
+  const auto* found = PickConnection(settings_, kind, ai_plugin_);
+  if (effective->ai_connector == kind && (!found || found->id == effective->active_connection)) return found || ai_plugin_ != official::kStream;
+  if (!found && kind == kClaudeKind) {
+    // Needs no set-up of its own: the program is found where it installs itself.
+    effective->ai_connector = kind; effective->active_connection = "claude";
+    effective->claude_path.clear(); effective->claude_cli_model.clear();
+    return true;
+  }
+  return found && SelectConnection(effective, found->id);
 }
 Runtime::Readiness Runtime::GenerationReadinessLocked(bool translation) {
   if (!settings_valid_) return {false, "设置不可用，请先修复设置文件。"};
@@ -1139,24 +1276,19 @@ void Runtime::RefreshReadinessLocked(bool translation) {
   });
 }
 void Runtime::StartGeneration(bool translation, bool complete_sentence_only) {
+  if (!translation && StreamSelected()) {
+    if (!stopping_ && !model_.Pending()) { SyncStream(); ApplyStream(stream_.Refresh(StreamNow())); }
+    return;
+  }
   if (!settings_valid_ || stopping_ || model_.busy || model_.Pending() ||
       (!translation && !model_.result.empty()))
     return;
   CheckPluginAuthorization();
   const std::string plugin = translation ? official::kTranslation
-      : !ai_plugin_.empty() ? ai_plugin_
-      : settings_.ai_connector == "codex-cli" ? official::kCodex : official::kAI;
-  auto effective = settings_;
-  if (!translation && !ai_plugin_.empty()) {
-    const std::string kind = plugin == official::kCodex ? "codex-cli" : "openai-compatible";
-    if (effective.ai_connector != kind) {
-      const auto found = std::find_if(effective.connections.begin(), effective.connections.end(),
-          [&](const auto& p) { return p.kind == kind; });
-      if (found == effective.connections.end()) {
-        model_.status = "请先在设置 > 连接器中配置该插件的模型。"; Changed(); return;
-      }
-      SelectConnection(&effective, found->id);
-    }
+      : !ai_plugin_.empty() ? ai_plugin_ : DefaultPlugin(settings_);
+  Settings effective;
+  if (!EffectiveGenerationSettings(translation, &effective)) {
+    model_.status = "请先在设置 > 连接器中配置该插件的模型。"; Changed(); return;
   }
   const auto grant = plugins_.Grant(plugin);
   if (grant.empty()) { failed_translation_revision_ = model_.revision; model_.status = "Install and enable the plugin in Settings > Official plugins."; Changed(); return; }
@@ -1178,10 +1310,10 @@ void Runtime::StartGeneration(bool translation, bool complete_sentence_only) {
   const auto readiness = GenerationReadinessLocked(translation);
   if (!readiness.ready) { model_.status = readiness.message; Changed(); return; }
   translation_pending_ = false;
-  const std::string connector = !local && effective.ai_connector == "codex-cli" ? official::kCodex : "";
+  const std::string connector = local ? "" : ConnectorPlugin(effective.ai_connector);
   const auto connector_grant = connector.empty() ? std::string{} : plugins_.Grant(connector);
   if (!connector.empty() && connector_grant.empty()) {
-    failed_translation_revision_ = model_.revision; model_.status = "Enable the Codex connector in Settings > Official plugins."; Changed(); return;
+    failed_translation_revision_ = model_.revision; model_.status = connector == official::kCodex ? "请先在设置 > 插件中启用 ChatGPT。" : "请先在设置 > 插件中启用 Claude。"; Changed(); return;
   }
   std::string instruction;
   try { instruction = official::Instruction(plugins_.Package(plugin), settings_.target_language); }
@@ -1191,8 +1323,12 @@ void Runtime::StartGeneration(bool translation, bool complete_sentence_only) {
   if (!model_.busy) return;
   generation_started_ = clock_(); generation_elapsed_second_ = 0;
   if (local) model_.status = "正在本机翻译…";
+  job.by_ai = !local; job.whole = official::Academic(plugin);
   job.plugin_id = plugin; job.plugin_grant = grant; job.instruction = instruction;
-  if (plugin == official::kCodex) { job.model = settings_.chatgpt_model; job.effort = settings_.chatgpt_effort; }
+  if (plugin == official::kCodex || official::Academic(plugin)) {
+    if (connector == official::kCodex) { job.model = settings_.chatgpt_model; job.effort = settings_.chatgpt_effort; }
+  }
+  if (connector == official::kClaude) { job.model = settings_.claude_model; job.effort = settings_.claude_effort; }
   job.connector_id = connector; job.connector_grant = connector_grant;
   job.target_language = settings_.target_language;
   if (translation && !local) job.instruction += "\nSource language: " + settings_.source_language;
@@ -1204,8 +1340,7 @@ void Runtime::StartGeneration(bool translation, bool complete_sentence_only) {
 }
 void Runtime::Generate(bool translation) {
   std::lock_guard lock(mutex_);
-  const std::string id = translation ? official::kTranslation : !ai_plugin_.empty() ? ai_plugin_ :
-      settings_.ai_connector == "codex-cli" ? official::kCodex : official::kAI;
+  const std::string id = translation ? official::kTranslation : !ai_plugin_.empty() ? ai_plugin_ : DefaultPlugin(settings_);
   if (!SelectBufferPluginLocked(id) || buffer_transition_) return;
   failed_translation_revision_ = 0;
   if (translation) translation_paused_ = false;
@@ -1213,14 +1348,20 @@ void Runtime::Generate(bool translation) {
 }
 std::string Runtime::SelectedBufferPluginLocked() const {
   if (model_.translate) return official::kTranslation;
-  return ai_mode_ ? (!ai_plugin_.empty() ? ai_plugin_ :
-      settings_.ai_connector == "codex-cli" ? official::kCodex : official::kAI) : "";
+  return ai_mode_ ? (!ai_plugin_.empty() ? ai_plugin_ : DefaultPlugin(settings_)) : "";
 }
 std::vector<PluginView> Runtime::BufferPluginsLocked() {
   std::vector<PluginView> entries{{"", "Default", "", "", true, true, true}};
   for (const auto& entry : plugins_.Entries())
-    if (entry.kind == "buffer" && entry.installed && entry.enabled && !plugins_.Grant(entry.id).empty())
+    if (entry.kind == "buffer" && !official::Instrument(entry.id) && entry.installed && entry.enabled && !plugins_.Grant(entry.id).empty())
       entries.push_back(entry);
+  return entries;
+}
+std::vector<PluginView> Runtime::Instruments() {
+  std::lock_guard lock(mutex_);
+  std::vector<PluginView> entries;
+  for (const auto& entry : plugins_.Entries())
+    if (official::Instrument(entry.id) && entry.enabled && !plugins_.Grant(entry.id).empty()) entries.push_back(entry);
   return entries;
 }
 std::vector<PluginView> Runtime::BufferPlugins() {
@@ -1291,7 +1432,7 @@ bool Runtime::SelectBufferPlugin(const std::string& id) {
 }
 void Runtime::SelectAIMode() {
   std::lock_guard lock(mutex_);
-  SelectBufferPluginLocked(settings_.ai_connector == "codex-cli" ? official::kCodex : official::kAI);
+  SelectBufferPluginLocked(DefaultPlugin(settings_));
 }
 void Runtime::SelectTranslationMode() {
   std::lock_guard lock(mutex_);
@@ -1319,6 +1460,46 @@ bool Runtime::SetTranslationLanguages(std::string source, std::string target) {
   Changed();
   return true;
 }
+std::optional<Settings> Runtime::StoredSettings() {
+  std::lock_guard lock(mutex_);
+  if (!settings_valid_) return std::nullopt;
+  return settings_;
+}
+bool Runtime::SettingsBusyLocked() const { return model_.Pending() || model_.busy || !model_.preedit.empty(); }
+bool Runtime::CanChangeSettings() { std::lock_guard lock(mutex_); return !stopping_ && settings_valid_ && !SettingsBusyLocked(); }
+Runtime::SettingsChange Runtime::ChangeSettings(const std::function<void(Settings&)>& change) {
+  std::lock_guard lock(mutex_);
+  if (stopping_ || !settings_valid_) return SettingsChange::kRefused;
+  auto next = settings_;
+  change(next);
+  const bool languages = next.source_language != settings_.source_language || next.target_language != settings_.target_language;
+  if (!languages && next.input_options == settings_.input_options && next.translation_speech == settings_.translation_speech)
+    return SettingsChange::kDone;
+  if (SettingsBusyLocked()) return SettingsChange::kBusy;
+  ++next.revision;
+  std::string error;
+  if (!SaveSettings(next, &error)) return SettingsChange::kRefused;
+  settings_ = std::move(next);
+  if (languages) {
+    model_.ResetTranslation(); api_job_.reset(); speech_request_ = {};
+    failed_translation_revision_ = 0; translation_waiting_since_ = 0;
+    edited_at_ = clock_(); auto_clock_.Reset();
+  }
+  if (!settings_.translation_speech) { speech_request_ = {}; speech_after_delivery_ = false; }
+  Changed();
+  return SettingsChange::kDone;
+}
+std::optional<Runtime::OutgoingText> Runtime::TextForPhone() {
+  std::lock_guard lock(mutex_);
+  if (!model_.visible || model_.busy || model_.Pending() || !model_.preedit.empty() || StreamSelected() || model_.status == "Protected") return std::nullopt;
+  const bool result = !model_.result.empty();
+  if (result && !model_.CompleteResult()) return std::nullopt;
+  const auto& blocks = result ? model_.result : model_.source;
+  OutgoingText outgoing{result ? model_.ResultText() : model_.SourceText(), false};
+  if (outgoing.text.empty()) return std::nullopt;
+  outgoing.by_ai = std::any_of(blocks.begin(), blocks.end(), [](const Block& block) { return block.by_ai; });
+  return outgoing;
+}
 bool Runtime::SetChatGPTInference(std::string model, std::string effort) {
   std::lock_guard lock(mutex_);
   if (stopping_ || !settings_valid_ || !ValidAIModel(model) || !ValidAIEffort(model, effort)) return false;
@@ -1327,6 +1508,40 @@ bool Runtime::SetChatGPTInference(std::string model, std::string effort) {
   if (!SaveSettings(next, &error)) { model_.status = error; Changed(); return false; }
   // Already-running requests own their frozen model/effort. A preference edit
   // does not cancel them or invalidate completed output from this plugin.
+  settings_ = std::move(next); Changed(); return true;
+}
+bool Runtime::SetClaudeInference(std::string model, std::string effort) {
+  std::lock_guard lock(mutex_);
+  if (stopping_ || !settings_valid_ || !ValidClaudeModel(model) || !ValidClaudeEffort(effort)) return false;
+  auto next = settings_; next.claude_model = std::move(model); next.claude_effort = std::move(effort);
+  std::string error;
+  if (!SaveSettings(next, &error)) { model_.status = error; Changed(); return false; }
+  settings_ = std::move(next); Changed(); return true;
+}
+bool Runtime::SetPluginConnector(const std::string& plugin, const std::string& kind) {
+  std::lock_guard lock(mutex_);
+  if (stopping_ || !settings_valid_ || !official::ChoosesConnector(plugin) || !ConnectorKind(kind)) return false;
+  auto next = settings_;
+  (plugin == official::kPolisher ? next.polisher_connector : plugin == official::kLatex ? next.latex_connector
+      : plugin == official::kReference ? next.reference_connector : next.stream_connector) = kind;
+  std::string error;
+  if (!SaveSettings(next, &error)) { model_.status = error; Changed(); return false; }
+  settings_ = std::move(next); Changed(); return true;
+}
+bool Runtime::SetReferenceStyle(const std::string& style) {
+  std::lock_guard lock(mutex_);
+  auto next = settings_; next.reference_style = style;
+  return SaveChoiceLocked(std::move(next));
+}
+bool Runtime::SetMorseSpeed(const std::string& speed) {
+  std::lock_guard lock(mutex_);
+  auto next = settings_; next.morse_speed = speed;
+  return SaveChoiceLocked(std::move(next));
+}
+bool Runtime::SaveChoiceLocked(Settings next) {
+  if (stopping_ || !settings_valid_ || !ValidSettings(next)) return false;
+  std::string error;
+  if (!SaveSettings(next, &error)) { model_.status = error; Changed(); return false; }
   settings_ = std::move(next); Changed(); return true;
 }
 void Runtime::SetTranslationSpeech(bool enabled) {
@@ -1369,6 +1584,8 @@ void Runtime::Tick() {
   if (clock_() - metrics_save_at_ > 5000) { metrics_->Save(); metrics_save_at_ = clock_(); }
   std::lock_guard lock(mutex_);
   CheckPluginAuthorization();
+  ApplyServiceAiLocked();
+  TickStream();
   PrepareTranslationResources();
   if (translation_pending_ && translation_ready_ && model_.translate && model_.visible && !translation_paused_)
     StartGeneration(true);
@@ -1445,6 +1662,7 @@ void Runtime::CheckPluginAuthorization() {
   }
 }
 std::optional<Delivery> Runtime::SendAuthorized(bool all) {
+  if (StreamSelected()) return SendStream(all);
   const bool revoked = (!result_plugin_.empty() && plugins_.Grant(result_plugin_) != result_grant_) ||
       (!result_connector_.empty() && plugins_.Grant(result_connector_) != result_connector_grant_);
   CheckPluginAuthorization();
@@ -1520,25 +1738,43 @@ void Runtime::RunAPI() {
       else model_.status = text;
       Changed(); return true;
     };
+    // Polishing and formulas give one finished text. Their partial JSON would
+    // only flicker, so it waits here and the status line tells the progress.
+    const bool whole = official::Academic(job.plugin_id);
+    std::string answer;
+    if (whole) job.snapshot = [&answer, this, authorized](const std::string& text) {
+      std::lock_guard l(mutex_);
+      answer = text;
+      return authorized() && text.size() <= latex::kWireLimit;
+    };
     std::string error;
-    const bool ok = generate_(
+    const std::function<bool()> cancelled = [&] {
+      std::lock_guard l(mutex_);
+      return !authorized();
+    };
+    const bool cited = job.plugin_id == official::kReference;
+    bool ok = cited ? WriteWithReferences(generate_, reference_search, config, job, reference_key(),
+        [&](const std::string& step) { return job.progress(false, step); }, cancelled, &answer, &error) : generate_(
         config, job,
         [&](const std::string& text) {
           std::lock_guard l(mutex_);
+          if (whole) {
+            answer += text;
+            return authorized() && answer.size() <= latex::kWireLimit;
+          }
           const bool accepted = plugins_.Grant(job.plugin_id) == job.plugin_grant &&
               (job.connector_id.empty() || plugins_.Grant(job.connector_id) == job.connector_grant) &&
               model_.Stream(job, settings_.revision, text);
           Changed();
           return accepted;
         },
-        [&] {
-          std::lock_guard l(mutex_);
-          return stopping_ || plugins_.Grant(job.plugin_id) != job.plugin_grant ||
-              (!job.connector_id.empty() && plugins_.Grant(job.connector_id) != job.connector_grant) ||
-              !model_.Accepts(job, settings_.revision);
-        },
-        &error);
+        cancelled, &error);
     lock.lock();
+    if (ok && whole) {
+      try { ok = authorized() && model_.StreamSnapshot(identity, settings_.revision, cited ? answer : latex::DecodeAnswer(answer)); }
+      catch (const latex::Failure& failure) { ok = false; error = std::string(failure.what()) + "，原文已保留。"; }
+      catch (...) { ok = false; }
+    }
     if (plugins_.Grant(job.plugin_id) == job.plugin_grant &&
         (job.connector_id.empty() || plugins_.Grant(job.connector_id) == job.connector_grant) && model_.Accepts(job, settings_.revision)) {
       const bool finished = model_.Finish(job, settings_.revision, ok);

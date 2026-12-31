@@ -26,7 +26,7 @@ with tempfile.TemporaryDirectory(prefix='xsime-mailbox-process-') as temporary:
     data = mailbox / 'mailbox.json'
     data.write_text(json.dumps(fixture['document']))
     data.chmod(0o600)
-    env = dict(os.environ, RIMES_USER_DIR=str(root), GTK_IM_MODULE='simple', NO_AT_BRIDGE='1')
+    env = dict(os.environ, RIMES_USER_DIR=str(root), GTK_IM_MODULE='gtk-im-context-simple', NO_AT_BRIDGE='1')
     identity = 'org.scholay.rimes.Mailbox.p' + hashlib.sha256(str(root.resolve()).encode()).hexdigest()[:24]
     def command(*args, **kwargs):
         return subprocess.run(args, env=env, check=True, capture_output=True, text=True, timeout=8, **kwargs)

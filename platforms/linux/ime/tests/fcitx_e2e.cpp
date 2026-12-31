@@ -1,5 +1,6 @@
 #include <chrono>
 #include <cstdlib>
+#include <dlfcn.h>
 #include <exception>
 #include <filesystem>
 #include <iostream>
@@ -210,6 +211,10 @@ int main(int argc, char** argv) {
         auto& manager = instance.inputMethodManager();
         if (manager.entry("rimes") == nullptr) {
             Die("input method 'rimes' was not registered");
+        }
+        if (const char* foreign = std::getenv("RIMES_TEST_FOREIGN_ENGINE");
+            foreign && !dlopen(foreign, RTLD_NOW | RTLD_GLOBAL)) {
+            Die("the other engine did not load");
         }
         if (manager.groupCount() == 0) {
             manager.addEmptyGroup("Default");

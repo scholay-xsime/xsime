@@ -45,12 +45,6 @@ final class OfficialPluginStore {
         try { base=base.getCanonicalFile(); } catch(IOException ignored) { /* Path checks below fail closed. */ }
         root=new File(base,"official-plugins-v1");
         preferences=this.context.getSharedPreferences(PREFERENCES,Context.MODE_PRIVATE);
-        synchronized(OfficialPluginStore.class) {
-            if(!preferences.contains("migration")) {
-                boolean legacy=!this.context.getSharedPreferences(KeyboardSettings.PREFERENCES_NAME,Context.MODE_PRIVATE).getAll().isEmpty();
-                preferences.edit().putBoolean("legacy",legacy).putBoolean("migration",true).commit();
-            }
-        }
         try(InputStream input=this.context.getAssets().open("official-plugins/catalog.json")) {
             JSONObject catalog=new JSONObject(new String(read(input,1024*1024),StandardCharsets.UTF_8));
             if(catalog.getInt("schemaVersion")!=1) throw new IOException("Invalid catalog");
@@ -63,12 +57,27 @@ final class OfficialPluginStore {
     State state(Entry entry) {
         if(entry==null) return new State("unavailable",false,false,false);
         String raw=preferences.getString("state."+entry.id,null);
-        if(raw==null) { boolean available=entry.bundled || preferences.getBoolean("legacy",false); return new State("bundled-"+entry.hash,available,available,true); }
+        // Every package is in the app, and there from the start: after signing in 犀术AI has to work
+        // with nothing else to set up. What the user turned off or removed has a state and stays so.
+        if(raw==null) return new State("bundled-"+entry.hash,true,true,true);
         try {
             JSONObject value=new JSONObject(raw);
-            if(!entry.hash.equals(value.getString("sha256"))) throw new IOException("Changed package");
-            return new State(value.getString("grant"),value.getBoolean("installed"),value.getBoolean("enabled"),value.getBoolean("bundled"));
+            String grant=value.getString("grant"),hash=value.getString("sha256");
+            boolean installed=value.getBoolean("installed"),enabled=value.getBoolean("enabled");
+            if(entry.hash.equals(hash)) return new State(grant,installed,enabled,value.getBoolean("bundled"));
+            // Written before an update of the app brought another package. What the user chose
+            // stays; the content is the package in the app, never the older one. A package that
+            // wants more than before has to be enabled again.
+            if(grant.isEmpty() || (enabled && !installed) || !hash.matches("[0-9a-f]{64}")) throw new IOException("Invalid state");
+            return new State(grant,installed,enabled && !wantsMore(entry,value.optJSONArray("capabilities")),true);
         } catch(Exception error) { return new State("invalid",false,false,false); }
+    }
+    private static boolean wantsMore(Entry entry,JSONArray before) throws Exception {
+        if(before==null) return false;
+        Set<String> had=new HashSet<>();for(int i=0;i<before.length();i++) had.add(before.getString(i));
+        JSONArray wanted=entry.catalog.getJSONArray("capabilities");
+        for(int i=0;i<wanted.length();i++) if(!had.contains(wanted.getString(i))) return true;
+        return false;
     }
     boolean enabled(String legacy) {
         Entry entry=entry(legacy); State state=state(entry);
@@ -120,7 +129,8 @@ final class OfficialPluginStore {
     }
     private void write(Entry e,boolean installed,boolean enabled,boolean bundled) throws Exception {
         JSONObject state=new JSONObject().put("grant",UUID.randomUUID().toString()).put("installed",installed)
-                .put("enabled",enabled).put("bundled",bundled).put("sha256",e.hash);
+                .put("enabled",enabled).put("bundled",bundled).put("sha256",e.hash)
+                .put("capabilities",e.catalog.getJSONArray("capabilities"));
         if(!preferences.edit().putString("state."+e.id,state.toString()).commit()) throw new IOException("无法保存插件状态");
     }
     private File file(Entry entry) throws IOException {

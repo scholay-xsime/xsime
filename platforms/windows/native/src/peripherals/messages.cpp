@@ -9,6 +9,7 @@
 #include <array>
 #include <sstream>
 
+#include "../core/ai_label.hpp"
 #include "media.hpp"
 
 namespace rimes::windows::peripherals {
@@ -293,8 +294,9 @@ void MessageView::Impl::Layout() {
     int x = S(16), row = 0;
     for (auto button : p->buttons) {
       const int bw =
-          S(GetDlgCtrlID(button) == 100 + static_cast<int>(MessageAction::Stage)
-                ? 98
+          S(GetDlgCtrlID(button) == 100 + static_cast<int>(MessageAction::Stage) ? 98
+            : GetDlgCtrlID(button) == 100 + static_cast<int>(MessageAction::Phone)
+                ? (p->item.phone_allowed ? 98 : 168)
                 : 78);
       if (x + bw > width - S(16)) {
         x = S(16);
@@ -349,6 +351,11 @@ void MessageView::Impl::Draw(Panel& p, HDC dc) {
   paint.Text(role, paint.R(16, 12, 100, 22), 12, c.text, FW_SEMIBOLD);
   auto meta =
       workbench::Wide(p.item.time + (p.item.streaming ? " · 生成中" : ""));
+  // Only a connector's answer has this role: neither own text, notes, receipts
+  // nor mail do.
+  if (p.item.role == "assistant")
+    meta = core::kAIGeneratedLabel +
+           (p.item.time.empty() ? meta : L" · " + meta);
   auto right = r;
   right.left = S(110);
   right.right -= S(16);
@@ -442,7 +449,7 @@ LRESULT CALLBACK MessageView::Impl::PanelProc(HWND hwnd, UINT msg, WPARAM wp,
     paint.Stroke(d->rcItem, d->itemState & ODS_FOCUS ? c.accent : c.border, 6);
     wchar_t label[64]{};
     GetWindowTextW(d->hwndItem, label, 64);
-    paint.Text(label, d->rcItem, 11, c.text, FW_NORMAL,
+    paint.Text(label, d->rcItem, 11, d->itemState & ODS_DISABLED ? c.border : c.text, FW_NORMAL,
                DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     return TRUE;
   }
@@ -594,7 +601,9 @@ void MessageView::Update(const std::string& conversation,
   for (std::size_t i = 0; i < items.size(); ++i) {
     bool fresh = i >= v.panels.size() || v.panels[i]->item.id != items[i].id ||
                  v.panels[i]->item.review != items[i].review ||
-                 v.panels[i]->item.streaming != items[i].streaming;
+                 v.panels[i]->item.streaming != items[i].streaming ||
+                 v.panels[i]->item.phone != items[i].phone ||
+                 v.panels[i]->item.phone_allowed != items[i].phone_allowed;
     if (fresh) {
       if (i < v.panels.size()) v.panels.resize(i);
       auto p = std::make_unique<Impl::Panel>();
@@ -614,9 +623,10 @@ void MessageView::Update(const std::string& conversation,
       SetWindowSubclass(p->body, Impl::BodyProc, 1,
                         reinterpret_cast<DWORD_PTR>(p.get()));
       if (!p->item.image.empty()) p->image = Thumbnail(p->item.image, 900);
-      const std::array<std::pair<MessageAction, const wchar_t*>, 6> actions{
+      const std::array<std::pair<MessageAction, const wchar_t*>, 7> actions{
           {{MessageAction::Copy, L"复制"},
            {MessageAction::Stage, L"加入 Buffer"},
+           {MessageAction::Phone, p->item.phone.c_str()},
            {MessageAction::Save, L"存入 Capsule"},
            {MessageAction::OpenImage, L"打开图片"},
            {MessageAction::SaveImage, L"保存图片"},
@@ -629,8 +639,9 @@ void MessageView::Update(const std::string& conversation,
               !p->image)
             continue;
           if (act == MessageAction::Ignore && !p->item.review) continue;
+          if (act == MessageAction::Phone && p->item.phone.empty()) continue;
           if ((act == MessageAction::Stage || act == MessageAction::Save ||
-               act == MessageAction::Copy) &&
+               act == MessageAction::Copy || act == MessageAction::Phone) &&
               p->item.body.empty())
             continue;
           auto button = CreateWindowExW(
@@ -638,6 +649,7 @@ void MessageView::Update(const std::string& conversation,
               1, 1, p->hwnd,
               reinterpret_cast<HMENU>(100 + static_cast<INT_PTR>(act)),
               GetModuleHandleW(nullptr), nullptr);
+          if (act == MessageAction::Phone && !p->item.phone_allowed) EnableWindow(button, FALSE);
           p->buttons.push_back(button);
           SetWindowSubclass(button, Impl::BodyProc, 1,
                             reinterpret_cast<DWORD_PTR>(p.get()));

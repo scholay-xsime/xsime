@@ -105,6 +105,22 @@ Json& Find(Json& document, const std::string& id) {
 void Expected(const Json& thread, const std::string& expected) {
     Need(!expected.empty() && expected == Revision(thread), "Mailbox 会话已被更新，请刷新后重试");
 }
+constexpr char kDevice[] = "device:";
+// What arrives by itself waits for the user, and only so much of it. Nobody has to decide about a
+// text from one of the user's own devices: once it was read or put away it does not wait any more.
+bool HasRoomForReview(const Json& document, const std::string& body) {
+    std::size_t count = 0, characters = CharacterCount(body);
+    for (const auto& row : document.at("threads"))
+        if (!Optional(row, "review") && row.at("review").at("state") == "pending" &&
+            !(FromDevice(row.at("source")) && (row.at("unread") == false || !Optional(row, "archivedAt")))) {
+            ++count;
+            for (const auto& item : row.at("messages"))
+                if (item.at("id") == row.at("review").at("messageID"))
+                    characters += CharacterCount(item.at("body").get<std::string>());
+        }
+    return count < 50 && characters <= 1048576;
+}
+bool FitsReceipt(const std::string& body) { return CharacterCount(body) <= 20000 && body.size() <= 256 * 1024; }
 } // namespace
 
 double Now() {
@@ -193,6 +209,13 @@ void Validate(Json& document, const Limits& limits) {
     } catch (const Json::exception&) {
         throw std::runtime_error("Mailbox 数据格式无效");
     }
+}
+bool FromDevice(const Json& source) {
+    return source.at("kind") == "other" && !Optional(source, "identifier") &&
+           source.at("identifier").get<std::string>().rfind(kDevice, 0) == 0;
+}
+bool WrittenByAI(const Json& thread, const Json& message) {
+    return message.at("role") == "inbound" && message.at("kind") == "content" && AI(thread.at("source"));
 }
 std::string Module(const Json& thread) {
     if (!Optional(thread, "workspace"))
@@ -357,9 +380,7 @@ Json Store::ReceiveGateway(const Json& source, const std::string& title, const s
                            const std::string& format, const std::string& nonce,
                            const std::string& digest) {
     Need(source.at("kind") == "http" || source.at("kind") == "mcp", "无效的网关来源");
-    Need(!TrimText(body).empty() && capsule::CharacterCount(body) <= 20000 &&
-             body.size() <= 256 * 1024,
-         "收件正文为空或超过上限");
+    Need(!TrimText(body).empty() && FitsReceipt(body), "收件正文为空或超过上限");
     Need(format == "plain" || format == "markdown" || format == "json", "无效的正文格式");
     Need((nonce.empty() && digest.empty()) ||
              (nonce.size() == 64 && digest.size() == 64 &&
@@ -369,15 +390,37 @@ Json Store::ReceiveGateway(const Json& source, const std::string& title, const s
     return CreateReceipt(source, title, body, "inbox", "", format,
                          Json{{"nonce", nonce}, {"digest", digest}});
 }
+Store::DeviceReceipt Store::ReceiveDevice(const std::string& id, const std::string& device,
+                                          const std::string& name, const std::string& title,
+                                          const std::string& body) {
+    Need(capsule::LooksLikeUuid(id) && !device.empty() && !TrimText(body).empty(), "无效的收件");
+    if (!FitsReceipt(body))
+        return DeviceReceipt::TooLarge;
+    const auto state = Load();
+    const auto& threads = state.document.at("threads");
+    if (std::any_of(threads.begin(), threads.end(), [&](const Json& row) { return row.at("id") == id; }))
+        return DeviceReceipt::Stored;
+    // JSON writes a control character in six bytes, and nothing in more than that for each of its own.
+    if (threads.size() >= limits_.threads ||
+        state.document.dump(2).size() + 6 * (body.size() + title.size()) + 4096 > limits_.bytes)
+        return DeviceReceipt::Full;
+    if (!HasRoomForReview(state.document, body))
+        return DeviceReceipt::ManyWait;
+    const auto shown = capsule::CharacterPrefix(capsule::OneLine(name), 128);
+    CreateReceipt(Json{{"kind", "other"}, {"displayName", TrimText(shown).empty() ? "我的设备" : shown},
+                       {"identifier", kDevice + device}, {"replyCapability", "localNotesOnly"}},
+                  capsule::CharacterPrefix(capsule::OneLine(title), 256), body, "inbox", "", "plain", nullptr, "", id);
+    return DeviceReceipt::Stored;
+}
 Json Store::CreateReceipt(const Json& source, const std::string& title, const std::string& body,
                           const std::string& module, const std::string& png,
-                          const std::string& format, const Json& gateway, const std::string& terminal_session) {
+                          const std::string& format, const Json& gateway, const std::string& terminal_session,
+                          const std::string& id) {
     auto lock = files_.Lock(false);
     auto state = Load();
     auto& document = state.document;
     if (!gateway.is_null()) {
-        std::size_t count = 0, characters = 0;
-        for (const auto& row : document.at("threads")) {
+        for (const auto& row : document.at("threads"))
             if (!gateway.at("nonce").get<std::string>().empty() &&
                 row.value("linuxGateway", Json::object()).value("nonce", "") ==
                     gateway.at("nonce")) {
@@ -385,21 +428,13 @@ Json Store::CreateReceipt(const Json& source, const std::string& title, const st
                      "请求标识已用于不同内容");
                 return row;
             }
-            if (!Optional(row, "review") && row.at("review").at("state") == "pending") {
-                ++count;
-                for (const auto& item : row.at("messages"))
-                    if (item.at("id") == row.at("review").at("messageID"))
-                        characters += capsule::CharacterCount(item.at("body").get<std::string>());
-            }
-        }
-        Need(count < 50 && characters + capsule::CharacterCount(body) <= 1048576,
-             "待审核收件已达到上限");
+        Need(HasRoomForReview(document, body), "待审核收件已达到上限");
     }
     Need(document.at("nextSequence").get<std::int64_t>() < std::numeric_limits<std::int64_t>::max(),
          "Mailbox 会话序号超过上限");
     Need(!AI(source) && module == "inbox", "单向来源只能创建收件");
     const auto date = Now();
-    Json thread{{"id", capsule::NewUuidV4()},
+    Json thread{{"id", id.empty() ? capsule::NewUuidV4() : id},
                 {"sequence", document.at("nextSequence")},
                 {"source", source},
                 {"workspace", module},

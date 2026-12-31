@@ -211,13 +211,15 @@ void BufferService::ReceiveMailbox(const rimes::buffer::Command& command) {
                                      !message.at("imageFileName").is_null()))
                                     throw std::runtime_error("消息来源或格式已变化");
                                 const auto text = message.at("body").get<std::string>();
+                                const auto origin = rimes::mailbox::WrittenByAI(thread, message)
+                                    ? rimes::buffer::Origin::Conversation : rimes::buffer::Origin::Mailbox;
                                 gate([&] {
                                     if (!OnMain(post_, life, receipt,
-                                                [this, receipt, current, text] {
+                                                [this, receipt, current, text, origin] {
                                                     if (!current())
                                                         return false;
                                                     auto candidate = model_;
-                                                    if (!candidate.stage_mailbox(text))
+                                                    if (!candidate.stage_mailbox(text, origin))
                                                         return false;
                                                     receipt->candidate = std::move(candidate);
                                                     return true;

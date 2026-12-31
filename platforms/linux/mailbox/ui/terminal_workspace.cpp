@@ -141,7 +141,7 @@ struct TerminalWorkspace::Impl {
         Add(main, Pad(top, 16));
         host = Named(Class(Column(0), "terminal-host"), "terminal-host");
         Add(main, host, true);
-        status = Named(Label("会话在本次 RIMES 运行期间保留", "mailbox-source"), "terminal-status");
+        status = Named(Label("会话在本次运行期间保留", "mailbox-source"), "terminal-status");
         Add(main, Pad(status, 10));
         auto* tools = Column(12);
         auto* inspector_top = Row(4);
@@ -378,7 +378,7 @@ struct TerminalWorkspace::Impl {
         gtk_widget_set_sensitive(
             stop, current && (data.at("running") == true || data.at("starting") == true) &&
                       data.at("stopping") == false);
-        std::string state = "会话在本次 RIMES 运行期间保留";
+        std::string state = "会话在本次运行期间保留";
         if (current) {
             if (!data.at("error").get<std::string>().empty())
                 state = data.at("error");

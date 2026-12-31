@@ -23,6 +23,7 @@ namespace rimes::windows::tsf {
 namespace {
 
 constexpr UINT kRefreshFocusedContext = WM_APP + 74;
+constexpr UINT kShiftTapped = WM_APP + 75;
 constexpr UINT_PTR kBufferFocusRetry = 1;
 
 // Called with a granted edit cookie; never inspect or forward protected text.
@@ -710,6 +711,68 @@ void TextService::ToggleInputMode() noexcept {
   } catch (...) {}
 }
 
+void TextService::ObserveShift(bool down, WPARAM virtual_key,
+                               LPARAM key_data) noexcept {
+  const auto held = [](int key) { return (GetKeyState(key) & 0x8000) != 0; };
+  const bool right = virtual_key == VK_RSHIFT ||
+      (virtual_key == VK_SHIFT && ((key_data >> 16) & 0xff) == 0x36);
+  LASTINPUTINFO last{sizeof(last), 0};
+  if (!GetLastInputInfo(&last)) last.dwTime = 0;
+  const ShiftTap::Event event{
+      right, static_cast<std::uint32_t>(key_data),
+      held(VK_CONTROL) || held(VK_MENU) || held(VK_LWIN) || held(VK_RWIN) ||
+          held(right ? VK_LSHIFT : VK_RSHIFT),
+      last.dwTime, GetTickCount64()};
+  if (down) {
+    shift_tap_.Down(event);
+    return;
+  }
+  if (!shift_tap_.Up(event)) return;
+  pending_shift_tap_ = right ? 0x360000 : 0x2a0000;
+  // The host may hold its text-store lock while it asks about a key, and
+  // switching can commit the letters typed so far. Do it once this callback
+  // has returned. Windows hands out a posted message before the next key, and
+  // HandleKey switches first in a host that filters its messages.
+  if (!notification_window_ ||
+      !PostMessageW(notification_window_, kShiftTapped, 0, 0))
+    SwitchByShift();
+}
+
+void TextService::SwitchByShift() noexcept {
+  const auto key_data = std::exchange(pending_shift_tap_, 0);
+  if (!key_data || !broker_client_) return;
+  const auto generation = context_generation_;
+  RefreshBrokerConnection();
+  // A new connection or field never inherits a tap.
+  if (!active_context_ || generation != context_generation_) return;
+  auto* context = active_context_;
+  context->AddRef();
+  try {
+    // Reading is enough: an idle switch changes no text, and a dialog host may
+    // refuse the write lock that ToggleInputMode asks for.
+    if (auto* scope = new (std::nothrow) ScopeRead(context)) {
+      HRESULT scope_result = E_FAIL;
+      const auto read = context->RequestEditSession(
+          client_id_, scope, TF_ES_SYNC | TF_ES_READ, &scope_result);
+      const bool granted = SUCCEEDED(read) && SUCCEEDED(scope_result);
+      const bool allowed = granted && scope->allowed;
+      scope->Release();
+      if (granted && !allowed) {
+        RevokeContext();
+      } else if (allowed && context == active_context_ &&
+                 broker_client_->SetContext(context_generation_)) {
+        BrokerInputState state;
+        const auto result = broker_client_->HandleKey(
+            {BrokerKeyPhase::kInputModeToggle, VK_SHIFT, key_data}, &state);
+        UpdateInputMode();
+        if (result != BrokerKeyResult::kUnavailable && state.has_snapshot)
+          ApplyDocumentState(context, state);
+      }
+    }
+  } catch (...) {}
+  context->Release();
+}
+
 void TextService::SelectCandidate(std::size_t index) noexcept {
   if (!active_context_ || !broker_client_) return;
   const auto selection = candidate_navigation_.AtVisibleIndex(index);
@@ -1161,34 +1224,57 @@ bool TextService::IsBrokerConnected() const noexcept {
   return broker_client_ != nullptr && broker_client_->IsConnected();
 }
 
+#if defined(RIMES_E2E_TEST_IDENTITY) && defined(RIMES_RECOVERY_TEST_IDENTITY)
+// Host-key tests only: which callbacks Windows really makes, in what order.
+static void TraceKey(BrokerKeyPhase phase, WPARAM key, LPARAM data, BOOL eaten) {
+  wchar_t path[MAX_PATH]{};
+  if (!GetEnvironmentVariableW(L"RIMES_HOST_KEY_TRACE", path, MAX_PATH)) return;
+  const HANDLE file = CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                  nullptr, OPEN_ALWAYS, 0, nullptr);
+  if (file == INVALID_HANDLE_VALUE) return;
+  char line[96]{};
+  const int size = wsprintfA(line, "phase=%d vk=%u data=%08x eaten=%d\r\n", static_cast<int>(phase),
+                             static_cast<unsigned>(key), static_cast<unsigned>(data), eaten);
+  DWORD written = 0;
+  WriteFile(file, line, static_cast<DWORD>(size), &written, nullptr);
+  CloseHandle(file);
+}
+#else
+static void TraceKey(BrokerKeyPhase, WPARAM, LPARAM, BOOL) {}
+#endif
+
 HRESULT STDMETHODCALLTYPE TextService::OnTestKeyDown(ITfContext* context,
                                                      WPARAM virtual_key,
                                                      LPARAM key_data,
                                                      BOOL* eaten) {
-  return HandleKey(BrokerKeyPhase::kTestKeyDown, context, virtual_key, key_data,
-                   eaten);
+  const auto result = HandleKey(BrokerKeyPhase::kTestKeyDown, context, virtual_key, key_data, eaten);
+  TraceKey(BrokerKeyPhase::kTestKeyDown, virtual_key, key_data, eaten ? *eaten : FALSE);
+  return result;
 }
 
 HRESULT STDMETHODCALLTYPE TextService::OnKeyDown(ITfContext* context,
                                                  WPARAM virtual_key,
                                                  LPARAM key_data, BOOL* eaten) {
-  return HandleKey(BrokerKeyPhase::kKeyDown, context, virtual_key, key_data,
-                   eaten);
+  const auto result = HandleKey(BrokerKeyPhase::kKeyDown, context, virtual_key, key_data, eaten);
+  TraceKey(BrokerKeyPhase::kKeyDown, virtual_key, key_data, eaten ? *eaten : FALSE);
+  return result;
 }
 
 HRESULT STDMETHODCALLTYPE TextService::OnTestKeyUp(ITfContext* context,
                                                    WPARAM virtual_key,
                                                    LPARAM key_data,
                                                    BOOL* eaten) {
-  return HandleKey(BrokerKeyPhase::kTestKeyUp, context, virtual_key, key_data,
-                   eaten);
+  const auto result = HandleKey(BrokerKeyPhase::kTestKeyUp, context, virtual_key, key_data, eaten);
+  TraceKey(BrokerKeyPhase::kTestKeyUp, virtual_key, key_data, eaten ? *eaten : FALSE);
+  return result;
 }
 
 HRESULT STDMETHODCALLTYPE TextService::OnKeyUp(ITfContext* context,
                                                WPARAM virtual_key,
                                                LPARAM key_data, BOOL* eaten) {
-  return HandleKey(BrokerKeyPhase::kKeyUp, context, virtual_key, key_data,
-                   eaten);
+  const auto result = HandleKey(BrokerKeyPhase::kKeyUp, context, virtual_key, key_data, eaten);
+  TraceKey(BrokerKeyPhase::kKeyUp, virtual_key, key_data, eaten ? *eaten : FALSE);
+  return result;
 }
 
 HRESULT STDMETHODCALLTYPE TextService::OnPreservedKey(ITfContext*, REFGUID,
@@ -1211,6 +1297,18 @@ HRESULT TextService::HandleKey(BrokerKeyPhase phase, ITfContext* context,
 
   const bool test_up = phase == BrokerKeyPhase::kTestKeyUp;
   const bool up = phase == BrokerKeyPhase::kKeyUp;
+  // A letter typed right after the tap already belongs to the new mode.
+  if (pending_shift_tap_) SwitchByShift();
+  if (virtual_key == VK_SHIFT || virtual_key == VK_LSHIFT ||
+      virtual_key == VK_RSHIFT) {
+    // Always the host's key (see ShiftTap). Asking and delivering are the same
+    // observation, since most hosts never deliver a key nobody claimed.
+    RefreshBrokerConnection();
+    if (context && BindContext(context))
+      ObserveShift(!test_up && !up, virtual_key, key_data);
+    return S_OK;
+  }
+  if (!test_up && !up) shift_tap_.Cancel();
   if (virtual_key < candidate_owned_keys_.size() && (test_up || up) &&
       candidate_owned_keys_.test(static_cast<std::size_t>(virtual_key))) {
     *eaten = TRUE;
@@ -1279,7 +1377,6 @@ HRESULT TextService::HandleKey(BrokerKeyPhase phase, ITfContext* context,
         broker_client_->Capturing())
       buffer_owned_key_ = virtual_key;
   }
-  // A Shift modifier can commit existing code while remaining a host key.
   // Snapshot application and keyboard ownership are independent.
   if (result != BrokerKeyResult::kUnavailable && context != nullptr &&
       is_real_event && state.has_snapshot)
@@ -1708,6 +1805,8 @@ bool TextService::BindContext(ITfContext* context) noexcept {
 }
 
 void TextService::RevokeContext() noexcept {
+  shift_tap_.Cancel();
+  pending_shift_tap_ = 0;
   candidate_anchor_ = {};
   CancelBufferFocusRequest();
   if (edit_valid_) edit_valid_->store(false);
@@ -1839,6 +1938,10 @@ LRESULT CALLBACK TextService::NotificationProcedure(HWND window, UINT message,
     } catch (...) {
       self->RevokeContext();
     }
+    return 0;
+  }
+  if (message == kShiftTapped && self) {
+    self->SwitchByShift();
     return 0;
   }
   if (message == WM_TIMER && wparam == kBufferFocusRetry && self) {

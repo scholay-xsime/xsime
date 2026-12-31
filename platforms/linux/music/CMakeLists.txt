@@ -1,0 +1,66 @@
+# 电音演奏: the shared C++ core of the official plug-in with a GTK window, a clock and a sound device.
+set(RIMES_MUSIC_SHARED "${CMAKE_CURRENT_SOURCE_DIR}/../../../OfficialPlugins/native/shared/music")
+set(RIMES_MUSIC_KIT "${CMAKE_CURRENT_SOURCE_DIR}/../../../OfficialPlugins/native/macos/Resources/Music")
+add_library(RimesMusicShared STATIC "${RIMES_MUSIC_SHARED}/music_core.cpp" "${RIMES_MUSIC_SHARED}/music_synth.cpp")
+target_include_directories(RimesMusicShared PUBLIC "${RIMES_MUSIC_SHARED}")
+rimes_harden(RimesMusicShared)
+
+# The kit is another work with its own licence (CC BY-SA 3.0): installed unchanged, always with its readme and origin.
+file(READ "${RIMES_MUSIC_KIT}/provenance.json" RIMES_MUSIC_PROVENANCE)
+string(JSON RIMES_MUSIC_KIT_SHA256 GET "${RIMES_MUSIC_PROVENANCE}" sha256)
+file(SHA256 "${RIMES_MUSIC_KIT}/Black_Pearl_4_LV2.sf2" RIMES_MUSIC_KIT_ACTUAL)
+if(NOT RIMES_MUSIC_KIT_ACTUAL STREQUAL RIMES_MUSIC_KIT_SHA256)
+    message(FATAL_ERROR "The drum kit differs from its provenance.json")
+endif()
+install(FILES "${RIMES_MUSIC_KIT}/Black_Pearl_4_LV2.sf2" "${RIMES_MUSIC_KIT}/AVL-README.txt" "${RIMES_MUSIC_KIT}/provenance.json"
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/rimes/music")
+
+add_library(RimesMusicEngine STATIC core/music_engine.cpp core/music_keys.cpp core/music_kit.cpp)
+target_include_directories(RimesMusicEngine PUBLIC core)
+target_link_libraries(RimesMusicEngine PUBLIC RimesMusicShared RimesAudio Threads::Threads PRIVATE RimesRuntimeStorage)
+target_compile_definitions(RimesMusicEngine PRIVATE
+    RIMES_INSTALLED_MUSIC="${CMAKE_INSTALL_FULL_DATADIR}/rimes/music"
+    RIMES_BUILD_MUSIC="${RIMES_MUSIC_KIT}"
+    RIMES_MUSIC_KIT_SHA256="${RIMES_MUSIC_KIT_SHA256}")
+rimes_harden(RimesMusicEngine)
+
+add_library(RimesMusicUI STATIC ui/music_window.cpp)
+target_include_directories(RimesMusicUI PUBLIC ui)
+target_link_libraries(RimesMusicUI PUBLIC RimesMusicEngine RimesDesktopUI)
+rimes_harden(RimesMusicUI)
+
+add_executable(rimes-music ui/main.cpp "${RIMES_MAILBOX_ROOT}/ui/mailbox_session.cpp" "${RIMES_IME_ROOT}/src/session/session_monitor.cpp")
+target_include_directories(rimes-music PRIVATE "${RIMES_MAILBOX_ROOT}/ui" "${RIMES_IME_ROOT}/src")
+target_compile_definitions(rimes-music PRIVATE RIMES_PRODUCT_VERSION="${RIMES_PRODUCT_VERSION}")
+target_link_libraries(rimes-music PRIVATE RimesMusicUI Fcitx5::Utils)
+set_target_properties(rimes-music PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+rimes_harden(rimes-music)
+install(TARGETS rimes-music DESTINATION "${CMAKE_INSTALL_BINDIR}")
+install(FILES ui/org.scholay.rimes.music.desktop DESTINATION "${CMAKE_INSTALL_DATADIR}/applications")
+
+if(RIMES_BUILD_TESTS)
+    find_program(RIMES_DESKTOP_TEST_PYTHON NAMES python3 PATHS /usr/bin NO_DEFAULT_PATH REQUIRED)
+    add_executable(rimes-music-core-tests "${RIMES_MUSIC_SHARED}/music_core_tests.cpp")
+    target_link_libraries(rimes-music-core-tests PRIVATE RimesMusicShared RimesPluginCore)
+    add_test(NAME music-shared-core COMMAND rimes-music-core-tests "${RIMES_MUSIC_SHARED}/fixtures/music_mac.json")
+    add_executable(rimes-music-synth-tests "${RIMES_MUSIC_SHARED}/music_synth_tests.cpp")
+    target_link_libraries(rimes-music-synth-tests PRIVATE RimesMusicShared RimesPluginCore)
+    add_test(NAME music-shared-synth COMMAND rimes-music-synth-tests "${RIMES_MUSIC_SHARED}/fixtures/music_sound_mac.json" "${RIMES_MUSIC_KIT}/Black_Pearl_4_LV2.sf2")
+    add_executable(rimes-music-engine-tests tests/music_engine_tests.cpp)
+    target_link_libraries(rimes-music-engine-tests PRIVATE RimesMusicEngine PkgConfig::GTK3)
+    add_test(NAME music-engine COMMAND rimes-music-engine-tests)
+    add_executable(rimes-music-window-tests tests/music_window_tests.cpp)
+    target_link_libraries(rimes-music-window-tests PRIVATE RimesMusicUI)
+    add_executable(rimes-music-desktop-probe tests/music_desktop_probe.cpp)
+    target_link_libraries(rimes-music-desktop-probe PRIVATE RimesMusicUI RimesPluginCore)
+    target_compile_definitions(rimes-music-desktop-probe PRIVATE RIMES_PRODUCT_VERSION="${RIMES_PRODUCT_VERSION}")
+    foreach(target core-tests synth-tests engine-tests window-tests desktop-probe)
+        rimes_harden(rimes-music-${target})
+    endforeach()
+    # The wrapper starts a private window manager: the window plays only while it is the active one.
+    set(RIMES_MUSIC_DESKTOP dbus-run-session -- xvfb-run -a "${RIMES_DESKTOP_TEST_PYTHON}" "${RIMES_CAPSULE_ROOT}/tests/password_ui_test.py")
+    add_test(NAME music-window COMMAND ${RIMES_MUSIC_DESKTOP} $<TARGET_FILE:rimes-music-window-tests>)
+    add_test(NAME music-process COMMAND ${RIMES_MUSIC_DESKTOP} "${RIMES_DESKTOP_TEST_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/music_process_test.py" $<TARGET_FILE:rimes-music> $<TARGET_FILE:rimes-plugins> $<TARGET_FILE:rimes-music-desktop-probe>)
+    set_tests_properties(music-window PROPERTIES ENVIRONMENT "G_DEBUG=fatal-criticals")
+    set_tests_properties(music-shared-core music-shared-synth music-engine music-window music-process PROPERTIES TIMEOUT 180)
+endif()

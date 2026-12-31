@@ -9,9 +9,14 @@
 
 #include "../engine/rime_engine.hpp"
 #include "../workbench/window.hpp"
+#include "../workbench/account_service.hpp"
+#include "../workbench/device_inbox.hpp"
+#include "../workbench/synced_values.hpp"
+#include "../peripherals/store.hpp"
 #include "../workbench/local_translation.hpp"
 #include "../workbench/local_gateway.hpp"
 #include "../workbench/user_lexicon.hpp"
+#include "../workbench/lexicon_review.hpp"
 #include "autostart.hpp"
 #include "../schemes/scheme_library.hpp"
 #include "broker_connection.hpp"
@@ -56,6 +61,7 @@ void PrintUsage() {
       << L"  RimesBroker --print-paths\n"
       << L"  RimesBroker --deploy-only\n"
       << L"  RimesBroker --settings\n"
+      << L"  RimesBroker --open-address <xsime-address>\n"
       << L"  RimesBroker --schemes\n"
       << L"  RimesBroker --install-autostart | --remove-autostart\n"
       << L"  RimesBroker [--once] [--rime-dll <absolute-path>]\n"
@@ -64,6 +70,7 @@ void PrintUsage() {
       << L"      [--log-dir <absolute-path>] [--full-maintenance-check]\n\n"
       << L"  --once                  Serve one verified client, then exit.\n"
       << L"  --settings              Open settings in the current desktop Broker.\n"
+      << L"  --open-address <address>  Hand the sign-in page's answer to it.\n"
       << L"  --print-endpoint        Print this user's pipe name, then exit.\n"
       << L"  --print-paths           Print resolved engine paths, then exit.\n"
       << L"  --install-autostart     Register a current-user logon Run key.\n"
@@ -191,7 +198,9 @@ int wmain(const int argc, wchar_t** argv) {
   }
   if (instance.already_running()) {
     if (options.open_settings) {
-      if (RequestSettings(security, &error)) return 0;
+      if (options.sign_in_address.empty()
+              ? RequestSettings(security, &error)
+              : ForwardSignIn(security, options.sign_in_address, &error)) return 0;
       std::wcerr << error << L'\n';
       ReportBackgroundFailure(options, "settings forwarding failed", error);
       return 8;
@@ -224,13 +233,52 @@ int wmain(const int argc, wchar_t** argv) {
 
   NamedPipeServer server(&security);
   NamedPipeServer input_server(&security, true);
-  workbench::Runtime runtime(workbench::GenerateText,
-      {workbench::LocalTranslationReady, workbench::PrepareLocalTranslation});
+  const bool interactive = security.session_id() != 0;
+  // The one process of this user that has the account. It outlives everything
+  // that asks it, and no input waits for it.
+  std::unique_ptr<workbench::AccountService> account;
+  workbench::Runtime::APIGenerator generate = workbench::GenerateText;
+  workbench::Runtime::ReadinessProbe readiness;
+#ifndef RIMES_E2E_TEST_IDENTITY
+  if (interactive && !options.serve_once) try {
+    account = std::make_unique<workbench::AccountService>(
+        workbench::AccountService::SystemParts(workbench::AccountService::SystemFolder()));
+    generate = [service = account.get()](const workbench::Settings& config, const workbench::Generation& job,
+        const std::function<bool(const std::string&)>& chunk, const std::function<bool()>& cancelled, std::string* failure) {
+      return workbench::GenerateTextWith([service](const auto&... request) { return service->Generate(request...); },
+          config, job, chunk, cancelled, failure);
+    };
+    readiness = [service = account.get()](const workbench::Settings& config, const std::function<bool()>& cancelled) {
+      if (!workbench::AsksServiceAi(config)) return workbench::Runtime::ConnectorReadiness(config, cancelled);
+      const auto missing = service->Unavailable();
+      return workbench::Runtime::Readiness{missing.empty(), missing};
+    };
+  } catch (...) { account.reset(); }
+#endif
+  workbench::Runtime runtime(generate,
+      {workbench::LocalTranslationReady, workbench::PrepareLocalTranslation},
+      [] { return GetTickCount64(); }, workbench::Runtime::ForegroundProcess, readiness);
+  workbench::DeviceParts devices;
+  if (account) {
+    devices.inbox = std::make_shared<workbench::DeviceInbox>(peripherals::DefaultRoot());
+    devices.settings = std::make_shared<workbench::SyncedSettings>(runtime);
+    account->Provide(devices.inbox, devices.settings, [settings = devices.settings] { settings->Stop(); });
+    account->ObserveOffer([&runtime](const std::optional<std::string>& offer) { runtime.ServiceAiOffered(offer); });
+    account->Resume();
+  }
+  // Whatever way this ends, the account stops calling before the runtime goes.
+  struct AccountEnd {
+    workbench::AccountService* account;
+    ~AccountEnd() { if (account) account->Close(); }
+  } account_end{account.get()};
   runtime.input_option_provider = [&engine](const std::string& schema) { return engine.InputOptions(schema); };
   runtime.log_directory = options.engine.log_dir;
   runtime.user_data_directory = options.engine.user_data_dir;
   runtime.user_lexicon = std::make_shared<workbench::UserLexiconService>(
       engine, options.engine.user_data_dir / L".lexicon-transfer");
+  if (security.session_id() != 0 && !options.serve_once)
+    runtime.lexicon_review = std::make_shared<workbench::LexiconReview>(
+        runtime.user_lexicon, options.engine.user_data_dir / L"lexicon-review", workbench::ConnectLexicon(runtime));
   if (imported) runtime.SetImportedSchema(imported->schema, imported->package.id);
   workbench::UiCommands commands;
   runtime.restart_broker = [&options, &commands](std::string* failure) {
@@ -251,7 +299,6 @@ int wmain(const int argc, wchar_t** argv) {
     CloseHandle(process.hThread); CloseHandle(process.hProcess);
     return commands.RequestExit();
   };
-  const bool interactive = security.session_id() != 0;
 #ifndef RIMES_E2E_TEST_IDENTITY
   std::unique_ptr<workbench::LocalGateway> gateway;
   if (interactive && !options.serve_once)
@@ -274,7 +321,7 @@ int wmain(const int argc, wchar_t** argv) {
       workbench::RunWindow(
           runtime, [&] { server.RequestStop(); input_server.RequestStop(); },
           [&] { engine.RunMaintenance(true, nullptr); }, &commands,
-          options.open_settings);
+          options.open_settings, account.get(), devices);
     });
   std::jthread maintenance_stop([&](std::stop_token stop) {
     while (!stop.stop_requested()) {
@@ -311,12 +358,15 @@ int wmain(const int argc, wchar_t** argv) {
       std::wcerr << L"Input-only endpoint unavailable: " << input_error << L'\n';
   });
   const ServeResult result = server.ServeClients(
-      [&security, &engine, &runtime, &commands, interactive, &options](DWORD) {
+      [&security, &engine, &runtime, &commands, &account, interactive, &options](DWORD) {
         auto connection = std::make_shared<BrokerConnection>(
             security.session_id(), &engine, interactive ? &runtime : nullptr,
             interactive && !options.serve_once ? std::function<bool()>([&commands] {
               return commands.RequestSettings();
-            }) : std::function<bool()>{});
+            }) : std::function<bool()>{}, false,
+            account ? std::function<void(const std::string&)>([&account](const std::string& address) {
+              account->Answer(address);
+            }) : std::function<void(const std::string&)>{});
         return
             [connection](const core::Frame& request,
                          const DWORD client_process_id, core::Frame* response) {
@@ -327,6 +377,7 @@ int wmain(const int argc, wchar_t** argv) {
   input_server.RequestStop();
   if (input_worker.joinable()) input_worker.join();
   runtime.Stop();
+  if (account) account->Close();
   if (ui.joinable()) ui.join();
   if (result == ServeResult::kFatalError) {
     std::wcerr << L"Broker pipe failure: " << error << L'\n';

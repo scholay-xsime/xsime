@@ -23,8 +23,16 @@
   "nameZH": "LaTeX",
   "notice": "RIMES Official Plugins\nCopyright 2026 scholay\n\nCore maintainer / 核心维护者: 学术海\nMaintainer homepage: https://pm.scholay.com\nPlugin repository: https://github.com/scholay/rimes-plugins\nHost project: https://github.com/scholay/rimes\n\nThis repository is maintained for official free plugins for RIMES.\nRIMES provides Chinese text input using the Rime Input Method Engine (librime).\nRime / librime: https://github.com/rime/librime\n\nThe Rime reference identifies the host platform's input engine. Individual\nplugins have their own component dependencies and attribution records.\nSee THIRD_PARTY_NOTICES.md and individual plugin documentation.\n",
   "platforms": {
+    "linux": {
+      "distribution": "download",
+      "legacyID": "builtin.latex"
+    },
     "macos": {
       "distribution": "download",
+      "legacyID": "builtin.latex"
+    },
+    "windows": {
+      "distribution": "bundled",
       "legacyID": "builtin.latex"
     }
   },
@@ -33,5 +41,5 @@
   "sdkVersion": 1,
   "summaryEN": "Convert a formula image or natural-language description into copyable LaTeX.",
   "summaryZH": "把公式图片或自然语言说明转换为可复制的 LaTeX 公式。",
-  "version": "1.1.0"
+  "version": "1.2.0"
 }

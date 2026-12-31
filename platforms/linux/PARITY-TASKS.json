@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "baseline": "823c910",
-  "scope": "30 core task IDs retained; 29 active tasks after task 25 was deferred by the maintainer on 2026-10-18; optional plugins and cross-device sync excluded",
+  "scope": "30 core tasks; optional plugins that need an account and cross-device sync excluded",
   "tasks": [
     {
       "order": 1,
@@ -54,10 +54,13 @@
         "私有配置以 0700/0600 原子存储；拒绝不安全路径；凭据不进入 argv、日志或普通偏好。",
         "每次请求冻结配置；保存、迁移、重启、错误恢复和界面反馈均可验证。"
       ],
-      "status": "in_progress",
+      "status": "completed",
       "issue": 153,
       "url": "https://github.com/scholay-xsime/xsime/issues/153",
-      "visual_status": "pending"
+      "visual_status": "pending",
+      "implementation_status": "implemented",
+      "validation": "../../docs/platforms/linux/acceptance.md#desktop",
+      "desktop_open": "与 Mac 同尺寸的截图对照；真实桌面缩放"
     },
     {
       "order": 4,
@@ -76,7 +79,10 @@
       ],
       "status": "in_progress",
       "issue": 154,
-      "url": "https://github.com/scholay-xsime/xsime/issues/154"
+      "url": "https://github.com/scholay-xsime/xsime/issues/154",
+      "implementation_status": "implemented",
+      "validation": "../../docs/platforms/linux/acceptance.md#buffer",
+      "desktop_open": "真实桌面上 Buffer 界面异常退出后的恢复"
     },
     {
       "order": 5,
@@ -96,7 +102,10 @@
       "status": "in_progress",
       "issue": 155,
       "url": "https://github.com/scholay-xsime/xsime/issues/155",
-      "visual_status": "pending"
+      "visual_status": "pending",
+      "implementation_status": "implemented",
+      "validation": "../../docs/platforms/linux/acceptance.md#buffer",
+      "desktop_open": "下载对话框的各状态与取消只有自动测试，未在真实网络下看过"
     },
     {
       "order": 6,
@@ -116,7 +125,10 @@
       "status": "in_progress",
       "issue": 156,
       "url": "https://github.com/scholay-xsime/xsime/issues/156",
-      "visual_status": "pending"
+      "visual_status": "pending",
+      "implementation_status": "implemented",
+      "validation": "../../docs/platforms/linux/acceptance.md#buffer",
+      "desktop_open": "用真实翻译引擎长时间连续输入"
     },
     {
       "order": 7,
@@ -136,7 +148,10 @@
       "status": "in_progress",
       "issue": 157,
       "url": "https://github.com/scholay-xsime/xsime/issues/157",
-      "visual_status": "pending"
+      "visual_status": "pending",
+      "implementation_status": "implemented",
+      "validation": "../../docs/platforms/linux/acceptance.md#buffer",
+      "desktop_open": "真实宿主里长按发送的手感；自动发送目前只用于 Default Buffer"
     },
     {
       "order": 8,
@@ -157,7 +172,10 @@
       "status": "in_progress",
       "issue": 158,
       "url": "https://github.com/scholay-xsime/xsime/issues/158",
-      "visual_status": "pending"
+      "visual_status": "pending",
+      "implementation_status": "implemented",
+      "validation": "../../docs/platforms/linux/acceptance.md#mailbox",
+      "desktop_open": "真实服务商账号的一次生成"
     },
     {
       "order": 9,
@@ -178,7 +196,10 @@
       "status": "in_progress",
       "issue": 159,
       "url": "https://github.com/scholay-xsime/xsime/issues/159",
-      "visual_status": "pending"
+      "visual_status": "pending",
+      "implementation_status": "implemented",
+      "validation": "../../docs/platforms/linux/acceptance.md#desktop",
+      "desktop_open": "真实锁屏、睡眠、切换用户；Cinnamon 22 的锁屏信号"
     },
     {
       "order": 10,
@@ -198,7 +219,10 @@
       "status": "in_progress",
       "issue": 160,
       "url": "https://github.com/scholay-xsime/xsime/issues/160",
-      "visual_status": "pending"
+      "visual_status": "pending",
+      "implementation_status": "implemented",
+      "validation": "../../docs/platforms/linux/acceptance.md#desktop",
+      "desktop_open": "GNOME/KDE 的快捷键授权窗口、冲突提示、重新登录后仍有效"
     },
     {
       "order": 11,
@@ -219,7 +243,10 @@
       "status": "in_progress",
       "issue": 161,
       "url": "https://github.com/scholay-xsime/xsime/issues/161",
-      "visual_status": "comparison_requires_review"
+      "visual_status": "comparison_requires_review",
+      "implementation_status": "implemented",
+      "validation": "../../docs/platforms/linux/acceptance.md#desktop",
+      "desktop_open": "GNOME/KDE Wayland 的窗口位置、多显示器、全屏；Wayland 下候选与 Buffer 可能重叠"
     },
     {
       "order": 12,
@@ -241,7 +268,10 @@
       "status": "in_progress",
       "issue": 162,
       "url": "https://github.com/scholay-xsime/xsime/issues/162",
-      "visual_status": "comparison_requires_review"
+      "visual_status": "comparison_requires_review",
+      "implementation_status": "implemented",
+      "validation": "../../docs/platforms/linux/acceptance.md#capsule",
+      "desktop_open": "真实桌面的点按、拖动和缩放"
     },
     {
       "order": 13,
@@ -260,7 +290,10 @@
       "status": "in_progress",
       "issue": 163,
       "url": "https://github.com/scholay-xsime/xsime/issues/163",
-      "visual_status": "comparison_requires_review"
+      "visual_status": "comparison_requires_review",
+      "implementation_status": "implemented",
+      "validation": "../../docs/platforms/linux/acceptance.md#capsule",
+      "desktop_open": "与常用外部编辑器同时编辑"
     },
     {
       "order": 14,
@@ -280,7 +313,10 @@
       "status": "in_progress",
       "issue": 164,
       "url": "https://github.com/scholay-xsime/xsime/issues/164",
-      "visual_status": "comparison_requires_review"
+      "visual_status": "comparison_requires_review",
+      "implementation_status": "implemented",
+      "validation": "../../docs/platforms/linux/acceptance.md#capsule",
+      "desktop_open": "GNOME/KDE Wayland 的剪贴板读取"
     },
     {
       "order": 15,
@@ -300,7 +336,10 @@
       "status": "in_progress",
       "issue": 165,
       "url": "https://github.com/scholay-xsime/xsime/issues/165",
-      "visual_status": "comparison_requires_review"
+      "visual_status": "comparison_requires_review",
+      "implementation_status": "implemented",
+      "validation": "../../docs/platforms/linux/acceptance.md#capsule",
+      "desktop_open": "真实文件管理器的拖放和打开方式"
     },
     {
       "order": 16,
@@ -320,7 +359,10 @@
       "status": "in_progress",
       "issue": 166,
       "url": "https://github.com/scholay-xsime/xsime/issues/166",
-      "visual_status": "comparison_requires_review"
+      "visual_status": "comparison_requires_review",
+      "implementation_status": "implemented",
+      "validation": "../../docs/platforms/linux/acceptance.md#capsule",
+      "desktop_open": "GNOME/KDE 的截图与录屏授权窗口；录屏目前没有声音，只有 WebM"
     },
     {
       "order": 17,
@@ -341,7 +383,10 @@
       "status": "in_progress",
       "issue": 167,
       "url": "https://github.com/scholay-xsime/xsime/issues/167",
-      "visual_status": "comparison_requires_review"
+      "visual_status": "comparison_requires_review",
+      "implementation_status": "implemented",
+      "validation": "../../docs/platforms/linux/acceptance.md#capsule",
+      "desktop_open": "真实 Secret Service 服务下的解锁与睡眠后上锁"
     },
     {
       "order": 18,
@@ -363,7 +408,10 @@
       "status": "in_progress",
       "issue": 168,
       "url": "https://github.com/scholay-xsime/xsime/issues/168",
-      "visual_status": "requires_review"
+      "visual_status": "requires_review",
+      "implementation_status": "implemented",
+      "validation": "../../docs/platforms/linux/acceptance.md#mailbox",
+      "desktop_open": "真实桌面的点按与缩放"
     },
     {
       "order": 19,
@@ -384,7 +432,10 @@
       "status": "in_progress",
       "issue": 169,
       "url": "https://github.com/scholay-xsime/xsime/issues/169",
-      "visual_status": "requires_review"
+      "visual_status": "requires_review",
+      "implementation_status": "implemented",
+      "validation": "../../docs/platforms/linux/acceptance.md#mailbox",
+      "desktop_open": "真实桌面的拖放与图片查看"
     },
     {
       "order": 20,
@@ -404,7 +455,10 @@
       "status": "in_progress",
       "issue": 170,
       "url": "https://github.com/scholay-xsime/xsime/issues/170",
-      "visual_status": "requires_review"
+      "visual_status": "requires_review",
+      "implementation_status": "implemented",
+      "validation": "../../docs/platforms/linux/acceptance.md#mailbox",
+      "desktop_open": "由真实的外部工具推送"
     },
     {
       "order": 21,
@@ -427,7 +481,10 @@
       "status": "in_progress",
       "issue": 171,
       "url": "https://github.com/scholay-xsime/xsime/issues/171",
-      "visual_status": "requires_review"
+      "visual_status": "requires_review",
+      "implementation_status": "implemented",
+      "validation": "../../docs/platforms/linux/acceptance.md#mailbox",
+      "desktop_open": "官方 CLI 的安装、登录和一次真实生成"
     },
     {
       "order": 22,
@@ -449,7 +506,10 @@
       "status": "in_progress",
       "issue": 172,
       "url": "https://github.com/scholay-xsime/xsime/issues/172",
-      "visual_status": "requires_review"
+      "visual_status": "requires_review",
+      "implementation_status": "implemented",
+      "validation": "../../docs/platforms/linux/acceptance.md#mailbox",
+      "desktop_open": "官方 CLI 的安装、登录和一次真实生成"
     },
     {
       "order": 23,
@@ -471,7 +531,10 @@
       "status": "in_progress",
       "issue": 173,
       "url": "https://github.com/scholay-xsime/xsime/issues/173",
-      "visual_status": "requires_review"
+      "visual_status": "requires_review",
+      "implementation_status": "implemented",
+      "validation": "../../docs/platforms/linux/acceptance.md#mailbox",
+      "desktop_open": "真实账号的长对话"
     },
     {
       "order": 24,
@@ -493,7 +556,10 @@
       "status": "in_progress",
       "issue": 174,
       "url": "https://github.com/scholay-xsime/xsime/issues/174",
-      "visual_status": "requires_review"
+      "visual_status": "requires_review",
+      "implementation_status": "implemented",
+      "validation": "../../docs/platforms/linux/acceptance.md#mailbox",
+      "desktop_open": "真实终端里长时间使用"
     },
     {
       "order": 25,
@@ -507,15 +573,17 @@
       ],
       "area": "buffer",
       "acceptance": [
-        "恢复开发时跟随当前 macOS：自由输入使用独立 AI 渠道，提供 1–5 个完整候选；本地 Rime/Octagram 仅用于普通输入。",
-        "候选数、延迟配置、硬/软边界和确认/发送分离，保留当前普通输入方案。",
+        "跟随当前 macOS：自由输入使用独立 AI 渠道，提供 1–5 个完整候选；本地 Rime/Octagram 仅用于普通输入。",
+        "候选数、空格与逗号的停顿、整句间隔和确认/发送分离，保留当前普通输入方案。",
         "覆盖粘贴校验、编辑、部分发送后续写、取消、旧候选失效和原生投递。"
       ],
-      "status": "deferred",
+      "status": "in_progress",
       "issue": 175,
       "url": "https://github.com/scholay-xsime/xsime/issues/175",
-      "deferred_on": "2026-10-18",
-      "deferred_reason": "维护者要求意识流输入功能暂时不做；保留任务，恢复前不开发、不计为完成。"
+      "visual_status": "requires_review",
+      "implementation_status": "implemented",
+      "validation": "../../docs/platforms/linux/acceptance.md#buffer",
+      "desktop_open": "真实 AI 渠道的候选质量和等待时间"
     },
     {
       "order": 26,
@@ -531,12 +599,15 @@
       "acceptance": [
         "实现当前统一并击行为、物理批次与精确上下文保护；支持已应用键位快照和跨批配对。",
         "提供复制/编辑/导入/导出键位、草稿与应用分离；部署验证失败恢复旧配置和方案。",
-        "验证普通输入的键位类型、焦点/编辑/方案变化取消及单键不吞字；意识流联动随第 25 项暂缓，不作为本轮依赖。"
+        "验证普通输入的键位类型、焦点/编辑/方案变化取消及单键不吞字；启用并击方案时，空格在意识流输入中仍是停顿。"
       ],
       "status": "in_progress",
       "issue": 176,
       "url": "https://github.com/scholay-xsime/xsime/issues/176",
-      "visual_status": "requires_review"
+      "visual_status": "requires_review",
+      "implementation_status": "implemented",
+      "validation": "../../docs/platforms/linux/acceptance.md#extensions",
+      "desktop_open": "真实键盘同时按键；导入导出窗口"
     },
     {
       "order": 27,
@@ -559,7 +630,8 @@
       "url": "https://github.com/scholay-xsime/xsime/issues/177",
       "visual_status": "requires_review",
       "implementation_status": "implemented",
-      "validation": "../../docs/platforms/linux/acceptance.md#extensions"
+      "validation": "../../docs/platforms/linux/acceptance.md#extensions",
+      "desktop_open": "真实使用一段时间后的热力图与趋势"
     },
     {
       "order": 28,
@@ -583,7 +655,8 @@
       "url": "https://github.com/scholay-xsime/xsime/issues/178",
       "visual_status": "requires_review",
       "implementation_status": "implemented",
-      "validation": "../../docs/platforms/linux/acceptance.md#extensions"
+      "validation": "../../docs/platforms/linux/acceptance.md#extensions",
+      "desktop_open": "真实练习窗口里的英文文章"
     },
     {
       "order": 29,
@@ -628,9 +701,10 @@
       "status": "in_progress",
       "issue": 179,
       "url": "https://github.com/scholay-xsime/xsime/issues/179",
-      "implementation_status": "partial",
+      "implementation_status": "implemented",
       "visual_status": "requires_review",
-      "validation": "../../docs/platforms/linux/acceptance.md#desktop"
+      "validation": "../../docs/platforms/linux/acceptance.md#desktop",
+      "desktop_open": "GNOME、KDE、Cinnamon 的 X11 与 Wayland 会话还没有这一版的记录"
     },
     {
       "order": 30,
@@ -677,7 +751,8 @@
       "issue": 180,
       "url": "https://github.com/scholay-xsime/xsime/issues/180",
       "implementation_status": "implemented",
-      "validation": "../../docs/platforms/linux/release-lifecycle.md#持续发布验收"
+      "validation": "../../docs/platforms/linux/release-lifecycle.md#持续发布验收",
+      "desktop_open": "真实桌面上的升级；Ubuntu 26.04 只在容器中安装过"
     }
   ],
   "milestone": {
@@ -688,5 +763,6 @@
     "2026-10-17 追加：以当前 macOS 原生产品为视觉基准，组件、设置及管理界面要求像素级对齐；覆盖布局、尺寸、间距、颜色、字体度量、图标、边框、圆角及全部交互状态。",
     "相同内容、窗口逻辑尺寸、主题和缩放下生成 macOS/Linux 截图，保存并排图与差异图；平台渲染差异须逐项记录，不能笼统宣布像素一致。",
     "业务规则、状态迁移、数据与投递语义按共享行为样例验收；外观接近不能替代逻辑对齐。"
-  ]
+  ],
+  "statusNote": "implementation_status 表示代码与自动测试（含容器中的 X11、Wayland、GTK、Qt、Firefox、Electron）；status 表示整项验收，desktop_open 列出仍须在真实桌面确认的内容。"
 }

@@ -24,12 +24,13 @@ $oldInstalledApp=Read-InstalledAppRegistration
 if(-not $MachineOnly){Assert-OwnedBrokerAutostart $state.active}
 if($oldInstalledApp -and (-not $oldInstalledApp.ContainsKey('RIMESInstallRoot') -or $oldInstalledApp.RIMESInstallRoot.value -ne $InstallRoot)){throw 'Installed Apps entry belongs to another managed installation. No registration was changed.'}
 $oldShortcut=if(-not $MachineOnly){Read-SettingsShortcut}else{$null}
+$oldAddress=if(-not $MachineOnly){Read-SignInAddressState}else{$null}
 try {
     foreach($arch in @('x86','x64')){Invoke-RecoveryRegistrar $PSScriptRoot $state.active $arch 'unregister'}
     if(-not $MachineOnly){Remove-OwnedBrokerAutostart $state.active}
     foreach($arch in @('x86','x64')){Invoke-RecoveryRegistrar $PSScriptRoot $state.active $arch 'verify-absent'}
     Restore-InstalledAppRegistration $null
-    if(-not $MachineOnly){Remove-OwnedSettingsShortcut $InstallRoot}
+    if(-not $MachineOnly){Remove-OwnedSettingsShortcut $InstallRoot;Remove-OwnedSignInAddress $InstallRoot}
     Write-RetainedUninstallState $InstallRoot $state.active ([pscustomobject]@{Uninstalled=$true;RequiresSignOut=$requiresSignOut;SignOutReason=$signOutReason;UserDataRetained=$true})
 } catch {
     $failure=$_
@@ -38,6 +39,7 @@ try {
     try{if(-not $MachineOnly){Restore-BrokerAutostart $oldAutostart}}catch{$recoveryFailures+=$_.ToString()}
     try{Restore-InstalledAppRegistration $oldInstalledApp}catch{$recoveryFailures+=$_.ToString()}
     try{if(-not $MachineOnly){Restore-SettingsShortcut $oldShortcut}}catch{$recoveryFailures+=$_.ToString()}
+    try{if(-not $MachineOnly){Restore-SignInAddress $oldAddress}}catch{$recoveryFailures+=$_.ToString()}
     if($recoveryFailures.Count){throw "Uninstall failed: $failure. Recovery is incomplete: $($recoveryFailures -join '; '). Installed files and user data retained."}
     throw "Uninstall failed; registration, startup and Installed Apps entry restored. Installed files and user data retained. $failure"
 }

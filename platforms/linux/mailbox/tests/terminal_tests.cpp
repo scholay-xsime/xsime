@@ -313,14 +313,16 @@ int main(int argc, char** argv) {
             Check(Alive(child) && Alive(leader), "test process not running");
             Click(Find(terminal.Widget(), "terminal-stop"));
             Wait([&] { return !Alive(child) && !Alive(leader); });
-            stage = "host shutdown owns live descendants";
+            stage = "last PTY ready";
             terminal.Launch("Claude Code", b.Path(), "/usr/bin/python3", {fixture.string()});
             auto* last = Find(terminal.Widget());
             Wait([&] { return Text(last).find("READY:") != std::string::npos; });
+            stage = "last PTY starts a descendant";
             Input(last, "fork\r");
             Wait([&] { return std::filesystem::exists(b.Path() / "child.pid"); });
             std::ifstream(b.Path() / "child.pid") >> child;
             leader = terminal.Inspect().at("sessions").at(0).at("pid");
+            stage = "host shutdown owns live descendants";
         }
         Wait([&] { return !Alive(leader) && !Alive(child); });
         // Destruction before spawn completion must also cancel the owned child.

@@ -24,6 +24,11 @@ struct RequestConfiguration {
   Json plugin;
   Json provider;
   std::string credential; // Never serialized in a snapshot or diagnostic.
+  // A plug-in that lets the person choose who answers: the chosen connector
+  // ("openai-compatible", "codex-cli", "claude-code-cli") and its settings.
+  std::string connector = {};
+  Json connector_plugin = Json::object();
+  std::map<std::string, std::string> secrets = {}; // Keys of this plug-in.
 };
 
 // A save publishes one immutable preferences revision. Credential blobs are
@@ -38,7 +43,13 @@ public:
             const std::map<std::string, std::string> &credential_changes = {});
   RequestConfiguration Freeze(std::string_view plugin_id) const;
   Json Plugin(std::string_view plugin_id) const;
+  // What was in use before 犀术AI, kept for as long as that is in use; else null.
+  Json BeforeBuiltInAI() const;
   RequestConfiguration FreezeProvider(const Json& route) const;
+  // A plug-in's own key, kept beside the provider keys and never in the
+  // preferences. An empty value removes it. Save() afterwards tells the hosts.
+  std::string PluginSecret(std::string_view plugin_id, std::string_view field) const;
+  void SavePluginSecret(std::string_view plugin_id, std::string_view field, std::string_view value) const;
   void WithGateway(const std::string& revision, const std::function<void()>& action) const;
   const std::filesystem::path &Path() const { return files_.Path(); }
   static Json Defaults();

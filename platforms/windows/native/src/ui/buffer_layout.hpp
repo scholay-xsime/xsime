@@ -40,14 +40,21 @@ struct BufferBlockView {
   bool streaming = false;
   float countdown = 0;
 };
+// One complete reading of 意识流输入. Several are shown below each other.
+struct BufferReadingView {
+  std::wstring number;  // empty when it is the only one
+  std::vector<BufferBlockView> blocks;
+  bool selected = false;
+};
 
 struct BufferPaintState {
   ThemeId theme = ThemeId::kNight;
   BufferMode mode = BufferMode::kInput;
   std::wstring plugin_name;
   std::wstring live_metrics = L"— 字/分  ·  码长 —  ·  击键 —/秒";
-  bool show_ai_choices = false, ai_choices_enabled = true;
+  bool show_ai_choices = false, show_ai_effort = true, ai_choices_enabled = true;
   std::wstring ai_model, ai_effort;
+  bool ai_text = false; // An AI wrote something of what the rails show.
   bool bound = false;
   bool capturing = false;
   bool busy = false;
@@ -62,6 +69,7 @@ struct BufferPaintState {
   std::size_t insertion = 0;
   unsigned preedit_caret = 0, auto_send_seconds = 0;
   bool close_after_send = false;
+  bool show_phone = false, phone_enabled = false; // Only where a phone is paired.
   bool translation_speech = false, translation_controls_enabled = true;
   std::wstring source_language = L"简体中文", target_language = L"英语";
   float spinner_phase = 0;
@@ -73,6 +81,8 @@ struct BufferPaintState {
   std::wstring empty_hint = L"等待输入";
   std::vector<BufferBlockView> source_blocks;
   std::vector<BufferBlockView> result_blocks;
+  bool stream = false;  // 意识流输入: pinyin above, readings below
+  std::vector<BufferReadingView> readings;
   float scroll_source = 0;
   float scroll_result = 0;
   // Hover/pressed control for icon affordances (-1 = none).
@@ -90,6 +100,7 @@ enum class BufferHitKind {
   kBind,
   kEdit, kAutoSend, kCloseAfter,
   kSourceLanguage, kSwapLanguages, kTargetLanguage, kSpeech, kAIModel, kAIEffort, kReasoning,
+  kPhone,
 };
 
 struct BufferLayout {
@@ -111,10 +122,13 @@ struct BufferLayout {
   DipRect copy{};
   DipRect send{};
   DipRect waiting{};
-  DipRect edit{}, auto_send{}, close_after{}, association{};
+  DipRect edit{}, auto_send{}, close_after{}, association{}, phone{};
   DipRect source_language{}, swap_languages{}, target_language{}, speech{};
   DipRect ai_model{}, ai_effort{}, live_metrics{}, reasoning{};
   bool show_reasoning = false;
+  std::vector<DipRect> more_rails;  // second and later readings
+  DipRect ai_label{};
+  bool show_ai_label = false;
   bool show_ai_choices = false, show_live_metrics = false;
   bool show_languages = false, show_auto_send = false;
   bool show_source = true, show_edit = false;
@@ -127,7 +141,7 @@ struct BufferLayout {
 
 [[nodiscard]] inline bool BufferNeedsResultRail(
     const BufferPaintState& state) noexcept {
-  return (state.mode == BufferMode::kTranslate && !state.source_blocks.empty()) || state.busy ||
+  return state.stream || (state.mode == BufferMode::kTranslate && !state.source_blocks.empty()) || state.busy ||
          !state.result_blocks.empty() ||
          !state.preview.empty();
 }
@@ -171,9 +185,9 @@ struct BufferLayout {
 
   const bool show_result = BufferNeedsResultRail(state);
   layout.show_result = show_result;
-  layout.show_source = !(show_result && (state.mode == BufferMode::kGenerate ||
-                                        state.source_blocks.empty()));
-  layout.show_edit = state.mode == BufferMode::kGenerate && !state.result_blocks.empty();
+  layout.show_source = !(show_result && ((state.mode == BufferMode::kGenerate && !state.stream) ||
+                                        (state.source_blocks.empty() && !state.stream)));
+  layout.show_edit = state.mode == BufferMode::kGenerate && !state.stream && !state.result_blocks.empty();
   const bool two_rails = show_result && layout.show_source;
   layout.toolbar_only = state.folded;
 
@@ -189,9 +203,13 @@ struct BufferLayout {
     layout.height_dip = static_cast<float>(metrics.ordinary_height_dip);
   }
 
-  layout.show_live_metrics = state.mode == BufferMode::kInput && !state.folded;
+  // The same line tells 意识流输入 what the next key does.
+  layout.show_live_metrics = (state.mode == BufferMode::kInput || state.stream) && !state.folded;
+  const auto more = state.folded || state.readings.empty() ? std::size_t{0} : state.readings.size() - 1;
+  const float more_height = static_cast<float>(more) * (preferred_rail_h + static_cast<float>(metrics.rail_spacing_dip));
   layout.show_reasoning = state.busy && !state.folded && !state.reasoning_summary.empty();
   if (layout.show_live_metrics || layout.show_reasoning) layout.height_dip += 16;
+  layout.height_dip += more_height;
   layout.chrome = {inset, inset, width_dip - inset, layout.height_dip - inset};
   layout.toolbar = {inset, inset, width_dip - inset, inset + toolbar_h};
   // Divider is one DIP at layout time; paint strokes 1 physical pixel.
@@ -205,8 +223,12 @@ struct BufferLayout {
   layout.close_button = {layout.toolbar.right - 6.0f - icon,
                          layout.mode_button.top, layout.toolbar.right - 6.0f,
                          layout.mode_button.bottom};
+  // Room for four Chinese characters; a longer plug-in name gets what it needs.
+  float name_width = 0;
+  for (const wchar_t c : state.plugin_name) name_width += c < 0x2E80 ? 7.0f : 12.0f;
+  const float mode_width = 32.0f + (std::clamp)(name_width, 40.0f, 84.0f);
   layout.mode_chip = {layout.mode_button.right + 6.0f, layout.toolbar.top + 6.0f,
-                      layout.mode_button.right + 78.0f,
+                      layout.mode_button.right + 6.0f + mode_width,
                       layout.toolbar.bottom - 6.0f};
   layout.edit = {layout.mode_chip.right + gap, layout.mode_button.top,
                   layout.mode_chip.right + gap + icon, layout.mode_button.bottom};
@@ -227,10 +249,11 @@ struct BufferLayout {
   layout.show_ai_choices = state.mode == BufferMode::kGenerate && state.show_ai_choices;
   if (layout.show_ai_choices) {
     layout.ai_model = {controls_right + gap, layout.mode_chip.top,
-                       controls_right + gap + (width_dip < 620 ? 104.f : 138.f), layout.mode_chip.bottom};
+                       controls_right + gap + (width_dip >= 620 ? 138.f : state.show_phone ? 84.f : 104.f), layout.mode_chip.bottom};
     layout.ai_effort = {layout.ai_model.right + gap, layout.mode_chip.top,
                         layout.ai_model.right + gap + 72, layout.mode_chip.bottom};
-    controls_right = layout.ai_effort.right;
+    if (!state.show_ai_effort) layout.ai_effort = {};
+    controls_right = state.show_ai_effort ? layout.ai_effort.right : layout.ai_model.right;
   }
   layout.association = {layout.close_button.left - gap - icon, layout.mode_button.top,
                          layout.close_button.left - gap, layout.mode_button.bottom};
@@ -243,10 +266,20 @@ struct BufferLayout {
                         layout.close_after.left - gap, layout.mode_button.bottom};
     trailing_left = layout.auto_send.left;
   }
+  if (state.show_phone) {
+    layout.phone = {trailing_left - gap - icon, layout.mode_button.top, trailing_left - gap, layout.mode_button.bottom};
+    // A long plug-in name in a narrow window: what an AI wrote has to say so first of all.
+    if (layout.phone.left - 16.0f - controls_right < (state.ai_text ? 78.0f : 0.0f)) layout.phone = {};
+    else trailing_left = layout.phone.left;
+  }
   layout.bind_label = {controls_right + 8.0f, layout.toolbar.top + 8.0f,
                        (std::max)(controls_right + 8.0f, trailing_left - 8.0f),
                        layout.toolbar.bottom - 8.0f};
   layout.status_label = layout.bind_label;
+  layout.show_ai_label = state.ai_text && !state.folded;
+  if (layout.show_ai_label)
+    layout.ai_label = {layout.status_label.left, layout.toolbar.top + 6.0f,
+                       layout.status_label.left + 78.0f, layout.toolbar.bottom - 6.0f};
 
   if (layout.toolbar_only) {
     // No rail hit targets while folded.
@@ -266,7 +299,7 @@ struct BufferLayout {
   if (layout.show_live_metrics)
     layout.live_metrics = {rail_left + 9, main_bottom, rail_right - 5, layout.chrome.bottom};
   if (layout.show_reasoning) layout.reasoning = {rail_left + 9, main_bottom, rail_right - 5, layout.chrome.bottom};
-  const float available = main_bottom - vertical_inset - rail_top;
+  const float available = main_bottom - vertical_inset - rail_top - more_height;
   const float rail_h = (std::min)(preferred_rail_h,
       two_rails ? (available - rail_gap) * 0.5f : available);
   if (layout.show_source)
@@ -274,6 +307,10 @@ struct BufferLayout {
   if (show_result) {
     const float top = two_rails ? layout.source_rail.bottom + rail_gap : rail_top;
     layout.result_rail = {rail_left, top, rail_right, top + rail_h};
+    for (std::size_t i = 1; i <= more; ++i) {
+      const float next = top + static_cast<float>(i) * (rail_h + rail_gap);
+      layout.more_rails.push_back({rail_left, next, rail_right, next + rail_h});
+    }
   }
 
   layout.show_paste = true;
@@ -321,11 +358,15 @@ struct BufferLayout {
   if (!RectInside(layout.toolbar, bounds)) return false;
   if (!RectInside(layout.mode_button, bounds)) return false;
   if (!RectInside(layout.close_button, bounds)) return false;
-  for (const auto& control : {layout.auto_send, layout.close_after,
+  for (const auto& control : {layout.auto_send, layout.close_after, layout.phone,
                              layout.source_language, layout.swap_languages, layout.target_language, layout.speech, layout.ai_model, layout.ai_effort})
     if (!RectInside(control, layout.toolbar)) return false;
   if (layout.close_after.right > layout.association.left) return false;
   if (layout.show_ai_choices && layout.ai_effort.right > layout.association.left) return false;
+  if (layout.phone.width() > 0 && (layout.phone.right > (layout.show_auto_send ? layout.auto_send : layout.association).left ||
+      layout.phone.left < (std::max)({layout.mode_chip.right, layout.speech.right, layout.ai_model.right, layout.ai_effort.right}))) return false;
+  if (layout.show_ai_label && (!RectInside(layout.ai_label, layout.toolbar) ||
+      layout.ai_label.right > layout.status_label.right)) return false;
   if (layout.show_live_metrics && !RectInside(layout.live_metrics, layout.chrome)) return false;
   if (layout.show_reasoning && !RectInside(layout.reasoning, layout.chrome)) return false;
   if (layout.toolbar_only) {
@@ -337,6 +378,7 @@ struct BufferLayout {
   }
   if (!RectInside(layout.source_rail, layout.chrome)) return false;
   if (!RectInside(layout.source_text, bounds)) return false;
+  for (const auto& rail : layout.more_rails) if (!RectInside(rail, layout.chrome)) return false;
   if (layout.show_paste && !RectInside(layout.paste, bounds)) return false;
   if (layout.show_result) {
     if (!RectInside(layout.result_rail, layout.chrome)) return false;
@@ -360,6 +402,7 @@ struct BufferLayout {
   if (layout.show_edit && layout.edit.contains(x, y)) return BufferHitKind::kEdit;
   if (layout.auto_send.contains(x, y)) return BufferHitKind::kAutoSend;
   if (layout.close_after.contains(x, y)) return BufferHitKind::kCloseAfter;
+  if (layout.phone.contains(x, y)) return BufferHitKind::kPhone;
   if (layout.show_languages) {
     if (layout.source_language.contains(x, y)) return BufferHitKind::kSourceLanguage;
     if (layout.swap_languages.contains(x, y)) return BufferHitKind::kSwapLanguages;

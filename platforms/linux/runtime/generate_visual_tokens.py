@@ -12,6 +12,7 @@ SOURCES = ["Sources/RimeBuffer/RimeUI.swift", "Sources/RimeBuffer/SettingsWindow
            "Sources/RimeBuffer/SettingsRouting.swift", "Sources/RimeBuffer/BufferWindowController.swift",
            "Sources/RimeBuffer/BufferInlineView.swift", "Sources/RimeBuffer/ShortcutPreferences.swift",
            "Sources/RimeBuffer/RimeFixedAccentSwitch.swift"]
+ACCOUNT_PAGES = "Sources/RimeBuffer/Account/AccountPageContent.swift"
 CATALOG = "Catalog/buffer-plugins.json"
 
 
@@ -43,14 +44,17 @@ def extract():
     plugin_section = routing.split("enum PluginManagementSubpage:")[1].split("enum CoreSettingsSubpages")[0]
     plugin_ids = re.findall(r'case (\w+) = "([^"]+)"', plugin_section)
     plugin_titles = dict(re.findall(r'case \.(\w+): return "([^"]+)"', plugin_section))
+    account = (ROOT / ACCOUNT_PAGES).read_text().split("enum AccountPage:")[1].split("enum AccountAction")[0]
+    account_titles = dict(re.findall(r'case \.(\w+): return "([^"]+)"', account))
+    account_pages = [(page, account_titles[page]) for page in re.search(r"case (\w+(?:, \w+)*)\n", account).group(1).split(", ")]
+    if [page for page, _ in account_pages] != ["account", "devices", "sync"]: raise ValueError("Review the native account pages")
     routes = []
     for name, identity in ids:
-        # Signing in, devices and settings sync are on macOS and iOS only.
-        if name == "account": continue
         block = re.search(r"case \." + name + r":(.*?)(?=\n        case |\n        \})", subpages, re.S).group(1)
         pages = re.findall(r'\("([^"]+)", "([^"]+)"\)', block)
         if name == "rimes" and not any(p[0] == "about" for p in pages): pages.insert(0, ("about", "XSIME"))
         if name == "plugins": pages = [(key, plugin_titles[field]) for field, key in plugin_ids]
+        if name == "account": pages = account_pages
         if not pages: raise ValueError(f"Missing native subpages: {name}")
         routes.append({"id": identity, "title": titles.get(name, "XSIME"), "icon": symbols[name], "subpages": pages})
     def number(pattern, source=settings):
@@ -130,6 +134,12 @@ def extract():
             "sources": {name: hashlib.sha256((ROOT / name).read_bytes()).hexdigest() for name in SOURCES + [CATALOG]}}
 
 
+def write(path, text):
+    # An unchanged header keeps its time, so a new configure does not rebuild its users.
+    if not path.exists() or path.read_text() != text:
+        path.write_text(text)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
@@ -137,10 +147,11 @@ if __name__ == "__main__":
     imported = extract()
     value = json.dumps(imported, ensure_ascii=False, sort_keys=True)
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text('// Generated from native macOS sources; do not edit.\n#pragma once\n'
+    write(args.output, '// Generated from native macOS sources; do not edit.\n#pragma once\n'
                            'namespace rimes::desktop { inline constexpr char kNativeVisuals[] = R"xsime(' + value + ')xsime"; }\n')
 
     # Core geometry constraints use the same generated constants as the renderer.
-    args.output.with_name("native_buffer_metrics.hpp").write_text(
+    write(
+        args.output.with_name("native_buffer_metrics.hpp"),
         "// Generated from macOS native metrics.\n#pragma once\nnamespace rimes::native {\n" +
         "\n".join(f"inline constexpr int {key} = {value};" for key, value in imported["metrics"].items()) + "\n}\n")

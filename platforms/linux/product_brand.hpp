@@ -13,5 +13,8 @@ inline const char* Name() {
          language.find("MO") != std::string::npos || language.find("Hant") != std::string::npos
       ? "犀術IME" : "犀术IME";
 }
+// Beside whatever an AI wrote for as long as it is shown (GB 45438-2025), as on
+// the Mac (AIGeneratedLabel).
+inline constexpr char kAIGenerated[] = "内容由 AI 生成";
 inline std::string Title(const char* suffix) { return std::string(Name()) + suffix; }
 }

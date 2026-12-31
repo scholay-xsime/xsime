@@ -3,7 +3,11 @@
 #include "native_buffer_metrics.hpp"
 #include "desktop.hpp"
 #include "official_catalog.hpp"
+#include "reference_core.hpp"
 #include "shortcuts.hpp"
+#include "cloud_settings.hpp"
+#include "account_pane.hpp"
+#include "built_in_ai.hpp"
 #include "launcher_client.hpp"
 #include "gateway_access.hpp"
 #include "codex_channel.hpp"
@@ -12,6 +16,8 @@
 #include "chord_core.hpp"
 #include "statistics_pane.hpp"
 #include "practice_pane.hpp"
+#include "lexicon_pane.hpp"
+#include "lexicon_review.hpp"
 #include "scheme_import.hpp"
 #include <yaml-cpp/yaml.h>
 #include "../../../../Shared/InputHabits/rime_options.hpp"
@@ -42,10 +48,15 @@ struct Settings {
     value.push_back({{"id", "extension.statistics"}, {"title", "统计"}, {"icon", "chart.bar.xaxis"}, {"group", "extensions"},
                     {"subpages", Json::array({{"daily", "每日"}, {"history", "热力图"}})}});
     value.push_back({{"id", "extension.typing-speed"}, {"title", "打字测速"}, {"icon", "speedometer"}, {"group", "extensions"},
-                    {"subpages", Json::array({{"overview", "文章跟打"}, {"history", "成绩"}})}}); return value; }();
+                    {"subpages", Json::array({{"overview", "文章跟打"}, {"history", "成绩"}})}});
+    value.push_back({{"id", "extension.lexicon-review"}, {"title", "词库学习"}, {"icon", "book.closed"}, {"group", "extensions"},
+                    {"subpages", Json::array({Json::array({"lexicons", "学习词库"})})}}); return value; }();
   std::unique_ptr<ChordPane> chord_pane;
   std::unique_ptr<StatisticsPane> statistics_pane;
   std::unique_ptr<PracticePane> practice_pane;
+  std::unique_ptr<LexiconHost> lexicon_host; // outlives the page: the review window and a round of scoring go on
+  std::unique_ptr<LexiconReview> lexicon_review;
+  std::unique_ptr<LexiconPane> lexicon_pane;
   GtkWidget *window = nullptr, *root = nullptr, *content = nullptr,
             *sidebar = nullptr, *feedback = nullptr;
   std::string route = "core.rimes", subpage = "about", message;
@@ -76,6 +87,8 @@ struct Settings {
   bool recording_ready = false;
   uint64_t page_revision = 0;
   guint shortcut_poll = 0;
+  std::unique_ptr<rimes::capsule::cloud::SettingsSection> capsule_sync;
+  std::unique_ptr<rimes::account::AccountPane> account_pane;
   bool rendering = false, busy = false;
   bool application_window = false;
   GSubprocess *operation = nullptr;
@@ -84,9 +97,12 @@ struct Settings {
       std::make_shared<std::atomic<bool>>(true);
   ~Settings() {
     alive->store(false);
+    capsule_sync.reset();
+    account_pane.reset();
     chord_pane.reset();
     statistics_pane.reset();
     practice_pane.reset();
+    CloseLexicon();
     codex_worker.Shutdown();
     claude_worker.Shutdown();
 #ifdef RIMES_GATEWAY_CLIPBOARD
@@ -128,6 +144,7 @@ struct Settings {
     const bool cleaned = config.Save(next, saved.at("revision"), secrets);
     saved = config.Load();
     Theme(saved.at("theme"));
+    if (lexicon_review) lexicon_review->Refresh();
     Message(cleaned ? "已保存" : "已保存；旧密钥清理未完成，请检查目录权限。");
   }
   void Build(bool offscreen, GtkApplication *application = nullptr) {
@@ -165,9 +182,13 @@ struct Settings {
                      G_CALLBACK(+[](GtkWidget *, gpointer p) {
                        auto *self = static_cast<Settings *>(p);
                        self->alive->store(false);
+                       self->capsule_sync.reset();
+                       if (self->account_pane) self->account_pane->OutOfSight();
+                       self->account_pane.reset();
                        self->chord_pane.reset();
                        self->statistics_pane.reset();
                        self->practice_pane.reset();
+                       self->CloseLexicon();
                        self->window = nullptr;
                        if (!self->rendering && !self->application_window)
                          gtk_main_quit();
@@ -239,8 +260,25 @@ struct Settings {
     if (!offscreen) shortcut_poll = g_timeout_add_seconds(2, +[](gpointer data) -> gboolean {
       auto* self = static_cast<Settings*>(data);
       if (self->alive->load() && self->route == "core.buffer") self->ShortcutStatus();
+      if (self->alive->load() && self->capsule_sync) self->capsule_sync->Refresh();
+      if (self->alive->load()) self->FollowProviders();
       return G_SOURCE_CONTINUE;
     }, this);
+  }
+  // Signing in and out changes the Provider list, whichever page is open.
+  void FollowProviders() {
+    try {
+      auto now = config.Load();
+      if (now.at("revision") == saved.at("revision")) return;
+      const auto is_there = [](const Json &value) {
+        const auto &list = value.at("providers");
+        return std::any_of(list.begin(), list.end(), IsBuiltInAI);
+      };
+      const bool is_shown = route == "core.connectors" && subpage == "ai-model" && is_there(now) != is_there(saved);
+      saved = std::move(now);
+      if (is_shown) Select(route, subpage);
+    } catch (const std::exception &) {
+    } // the next look may see it
   }
   const Json &Route() const {
     for (const auto &r : routes)
@@ -254,6 +292,13 @@ struct Settings {
     chord_pane.reset();
     statistics_pane.reset();
     practice_pane.reset();
+    capsule_sync.reset();
+    using rimes::account::AccountPane;
+    // The same page may only be drawn anew.
+    if (account_pane && (next != "core.account" || AccountPane::PageNamed(page) != account_pane->Shown())) account_pane->OutOfSight();
+    account_pane.reset();
+    lexicon_pane.reset();
+    if (lexicon_review && !packages.Inspect(rimes::lexicon::kPluginID).enabled) lexicon_review.reset();
     StopShortcutRecording();
 #ifdef RIMES_GATEWAY_CLIPBOARD
     if (gateway_clipboard) gateway_clipboard->CancelWrites();
@@ -287,7 +332,7 @@ struct Settings {
       Add(segments, b);
     }
     std::string breadcrumb = r.at("title");
-    for (const auto& page : r.at("subpages")) if (page[0] == subpage) breadcrumb += " · " + page[1].get<std::string>();
+    for (const auto& page : r.at("subpages")) if (page[0] == subpage && page[1] != r.at("title")) breadcrumb += " · " + page[1].get<std::string>();
     feedback = Label(message.empty() ? breadcrumb : message, "tiny");
     gtk_label_set_xalign(GTK_LABEL(feedback), 1);
     // A long validation message must not change the native window geometry.
@@ -322,6 +367,20 @@ struct Settings {
       statistics_pane = std::make_unique<StatisticsPane>(GTK_WINDOW(window), subpage, saved.at("theme"), rendering,
           Json::object(), [this] { saved = config.Load(); });
       Add(body, statistics_pane->Widget());
+    } else if (route == "extension.lexicon-review") {
+      Lexicon();
+      lexicon_pane = std::make_unique<LexiconPane>(GTK_WINDOW(window), *lexicon_host, [this](const std::string& dictionary) {
+        if (!lexicon_review) lexicon_review = std::make_unique<LexiconReview>(*lexicon_host);
+        lexicon_review->Show(dictionary);
+      }, [this](const std::string& text) { Message(text); });
+      Add(body, lexicon_pane->Widget());
+    } else if (route == "core.account") {
+      account_pane = std::make_unique<rimes::account::AccountPane>(GTK_WINDOW(window), rimes::account::AccountPane::PageNamed(subpage), rimes::account::AccountPane::Host{
+          [this] { return UseOfBuiltInAI(saved, [this](const std::string& id) { return packages.Inspect(id).enabled; }); },
+          [this] { Try([&] { auto next = saved; UseBuiltInAI(next); Save(next); }); },
+          [this] { Select("core.plugins", "buffer-plugins"); },
+          [this] { FollowProviders(); }}, rendering);
+      Add(body, account_pane->Widget());
     } else if (route == "core.plugins")
       Plugins(body);
     else if (route == "core.connectors" && subpage == "ai-model")
@@ -383,6 +442,21 @@ struct Settings {
       Add(body, Label("此页面随对应 Linux 模块接入。", "caption"));
     }
     gtk_widget_show_all(content);
+  }
+  void Lexicon() {
+    if (lexicon_host) return;
+    lexicon_host = std::make_unique<LexiconHost>(UserRoot());
+    lexicon_host->rendering = rendering;
+    lexicon_host->enabled = [this](const std::string& id) { return packages.Inspect(id).enabled; };
+    lexicon_host->preferences.changed = [this] {
+      saved = config.Load();
+      if (lexicon_review) lexicon_review->Refresh();
+    };
+  }
+  void CloseLexicon() {
+    lexicon_pane.reset();
+    lexicon_review.reset();
+    lexicon_host.reset();
   }
   void BuiltInSchemes(GtkWidget* body) {
     auto* grid = gtk_grid_new(); gtk_grid_set_row_spacing(GTK_GRID(grid), 8); gtk_grid_set_column_spacing(GTK_GRID(grid), 8);
@@ -551,12 +625,13 @@ struct Settings {
     });
   }
   void Configure(const std::string &id) {
+    if (id == rimes::lexicon::kPluginID) return Select("extension.lexicon-review"); // names the receiver of the words
     Try([&] {
       auto *dialog = gtk_dialog_new_with_buttons(
           "插件设置", GTK_WINDOW(window), GTK_DIALOG_MODAL, "恢复默认", 1,
           "取消", GTK_RESPONSE_CANCEL, "保存", GTK_RESPONSE_ACCEPT, nullptr);
       gtk_window_set_default_size(GTK_WINDOW(dialog), 610, 240);
-      Form form(PluginFields(id), config.Plugin(id));
+      Form form(PluginFields(id, saved), config.Plugin(id));
       gtk_widget_set_margin_start(form.Widget(), 18);
       gtk_widget_set_margin_end(form.Widget(), 18);
       gtk_widget_set_margin_top(form.Widget(), 18);
@@ -570,12 +645,30 @@ struct Settings {
         gtk_widget_set_margin_end(resources, 18);
         gtk_container_add(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(dialog))), resources);
       }
+      for (const auto &field : PluginFields(id))
+        if (field.kind == FieldKind::Secret) {
+          auto *clear = Button("清除密钥…", [this, dialog, id, field = field.id] {
+            if (Confirm(GTK_WINDOW(dialog), "清除此插件的 API Key？", "其他设置不变。"))
+              Try([&] { config.SavePluginSecret(id, field, ""); Save(saved); });
+          });
+          gtk_widget_set_margin_start(clear, 18);
+          gtk_widget_set_margin_end(clear, 18);
+          gtk_widget_set_sensitive(clear, !config.PluginSecret(id, field.id).empty());
+          gtk_container_add(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(dialog))), clear);
+        }
       gtk_widget_show_all(dialog);
       const auto response = gtk_dialog_run(GTK_DIALOG(dialog));
       try {
         if (response == GTK_RESPONSE_ACCEPT) {
           auto next = saved;
           next["plugins"][id] = form.Values();
+          for (const auto &field : PluginFields(id))
+            if (field.kind == FieldKind::Secret && !form.Secret(field.id).empty()) {
+              if (id == "builtin.scholay")
+                if (const auto problem = rimes::reference::KeyProblem(form.Secret(field.id)))
+                  throw std::runtime_error(*problem);
+              config.SavePluginSecret(id, field.id, form.Secret(field.id));
+            }
           Save(next);
         } else if (response == 1 &&
                    Confirm(GTK_WINDOW(dialog), "恢复此插件的默认设置？",
@@ -605,6 +698,7 @@ struct Settings {
         ++count;
       }
     gtk_combo_box_set_active(GTK_COMBO_BOX(choice), 0);
+    atk_object_set_name(gtk_widget_get_accessible(choice), "官方插件");
     gtk_container_add(
         GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(dialog))), choice);
     gtk_dialog_set_response_sensitive(GTK_DIALOG(dialog), GTK_RESPONSE_ACCEPT,
@@ -772,6 +866,7 @@ struct Settings {
         GTK_COMBO_BOX(choice),
         saved.at("activeProvider").get<std::string>().c_str());
     gtk_widget_set_size_request(choice, 236, -1);
+    atk_object_set_name(gtk_widget_get_accessible(choice), "当前 Provider");
     Add(row, choice);
     Add(row, Button("新增", [this] {
           Try([&] {
@@ -785,7 +880,8 @@ struct Settings {
             Select(route, subpage);
           });
         }));
-    Add(row, Button("移除", [this] {
+    const bool built_in = AsksBuiltInAI(saved);
+    auto *remove = Button("移除", [this] {
           Try([&] {
             if (!Confirm(GTK_WINDOW(window), "移除此 Provider？",
                          "此 Provider 的已保存密钥也会删除。"))
@@ -802,7 +898,9 @@ struct Settings {
             Save(next);
             Select(route, subpage);
           });
-        }));
+        });
+    gtk_widget_set_sensitive(remove, !built_in); // it is there for as long as the user is signed in
+    Add(row, remove);
     Add(panel, row);
     g_signal_connect(choice, "changed",
                      G_CALLBACK(+[](GtkComboBox *combo, gpointer p) {
@@ -824,6 +922,13 @@ struct Settings {
     if (found == saved.at("providers").end()) {
       Add(panel,
           Label("添加 Provider 后配置 API 地址、模型和密钥。", "caption"));
+      return;
+    }
+    if (built_in) {
+      Add(panel, Label("使用登录的账号，不用填 API Key。", "caption"));
+      auto *actions = Row(8);
+      Add(actions, Button("账号…", [this] { Select("core.account"); }));
+      Add(panel, actions);
       return;
     }
     const auto id = found->at("id").get<std::string>();
@@ -1247,6 +1352,9 @@ struct Settings {
       Add(body,
           Label("X11 使用剪贴板所有权事件；Wayland 需要桌面开放 data-control 接口。", "caption"));
       Add(body, Button("管理 Capsule 插件…", [this] { Select("core.plugins"); }));
+      capsule_sync = std::make_unique<rimes::capsule::cloud::SettingsSection>(GTK_WINDOW(window),
+          [this](const std::string& text) { Message(text); }, rendering);
+      Add(body, capsule_sync->Widget());
   }
   void Buffer(GtkWidget *body) {
     auto form = std::make_shared<Form>(
@@ -1661,6 +1769,13 @@ int SettingsSmoke() {
     app.Select("extension.statistics", "test-results");
     check(app.practice_pane != nullptr && app.statistics_pane == nullptr);
     control("清空文章跟打成绩");
+    phase = "learned words navigation";
+    app.Select("extension.lexicon-review");
+    check(app.subpage == "lexicons" && app.lexicon_pane != nullptr);
+    control("回顾… 雾凇拼音"); control("AI 连接器");
+    app.Select("core.plugins");
+    app.Configure("builtin.lexicon-review");
+    check(app.route == "extension.lexicon-review");
     phase = "buffer";
     app.Select("core.buffer");
     gtk_switch_set_active(GTK_SWITCH(control("最后一块上屏后关闭工作台")),
@@ -1805,7 +1920,7 @@ int SettingsSmoke() {
 int main(int argc, char **argv) {
     ConfigurePracticeInput();
   if (argc == 2 && std::string_view(argv[1]) == "--help") {
-    std::cout << "Usage: rimes-settings [--render DIRECTORY | --render-gateway DIRECTORY | --render-codex DIRECTORY | --render-claude DIRECTORY | --smoke]\n";
+    std::cout << "Usage: rimes-settings [--render DIRECTORY | --render-gateway DIRECTORY | --render-codex DIRECTORY | --render-claude DIRECTORY | --render-capsule-sync DIRECTORY | --smoke | --answer ADDRESS]\n";
     return 0;
   }
   try {
@@ -1815,14 +1930,20 @@ int main(int argc, char **argv) {
     const bool gateway_render = argc == 3 && std::string_view(argv[1]) == "--render-gateway";
     const bool claude_render = argc == 3 && std::string_view(argv[1]) == "--render-claude";
     const bool codex_render = argc == 3 && std::string_view(argv[1]) == "--render-codex";
-    const bool render = gateway_render || codex_render || claude_render || (argc == 3 && std::string_view(argv[1]) == "--render");
-    if (argc != 1 && !render && !smoke && !codex_smoke && !claude_smoke)
+    const bool sync_render = argc == 3 && std::string_view(argv[1]) == "--render-capsule-sync";
+    // The browser came back from the sign-in page. The address goes to rimes-account and is
+    // written nowhere: it is good for signing in.
+    const bool answer = argc == 3 && std::string_view(argv[1]) == "--answer";
+    const bool render = sync_render || gateway_render || codex_render || claude_render || (argc == 3 && std::string_view(argv[1]) == "--render");
+    if (argc != 1 && !render && !smoke && !codex_smoke && !claude_smoke && !answer)
       return 2;
     const std::filesystem::path output = render ? argv[2] : "";
     if (render && !std::getenv("RIMES_USER_DIR")) {
       std::cerr << "渲染请指定独立的 RIMES_USER_DIR 测试目录。\n";
       return 2;
     }
+    const bool taken = answer && rimes::account::Answer(argv[2]);
+    if (answer) argc = 1;
     if (!gtk_init_check(&argc, &argv)) {
       std::cerr << "XSIME 设置需要图形桌面会话。\n";
       return 1;
@@ -1834,11 +1955,21 @@ int main(int argc, char **argv) {
     if (codex_smoke)
       return CodexSettingsSmoke(argv[2]);
     if (!render) {
-      struct Session { std::unique_ptr<Settings> settings; bool failed = false; } session;
+      struct Session { std::unique_ptr<Settings> settings; bool failed = false; std::string page; } session;
       // Isolate test/user roots; normal launches in the same desktop session
       // share one settings window, including activations from the IME.
       const auto identity = "org.scholay.rimes.settings.u" + Sha256(UserRoot().string()).substr(0, 16);
       auto *application = gtk_application_new(identity.c_str(), static_cast<GApplicationFlags>(0));
+      // From the browser back to the account page, also of a window that is open already.
+      auto *account = g_simple_action_new("account", nullptr);
+      g_signal_connect(account, "activate", G_CALLBACK(+[](GSimpleAction *, GVariant *, gpointer data) {
+        static_cast<Session *>(data)->page = "core.account";
+      }), &session);
+      g_action_map_add_action(G_ACTION_MAP(application), G_ACTION(account));
+      g_object_unref(account);
+      // An address nobody waited for changes no page: somebody may be typing there.
+      if (taken && g_application_register(G_APPLICATION(application), nullptr, nullptr))
+        g_action_group_activate_action(G_ACTION_GROUP(application), "account", nullptr);
       g_signal_connect(application, "activate", G_CALLBACK(+[](GtkApplication *application, gpointer data) {
         auto *session = static_cast<Session *>(data);
         try {
@@ -1846,11 +1977,22 @@ int main(int argc, char **argv) {
             session->settings = std::make_unique<Settings>();
             session->settings->Build(false, application);
           }
+          if (const auto page = std::exchange(session->page, ""); !page.empty() && session->settings->route != page) session->settings->Select(page);
           gtk_widget_show_all(session->settings->window);
           gtk_window_present(GTK_WINDOW(session->settings->window));
         } catch (const std::exception &) {
+          if (session->failed)
+            return; // started again while the message below is open
           session->failed = true;
           g_printerr("XSIME 设置无法启动；现有配置已保留。\n");
+          // From the start menu nobody sees the line above.
+          auto *dialog = gtk_message_dialog_new(nullptr, GtkDialogFlags(0), GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE, "无法打开设置");
+          gtk_dialog_add_button(GTK_DIALOG(dialog), "关闭", GTK_RESPONSE_CLOSE);
+          gtk_window_set_title(GTK_WINDOW(dialog), "XSIME 设置");
+          gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(dialog), "设置文件无法读取，已原样保留：\n%s",
+                                                   (UserRoot() / "configuration").c_str());
+          gtk_dialog_run(GTK_DIALOG(dialog));
+          gtk_widget_destroy(dialog);
           g_application_quit(G_APPLICATION(application));
         }
       }), &session);
@@ -1865,6 +2007,23 @@ int main(int argc, char **argv) {
       std::filesystem::create_directories(output);
       gtk_widget_show_all(app.window);
       Json manifest = Json::array();
+      if (sync_render) {
+        using namespace rimes::capsule::cloud;
+        app.Select("core.capsule");
+        const auto show = [&](const char* name, const SyncStatus& status) {
+          app.capsule_sync->Show(status);
+          gtk_window_resize(GTK_WINDOW(app.window), 980, 680); SettleLayout();
+          return Render(app.root, (output / name).string());
+        };
+        SyncStatus status;
+        if (!show("sync-unconfigured.png", status)) return 1;
+        status.configured = true; status.folder = "Capsule"; status.phase = Phase::Synced;
+        status.message = "已同步，保留 1 个冲突"; status.conflicts = 1; status.synced_at = 1767225600;
+        if (!show("sync-synced.png", status)) return 1;
+        status.phase = Phase::Unavailable; status.conflicts = 0;
+        status.message = "云端文件夹不可用：已设置的文件夹目前不在本机，本机内容没有改动";
+        return show("sync-unavailable.png", status) ? 0 : 1;
+      }
       if (claude_render) {
         for (const auto& state : ClaudeContract().at("settings").at("states")) {
           app.saved["activeConnector"] = "claude-code-cli";

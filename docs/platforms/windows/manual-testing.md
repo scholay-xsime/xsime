@@ -161,8 +161,23 @@ stale candidate callback can commit into another field. Never send test drafts.
 - [ ] Unregister x64, no RIMES profile remains
 - [ ] Weasel or other TSF IMEs still work after RIMES is removed
 
+## Added after 1.2.2
+
+- [ ] Double Shift opens "Search Everywhere" in a JetBrains IDE; one left-Shift
+      tap still switches Chinese/English there, in Notepad and in a browser
+- [ ] Text recognition with the Chinese component of Windows installed and without it
+- [ ] Record a region with system sound and microphone; the control bar is not
+      in the picture on Windows 10 2004 and later
+- [ ] A one-time code agrees with a phone authenticator
+- [ ] A OneDrive folder shared with a Mac: new, changed and deleted entries on both
+      sides, and the same note changed on both while offline
+- [ ] 意识流输入, 润色, LaTeX and Reference with a real connector; Reference with a real key
+- [ ] 词库学习 after a day of typing: today's words, deletion, undo
+- [ ] 摩斯电码 and 电音演奏: delay and sound through speakers and a headset, unplugging
+      the headset while playing, typing elsewhere afterwards
+
 ## Outside this stabilization pass
 
-New plugins, Capsule/Mailbox implementation, signed MSI and making RIMES
+Signed MSI and making RIMES
 the default keyboard. Existing unsigned-EXE security prompts remain part of
 installation acceptance.

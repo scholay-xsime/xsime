@@ -14,7 +14,7 @@ constexpr wchar_t kClass[] = L"Rimes.UserLexicon";
 constexpr UINT kCompleted = WM_APP + 271;
 constexpr UINT_PTR kPoll = 1;
 constexpr int kChinese = 7101, kStatus = 7110, kResult = 7111;
-constexpr int kExport = 7120, kImport = 7121, kRefresh = 7122, kClose = 7123;
+constexpr int kExport = 7120, kImport = 7121, kRefresh = 7122, kClose = 7123, kReview = 7124;
 HWND current_window = nullptr;
 enum class Action { Refresh, Export, Import };
 struct Outcome {
@@ -29,6 +29,8 @@ struct View {
   HWND window = nullptr, heading = nullptr, explanation = nullptr, status = nullptr, result = nullptr;
   std::array<HWND, 3> choices{};
   std::array<HWND, 4> actions{};
+  HWND review_button = nullptr;
+  std::function<void(HWND, ui::ThemeId)> review;
   std::array<UserLexiconStatus, 3> statuses{};
   std::shared_ptr<UserLexiconService> service;
   std::shared_ptr<Completion> completion = std::make_shared<Completion>();
@@ -80,6 +82,7 @@ struct View {
     place(actions[1], 148, bottom, 140, 32, fonts.body);
     place(actions[2], 300, bottom, 82, 32, fonts.body);
     place(actions[3], width - 106, bottom, 82, 32, fonts.body);
+    if (review_button) place(review_button, 394, bottom, 116, 32, fonts.body);
     RedrawWindow(window, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
   }
   void Controls() {
@@ -234,6 +237,7 @@ LRESULT CALLBACK Procedure(HWND window, UINT message, WPARAM wparam, LPARAM lpar
       if (LOWORD(wparam) == kExport) { view->Choose(Action::Export); return 0; }
       if (LOWORD(wparam) == kImport) { view->Choose(Action::Import); return 0; }
       if (LOWORD(wparam) == kRefresh) { view->Start(Action::Refresh); return 0; }
+      if (LOWORD(wparam) == kReview && view->review) { const auto open = view->review; open(GetWindow(window, GW_OWNER), view->theme); return 0; }
       if (LOWORD(wparam) == kClose) { SendMessageW(window, WM_CLOSE, 0, 0); return 0; }
       break;
     case kCompleted: view->Finish(); return 0;
@@ -272,7 +276,8 @@ LRESULT CALLBACK Procedure(HWND window, UINT message, WPARAM wparam, LPARAM lpar
   return DefWindowProcW(window, message, wparam, lparam);
 }
 }  // namespace
-void ShowUserLexicon(HWND owner, std::shared_ptr<UserLexiconService> service, ui::ThemeId theme) {
+void ShowUserLexicon(HWND owner, std::shared_ptr<UserLexiconService> service, ui::ThemeId theme,
+                     std::function<void(HWND, ui::ThemeId)> review) {
   if (!service) return;
   if (current_window && IsWindow(current_window)) {
     auto* existing = reinterpret_cast<View*>(GetWindowLongPtrW(current_window, GWLP_USERDATA));
@@ -284,6 +289,7 @@ void ShowUserLexicon(HWND owner, std::shared_ptr<UserLexiconService> service, ui
   type.lpfnWndProc = Procedure; type.hCursor = LoadCursorW(nullptr, IDC_ARROW);
   RegisterClassW(&type);
   auto* view = new View;
+  view->review = std::move(review);
   view->service = std::move(service); view->dpi = owner ? GetDpiForWindow(owner) : 96;
   if (!view->dpi) view->dpi = 96;
   RECT area{};
@@ -314,6 +320,7 @@ void ShowUserLexicon(HWND owner, std::shared_ptr<UserLexiconService> service, ui
   view->result = control(L"STATIC", L"", kResult, SS_NOPREFIX);
   const wchar_t* labels[] = {L"导出…", L"导入 / 恢复…", L"刷新", L"关闭"};
   for (int i = 0; i < 4; ++i) view->actions[i] = control(L"BUTTON", labels[i], kExport + i, BS_OWNERDRAW | WS_TABSTOP);
+  if (view->review) view->review_button = control(L"BUTTON", L"回顾学到的词…", kReview, BS_OWNERDRAW | WS_TABSTOP);
   view->Theme(theme); view->Layout(); view->Start(Action::Refresh);
   ShowWindow(window, SW_SHOWNORMAL); SetForegroundWindow(window);
 }

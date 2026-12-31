@@ -1,4 +1,5 @@
-#include "configuration.hpp"
+#include "built_in_ai.hpp"
+#include "capsule_hash.hpp"
 #include "mailbox_workspace.hpp"
 #include "official_catalog.hpp"
 #include <iostream>
@@ -93,6 +94,7 @@ int main(int argc, char** argv) {
                   "admitted draft or model picker retained");
             Check(!gtk_widget_is_sensitive(Find(host.Content(), "mailbox-send")),
                   "concurrent turn allowed");
+            Check(Find(host.Content(), "mailbox-ai-label"), "no AI label while the answer is written");
             Check(store.Get(id).at("messages").size() == 1, "UI stream persisted early");
             Write(input, "下一条独立草稿");
             stage = "navigate and hide during streaming";
@@ -106,6 +108,7 @@ int main(int argc, char** argv) {
             });
             Check(host.Open("chat", id), "completed conversation did not reopen");
             Check(Text(input) == "下一条独立草稿", "navigation lost next-message draft");
+            Check(Find(host.Content(), "mailbox-ai-label"), "no AI label beside the answer");
             Check(store.Get(id).at("messages").back().at("body") == "公开🙂。\n\n第二句。",
                   "final reply changed");
             Wait([&] {
@@ -179,6 +182,17 @@ int main(int argc, char** argv) {
             Check(Text(input) == "公开未连接草稿" &&
                       store.Read().document.at("threads").size() == count,
                   "failed admission consumed draft");
+            stage = "a conversation with 犀术AI";
+            const auto route = ProviderRoute({{"id", kBuiltInAI}, {"revision", 1}});
+            const auto generation = rimes::capsule::NewUuidV4();
+            const auto other = store.BeginGeneration({{"kind", "openAICompatible"}, {"displayName", kBuiltInAIName}, {"model", "xsime-ai"},
+                                                      {"providerRoute", route}, {"replyCapability", "aiContinuation"}}, "", "公开", generation, "chat");
+            store.CompleteGeneration(other.at("id"), generation, "公开回答");
+            host.Refresh();
+            Wait([&] { return host.Inspect().at("busy") == false && host.Inspect().at("revision") == store.Read().revision; });
+            Check(host.Open("chat", other.at("id")), "the conversation did not open");
+            const std::string source = gtk_label_get_text(GTK_LABEL(Find(host.Content(), "mailbox-source")));
+            Check(source.rfind(kBuiltInAIName, 0) == 0 && source.find("xsime") == source.npos, "the header names an internal model");
         }
         std::filesystem::remove_all(root);
         std::cout << "Mailbox chat widgets: model selection, live preview, draft preservation, "

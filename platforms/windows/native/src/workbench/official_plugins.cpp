@@ -10,6 +10,7 @@
 #include <array>
 #include <fstream>
 #include <memory>
+#include <set>
 #include <sstream>
 
 namespace rimes::windows::workbench {
@@ -104,6 +105,9 @@ std::string Download(const std::string& source) {
   }
   throw std::runtime_error("Too many plugin redirects");
 }
+bool IsHash(const std::string& value) {
+  return value.size() == 64 && value.find_first_not_of("0123456789abcdef") == std::string::npos;
+}
 void Error(std::string* error, const std::exception& value) { if (error) *error = value.what(); }
 }  // namespace
 OfficialPluginStore::OfficialPluginStore(std::filesystem::path root) : root_(std::move(root)) {
@@ -144,7 +148,20 @@ Json OfficialPluginStore::State(const std::string& id) {
   const auto file = Path(id + ".state.json");
   if (std::filesystem::exists(file)) {
     auto state = Json::parse(Read(file, 4096));
-    if (state.at("sha256") != entry.at("sha256")) throw std::runtime_error("Plugin state belongs to another package");
+    if (state.at("sha256") != entry.at("sha256")) {
+      // Written before an update brought another package. What the user chose
+      // stays; the content is the package in the program, never the older one.
+      // A package that wants more than before has to be enabled again.
+      const bool installed = state.at("installed"), enabled = state.at("enabled");
+      if (state.at("grant").get<std::string>().empty() || (enabled && !installed) || !IsHash(state.at("sha256").get<std::string>()))
+        throw std::runtime_error("Invalid plugin state");
+      if (state.contains("capabilities")) {
+        const auto before = state.at("capabilities").get<std::set<std::string>>();
+        for (const auto& wanted : entry.at("capabilities"))
+          if (!before.contains(wanted.get<std::string>())) state["enabled"] = false;
+      }
+      state["bundled"] = true; state["sha256"] = entry.at("sha256");
+    }
     return state;
   }
   const auto migration = Json::parse(Read(Path("migration.json"), 4096));
@@ -153,7 +170,9 @@ Json OfficialPluginStore::State(const std::string& id) {
   // new store starts ChatGPT uninstalled; explicit receipts always win above.
   const bool optional_codex = id == "builtin.codex-cli" && !legacy &&
       migration.value("defaultsVersion", 1) >= 2;
-  const bool available = !optional_codex && (legacy || entry.at("platforms").at("windows").at("distribution") == "bundled");
+  // Added after 1.2.2. People switch these on themselves, new or not.
+  const bool added = id == official::kClaude || id == official::kLexicon || official::Instrument(id) || official::ChoosesConnector(id);
+  const bool available = !added && !optional_codex && (legacy || entry.at("platforms").at("windows").at("distribution") == "bundled");
   return {{"grant", "bundled-" + entry.at("sha256").get<std::string>()}, {"installed", available},
           {"enabled", available}, {"bundled", true}, {"sha256", entry.at("sha256")}};
 }
@@ -217,7 +236,7 @@ std::vector<PluginView> OfficialPluginStore::Entries() {
 }
 void OfficialPluginStore::WriteState(const std::string& id, bool installed, bool enabled, bool bundled) {
   Atomic(Path(id + ".state.json"), Json{{"grant", Guid()}, {"installed", installed}, {"enabled", enabled},
-      {"bundled", bundled}, {"sha256", Entry(id).at("sha256")}}.dump());
+      {"bundled", bundled}, {"sha256", Entry(id).at("sha256")}, {"capabilities", Entry(id).at("capabilities")}}.dump());
 }
 bool OfficialPluginStore::Enable(const std::string& id, bool enabled, std::string* error) {
   std::lock_guard lock(mutex_);

@@ -149,6 +149,35 @@ int main() {
                    "unbound destructive history command accepted");
         }
     }
+    {
+        using namespace rimes::capsule;
+        using Json = nlohmann::json;
+        Command command;
+        std::string error;
+        Expect(ParseCommand(R"({"v":1,"op":"sync-now"})", &command, &error) && command.op == CommandOp::SyncNow, "sync now");
+        Expect(ParseCommand(R"({"v":1,"op":"sync-off"})", &command, &error) && command.op == CommandOp::SyncOff, "sync off");
+        Expect(ParseCommand(R"({"v":1,"op":"sync-folder","text":"/media/a b"})", &command, &error) &&
+                   command.op == CommandOp::SyncFolder && command.text == "/media/a b", "sync folder");
+        for (const auto* bad : {R"({"v":1,"op":"sync-folder"})", R"({"v":1,"op":"sync-folder","text":""})",
+                                R"({"v":1,"op":"sync-folder","text":"relative"})", R"({"v":1,"op":"sync-folder","text":7})"})
+            Expect(!ParseCommand(bad, &command, &error), "sync folder must be an absolute path");
+        CapsuleModel shown;
+        shown.set_visible(true);
+        auto snapshot = MakeSnapshot(shown);
+        Snapshot received;
+        Expect(DecodeSnapshot(EncodeSnapshot(snapshot), &received) && !received.sync, "a host without sync");
+        snapshot.sync = cloud::SyncStatus{};
+        snapshot.sync->configured = true;
+        snapshot.sync->folder = "private-folder";
+        Expect(DecodeSnapshot(EncodeSnapshot(snapshot), &received) && received.sync == snapshot.sync, "sync state");
+        auto peer = Json::parse(EncodeSnapshot(snapshot));
+        peer["sync"] = "damaged";
+        Expect(!DecodeSnapshot(peer.dump(), &received) || !received.sync, "damaged sync state");
+        snapshot.password_field = true;
+        const auto hidden = EncodeSnapshot(snapshot);
+        Expect(hidden.find("private-folder") == std::string::npos && DecodeSnapshot(hidden, &received) && !received.sync,
+               "protected sync state");
+    }
     if (g_failures != 0) {
         std::cerr << g_failures << " capsule protocol failures\n";
         return 1;

@@ -1047,9 +1047,9 @@ final class CapsuleCloudSyncEngine {
                 "同步库标识不一致"
             )
         }
+        let localSnapshot = try contentStore.synchronizationSnapshot()
         var localDocuments = Dictionary(
-            uniqueKeysWithValues: try contentStore
-                .synchronizationDocuments()
+            uniqueKeysWithValues: localSnapshot.documents
                 .map { ($0.record.summary.id, $0) }
         )
         var assetObservations = Dictionary(
@@ -1169,6 +1169,11 @@ final class CapsuleCloudSyncEngine {
                 }
                 continue
             }
+
+            // The file is still here, it just cannot be exchanged. That is no
+            // deletion: keep the cloud copy and the baseline, so the entry
+            // resumes as an ordinary edit once it is readable again.
+            if localSnapshot.withheldIDs.contains(id) { continue }
 
             switch (local, cloud) {
             case (nil, nil):

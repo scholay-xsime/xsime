@@ -82,6 +82,13 @@ final class ServiceDeliveryContract {
                 contract.editorClassPolicy();
                 contract.repeatDeleteAuthorization();
                 contract.ordinaryShiftDelivery();
+                contract.ownLayout();
+                contract.chosenLayoutLeavesOwn();
+                contract.unreadableFilesAreKept();
+                contract.continuationsFollowTheText();
+                contract.privateFieldsLeaveNoTrace();
+                contract.ownChordMap();
+                contract.pluginChoices();
             } catch(Throwable error) { failure.set(error); }
         });
         if(failure.get()!=null) throw new AssertionError("Service delivery contract failed",failure.get());
@@ -91,6 +98,8 @@ final class ServiceDeliveryContract {
             contract.atomicSettingsPair(instrumentation);
             contract.deferredSettingsPair(instrumentation);
             contract.clearQueuedEngineWork(instrumentation);
+            contract.marksConfirmTheCandidate(instrumentation);
+            contract.latePicturesKeepTheNextPet(instrumentation);
             contract.clearPostedEngineResult(instrumentation);
             contract.clearRunningPlugin(instrumentation);
             contract.pendingDeleteRemainsOrdered(instrumentation);
@@ -304,6 +313,62 @@ final class ServiceDeliveryContract {
         }
     }
 
+    private static final String OWN_KEY="synthetic-own-key";
+    /** 犀术AI in the Buffer: the keyboard's thread never waits for it, whatever the service does. */
+    static int builtInAi(Instrumentation instrumentation,PracticeSite site,String note) throws Exception {
+        ServiceDeliveryContract contract=new ServiceDeliveryContract(instrumentation.getTargetContext()); AtomicReference<Fixture> made=new AtomicReference<>();
+        contract.onMain(instrumentation,() -> { Fixture fixture=contract.new Fixture(false); made.set(fixture); fixture.preferences.edit().putString(BuiltInAi.KEY,note).apply(); new OpenAiSettings(fixture.preferences).save("https://127.0.0.1:1/v1","own-model",OWN_KEY,true,true); new BuiltInAi(fixture.preferences).choose(true); fixture.settings.setAiMockEnabled(false); set(fixture.service,"activePlugin","ask"); fixture.plugins.select("ask"); });
+        try { contract.builtInAi(instrumentation,site,made.get()); contract.ownTranslation(instrumentation,site,made.get()); contract.halfway(instrumentation,site,made.get(),note); return contract.checks; }
+        finally { contract.onMain(instrumentation,() -> made.get().close()); }
+    }
+    private void builtInAi(Instrumentation instrumentation,PracticeSite site,Fixture fixture) throws Exception {
+        onMain(instrumentation,() -> { check(((OpenAiSettings.Snapshot)get(fixture.service,"cometProfile")).builtIn,"the keyboard follows the account: "+fixture.preferences.getString(BuiltInAi.KEY,"nothing")); run(fixture); });
+        waitFor(instrumentation,fixture,PluginSession.Status.READY);
+        onMain(instrumentation,() -> {
+            check("第一句，第二句。".equals(fixture.plugins.snapshot(fixture.buffer).output) && get(fixture.service,"builtInJob")==null,"the answer is in the Buffer"); check(fixture.connection.attempts==0,"and goes nowhere by itself");
+            check((Boolean)invoke(fixture.service,"aiWrote",new Class<?>[]{PluginSession.Snapshot.class},fixture.plugins.snapshot(fixture.buffer)),"marked as written by AI"); });
+        check(site.headers.contains("Authorization: Bearer practice-access"),"the question is asked for the account");
+        for(String sent:site.headers) check(!sent.contains(OWN_KEY),"the user's own key goes nowhere else: header"); for(org.json.JSONObject sent:site.questions) check(!sent.toString().contains(OWN_KEY),"the user's own key goes nowhere else: question");
+        // The service does not answer at all.
+        java.util.concurrent.CountDownLatch hold=new java.util.concurrent.CountDownLatch(1); site.hold=hold;
+        onMain(instrumentation,() -> { long start=SystemClock.elapsedRealtime(); run(fixture); check(SystemClock.elapsedRealtime()-start<250,"asking does not wait"); fixture.connection.accept=true; });
+        check(EngineWorker.QUEUE.submit(() -> true).get(2,TimeUnit.SECONDS),"typing goes on meanwhile");
+        onMain(instrumentation,() -> { check(fixture.plugins.snapshot(fixture.buffer).status==PluginSession.Status.RUNNING && get(fixture.service,"builtInJob")!=null,"still asking"); long start=SystemClock.elapsedRealtime(); invoke(fixture.service,"cancelPlugin",new Class<?>[0]); check(SystemClock.elapsedRealtime()-start<250 && get(fixture.service,"builtInJob")==null,"calling it off does not wait"); });
+        site.hold=null; hold.countDown();
+        site.refusal="ai_daily_limit"; onMain(instrumentation,() -> { fixture.plugins.invalidate(); run(fixture); }); waitFor(instrumentation,fixture,PluginSession.Status.ERROR);
+        onMain(instrumentation,() -> check(fixture.plugins.snapshot(fixture.buffer).output.isEmpty() && fixture.plugins.snapshot(fixture.buffer).message.matches("(?s).*[\\u4e00-\\u9fff].*"),"a refusal is worded and shows no answer")); site.refusal=null;
+    }
+    /** The user's own service goes on translating while 犀术AI does the rest. */
+    private void ownTranslation(Instrumentation instrumentation,PracticeSite site,Fixture fixture) throws Exception {
+        int asked=site.questions.size();
+        onMain(instrumentation,() -> {
+            choose(fixture,"translate"); check(((String)invoke(fixture.service,"pluginStatus",new Class<?>[]{PluginSession.Snapshot.class},fixture.plugins.snapshot(fixture.buffer))).contains("own-model"),"translating is left to the user's own service"); run(fixture);
+            check(get(fixture.service,"pluginJob")!=null && get(fixture.service,"builtInJob")==null,"and asked of it"); });
+        waitFor(instrumentation,fixture,PluginSession.Status.ERROR); check(site.questions.size()==asked,"犀术AI gets nothing to translate"); onMain(instrumentation,() -> choose(fixture,"ask"));
+    }
+    private static void choose(Fixture fixture,String plugin) throws Exception { fixture.plugins.invalidate(); set(fixture.service,"activePlugin",plugin); fixture.plugins.select(plugin); }
+    private void halfway(Instrumentation instrumentation,PracticeSite site,Fixture fixture,String note) throws Exception {
+        java.util.concurrent.CountDownLatch refused=new java.util.concurrent.CountDownLatch(1); site.holdAnswer=refused; site.refusalHalfway="ai_request_rejected"; onMain(instrumentation,() -> run(fixture)); firstPiece(instrumentation,fixture); refused.countDown(); waitFor(instrumentation,fixture,PluginSession.Status.ERROR);
+        onMain(instrumentation,() -> check(fixture.plugins.snapshot(fixture.buffer).output.isEmpty() && fixture.plugins.snapshot(fixture.buffer).message.matches("(?s).*[\\u4e00-\\u9fff].*"),"a refusal halfway is worded and takes back what was shown")); site.refusalHalfway=null; site.holdAnswer=null;
+        // The account is gone: nothing is asked any more.
+        int asked=site.questions.size(); onMain(instrumentation,() -> { new OpenAiSettings(fixture.preferences).clear(); fixture.preferences.edit().remove(BuiltInAi.KEY).apply(); check(!((OpenAiSettings.Snapshot)get(fixture.service,"cometProfile")).enabled,"signing out reaches the keyboard"); run(fixture); }); SystemClock.sleep(200); check(site.questions.size()==asked,"and nothing is sent");
+        // Another field while the answer is still coming.
+        java.util.concurrent.CountDownLatch late=new java.util.concurrent.CountDownLatch(1); site.holdAnswer=late; Connection next=new Connection(context); int before=fixture.connection.attempts;
+        onMain(instrumentation,() -> { fixture.preferences.edit().putString(BuiltInAi.KEY,note).apply(); choose(fixture,"ask"); run(fixture); }); firstPiece(instrumentation,fixture);
+        onMain(instrumentation,() -> { invoke(fixture.service,"endTarget",new Class<?>[0]); check(get(fixture.service,"builtInJob")==null,"leaving the field calls the question off"); fixture.bind(next); set(fixture.service,"target",next); fixture.buffer.beginTarget(true); fixture.buffer.setEnabled(true); fixture.buffer.appendCommittedBlock(SOURCE); choose(fixture,"ask"); });
+        late.countDown(); SystemClock.sleep(500); onMain(instrumentation,() -> check(fixture.plugins.snapshot(fixture.buffer).output.isEmpty() && fixture.plugins.snapshot(fixture.buffer).status!=PluginSession.Status.READY && next.attempts==0 && fixture.connection.attempts==before,"nothing of the answer reaches the next field")); site.holdAnswer=null;
+    }
+    private void firstPiece(Instrumentation instrumentation,Fixture fixture) throws Exception {
+        long end=SystemClock.elapsedRealtime()+20000; AtomicReference<String> shown=new AtomicReference<>("");
+        while(!shown.get().equals("第一句，")) { if(SystemClock.elapsedRealtime()>end) throw new AssertionError("the first piece never came"); SystemClock.sleep(20); onMain(instrumentation,() -> shown.set(fixture.plugins.snapshot(fixture.buffer).output)); }
+    }
+    private static void run(Fixture fixture) throws Exception { invoke(fixture.service,"runPlugin",new Class<?>[0]); }
+    private void waitFor(Instrumentation instrumentation,Fixture fixture,PluginSession.Status status) throws Exception {
+        long end=SystemClock.elapsedRealtime()+20000; AtomicReference<PluginSession.Status> now=new AtomicReference<>();
+        do { onMain(instrumentation,() -> now.set(fixture.plugins.snapshot(fixture.buffer).status)); if(now.get()==status) return; SystemClock.sleep(20); } while(SystemClock.elapsedRealtime()<end);
+        throw new AssertionError("the plug-in never became "+status+", it is "+now.get());
+    }
+
     private void translationSurvivesMockPolicy() throws Exception {
         try(Fixture fixture=new Fixture(true)) {
             fixture.settings.setAiMockEnabled(false);
@@ -426,7 +491,7 @@ final class ServiceDeliveryContract {
             check(!((String)get(fixture.service,"retained")).isEmpty() && !fixture.retained().isEmpty(),"capacity failure retains an actual service result before clear");
             PluginSession.Request old=fixture.prepare("translate",OUTPUT);
             set(fixture.service,"snapshot",new RimeEngine.Snapshot(true,"ni","ni",2,"",new String[]{"你"},new String[]{"ni"},0,0,true));
-            set(fixture.service,"pending",3); set(fixture.service,"spellingOpen",true); set(fixture.service,"punctuationOpen",true);
+            set(fixture.service,"pending",3); set(fixture.service,"punctuationOpen",true);
             InputEpoch.Ticket ticket=fixture.epoch().issue(); List<Integer> expected=fixture.expectations();
             fixture.clear();
             check(fixture.buffer.isEnabled() && fixture.buffer.isPermitted(),"clear preserves enabled and permitted Buffer mode");
@@ -434,7 +499,7 @@ final class ServiceDeliveryContract {
             check(fixture.buffer.text().isEmpty() && fixture.buffer.blockCount()==0,"clear removes every confirmed source block");
             check(get(fixture.service,"snapshot")==RimeEngine.Snapshot.EMPTY && (Integer)get(fixture.service,"pending")==0,"clear removes composition and outstanding pending count");
             check(fixture.retained().isEmpty() && ((String)get(fixture.service,"retained")).isEmpty(),"clear discards retained results rather than retrying freed capacity");
-            check(!(Boolean)get(fixture.service,"spellingOpen") && !(Boolean)get(fixture.service,"punctuationOpen"),"clear dismisses composition-only choices");
+            check(!(Boolean)get(fixture.service,"punctuationOpen"),"clear dismisses composition-only choices");
             check(!fixture.epoch().current(ticket),"clear revokes pre-clear engine and plugin tickets");
             check(fixture.plugins.snapshot(fixture.buffer).status==PluginSession.Status.IDLE && fixture.plugins.prepare(fixture.buffer)==null
                     && get(fixture.service,"pluginResultAuthorization")==null,"clear revokes ready output and its delivery grant");
@@ -495,6 +560,132 @@ final class ServiceDeliveryContract {
             set(reference.get().service,"ready",false);
             });
         } finally { onMain(instrumentation,() -> { if(reference.get()!=null) reference.get().close(); }); engineIdle(instrumentation); }
+    }
+
+    private static List<String> labels(ViewGroup keys) { List<String> all=new ArrayList<>(); for(int i=0;i<keys.getChildCount();i++) if(keys.getChildAt(i) instanceof KeyButton) all.add(String.valueOf(keys.getChildAt(i).getContentDescription())); return all; }
+    private void ownLayout() throws Exception {
+        try(Fixture fixture=new Fixture(false)) {
+            KeyboardLayoutStore store=new KeyboardLayoutStore(fixture.pluginContext); set(fixture.service,"layoutStore",store);
+            org.scholay.rimes.core.CustomKeyboardLayout layout=org.scholay.rimes.core.CustomKeyboardLayout.templates().get(1); layout.id="mine"; layout.rows.get(0).get(0).text="p"; layout.rows.get(0).get(9).text="q";
+            store.save(layout); check(store.active()==null && store.load().active==null,"a saved draft does not reach the keyboard");
+            layout.rows.get(0).get(0).text=""; boolean refused=false; try { store.apply(layout); } catch(IllegalArgumentException expected) { refused=true; } check(refused && store.load().active==null,"an incomplete layout is refused");
+            layout.rows.get(0).get(0).text="p"; layout.rows.add(1,new ArrayList<>(layout.rows.get(0).subList(5,10))); layout.rows.get(0).subList(5,10).clear(); store.apply(layout); check(store.active().rows.get(0).get(0).text.equals("p"),"the applied copy is read back");
+            // The service follows its own preferences, before any key was drawn.
+            fixture.settings.useCustomLayout("first"); set(fixture.service,"ready",true); fixture.service.onCreateInputView();
+            KeyboardSurface keys=(KeyboardSurface)get(fixture.service,"keys"); List<String> shown=labels(keys);
+            check(shown.size()==33 && shown.get(0).equals("p") && shown.get(9).equals("q"),"the own layout is shown when the keyboard is first built");
+            View surface=(View)get(fixture.service,"surfaceContainer"); int tall=surface.getLayoutParams().height; float density=context.getResources().getDisplayMetrics().density; boolean wide=context.getResources().getConfiguration().orientation==android.content.res.Configuration.ORIENTATION_LANDSCAPE;
+            check(tall==Math.round(store.active().height(wide)*density) && (wide || tall>Math.round(org.scholay.rimes.core.KeyboardLayout.height(wide)*density)),"the first drawing already has the height of the own layout");
+            View switcher=keys.getChildAt(28); boolean before=fixture.buffer.isEnabled(); fixture.buffer.clear(); switcher.performClick(); check(fixture.buffer.isEnabled()!=before,"its Buffer key switches the Buffer");
+            set(fixture.service,"numeric",true); invoke(fixture.service,"rebuildKeys",new Class<?>[0]); check(labels(keys).get(0).equals("1"),"numbers keep their own page"); invoke(fixture.service,"render",new Class<?>[0]); check(surface.getLayoutParams().height==Math.round(org.scholay.rimes.core.KeyboardLayout.height(wide)*density),"the number page takes its own height at once"); set(fixture.service,"numeric",false);
+            fixture.settings.setLayout("qwerty"); invoke(fixture.service,"rebuildKeys",new Class<?>[0]); check(labels(keys).get(0).equals("q"),"choosing the standard keys leaves the own layout at once");
+            invoke(fixture.service,"render",new Class<?>[0]); fixture.settings.useCustomLayout("second"); check(surface.getLayoutParams().height==tall,"applying a layout sets its height in the same drawing"); invoke(fixture.service,"rebuildKeys",new Class<?>[0]); check(labels(keys).get(0).equals("p"),"it can be applied again");
+            store.remove("mine"); check(store.load().layouts.isEmpty() && store.load().active==null && store.active()==null,"deleting the layout in use leaves nothing behind");
+        }
+    }
+    /** The keyboard's own switch, whose settings changes the listener does not hear. */
+    private void chosenLayoutLeavesOwn() throws Exception {
+        try(Fixture fixture=new Fixture(false)) {
+            KeyboardLayoutStore store=new KeyboardLayoutStore(fixture.pluginContext); set(fixture.service,"layoutStore",store);
+            org.scholay.rimes.core.CustomKeyboardLayout layout=org.scholay.rimes.core.CustomKeyboardLayout.templates().get(1); layout.id="mine"; layout.rows.get(0).get(0).text="p"; layout.rows.get(0).get(9).text="q"; store.apply(layout);
+            fixture.settings.useCustomLayout("first"); set(fixture.service,"ready",true); fixture.service.onCreateInputView(); KeyboardSurface keys=(KeyboardSurface)get(fixture.service,"keys"); Class<?>[] name={String.class};
+            check(labels(keys).get(0).equals("p") && "qwerty".equals(get(fixture.service,"layout")),"the own layout is in use on the 26-key page");
+            invoke(fixture.service,"chooseLayout",name,"qwerty"); check(fixture.settings.customLayoutRevision()==null && labels(keys).get(0).equals("q"),"choosing 26 keys leaves the own layout at once");
+            store.apply(layout); fixture.settings.useCustomLayout("again"); check(labels(keys).get(0).equals("p"),"the own layout returns when it is applied");
+            invoke(fixture.service,"chooseLayout",name,"nineKey"); invoke(fixture.service,"chooseLayout",name,"qwerty"); check(labels(keys).get(0).equals("q"),"nine keys and then 26 keys show the standard keys");
+        }
+    }
+    private static java.io.File[] kept(Context context,String name) { return context.getFilesDir().listFiles((folder,file) -> file.startsWith(name+".unreadable-")); }
+    private static String read(java.io.File file) throws Exception { return new String(java.nio.file.Files.readAllBytes(file.toPath()),java.nio.charset.StandardCharsets.UTF_8); }
+    private static void put(java.io.File file,String value) throws Exception { java.nio.file.Files.write(file.toPath(),value.getBytes(java.nio.charset.StandardCharsets.UTF_8)); }
+    private void unreadableFilesAreKept() throws Exception {
+        try(Fixture fixture=new Fixture(false)) {
+            Context files=fixture.pluginContext; String layouts="keyboard-layouts-v1.json",chords="chord-profiles-v1.json"; java.io.File saved=new java.io.File(files.getFilesDir(),layouts),maps=new java.io.File(files.getFilesDir(),chords);
+            KeyboardLayoutStore store=new KeyboardLayoutStore(files); org.scholay.rimes.core.CustomKeyboardLayout layout=org.scholay.rimes.core.CustomKeyboardLayout.templates().get(0); store.save(layout); store.save(layout);
+            check(kept(files,layouts).length==0,"an ordinary save keeps no copies");
+            put(saved,"{broken"); check(store.load().layouts.isEmpty() && read(saved).equals("{broken"),"reading changes nothing"); store.save(layout);
+            check(kept(files,layouts).length==1 && read(kept(files,layouts)[0]).equals("{broken") && store.load().layouts.size()==1,"an unreadable layout file is kept beside the new one");
+            store.save(layout); check(kept(files,layouts).length==1,"it is kept once"); kept(files,layouts)[0].delete();
+            String partly=read(saved).replaceFirst("\\[","[{\"id\":7},"); put(saved,partly); store.save(layout); check(kept(files,layouts).length==1 && read(kept(files,layouts)[0]).equals(partly),"a layout that is left out is not lost");
+            ChordProfileStore profiles=new ChordProfileStore(files); org.scholay.rimes.core.ChordDraft draft=new org.scholay.rimes.core.ChordDraft(); draft.name="小方案"; draft.left="asd"; draft.right="jkl"; draft.mappings.add(new org.scholay.rimes.core.ChordDraft.Mapping("dl","zhuang",false));
+            put(maps,"[]"); profiles.save(draft); check(kept(files,chords).length==1 && read(kept(files,chords)[0]).equals("[]") && profiles.load().size()==1,"an unreadable map file is kept beside the new one");
+            put(maps,read(maps).replaceFirst("\\[","[{\"id\":\"damaged\"},")); check(profiles.profile(draft.id).id.equals(draft.id),"the chosen map is found beside a damaged one");
+            check(profiles.profile("damaged")==org.scholay.rimes.core.ChordProfile.builtIn() && profiles.profile("absent")==org.scholay.rimes.core.ChordProfile.builtIn(),"a damaged or absent map falls back to the built-in one");
+        }
+    }
+    private void continuationsFollowTheText() throws Exception {
+        try(Fixture fixture=new Fixture(false)) {
+            Class<?>[] commit={String.class,boolean.class}; fixture.expected().clear(); fixture.expected().add(9); set(fixture.service,"selection",9); set(fixture.service,"selectionStart",9);
+            invoke(fixture.service,"committed",commit,"你好",false); check("你好".equals(get(fixture.service,"lastCommitted")),"a word begins a chain");
+            fixture.service.onUpdateSelection(7,7,9,9,-1,-1); check("你好".equals(get(fixture.service,"lastCommitted")),"the caret of the own commit keeps the chain");
+            fixture.service.onUpdateSelection(9,9,2,2,-1,-1); check(get(fixture.service,"lastCommitted")==null && ((List<?>)get(fixture.service,"associations")).isEmpty(),"moving the caret ends the chain");
+            set(fixture.service,"selection",-1); set(fixture.service,"selectionStart",-1); invoke(fixture.service,"committed",commit,"你好",false);
+            fixture.service.onUpdateSelection(2,2,4,4,-1,-1); check("你好".equals(get(fixture.service,"lastCommitted")),"an own commit from an unknown caret keeps the chain");
+        }
+        try(Fixture fixture=new Fixture(false)) {
+            invoke(fixture.service,"committed",new Class<?>[]{String.class,boolean.class},"你好",false); fixture.clear(); check(get(fixture.service,"lastCommitted")==null,"clearing the Buffer ends the chain");
+        }
+    }
+    /** Marks that only own layouts and the symbol page offer confirm the word like the common ones. */
+    private void marksConfirmTheCandidate(Instrumentation instrumentation) throws Exception {
+        for(String mark:new String[]{"，","《","》","·","—","～"}) {
+            AtomicReference<Fixture> reference=new AtomicReference<>(); RecordingEngine engine=new RecordingEngine("ni"); engine.current=new RimeEngine.Snapshot(true,"ni","ni",2,"",new String[]{"你"},new String[]{"ni"},0,0,true); engine.chosen="你";
+            try {
+                onMain(instrumentation,() -> {
+                    Fixture fixture=new Fixture(false); reference.set(fixture); fixture.buffer.clear(); set(fixture.service,"engine",engine); set(fixture.service,"session",1L); set(fixture.service,"ready",true); set(fixture.service,"snapshot",engine.current);
+                    List<org.scholay.rimes.core.KeyboardLayout.Key> keys=new ArrayList<>(); for(org.scholay.rimes.core.KeyboardLayout.Mode page:new org.scholay.rimes.core.KeyboardLayout.Mode[]{org.scholay.rimes.core.KeyboardLayout.Mode.NUMERIC,org.scholay.rimes.core.KeyboardLayout.Mode.SYMBOLS}) keys.addAll(org.scholay.rimes.core.KeyboardLayout.keys(392,false,page,true));
+                    ((KeyboardSurface.Handler)get(fixture.service,"keyHandler")).press(keys.stream().filter(k -> k.text.equals(mark)).findFirst().get());
+                });
+                engineIdle(instrumentation); onMain(instrumentation,() -> check(reference.get().buffer.text().equals("你"+mark),"a mark confirms the candidate first: "+mark));
+            } finally { onMain(instrumentation,() -> { if(reference.get()!=null) reference.get().close(); }); engineIdle(instrumentation); }
+        }
+    }
+    /** Pictures of the previous pet that are read only after the next one was chosen. */
+    private void latePicturesKeepTheNextPet(Instrumentation instrumentation) throws Exception {
+        java.lang.reflect.Field field=PetClip.class.getDeclaredField("CACHE"); field.setAccessible(true); java.util.Map<?,?> cache=(java.util.Map<?,?>)field.get(null); synchronized(cache) { cache.clear(); }
+        AtomicReference<PetDrawable> pet=new AtomicReference<>(); String next=java.util.Arrays.stream(KeyboardTheme.ALL).filter(theme -> !PetClip.moves(theme.id)).findFirst().get().id;
+        onMain(instrumentation,() -> {
+            KeyButton button=new KeyButton(context); pet.set(new PetDrawable(context));
+            KeyboardPetButton.act(button,KeyboardTheme.named("rhino"),pet.get(),PetDrawable.State.IDLE); KeyboardPetButton.act(button,KeyboardTheme.named(next),pet.get(),PetDrawable.State.READY);
+        });
+        long end=android.os.SystemClock.uptimeMillis()+20000; boolean read=false; while(!read && android.os.SystemClock.uptimeMillis()<end) { synchronized(cache) { read=cache.containsKey("rhino"); } if(!read) Thread.sleep(20); }
+        check(read,"the pictures of the previous pet arrive"); Thread.sleep(100); instrumentation.waitForIdleSync();
+        onMain(instrumentation,() -> check(pet.get().shows(next) && !pet.get().ready() && pet.get().state()==PetDrawable.State.READY,"late pictures do not bring the previous pet back"));
+    }
+    private void pluginChoices() throws Exception {
+        try(Fixture fixture=new Fixture(false)) {
+            check(fixture.settings.petRotation().size()==KeyboardTheme.ALL.length,"every pet takes turns until someone chooses");
+            for(KeyboardTheme theme:KeyboardTheme.ALL) if(!theme.id.equals("rhino") && !theme.id.equals("puppy")) fixture.settings.rotatePet(theme.id,false);
+            check(KeyboardTheme.next("rhino",fixture.settings.petRotation()).id.equals("puppy") && KeyboardTheme.next("puppy",fixture.settings.petRotation()).id.equals("rhino") && KeyboardTheme.next("apple",fixture.settings.petRotation()).id.equals("rhino"),"only the chosen pets take turns");
+            fixture.settings.rotatePet("puppy",false); check(!fixture.settings.rotatePet("rhino",false) && fixture.settings.petRotation().size()==1,"one pet always stays");
+            PluginSession session=new PluginSession(); session.select("poem"); check(session.update(session.start(fixture.buffer),fixture.buffer,"诗",true),"a result arrives"); PluginSession.Snapshot written=session.snapshot(fixture.buffer);
+            set(fixture.service,"activePlugin","poem"); check((Boolean)invoke(fixture.service,"aiWrote",new Class<?>[]{PluginSession.Snapshot.class},written),"what an AI plug-in wrote is marked");
+            set(fixture.service,"activePlugin","translate"); check(!(Boolean)invoke(fixture.service,"aiWrote",new Class<?>[]{PluginSession.Snapshot.class},written),"the bundled dictionary is not an AI");
+            for(KeyboardTheme theme:KeyboardTheme.ALL) for(String movement:PetClip.movements(theme.id)) check(PetClip.read(context,movement).pictures.size()>=7,"every moving pet is in the package");
+        }
+    }
+    private void ownChordMap() throws Exception {
+        org.scholay.rimes.core.ChordDraft draft=new org.scholay.rimes.core.ChordDraft(); draft.name="小方案"; draft.left="asd"; draft.right="jkl"; draft.mappings.add(new org.scholay.rimes.core.ChordDraft.Mapping("dl","zhuang",false));
+        ChordProfileStore store=new ChordProfileStore(context); String mine=draft.id;
+        try(Fixture fixture=new Fixture(false)) {
+            store.save(draft); fixture.settings.setSchema("isaac2026"); set(fixture.service,"schema","isaac2026"); set(fixture.service,"layout","orthogonal"); fixture.service.onCreateInputView();
+            ChordSurface surface=(ChordSurface)get(fixture.service,"chords"); check(surface.getChildCount()==30 && "rimes_ziranma".equals(invoke(fixture.service,"effectiveSchema",new Class<?>[0])),"the built-in chords use Natural Code");
+            KeyButton erase=surface.utilityButton(ChordLayout.Action.DELETE);
+            fixture.settings.useChordProfile(mine); check(surface.getChildCount()==8 && surface.profile().id.equals(mine),"choosing an own map changes the keys at once");
+            check(surface.utilityButton(ChordLayout.Action.DELETE)!=erase,"the new delete key replaces the old one");
+            check(((OfficialPluginStore)get(fixture.service,"officialPlugins")).enabled("chord")=="rimes_pinyin".equals(invoke(fixture.service,"effectiveSchema",new Class<?>[0])),"a full Pinyin map uses the Pinyin engine");
+            fixture.service.onCreateInputView(); surface=(ChordSurface)get(fixture.service,"chords"); check(surface.getChildCount()==8,"a keyboard started with an own map shows it");
+            store.remove(mine); fixture.settings.useChordProfile(mine); check(surface.profile()==org.scholay.rimes.core.ChordProfile.builtIn() && surface.getChildCount()==30,"a deleted map falls back to the built-in one");
+        } finally { store.remove(mine); }
+    }
+    private void privateFieldsLeaveNoTrace() throws Exception {
+        try(Fixture fixture=new Fixture(false)) {
+            set(fixture.service,"ready",true); fixture.service.onCreateInputView();
+            check((Boolean)invoke(fixture.service,"countsTyping",new Class<?>[0]),"typing is counted in an ordinary Buffer");
+            set(fixture.service,"privateField",true); check(!(Boolean)invoke(fixture.service,"countsTyping",new Class<?>[0]),"typing is not counted in private fields");
+            int changes=(Integer)get(fixture.service,"associationChanges"); invoke(fixture.service,"committed",new Class<?>[]{String.class,boolean.class},"你好",true); invoke(fixture.service,"committed",new Class<?>[]{String.class,boolean.class},"世界",true);
+            check((Integer)get(fixture.service,"associationChanges")==changes,"private fields teach no word continuations");
+        }
     }
 
     private void nineKeyCompositionProjection() throws Exception {
@@ -822,7 +1013,7 @@ final class ServiceDeliveryContract {
         final ArrayDeque<Snapshot> plannedResults=new ArrayDeque<>();
         volatile Snapshot current;
         volatile String selected="";
-        String rejectedSchema;
+        String rejectedSchema,chosen;
         RecordingEngine(String raw) { current=new Snapshot(true,raw,raw,raw.length(),"",new String[0],new String[0],0,0,true); }
         synchronized void plan(int key,Snapshot result) { plannedKeys.add(key); plannedResults.add(result); }
         private void offMain() { if(Looper.myLooper()==Looper.getMainLooper()) throw new AssertionError("engine policy operation ran on main"); }
@@ -839,7 +1030,7 @@ final class ServiceDeliveryContract {
             if(plannedKeys.isEmpty() || plannedKeys.remove()!=key) throw new AssertionError("fixture received an unplanned engine key");
             keys.incrementAndGet(); processed.add(key); current=plannedResults.remove(); return current;
         }
-        public Snapshot selectCandidate(long session,int index) { throw new AssertionError("fixture cannot invent candidates"); }
+        public Snapshot selectCandidate(long session,int index) { offMain(); if(chosen==null) throw new AssertionError("fixture cannot invent candidates"); current=Snapshot.EMPTY; return new Snapshot(true,"","",0,chosen,new String[0],new String[0],0,0,true); }
         public Snapshot snapshot(long session) { offMain(); snapshots.incrementAndGet(); return current; }
         public void clearComposition(long session) { offMain(); clears.incrementAndGet(); current=Snapshot.EMPTY; }
     }

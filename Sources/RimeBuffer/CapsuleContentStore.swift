@@ -166,6 +166,11 @@ struct CapsuleContentRecord: Equatable {
 /// One immutable, lock-consistent view of a local Markdown entry for the
 /// optional cloud mirror. Keeping the original bytes preserves Obsidian edits
 /// and `updated_at`; the revision is content-addressed and contains no secret.
+struct CapsuleContentSyncSnapshot {
+    let documents: [CapsuleContentSyncDocument]
+    let withheldIDs: Set<UUID>
+}
+
 struct CapsuleContentSyncDocument: Equatable {
     let record: CapsuleContentRecord
     let data: Data
@@ -442,10 +447,18 @@ final class CapsuleContentStore {
     /// the same cross-process lock used by CRUD. Password documents are owned
     /// by `CapsulePasswordStore` and can never enter this snapshot.
     func synchronizationDocuments() throws -> [CapsuleContentSyncDocument] {
+        try synchronizationSnapshot().documents
+    }
+
+    /// `withheldIDs` names every entry file that is present but must not be
+    /// exchanged: unreadable, retired, or of a kind that stays on this device.
+    /// The sync engine needs them to tell such a file from a deleted one.
+    func synchronizationSnapshot() throws -> CapsuleContentSyncSnapshot {
         try withStoreLock {
             try prepareDirectoriesWithoutLock()
             try seedDefaultsWithoutLockIfNeeded()
-            return try recordsWithoutLock().compactMap { record in
+            let documents = try recordsWithoutLock().compactMap {
+                record -> CapsuleContentSyncDocument? in
                 // Skill bodies are device-local absolute paths. Uploading them
                 // would disclose the Mac's directory layout while producing a
                 // record that cannot be resolved safely on another device.
@@ -472,6 +485,20 @@ final class CapsuleContentStore {
                     revision: Self.revision(of: data)
                 )
             }
+            let present = try fileManager.contentsOfDirectory(
+                at: entryDirectoryURL,
+                includingPropertiesForKeys: nil,
+                options: [.skipsHiddenFiles]
+            )
+            .filter { $0.pathExtension.lowercased() == "md" }
+            .compactMap {
+                UUID(uuidString: $0.deletingPathExtension().lastPathComponent)
+            }
+            return CapsuleContentSyncSnapshot(
+                documents: documents,
+                withheldIDs: Set(present)
+                    .subtracting(documents.map { $0.record.summary.id })
+            )
         }
     }
 

@@ -1,5 +1,7 @@
 ﻿#include "ai_choices.hpp"
 #include "provider.hpp"
+#include "../plugin_core/morse_core.hpp"
+#include "../plugin_core/reference_core.hpp"
 #include "translation_languages.hpp"
 #include "scheme_import.hpp"
 
@@ -13,6 +15,7 @@
 
 #include "../core/control.hpp"
 #include "buffer_hotkey_config.hpp"
+#include "claude_cli.hpp"
 #include "codex_cli.hpp"
 #include "local_translation.hpp"
 #include "sse.hpp"
@@ -93,14 +96,91 @@ void MigrateConnections(Settings* settings) {
 bool SelectConnection(Settings* settings, const std::string& id) {
   for (const auto& profile : settings->connections) {
     if (profile.id != id) continue;
+    if (id == kServiceAiConnection && settings->active_connection != id) settings->connection_before_service = settings->active_connection;
     settings->active_connection = id;
     settings->ai_connector = profile.kind;
     if (profile.kind == "codex-cli") {
       settings->codex_path = profile.executable; settings->codex_model = profile.model;
+    } else if (profile.kind == kClaudeKind) {
+      settings->claude_path = profile.executable; settings->claude_cli_model = profile.model;
     } else { settings->base_url = profile.base_url; settings->model = profile.model; }
     return true;
   }
   return false;
+}
+namespace {
+bool Configured(const ConnectionProfile& profile) {
+  return profile.kind == kApiKind && !profile.base_url.empty() && !profile.model.empty();
+}
+auto ServiceAi(std::vector<ConnectionProfile>& connections) {
+  return std::find_if(connections.begin(), connections.end(), [](const auto& p) { return p.id == kServiceAiConnection; });
+}
+// 犀术AI is gone: back to what was in use before it. Where that is gone too it
+// is ChatGPT, as in a new installation, and never a service that only happens
+// to be in the list: the user's text would go to somebody they did not choose.
+void SelectAnother(Settings* settings) {
+  if (settings->connection_before_service != kServiceAiConnection && SelectConnection(settings, settings->connection_before_service)) return;
+  auto& all = settings->connections;
+  auto next = std::find_if(all.begin(), all.end(), [](const auto& p) { return p.kind == kCodexKind; });
+  if (next == all.end()) {
+    std::string id = "codex";
+    while (std::any_of(all.begin(), all.end(), [&](const auto& p) { return p.id == id; })) id += "-1";
+    next = all.insert(all.end(), {id, "Codex", kCodexKind, "", settings->codex_model, settings->codex_path});
+  }
+  SelectConnection(settings, std::string(next->id));
+}
+}  // namespace
+bool SyncServiceAi(Settings* settings, const std::optional<std::string>& offer, std::optional<bool> in_use) {
+  const auto existing = ServiceAi(settings->connections);
+  const bool active = settings->active_connection == kServiceAiConnection;
+  if (!offer) {
+    if (existing == settings->connections.end()) return false;
+    settings->connections.erase(existing);
+    if (active) SelectAnother(settings);
+    return true;
+  }
+  bool changed = false;
+  if (existing == settings->connections.end()) {
+    if (settings->connections.size() >= 32) return false;
+    settings->connections.push_back({kServiceAiConnection, kServiceAiName, kApiKind, *offer, kServiceAiConnection, ""});
+    changed = true;
+  } else if (existing->base_url != *offer || existing->kind != kApiKind || existing->model != kServiceAiConnection) {
+    *existing = {kServiceAiConnection, kServiceAiName, kApiKind, *offer, kServiceAiConnection, ""};
+    changed = true;
+  }
+  if (active) {
+    if (changed) SelectConnection(settings, kServiceAiConnection);
+    return changed;
+  }
+  const auto current = std::find_if(settings->connections.begin(), settings->connections.end(),
+      [&](const auto& p) { return p.id == settings->active_connection; });
+  const bool chosen = current != settings->connections.end() && (current->kind == kClaudeKind || Configured(*current));
+  if (settings->text_ai_choice != "service") {
+    if (!settings->text_ai_choice.empty() || chosen) return changed;
+    // Not known this time: nobody is moved on a guess, the next start asks again.
+    if (!in_use) return changed;
+    // Seen in use once, it is the user's choice, however the next answer looks.
+    if (*in_use) { settings->text_ai_choice = "own"; return true; }
+  }
+  settings->text_ai_choice = "service";
+  return SelectConnection(settings, kServiceAiConnection);
+}
+void KeepServiceAi(const Settings& current, Settings* edited) {
+  auto known = current.connections;
+  const auto kept = ServiceAi(known);
+  const auto stale = ServiceAi(edited->connections);
+  const bool active = edited->active_connection == kServiceAiConnection;
+  if (kept == known.end()) {
+    if (stale != edited->connections.end()) edited->connections.erase(stale);
+    if (active) SelectAnother(edited);
+    return;
+  }
+  if (stale != edited->connections.end()) *stale = *kept;
+  else edited->connections.push_back(*kept);
+  if (!active) return;
+  // The editor does not know what was in use when it was opened.
+  edited->connection_before_service = current.active_connection == kServiceAiConnection ? current.connection_before_service : current.active_connection;
+  SelectConnection(edited, kServiceAiConnection);
 }
 std::string CredentialIdentity(const Settings& settings) { return settings.active_connection; }
 bool ValidConnections(const Settings& settings) {
@@ -111,7 +191,7 @@ bool ValidConnections(const Settings& settings) {
   for (const auto& p : settings.connections) {
     if (p.id.empty() || p.id.size() > 80 || p.id.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-") != std::string::npos ||
         std::find(ids.begin(), ids.end(), p.id) != ids.end() || p.name.empty() || p.name.size() > 160 ||
-        (p.kind != "codex-cli" && p.kind != "openai-compatible") || p.base_url.size() > 2048 ||
+        !ConnectorKind(p.kind) || p.base_url.size() > 2048 ||
         p.model.size() > 256 || p.executable.size() > 8192 || p.documentation_url.size() > 2048) return false;
     for (const auto* text : {&p.name, &p.base_url, &p.model, &p.executable, &p.documentation_url})
       if (text->find('\0') != std::string::npos || text->find('\n') != std::string::npos || text->find('\r') != std::string::npos) return false;
@@ -173,8 +253,15 @@ bool ValidSettings(const Settings& value) {
          value.base_url.size() <= 2048 && value.model.size() <= 256 &&
          !value.source_language.empty() && value.source_language.size() <= 128 &&
          !value.target_language.empty() && value.target_language.size() <= 128 &&
-         TranslationLanguageID(value.source_language) != TranslationLanguageID(value.target_language) &&
-         (value.ai_connector == "codex-cli" || value.ai_connector == "openai-compatible") &&
+         DifferentTranslationLanguages(value.source_language, value.target_language) &&
+         ConnectorKind(value.ai_connector) &&
+         (value.polisher_connector.empty() || ConnectorKind(value.polisher_connector)) &&
+         (value.latex_connector.empty() || ConnectorKind(value.latex_connector)) &&
+         (value.reference_connector.empty() || ConnectorKind(value.reference_connector)) &&
+         reference::StyleID(reference::ParseStyle(value.reference_style)) == value.reference_style &&
+         morse::TimingFor(value.morse_speed).id == value.morse_speed &&
+         ConnectorKind(value.stream_connector) && ValidStreamChoices(value.stream_candidates, value.stream_pace) &&
+         ValidClaudeModel(value.claude_model) && ValidClaudeEffort(value.claude_effort) &&
          value.codex_path.size() <= 8192 && value.codex_path.find('\0') == std::string::npos &&
          ValidAIModel(value.chatgpt_model) && ValidAIEffort(value.chatgpt_model, value.chatgpt_effort) &&
          value.codex_model.size() <= 256 && value.codex_model.find('\0') == std::string::npos;
@@ -204,7 +291,27 @@ bool LoadSettings(Settings* value, std::string* error) {
     candidate.codex_model = j.value("codex_model", "");
     candidate.chatgpt_model = j.value("chatgpt_model", candidate.codex_model.empty() ? "gpt-6-sol" : candidate.codex_model);
     candidate.chatgpt_effort = j.value("chatgpt_effort", "medium");
+    // A model a later version offered is not worth refusing all settings.
+    candidate.claude_model = j.value("claude_model", candidate.claude_model);
+    candidate.claude_effort = j.value("claude_effort", candidate.claude_effort);
+    if (!ValidClaudeModel(candidate.claude_model)) candidate.claude_model = kClaudeModels.front().id;
+    if (!ValidClaudeEffort(candidate.claude_effort)) candidate.claude_effort = "medium";
+    candidate.polisher_connector = j.value("polisher_connector", "");
+    candidate.latex_connector = j.value("latex_connector", "");
+    candidate.reference_connector = j.value("reference_connector", "");
+    candidate.reference_style = reference::StyleID(reference::ParseStyle(j.value("reference_style", "")));
+    candidate.morse_speed = morse::TimingFor(j.value("morse_speed", "")).id;
+    for (auto* choice : {&candidate.polisher_connector, &candidate.latex_connector, &candidate.reference_connector})
+      if (!ConnectorKind(*choice)) choice->clear();
+    candidate.stream_connector = j.value("stream_connector", candidate.stream_connector);
+    if (!ConnectorKind(candidate.stream_connector)) candidate.stream_connector = kApiKind;
+    candidate.stream_candidates = j.value("stream_candidates", candidate.stream_candidates);
+    candidate.stream_pace = j.value("stream_pace", candidate.stream_pace);
+    if (!ValidStreamChoices(candidate.stream_candidates, candidate.stream_pace)) { candidate.stream_candidates = 5; candidate.stream_pace = "balanced"; }
     candidate.active_connection = j.value("active_connection", "");
+    candidate.text_ai_choice = j.value("text_ai_choice", "");
+    if (candidate.text_ai_choice != "own" && candidate.text_ai_choice != "service") candidate.text_ai_choice.clear();
+    candidate.connection_before_service = j.value("connection_before_service", "");
     candidate.gateway_enabled = j.value("gateway_enabled", true);
     if (j.contains("connections")) for (const auto& p : j.at("connections")) {
       candidate.connections.push_back({p.at("id"), p.at("name"), p.at("kind"), p.value("base_url", ""), p.value("model", ""), p.value("executable", ""), p.value("documentation_url", "")});
@@ -356,10 +463,16 @@ bool SaveSettings(const Settings& value, std::string* error) {
               {"next_plugin_modifiers", value.next_plugin_modifiers},
               {"base_url", value.base_url},
               {"model", value.model},
+              {"text_ai_choice", value.text_ai_choice},
+              {"connection_before_service", value.connection_before_service},
               {"ai_connector", value.ai_connector},
               {"codex_path", value.codex_path},
               {"codex_model", value.codex_model},
               {"chatgpt_model", value.chatgpt_model}, {"chatgpt_effort", value.chatgpt_effort},
+              {"claude_model", value.claude_model}, {"claude_effort", value.claude_effort},
+              {"polisher_connector", value.polisher_connector}, {"latex_connector", value.latex_connector},
+              {"reference_connector", value.reference_connector}, {"reference_style", value.reference_style}, {"morse_speed", value.morse_speed},
+              {"stream_connector", value.stream_connector}, {"stream_candidates", value.stream_candidates}, {"stream_pace", value.stream_pace},
               {"target_language", value.target_language}};
     j["connections"] = Json::array();
     for (const auto& p : value.connections) j["connections"].push_back({{"id",p.id},{"name",p.name},{"kind",p.kind},{"base_url",p.base_url},{"model",p.model},{"executable",p.executable},{"documentation_url",p.documentation_url}});
@@ -440,19 +553,35 @@ bool GenerateAPI(const Settings& config, const Generation& job,
 bool GenerateText(const Settings& config, const Generation& job,
                   const std::function<bool(const std::string&)>& chunk,
                   const std::function<bool()>& cancelled, std::string* error) {
+  return GenerateTextWith({}, config, job, chunk, cancelled, error);
+}
+bool GenerateTextWith(const TextGenerator& service_ai, const Settings& config, const Generation& job,
+                      const std::function<bool(const std::string&)>& chunk,
+                      const std::function<bool()>& cancelled, std::string* error) {
   std::string translated;
   auto receive = [&](const std::string& text) {
     if (!job.translation) return chunk(text);
     if (cancelled() || translated.size() + text.size() > Model::kLimit) return false;
     translated += text; return true;
   };
+  // A translation is shown once it is whole and put in order. Whoever has a
+  // `snapshot` would tell that instead, and nothing would arrive here.
+  Generation asked = job;
+  if (job.translation) asked.snapshot = {};
   const bool ok = [&] {
     if (job.translation && config.translation_provider == "local")
-      return GenerateLocalTranslation(config, job, receive, cancelled, error);
+      return GenerateLocalTranslation(config, asked, receive, cancelled, error);
+    if (AsksServiceAi(config)) {
+      if (service_ai) return service_ai(config, asked, receive, cancelled, error);
+      Fail(error, "请先在设置 > 账号中登录。");
+      return false;
+    }
     if (config.ai_connector == "codex-cli")
-      return GenerateCodex(config, job, receive, cancelled, error);
+      return GenerateCodex(config, asked, receive, cancelled, error);
+    if (config.ai_connector == kClaudeKind)
+      return GenerateClaude(config, asked, receive, cancelled, error);
     if (config.ai_connector == "openai-compatible")
-      return GenerateAPI(config, job, receive, cancelled, error);
+      return GenerateAPI(config, asked, receive, cancelled, error);
     Fail(error, "Unknown AI connector. Source retained.");
     return false;
   }();
@@ -525,7 +654,7 @@ bool GenerateWithKey(const Settings& config, const Generation& job,
                  {"messages",
                   Json::array({{{"role", "system"}, {"content", instruction}},
                                {{"role", "user"}, {"content", job.source}}})}};
-    auto data = body.dump();
+    auto data = job.request_body.empty() ? body.dump() : job.request_body;
     if (cancelled()) return false;
     if (!WinHttpSendRequest(request.get(), headers.c_str(),
                             static_cast<DWORD>(headers.size()), data.data(),

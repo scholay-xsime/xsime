@@ -63,7 +63,7 @@ final class KeyboardAppearancePanel extends ScrollView {
         for(int i=0;i<schemas.size();i++) { schemas.get(i).theme(theme); schemas.get(i).setSelected(schema.equals(new String[]{"rimes_pinyin","rimes_ziranma","rimes_wubi","lingxi_wubi","isaac2026"}[i])); }
         for(KeyButton key:actions) key.theme(theme);
         note.setTextColor(theme.palette(getContext()).ink);
-        note.setText("轻点宠物轮换皮肤与键盘配色；长按选择。当前："+theme.title+"。宠物图示为静态。");
+        note.setText("轻点宠物轮换皮肤与键盘配色；长按选择。当前："+theme.title+"。");
         for(int i=0;i<themes.size();i++) { KeyButton button=themes.get(i); button.theme(KeyboardTheme.ALL[i]); button.setSelected(KeyboardTheme.ALL[i]==theme); }
         petsTab.setSelected(petsPage); keysTab.setSelected(!petsPage);
         setBackgroundColor(theme.palette(getContext()).background);
@@ -74,6 +74,8 @@ final class KeyboardAppearancePanel extends ScrollView {
         String[] ids={"rimes_pinyin","rimes_ziranma","rimes_wubi","lingxi_wubi","isaac2026"},names={"拼音","自然码","五笔","犀术五笔","isaac2026"};
         for(int i=0;i<ids.length;i++) { final String id=ids[i]; KeyButton key=button(schemaRow,names[i],() -> choose.accept(id)); key.setContentDescription("中文方案 "+names[i]); schemas.add(key); }
     }
+    /** An action that is only there at times: hide the row it is in, which is its parent. */
+    KeyButton action(String title,String description,KeyboardIcon icon,Runnable perform) { action(title,description,perform); KeyButton button=actions.get(actions.size()-1); button.icon(icon,18,true); return button; }
     void action(String title,String description,Runnable perform) {
         LinearLayout column=(LinearLayout)getChildAt(0); KeyButton button=button(row(column,48),title,perform); button.setContentDescription(description);
         button.icon(description.equals("表情")?KeyboardIcon.SMILE:description.equals(getResources().getString(R.string.switch_keyboard))?KeyboardIcon.GLOBE

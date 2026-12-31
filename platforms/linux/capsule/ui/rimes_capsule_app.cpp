@@ -1,4 +1,5 @@
 #include "../../product_brand.hpp"
+#include "account_widgets.hpp"
 #include "background_jobs.hpp"
 #include "buffer_protocol.hpp"
 #include "capsule_click.hpp"
@@ -16,6 +17,7 @@
 #include "desktop.hpp"
 #include "official_catalog.hpp"
 #include "panel_window.hpp"
+#include "phone_sending.hpp"
 
 #include <gdk/gdk.h>
 #include <gtk/gtk.h>
@@ -43,8 +45,10 @@
 #include <cstring>
 #include <fstream>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -70,7 +74,9 @@ struct App {
     GtkWidget* history_menu = nullptr;
     std::string scrolled_selection;
     bool clear_armed = false, caret_visible = true;
-    guint clear_timer = 0, caret_timer = 0;
+    guint clear_timer = 0, caret_timer = 0, notice_timer = 0;
+    std::string notice;
+    std::unique_ptr<rimes::account::PhoneSending> phones;
     rimes::runtime::BackgroundJobs thumbnails;
     std::shared_ptr<std::atomic<bool>> alive = std::make_shared<std::atomic<bool>>(true);
     std::atomic<std::uint64_t> thumbnail_epoch{0};
@@ -81,6 +87,9 @@ struct App {
             g_source_remove(clear_timer);
         if (caret_timer)
             g_source_remove(caret_timer);
+        if (notice_timer)
+            g_source_remove(notice_timer);
+        phones.reset();
         alive->store(false);
         thumbnail_epoch.fetch_add(1);
         thumbnails.Shutdown();
@@ -111,6 +120,8 @@ struct App {
     std::vector<CardRow> card_rows;
     int last_press_index = -1;
     std::int64_t last_press_ms = -1;
+    std::string detail_content;
+    std::vector<GtkWidget*> detail_widgets;
     bool seen_copy_seq = false;
     gint64 detail_copy_until = 0;
     int detail_copy_index = -1;
@@ -218,12 +229,71 @@ void RebuildTabs(App* app) {
     gtk_widget_show_all(app->tab_box); gtk_widget_show_all(app->filter_box);
 }
 
+// For a while in the place of the hint, which every snapshot brings again.
+void Tell(App* app, const std::string& said) {
+    if (app->notice_timer)
+        g_source_remove(app->notice_timer);
+    app->notice = said;
+    gtk_label_set_text(GTK_LABEL(app->hint), said.c_str());
+    app->notice_timer = g_timeout_add_seconds(6, +[](gpointer raw) -> gboolean {
+        auto* self = static_cast<App*>(raw);
+        self->notice.clear();
+        self->notice_timer = 0;
+        gtk_label_set_text(GTK_LABEL(self->hint), self->snapshot.hint.c_str());
+        return G_SOURCE_REMOVE;
+    }, app);
+}
+// The whole text of a card, as the store has it. Nothing for a picture or files.
+std::optional<rimes::account::PhoneSending::Text> ReadCard(const rimes::capsule::Card& card) {
+    using namespace rimes::capsule;
+    std::optional<rimes::account::PhoneSending::Text> text;
+    rimes::plugins::PackageStore packages(rimes::runtime::UserRoot() / "plugins", rimes::plugins::OfficialCatalog(),
+                                          rimes::plugins::BundledPackages(), rimes::plugins::CompiledAdapters(), RIMES_PRODUCT_VERSION);
+    const auto grant = packages.Inspect(ModulePlugin(card.module));
+    if (!grant.enabled) return text;
+    packages.WithEnabledGrant(grant.id, grant.grant, [&] {
+        if (card.module == Module::Temporary) {
+            const auto archive = ClipboardHistoryStore(ClipboardHistoryStore::DefaultRoot()).Read(card.id, card.revision);
+            if (!archive) return;
+            const auto content = ProjectClipboard(*archive);
+            if (content.kind == "text" || content.kind == "link") text = {content.text, ""};
+        } else {
+            Record note;
+            std::string error;
+            if (ContentStore(ContentStore::DefaultRoot()).Get(card.id, &note, &error) == StoreStatus::Ok && note.kind == Kind::Note)
+                text = {note.content, note.title};
+        }
+    });
+    return text;
+}
+// 发送到手机 for a card with text. Passwords are never offered.
+GtkWidget* PhoneItem(App* app, const rimes::capsule::Card& card, std::function<void(const std::string&)> told) {
+    using rimes::capsule::Module;
+    if (!app->phones || !(card.module == Module::Notes || (card.module == Module::Temporary && card.filter == "text")) ||
+        card.kind == rimes::capsule::Kind::Password)
+        return nullptr;
+    return app->phones->MenuItem([app, card](rimes::account::PhoneSending::Give give) {
+        const auto life = app->alive;
+        std::thread([app, life, card, give = std::move(give)] {
+            std::optional<rimes::account::PhoneSending::Text> text;
+            try { text = ReadCard(card); } catch (const std::exception&) {} // then there is none
+            rimes::account::Later([app, life, give, text = std::move(text)] {
+                if (life->load()) give(app->snapshot.visible && !app->snapshot.password_field ? text : std::nullopt);
+            });
+        }).detach();
+    }, [told = std::move(told)](const std::string& said, bool) { told(said); });
+}
+
 void ShowHistoryMenu(App* app, int index) {
     if (app->snapshot.password_field || !app->snapshot.visible || index < 0 ||
         index >= static_cast<int>(app->snapshot.cards.size()))
         return;
     const auto card = app->snapshot.cards[index];
-    if (card.module != rimes::capsule::Module::Temporary && card.module != rimes::capsule::Module::Capture)
+    const bool is_note = card.module == rimes::capsule::Module::Notes && card.kind == rimes::capsule::Kind::Note;
+    if (card.module != rimes::capsule::Module::Temporary && card.module != rimes::capsule::Module::Capture && !is_note)
+        return;
+    auto* to_phone = PhoneItem(app, card, [app](const std::string& said) { Tell(app, said); });
+    if (is_note && !to_phone)
         return;
     if (app->history_menu)
         gtk_widget_destroy(app->history_menu);
@@ -237,6 +307,7 @@ void ShowHistoryMenu(App* app, int index) {
              {"复制", "copy"},
              {card.module == rimes::capsule::Module::Capture ? (card.favorite ? "已收藏到 Capsule" : "收藏到 Capsule") : (card.favorite ? "取消收藏" : "收藏"), "favorite"},
              {"删除", "remove"}}) {
+        if (is_note) break; // its own actions are in the big window
         auto* item = gtk_menu_item_new_with_label(action.first);
         if (card.module == rimes::capsule::Module::Capture && card.favorite && action.second != "copy")
             gtk_widget_set_sensitive(item, FALSE);
@@ -257,6 +328,8 @@ void ShowHistoryMenu(App* app, int index) {
             GConnectFlags(0));
         gtk_menu_shell_append(GTK_MENU_SHELL(menu), item);
     }
+    if (to_phone)
+        gtk_menu_shell_insert(GTK_MENU_SHELL(menu), to_phone, is_note ? 0 : 1);
     g_signal_connect(menu, "selection-done", G_CALLBACK(+[](GtkMenuShell* menu, gpointer) {
                          gtk_widget_destroy(GTK_WIDGET(menu));
                      }),
@@ -690,10 +763,45 @@ void ApplyCopiedText(App* app, const rimes::capsule::ClipboardWriteDecision& dec
 
 void LoadCss(const std::string& theme, GdkScreen* screen);
 
+// Everything the open note shows, apart from which row is chosen.
+std::string DetailContent(const App* app) {
+    const auto& state = app->snapshot;
+    if (!state.detail || !state.visible || state.password_field)
+        return "";
+    auto rows = rimes::desktop::Json::array();
+    for (const auto& row : state.detail_rows)
+        rows.push_back({row.type, row.label, row.value});
+    return rimes::desktop::Json{state.selected_id, state.detail_revision, state.selected_title,
+                                state.selected_preview, state.detail_notice, state.detail_offset,
+                                state.detail_headings, rows}
+        .dump();
+}
+
+// Choosing a row keeps its widget: a new one under the pointer would swallow
+// the second press of a double click.
+void ChooseDetailRow(App* app) {
+    for (std::size_t i = 0; i < app->detail_widgets.size(); ++i) {
+        auto* row = app->detail_widgets[i];
+        auto* style = gtk_widget_get_style_context(row);
+        if (app->snapshot.detail_offset + static_cast<int>(i) != app->snapshot.detail_selected) {
+            gtk_style_context_remove_class(style, "selected");
+            continue;
+        }
+        gtk_style_context_add_class(style, "selected");
+        GtkAllocation place{};
+        gtk_widget_get_allocation(row, &place);
+        auto* scroll = gtk_widget_get_ancestor(row, GTK_TYPE_SCROLLED_WINDOW);
+        gtk_adjustment_clamp_page(gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(scroll)),
+                                  place.y, place.y + place.height);
+    }
+}
+
 void RebuildDetail(App* app) {
     using namespace rimes::desktop;
     Clear(app->detail_box);
-    if (!app->snapshot.detail || !app->snapshot.visible || app->snapshot.password_field)
+    app->detail_widgets.clear();
+    app->detail_content = DetailContent(app);
+    if (app->detail_content.empty())
         return;
     const auto& state = app->snapshot;
     auto send = [app, id = state.selected_id, revision = state.detail_revision](const char* op,
@@ -770,6 +878,7 @@ void RebuildDetail(App* app) {
         }
         last_heading = heading;
         auto* event = Class(gtk_event_box_new(), "capsule-detail-row");
+        app->detail_widgets.push_back(event);
         gtk_widget_set_size_request(event, -1, 24);
         if (index == state.detail_selected) {
             Class(event, "selected");
@@ -855,17 +964,17 @@ void ResetClear(App* app) {
     gtk_widget_set_tooltip_text(app->clear_history, "连续点击两次，清空未收藏的历史");
 }
 void ApplySnapshot(App* app) {
+    if (app->phones && app->snapshot.visible) app->phones->Look();
     if(app->capture) app->capture->Apply(app->snapshot);
     if(app->capture_button) gtk_widget_set_visible(app->capture_button,
         !app->snapshot.password_field && std::find(app->snapshot.modules.begin(), app->snapshot.modules.end(), rimes::capsule::Module::Capture) != app->snapshot.modules.end());
     if (app->clipboard)
         app->clipboard->Apply(app->snapshot);
-    if (!app->snapshot.visible || app->snapshot.password_field ||
-        (app->snapshot.module != "temporary" && app->snapshot.module != "capture")) {
+    const bool has_clear = app->snapshot.module == "temporary" || app->snapshot.module == "capture";
+    if (!app->snapshot.visible || app->snapshot.password_field || !has_clear)
         ResetClear(app);
-        if (app->history_menu)
-            gtk_widget_destroy(app->history_menu);
-    }
+    if (app->history_menu && (!app->snapshot.visible || app->snapshot.password_field || (!has_clear && app->snapshot.module != "notes")))
+        gtk_widget_destroy(app->history_menu);
     const bool live = app->snapshot.visible && app->snapshot.armed &&
                       !app->snapshot.password_field && !app->snapshot.managing;
     auto* search_style = gtk_widget_get_style_context(app->search_shell);
@@ -901,7 +1010,7 @@ void ApplySnapshot(App* app) {
     }
     gtk_label_set_text(GTK_LABEL(app->count),
                        rimes::capsule::CountText(app->snapshot.count).c_str());
-    gtk_label_set_text(GTK_LABEL(app->hint), app->snapshot.hint.c_str());
+    gtk_label_set_text(GTK_LABEL(app->hint), app->snapshot.password_field || app->notice.empty() ? app->snapshot.hint.c_str() : app->notice.c_str());
     const auto query =
         app->snapshot.query.empty() ? std::string("直接输入以搜索") : app->snapshot.query;
     gtk_label_set_text(GTK_LABEL(app->query), query.c_str());
@@ -909,8 +1018,10 @@ void ApplySnapshot(App* app) {
     SyncCards(app);
     RequestThumbnails(app);
     gtk_widget_set_visible(app->clear_history, app->snapshot.module == "temporary");
-    if (app->snapshot.detail && app->seen_copy_seq &&
-        app->snapshot.copy_seq != app->handled_copy_seq && !app->snapshot.last_copied.empty()) {
+    const bool row_copied = app->snapshot.detail && app->seen_copy_seq &&
+                            app->snapshot.copy_seq != app->handled_copy_seq &&
+                            !app->snapshot.last_copied.empty();
+    if (row_copied) {
         app->detail_copy_index = app->snapshot.detail_selected;
         app->detail_copy_id = app->snapshot.selected_id;
         app->detail_copy_until = g_get_monotonic_time() + 1200000;
@@ -926,7 +1037,10 @@ void ApplySnapshot(App* app) {
             },
             app);
     }
-    RebuildDetail(app);
+    if (row_copied || DetailContent(app) != app->detail_content)
+        RebuildDetail(app);
+    else
+        ChooseDetailRow(app);
     const bool wayland = DisplayIsWayland();
     const bool have_wl_copy = wayland && !rimes::capsule::FindOnPath("wl-copy").empty();
     rimes::capsule::ClipboardApplyState copy_state{app->seen_copy_seq, app->handled_copy_seq};
@@ -1311,6 +1425,7 @@ void BuildUi(App* app) {
     gtk_widget_set_valign(close, GTK_ALIGN_CENTER);
     gtk_widget_set_can_focus(close, FALSE);
     gtk_widget_set_tooltip_text(close, "关闭 Capsule");
+    atk_object_set_name(gtk_widget_get_accessible(close), "关闭 Capsule");
     g_signal_connect(close, "clicked", G_CALLBACK(+[](GtkButton*, gpointer data) {
                          SendCommand(static_cast<App*>(data), R"({"v":1,"op":"close"})");
                      }),
@@ -1351,6 +1466,10 @@ void BuildUi(App* app) {
     app->manager = std::make_unique<rimes::capsule::ManagerWindow>([app](auto command) { SendCommand(app,command); },app->preview,
         [app](const rimes::capsule::Record& record) {if(app->clipboard) app->clipboard->CopyResource(record);},
         [app](const std::string& text) {if(app->clipboard) app->clipboard->CopyText(text);},[app] {if(app->capture) app->capture->Open();});
+    if (!app->preview) {
+        app->phones = std::make_unique<rimes::account::PhoneSending>(std::function<void()>{});
+        app->manager->OfferForCards([app](const auto& card, auto told) { return PhoneItem(app, card, std::move(told)); });
+    }
 }
 
 }  // namespace
@@ -1358,7 +1477,7 @@ void BuildUi(App* app) {
 int main(int argc, char** argv) {
     gtk_init(&argc, &argv);
     std::string socket_path = DefaultSocketPath();
-    bool resources_preview = false, capture_preview = false, password_preview = false;
+    bool sync_preview = false, resources_preview = false, capture_preview = false, password_preview = false;
     std::string capture_image, capture_kind="image";
     bool preview = false, manager_preview = false, detail_preview = false,
          clipboard_preview = false;
@@ -1382,6 +1501,8 @@ int main(int argc, char** argv) {
             preview = true; manager_preview = true; resources_preview = true;
         } else if (std::strcmp(argv[index], "--password-preview") == 0) {
             preview = true; manager_preview = true; password_preview = true;
+        } else if (std::strcmp(argv[index], "--sync-preview") == 0) {
+            preview = true; manager_preview = true; sync_preview = true;
         } else if (std::strcmp(argv[index], "--manager-preview") == 0) {
             preview = true; manager_preview = true;
         } else if (std::strcmp(argv[index], "--render") == 0 && index + 1 < argc) {
@@ -1451,6 +1572,12 @@ int main(int argc, char** argv) {
             card.title="公开测试账号";card.preview="仅供测试";card.filter="login";card.revision=std::string(64,'a');card.payload.clear();
             app.snapshot.cards={card};app.snapshot.module="passwords";app.snapshot.tab="password";app.snapshot.count=1;app.snapshot.selected_id=card.id;
             app.snapshot.hint="↩ UNLOCK DETAILS   ESC CLOSE · 密码不会自动上屏";
+        }
+        if (sync_preview) {
+            rimes::capsule::cloud::SyncStatus status;
+            status.phase = rimes::capsule::cloud::Phase::Synced;
+            status.configured = true; status.folder = "Capsule"; status.message = "已同步"; status.synced_at = 1767225600;
+            app.snapshot.sync = status;
         }
         if (resources_preview) {
             auto card=demo; card.kind=rimes::capsule::Kind::Pdf; card.module=rimes::capsule::Module::Resources;

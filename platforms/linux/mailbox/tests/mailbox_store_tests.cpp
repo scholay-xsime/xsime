@@ -3,9 +3,11 @@
 #include "mailbox_store.hpp"
 #include <cerrno>
 #include <chrono>
+#include <csignal>
 #include <fstream>
 #include <iostream>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 // Export must work on filesystems such as vfat/exFAT which reject hard links.
 // Interpose the unsupported operation while exercising real file publication.
@@ -203,6 +205,24 @@ int main(int argc, char** argv) {
                       fixture.value("images", Json::object())
                           .contains(file.path().filename().string()),
                   "cancelled publication orphaned attachment");
+        // Killed after the attachment was written and before the document was.
+        before = store.Read();
+        const auto attachments = [&] {
+            return std::distance(std::filesystem::directory_iterator(root / "images"), {});
+        };
+        const auto attachments_before = attachments();
+        const auto killed = fork();
+        if (!killed) {
+            Store(root, {}, [](const std::function<void()>&) {
+                kill(getpid(), SIGKILL);
+            }).Create(Source(), "killed PNG", "public attachment", "inbox", png);
+            _exit(1);
+        }
+        int ended = 0;
+        Check(waitpid(killed, &ended, 0) == killed && WIFSIGNALED(ended) &&
+                  attachments() > attachments_before,
+              "writer was not killed between attachment and document");
+        Check(Store(root).Read().document == before.document, "a killed writer damaged the store");
         auto image_thread =
             store.Create(Source(), "Linux 附件往返验证", "一张公开测试图片", "inbox", png);
         const std::string image_name = image_thread.at("messages")[0].at("imageFileName");

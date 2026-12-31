@@ -50,7 +50,7 @@ std::string SendReceipt(const Json& identity, const std::function<bool()>& curre
     struct stat info {};
     Need(!lstat(path.c_str(), &info) && S_ISSOCK(info.st_mode) && info.st_uid == geteuid() &&
              (info.st_mode & 0077) == 0,
-         "请先启动 Fcitx5 并启用学术海输入法");
+         "请先启动 Fcitx5 并启用犀术IME");
     const int socket_fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
     Need(socket_fd >= 0, "无法连接 Buffer");
     struct FD {

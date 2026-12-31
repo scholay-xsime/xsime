@@ -28,3 +28,6 @@ Needs iOS 26 and downloaded languages (Plugins > Buffer > Apple translation lang
 
 EXTERNAL SERVICES
 xsime.com (our server: account, AI gateway, storage of encrypted text and settings), Alibaba Cloud Model Studio (AI model), Apple Speech and Translation.
+
+TESTED ON
+iPhone 15 Pro (iOS 27.2.1) and the iPhone 17 Pro simulator (iOS 27.3).

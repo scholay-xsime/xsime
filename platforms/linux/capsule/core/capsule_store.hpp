@@ -63,7 +63,8 @@ public:
     StoreStatus ReadAttachment(std::string_view asset, std::string* bytes, std::string* error) const;
     StoreStatus Get(std::string_view id, Record* out, std::string* error) const;
     // An explicitly received note or PNG. Deduplication, independent asset
-    // publication and record creation share the Capsule writer lock.
+    // publication and record creation share the Capsule writer lock. Throws
+    // runtime::StorageBusy instead of waiting for it.
     StoreStatus SaveReceived(const std::string& title, const std::string& body,
                              const std::string& png, Record* out, bool* duplicate,
                              std::string* error,

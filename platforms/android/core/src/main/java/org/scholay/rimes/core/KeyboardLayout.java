@@ -7,7 +7,7 @@ import java.util.List;
 /** iOS cap geometry with separate, contiguous touch cells. Dimensions are in dp. */
 public final class KeyboardLayout {
     public enum Mode { QWERTY, NINE_KEY, NUMERIC, SYMBOLS, EMOJI }
-    public enum Action { TEXT, SHIFT, DELETE, RETURN, NUMBERS, SYMBOLS, LANGUAGE, EMOJI, SPACE, SPELLING, SEPARATOR, PUNCTUATION }
+    public enum Action { TEXT, SHIFT, DELETE, RETURN, NUMBERS, SYMBOLS, LANGUAGE, EMOJI, SPACE, RESET, PUNCTUATION, BUFFER }
     public static final String[] EMOJIS={"😀","😄","😂","🥹","😊","😍","😘","😎","🤔","😅",
             "😭","🥰","👍","🙏","❤️","🎉","🔥","✨","🌹","💪","👌","🤝","👏","💯","☀️","🌙","🍀","☕","🐱","🐶"};
     public static final class Key {
@@ -21,6 +21,10 @@ public final class KeyboardLayout {
             this.visualX=visualX; this.visualY=visualY; this.visualWidth=visualWidth; this.visualHeight=visualHeight;
         }
     }
+    /** Nine-key columns relative to one letter column: the side columns, and 123 and 中/英 beside Space. */
+    private static final float NINE_SIDE=0.85f,NINE_BOTTOM=0.6f;
+    /** Marks shown at once in the nine-key list of marks. */
+    public static final int VISIBLE_MARKS=4;
     private KeyboardLayout() {}
     public static int height(boolean landscape) { return landscape?143:206; }
     public static List<Key> keys(float width,boolean landscape,Mode mode) { return keys(width,landscape,mode,false); }
@@ -42,18 +46,23 @@ public final class KeyboardLayout {
             nine(result,Action.SYMBOLS,"",3,1,1,1,unit,row,capUnit,capHeight,gap,rowGap);
             nine(result,Action.RETURN,"",3,2,1,2,unit,row,capUnit,capHeight,gap,rowGap);
         } else if(mode==Mode.NINE_KEY) {
-            float unit=width/5,capUnit=(width-4*gap)/5;
-            nine(result,Action.SYMBOLS,"",0,0,1,1,unit,row,capUnit,capHeight,gap,rowGap);
-            nine(result,Action.PUNCTUATION,"",1,0,1,1,unit,row,capUnit,capHeight,gap,rowGap);
-            nine(result,Action.DELETE,"",4,0,1,1,unit,row,capUnit,capHeight,gap,rowGap);
-            nine(result,Action.SEPARATOR,"",4,1,1,1,unit,row,capUnit,capHeight,gap,rowGap);
-            nine(result,Action.SPELLING,"",0,1,1,2,unit,row,capUnit,capHeight,gap,rowGap);
-            nine(result,Action.RETURN,"",4,2,1,2,unit,row,capUnit,capHeight,gap,rowGap);
-            nine(result,Action.NUMBERS,"",0,3,1,1,unit,row,capUnit,capHeight,gap,rowGap);
-            nine(result,Action.LANGUAGE,"",1,3,1,1,unit,row,capUnit,capHeight,gap,rowGap);
-            nine(result,Action.SPACE,"",2,3,2,1,unit,row,capUnit,capHeight,gap,rowGap);
-            for(int digit=2;digit<=9;digit++) nine(result,Action.TEXT,String.valueOf(digit),
-                    (digit-1)%3+1,(digit-1)/3,1,1,unit,row,capUnit,capHeight,gap,rowGap);
+            // Proportions of the iPhone's NineKeyProportions (StandardKeyboardGeometry.swift):
+            // marks | 1 2 3 | delete
+            // marks | 4 5 6 | clear
+            // marks | 7 8 9 | return
+            // symbols | 123  space  language | return
+            float unit=(width-4*gap)/(3+2*NINE_SIDE),side=unit*NINE_SIDE,center=side+gap,right=width-side;
+            float bottom=unit*NINE_BOTTOM,span=3*unit+2*gap;
+            cell(result,Action.PUNCTUATION,"",0,0,side,3,width,row,capHeight,gap,rowGap);
+            cell(result,Action.SYMBOLS,"",0,3,side,1,width,row,capHeight,gap,rowGap);
+            cell(result,Action.DELETE,"",right,0,side,1,width,row,capHeight,gap,rowGap);
+            cell(result,Action.RESET,"",right,1,side,1,width,row,capHeight,gap,rowGap);
+            cell(result,Action.RETURN,"",right,2,side,2,width,row,capHeight,gap,rowGap);
+            cell(result,Action.NUMBERS,"",center,3,bottom,1,width,row,capHeight,gap,rowGap);
+            cell(result,Action.SPACE,"",center+bottom+gap,3,span-2*(bottom+gap),1,width,row,capHeight,gap,rowGap);
+            cell(result,Action.LANGUAGE,"",center+span-bottom,3,bottom,1,width,row,capHeight,gap,rowGap);
+            for(int digit=1;digit<=9;digit++) cell(result,Action.TEXT,String.valueOf(digit),
+                    center+(digit-1)%3*(unit+gap),(digit-1)/3,unit,1,width,row,capHeight,gap,rowGap);
         } else {
             float unit=width/10,capUnit=(width-9*gap)/10;
             if(mode==Mode.EMOJI) {
@@ -93,6 +102,12 @@ public final class KeyboardLayout {
             float capUnit,float capHeight,float gap,float rowGap) {
         add(keys,Action.TEXT,text,column*unit,r*row,unit,row,
                 column*(capUnit+gap),r*(capHeight+rowGap),capUnit,capHeight);
+    }
+    /** A cap of any width; its touch cell reaches half-way to the neighbours and to the keyboard's edges. */
+    private static void cell(List<Key> keys,Action action,String text,float capX,int r,float capWidth,int rows,
+            float width,float row,float capHeight,float gap,float rowGap) {
+        float left=capX<=0.01f?0:capX-gap/2,right=capX+capWidth>=width-0.01f?width:capX+capWidth+gap/2;
+        add(keys,action,text,left,r*row,right-left,rows*row,capX,r*(capHeight+rowGap),capWidth,rows*capHeight+(rows-1)*rowGap);
     }
     private static void nine(List<Key> keys,Action action,String text,int c,int r,int columns,int rows,
             float unit,float row,float capUnit,float capHeight,float gap,float rowGap) {

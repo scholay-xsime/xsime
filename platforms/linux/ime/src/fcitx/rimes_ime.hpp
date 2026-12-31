@@ -23,6 +23,7 @@
 #include "configuration.hpp"
 #include "local_translation.hpp"
 #include "ai_api.hpp"
+#include "ai_plugins.hpp"
 #include "codex_channel.hpp"
 #include "codex_image_jobs.hpp"
 #include "claude_channel.hpp"
@@ -33,6 +34,7 @@
 
 namespace fcitx {
 class ChordService;
+class LexiconService;
 class MetricsService;
 class PracticeService;
 
@@ -103,6 +105,7 @@ private:
     std::unique_ptr<ChordService> chord_;
     std::unique_ptr<MetricsService> metrics_;
     std::unique_ptr<PracticeService> practice_;
+    std::unique_ptr<LexiconService> lexicon_;
     std::unique_ptr<rimes::mailbox::GatewayServer> gateway_;
     std::unique_ptr<HandlerTableEntry<EventHandler>> destroy_watch_;
     std::unique_ptr<HandlerTableEntry<EventHandler>> capability_watch_;
@@ -124,6 +127,7 @@ private:
     rimes::runtime::AIWorker ai_worker_;
     rimes::runtime::CodexWorker codex_worker_;
     rimes::runtime::ClaudeWorker claude_worker_;
+    rimes::runtime::PluginWorker plugin_worker_;
     rimes::mailbox::CodexImageJobs codex_images_;
     std::unique_ptr<EventSourceTime> image_progress_timer_;
     std::string notified_image_;

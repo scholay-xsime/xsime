@@ -20,6 +20,9 @@ public:
     bool locked = false, sleeping = false, active = true, saverActive = false;
     bool deferSaver = false;
     bool aliases = false;
+    // Answer GetActive on org.freedesktop.ScreenSaver with this error.
+    std::string saverError;
+    unsigned saverErrors = 0;
     unsigned reads = 0;
     std::unique_ptr<fcitx::dbus::Message> deferred;
     std::vector<std::unique_ptr<fcitx::dbus::Slot>> objects;
@@ -42,6 +45,9 @@ public:
                     const auto expected = msg.path() == "/org/gnome/ScreenSaver" ? "org.gnome.ScreenSaver" : saver;
                     if (msg.interface() != expected) {
                         msg.createError("org.freedesktop.DBus.Error.UnknownMethod", "wrong fixture interface").send(); return true;
+                    }
+                    if (!saverError.empty() && msg.path() == saverPath) {
+                        ++saverErrors; msg.createError(saverError.c_str(), "fixture").send(); return true;
                     }
                     ++reads;
                     if (deferSaver) { deferred = std::make_unique<fcitx::dbus::Message>(std::move(reply)); return true; }
@@ -67,6 +73,9 @@ public:
             Signal("/ScreenSaver", saver, "ActiveChanged", value);
         }
     }
+    void LoginLock() {
+        auto signal = bus.createSignal(path, sessionInterface, "Lock"); signal.send(); bus.flush();
+    }
     void Sleep(bool value) { sleeping = value; Signal(manager, "org.freedesktop.login1.Manager", "PrepareForSleep", value); }
     void Property(const char* name, bool value) {
         Properties({{name, value}});
@@ -80,5 +89,32 @@ public:
             values.emplace_back(name, fcitx::dbus::Variant(value));
         }
         signal << std::string(sessionInterface) << values << std::vector<std::string>{}; signal.send(); bus.flush();
+    }
+};
+
+// cinnamon-screensaver: a session service of its own that leaves the bus when
+// idle and never touches logind's LockedHint.
+class CinnamonSaverFixture {
+public:
+    static constexpr auto name = "org.cinnamon.ScreenSaver";
+    static constexpr auto path = "/org/cinnamon/ScreenSaver";
+    fcitx::dbus::Bus bus{fcitx::dbus::BusType::Session};
+    bool active = false, silent = false;
+    unsigned reads = 0;
+    std::unique_ptr<fcitx::dbus::Slot> object;
+    explicit CinnamonSaverFixture(fcitx::EventLoop& loop) {
+        bus.attachEventLoop(&loop);
+        object = bus.addObject(path, [this](fcitx::dbus::Message& msg) {
+            if (msg.interface() != name || msg.member() != "GetActive") return false;
+            ++reads;
+            if (silent) { msg.createError("org.freedesktop.DBus.Error.NoReply", "fixture").send(); return true; }
+            auto reply = msg.createReply(); reply << active; reply.send(); return true;
+        });
+    }
+    void Start() { if (!bus.requestName(name, fcitx::dbus::RequestNameFlag::None)) throw std::runtime_error("cinnamon name unavailable"); }
+    void Exit() { bus.releaseName(name); bus.flush(); }
+    void Active(bool value) {
+        active = value;
+        auto signal = bus.createSignal(path, name, "ActiveChanged"); signal << value; signal.send(); bus.flush();
     }
 };

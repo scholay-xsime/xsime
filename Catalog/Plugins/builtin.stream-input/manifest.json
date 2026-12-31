@@ -22,7 +22,15 @@
   "nameZH": "意识流输入",
   "notice": "RIMES Official Plugins\nCopyright 2026 scholay\n\nCore maintainer / 核心维护者: 学术海\nMaintainer homepage: https://pm.scholay.com\nPlugin repository: https://github.com/scholay/rimes-plugins\nHost project: https://github.com/scholay/rimes\n\nThis repository is maintained for official free plugins for RIMES.\nRIMES provides Chinese text input using the Rime Input Method Engine (librime).\nRime / librime: https://github.com/rime/librime\n\nThe Rime reference identifies the host platform's input engine. Individual\nplugins have their own component dependencies and attribution records.\nSee THIRD_PARTY_NOTICES.md and individual plugin documentation.\n",
   "platforms": {
+    "linux": {
+      "distribution": "bundled",
+      "legacyID": "builtin.stream-input"
+    },
     "macos": {
+      "distribution": "bundled",
+      "legacyID": "builtin.stream-input"
+    },
+    "windows": {
       "distribution": "bundled",
       "legacyID": "builtin.stream-input"
     }
@@ -32,5 +40,5 @@
   "sdkVersion": 1,
   "summaryEN": "Stream of Consciousness Input official plugin; user data remains owned by the RIMES host.",
   "summaryZH": "连续输入全拼，由本地 Rime + Octagram 模块低延迟解码，复杂输入再回退到独立 AI 渠道，并给出 1–5 个完整候选。",
-  "version": "1.4.0"
+  "version": "1.5.0"
 }

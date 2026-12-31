@@ -1,4 +1,5 @@
 #include "configuration.hpp"
+#include "built_in_ai.hpp"
 #include "native_buffer_metrics.hpp"
 #include "shortcuts.hpp"
 #include <algorithm>
@@ -9,6 +10,7 @@
 
 namespace rimes::runtime {
 namespace {
+constexpr char kBeforeBuiltInAI[] = "before-built-in-ai.json";
 bool Identity(const std::string &id) {
   return id.size() == 32 &&
          id.find_first_not_of("0123456789abcdef") == std::string::npos;
@@ -93,12 +95,58 @@ std::vector<Field> PluginFields(std::string_view id) {
                     {"high", "high"},
                     {"xhigh", "xhigh"},
                     {"max", "max"}})};
+  const auto connector = [](const char* initial) {
+    return Choice("connector", "AI 连接器", initial,
+                  {{"codex-cli", "ChatGPT"},
+                   {"claude-code-cli", "Claude"},
+                   {"openai-compatible", "AI API"}});
+  };
+  if (id == "builtin.polisher" || id == "builtin.latex")
+    return {connector("codex-cli")};
+  if (id == "builtin.scholay")
+    return {{"minicodAPIKey", "Minicod API Key", "用于向 minicod.com 检索论文；留空保持不变。",
+             FieldKind::Secret, "", {}, 0, 67},
+            connector("codex-cli"),
+            Choice("citationStyle", "引用格式", "gbt7714",
+                   {{"gbt7714", "GB/T 7714"},
+                    {"apa7", "APA 7"},
+                    {"mla9", "MLA 9"},
+                    {"chicago-author-date", "Chicago A-D"},
+                    {"vancouver", "Vancouver"},
+                    {"ieee", "IEEE"}})};
+  if (id == "builtin.morse")
+    return {Choice("timing", "速度", "standard",
+                   {{"slow", "慢"}, {"standard", "标准"}, {"fast", "快"}})};
+  if (id == "builtin.lexicon-review") {
+    const Field off{"", "", "", FieldKind::Toggle, false, {}};
+    const auto toggle = [&](const char *name, const char *title, bool initial) {
+      auto field = off;
+      field.id = name;
+      field.title = title;
+      field.default_value = initial;
+      return field;
+    };
+    return {toggle("recordsDaily", "每天自动记录", false),
+            toggle("scoringEnabled", "评分初筛", false),
+            Choice("scoringConnector", "AI 连接器", "codex-cli",
+                   {{"codex-cli", "ChatGPT"},
+                    {"claude-code-cli", "Claude"},
+                    {"openai-compatible", "AI API"}}),
+            Choice("scoringModel", "模型", "gpt-6-luna",
+                   {{"gpt-6-luna", "GPT-6 Luna"},
+                    {"gpt-5.6-luna", "GPT-5.6 Luna"},
+                    {"gpt-6-sol", "GPT-6 Sol"}}),
+            Choice("scoringClaudeModel", "模型", "haiku",
+                   {{"haiku", "Haiku"}, {"sonnet", "Sonnet"}, {"opus", "Opus"}}),
+            {"scoringBatchSize", "每批", "", FieldKind::Number, 200, {}, 100, 300},
+            {"scoringRoundLimit", "每轮最多", "", FieldKind::Number, 600, {}, 200, 2000},
+            toggle("scoringExcludesDigits", "含数字的词留在本机", true),
+            toggle("scoringExcludesLatin", "含英文字母的词留在本机", true),
+            toggle("scoringExcludesLong", "超过 8 个字的词留在本机", true)};
+  }
   if (id == "builtin.stream-input")
     return {
-        Choice("connector", "AI 连接器", "openai-compatible",
-               {{"openai-compatible", "AI API"},
-                {"codex-cli", "ChatGPT"},
-                {"claude-code-cli", "Claude"}}),
+        connector("openai-compatible"),
         {"candidateCount",
          "候选数量",
          "显示 1–5 个候选。",
@@ -398,8 +446,18 @@ bool ConfigurationStore::Save(
       provider["revision"] = old_revision;
   }
   for (auto it = next.at("plugins").begin(); it != next.at("plugins").end();
-       ++it)
+       ++it) {
+    // The other fields of a plug-in are saved with their defaults. Whom it asks
+    // is not: a choice nobody made is not to look like one.
+    const auto *asked = ConnectorField(it.key());
+    const bool is_left = asked && !it.value().contains(asked);
     it.value() = NormalizePlugin(it.key(), it.value());
+    if (!asked)
+      continue;
+    const auto was = current.at("plugins").value(it.key(), Json::object());
+    if (is_left || (!was.contains(asked) && it.value().at(asked) == FieldDefaults(PluginFields(it.key())).at(asked)))
+      it.value().erase(asked);
+  }
   Validate(next);
   for (const auto &[id, secret] : changes) {
     Require(Plain(secret, 8192));
@@ -425,8 +483,13 @@ bool ConfigurationStore::Save(
           provider["revision"] = revision + 1;
       }
   }
+  const auto before = BeforeBuiltInAI(), now = runtime::BeforeBuiltInAI(current, next, before);
+  if (!now.is_null() && now != before)
+    files_.Write(kBeforeBuiltInAI, now.dump());
   next["revision"] = RandomID();
   files_.Write("preferences.json", next.dump());
+  if (now.is_null() && !before.is_null())
+    files_.Remove(kBeforeBuiltInAI);
   // Retired credentials are removed only after the new references commit.
   // An interrupted save can leave an unreachable private blob, never cause
   // a published preference to point at a deleted or partially written key.
@@ -451,6 +514,11 @@ bool ConfigurationStore::Save(
   }
   return cleaned;
 }
+Json ConfigurationStore::BeforeBuiltInAI() const {
+  const auto bytes = files_.Read(kBeforeBuiltInAI, 65536);
+  auto value = bytes ? Json::parse(*bytes, nullptr, false) : Json();
+  return value.is_object() ? value : Json();
+}
 Json ConfigurationStore::Plugin(std::string_view id) const {
   const auto value = Load();
   return NormalizePlugin(
@@ -465,12 +533,24 @@ RequestConfiguration ConfigurationStore::Freeze(std::string_view id) const {
           id, value.at("plugins").value(std::string(id), Json::object())),
       Json::object(),
       {}};
+  for (const auto &field : PluginFields(id))
+    if (field.kind == FieldKind::Secret)
+      result.secrets[field.id] = PluginSecret(id, field.id);
+  if (result.plugin.contains("connector")) {
+    result.connector = result.plugin.at("connector");
+    const auto owner = "builtin." + result.connector;
+    result.connector_plugin = NormalizePlugin(
+        owner, value.at("plugins").value(owner, Json::object()));
+  }
   const bool needs_api = id == "builtin.openai-compatible" ||
-                         (id == "builtin.stream-input" &&
-                          result.plugin.at("connector") == "openai-compatible");
+                         result.connector == "openai-compatible";
+  // What 意识流输入 sends goes out while it is typed, and that is not for 犀术AI.
+  const auto asked = id == "builtin.stream-input" && AsksBuiltInAI(value)
+                         ? OwnProvider(value, BeforeBuiltInAI())
+                         : value.at("activeProvider").get<std::string>();
   if (needs_api)
     for (const auto &provider : value.at("providers"))
-      if (provider.at("id") == value.at("activeProvider")) {
+      if (provider.at("id") == asked) {
         result.provider = provider;
         if (provider.contains("credential")) {
           const auto bytes = credentials_.Read(
@@ -483,6 +563,20 @@ RequestConfiguration ConfigurationStore::Freeze(std::string_view id) const {
         result.provider.erase("credential");
       }
   return result;
+}
+std::string ConfigurationStore::PluginSecret(std::string_view id, std::string_view field) const {
+    const auto bytes = credentials_.Read("plugin." + std::string(id) + "." + std::string(field), 8192);
+    Require(!bytes || Plain(*bytes, 8192));
+    return bytes.value_or("");
+}
+void ConfigurationStore::SavePluginSecret(std::string_view id, std::string_view field, std::string_view value) const {
+    const auto fields = PluginFields(id);
+    const auto known = std::find_if(fields.begin(), fields.end(), [&](const Field& f) {
+        return f.id == field && f.kind == FieldKind::Secret; });
+    Require(known != fields.end() && Plain(std::string(value), static_cast<std::size_t>(known->maximum)));
+    const auto name = "plugin." + std::string(id) + "." + std::string(field);
+    if (value.empty()) credentials_.Remove(name);
+    else credentials_.Write(name, value);
 }
 // Linux currently stores one text model per profile. Both UUIDs identify that
 // stable slot; profile revision changes on edits/credential rotation, not on

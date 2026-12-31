@@ -160,6 +160,7 @@ public:
             if (healthy_ && api_ != nullptr) {
                 return true;
             }
+            if (dictionary_work_) return false;
             if (external_pending_) {
                 if (!deployment_.Poll()) return false;
                 external_pending_ = false;
@@ -210,6 +211,49 @@ public:
         } catch (...) {
             SetError(error, "exception while running librime maintenance");
             return false;
+        }
+    }
+
+    bool BeginDictionaryWork(std::string* error) noexcept {
+        try {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (!healthy_ || api_ == nullptr || !sessions_.empty()) {
+                SetError(error, "dictionary work requires a ready engine without sessions");
+                return false;
+            }
+            healthy_ = false;
+            deploying_ = dictionary_work_ = true;
+            return true;
+        } catch (...) {
+            SetError(error, "exception while closing user dictionaries");
+            return false;
+        }
+    }
+
+    bool EndDictionaryWork(std::string* error) noexcept {
+        try {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (!dictionary_work_) return healthy_;
+            if (!FinishReadyLocked(error)) {
+                if (initialized_) api_->finalize();
+                initialized_ = false;
+                InitializeRuntimeLocked();
+                if (!FinishReadyLocked(error)) return false;
+            }
+            dictionary_work_ = false;
+            return true;
+        } catch (...) {
+            SetError(error, "exception while reopening user dictionaries");
+            return false;
+        }
+    }
+
+    int UserLockDescriptor() const noexcept {
+        try {
+            std::lock_guard<std::mutex> lock(mutex_);
+            return api_ == nullptr ? -1 : user_lock_.Descriptor();
+        } catch (...) {
+            return -1;
         }
     }
 
@@ -292,6 +336,16 @@ public:
             return true;
         } catch (...) {
             SetError(error, "exception while setting a rime option");
+            return false;
+        }
+    }
+
+    bool Option(SessionId session, std::string_view option) const noexcept {
+        try {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (!HasSessionLocked(session, nullptr) || api_->get_option == nullptr) return false;
+            return api_->get_option(session, std::string(option).c_str()) != 0;
+        } catch (...) {
             return false;
         }
     }
@@ -510,6 +564,7 @@ private:
             // leaving a thread accessing a destroyed engine. Runtime and worker
             // never open the user dictionaries at the same time.
             healthy_ = false;
+            dictionary_work_ = false;
             if (initialized_) {
                 api_->finalize();
                 initialized_ = false;
@@ -733,6 +788,7 @@ private:
 
     void StopLocked() noexcept {
         healthy_ = false;
+        dictionary_work_ = false;
         deployment_.Stop();
         external_pending_ = false;
         if (api_ != nullptr) {
@@ -762,6 +818,7 @@ private:
     bool initialized_ = false;
     bool healthy_ = false;
     bool deploying_ = false;
+    bool dictionary_work_ = false;
     bool watch_stop_ = false;
     bool external_pending_ = false;
     bool worker_notified_ = false;
@@ -811,6 +868,16 @@ bool RimeEngine::StartBackgroundMaintenance(bool full_check,
     return impl_->StartBackgroundMaintenance(full_check, error);
 }
 
+bool RimeEngine::BeginDictionaryWork(std::string* error) noexcept {
+    return impl_->BeginDictionaryWork(error);
+}
+
+bool RimeEngine::EndDictionaryWork(std::string* error) noexcept {
+    return impl_->EndDictionaryWork(error);
+}
+
+int RimeEngine::UserLockDescriptor() const noexcept { return impl_->UserLockDescriptor(); }
+
 RimeEngine::SessionId RimeEngine::CreateSession(std::string* error) noexcept {
     return impl_->CreateSession(error);
 }
@@ -840,6 +907,10 @@ std::map<std::string, bool> RimeEngine::InputOptions(SessionId session, const st
 
 bool RimeEngine::SchemaSpaceChord(std::string_view schema_id) noexcept {
     return impl_->SchemaSpaceChord(schema_id);
+}
+
+bool RimeEngine::Option(SessionId session, std::string_view option) const noexcept {
+    return impl_->Option(session, option);
 }
 
 bool RimeEngine::ProcessKey(SessionId session,

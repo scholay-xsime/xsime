@@ -38,9 +38,10 @@ public:
     const char* frontend() const override { return "delivery-fixture"; }
     std::vector<std::string> commits;
     bool reject_commit = false;
+    std::string refuse; // one text which this application does not take
 private:
     void commitStringImpl(const std::string& text) override {
-        if (reject_commit) throw std::runtime_error("fixture rejected commit");
+        if (reject_commit || (!refuse.empty() && text == refuse)) throw std::runtime_error("fixture rejected commit");
         commits.push_back(text);
     }
     void deleteSurroundingTextImpl(int, unsigned int) override {}
@@ -229,8 +230,24 @@ int main() {
                                       switching_im ? "input-method switch left a lost Return key-up armed"
                                                    : "focus loss left a lost Return key-up armed");
                             }
-                            std::cout << "Buffer delivery host: ready-result Return, commit conflict, split UTF-8 blocks, held ready prefix, late tail, stopped hold, drag ownership and lost Return key-up passed\n";
-                            instance.exit();
+                            // The Default Buffer: what was taken is not sent twice, what was
+                            // refused stays, by hand and by auto-send.
+                            client->commits.clear(); client->refuse = "二";
+                            prepare(); Check(host->SelectPlugin(""), "refusal default selection");
+                            host->model().append("一", Origin::Rime); host->model().append("二", Origin::Rime);
+                            Check(host->SendAll() && client->commits == std::vector<std::string>{"一"} &&
+                                  host->model().staged_text() == "二", "a refused block was lost, or a taken one kept");
+                            Check(!host->SendNext() && host->model().staged_text() == "二", "a refused block was consumed");
+                            host->ConfigureAutoSend(true, 1);
+                            after(1600, [&] {
+                                Check(client->commits.size() == 1 && host->model().staged_text() == "二", "auto-send lost a refused block");
+                                client->refuse.clear();
+                                after(1600, [&] {
+                                    Check(client->commits == std::vector<std::string>{"一", "二"} && host->model().empty(), "auto-send stopped after a refusal");
+                                    std::cout << "Buffer delivery host: ready-result Return, commit conflict, split UTF-8 blocks, held ready prefix, late tail, stopped hold, drag ownership, lost Return key-up and refused Default blocks passed\n";
+                                    instance.exit();
+                                });
+                            });
                         });
                     });
                 });

@@ -34,6 +34,23 @@ bool RunCodexControl(const std::filesystem::path& executable,
     const std::vector<std::wstring>& arguments, const std::function<bool()>& cancelled,
     std::string* error, unsigned timeout_ms = 10000,
     const std::function<void(std::string_view)>& output = {});
+// Shared by the connectors that drive an official command line program.
+std::wstring ProcessEnvironment(const wchar_t* name);
+std::vector<std::filesystem::path> SearchDirectories();
+bool ValidConnectorExecutable(const std::filesystem::path& path);
+struct ConnectorWorkspace {
+  std::filesystem::path path;
+  explicit ConnectorWorkspace(const wchar_t* prefix);
+  ~ConnectorWorkspace();
+  ConnectorWorkspace(const ConnectorWorkspace&) = delete;
+  ConnectorWorkspace& operator=(const ConnectorWorkspace&) = delete;
+};
+// Isolated pipes, environment and process tree; `feed` reads the output and
+// ends the process by returning false.
+bool RunConnectorProcess(const std::filesystem::path& executable,
+    const std::vector<std::wstring>& arguments, const std::filesystem::path& workspace,
+    const std::string& input, const std::function<bool(std::string_view)>& feed,
+    const std::function<bool()>& cancelled, std::string* error, unsigned timeout_ms);
 bool GenerateCodex(const Settings&, const Generation&,
                    const std::function<bool(const std::string&)>&,
                    const std::function<bool()>&, std::string*);

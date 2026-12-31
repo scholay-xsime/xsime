@@ -55,8 +55,7 @@ and [release lifecycle](../../../docs/platforms/linux/release-lifecycle.md).
 Open **XSIME 设置** from the application menu or Fcitx's XSIME configuration,
 or run `rimes-settings`. The settings host provides official plugin management,
 declarative plugin forms, API provider configuration, theme previews and Buffer
-preferences. Unported module pages remain explicitly unavailable while their
-tasks are in progress; a catalog card does not imply Linux runtime support.
+preferences. Settings lists only plug-ins that work on Linux.
 
 Configuration lives under `$XDG_DATA_HOME/rimes/configuration`: `preferences.json`
 holds ordinary fields and opaque credential references, while `credentials/`

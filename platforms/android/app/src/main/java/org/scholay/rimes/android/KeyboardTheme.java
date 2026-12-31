@@ -3,7 +3,7 @@ package org.scholay.rimes.android;
 import android.content.res.Configuration;
 import android.content.Context;
 
-/** Palette values mirror iOS Support/KeyboardTheme.swift; no image assets or animation runtime. */
+/** Palette values mirror iOS Support/KeyboardTheme.swift. */
 final class KeyboardTheme {
     static final KeyboardTheme[] ALL={
         new KeyboardTheme("apple","原生","◐",0xFFD1D3D9,0xFFFFFFFF,0xFFABB0BA,0xFF007AFF,0xFF1F1F1F,0xFF6E6E6E,0xFF404040,0xFF0A84FF),
@@ -34,10 +34,12 @@ final class KeyboardTheme {
     }
     static KeyboardTheme named(String id) { for(KeyboardTheme theme:ALL) if(theme.id.equals(id)) return theme; return ALL[0]; }
     /** The pet and its keyboard palette are one choice, in the chooser's order. */
-    static KeyboardTheme next(String id) {
-        KeyboardTheme current=named(id);
-        for(int i=0;i<ALL.length;i++) if(ALL[i]==current) return ALL[(i+1)%ALL.length];
-        return ALL[0];
+    static KeyboardTheme next(String id) { return next(id,java.util.Collections.emptySet()); }
+    /** Only the pets in the rotation take their turn; an empty rotation means all of them. */
+    static KeyboardTheme next(String id,java.util.Set<String> rotation) {
+        int at=0; for(int i=0;i<ALL.length;i++) if(ALL[i]==named(id)) at=i;
+        for(int i=1;i<=ALL.length;i++) { KeyboardTheme theme=ALL[(at+i)%ALL.length]; if(rotation.isEmpty() || rotation.contains(theme.id)) return theme; }
+        return ALL[(at+1)%ALL.length];
     }
     Palette palette(Context context) {
         boolean dark=(context.getResources().getConfiguration().uiMode&Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;

@@ -25,9 +25,9 @@ int main(int argc, char** argv) {
         else if (action.empty()) action = arg;
         else action = "--help";
     }
-    if (action != "buffer" && action != "capsule" && action != "mailbox" && action != "settings" &&
+    if (action != "buffer" && action != "capsule" && action != "mailbox" && action != "music" && action != "settings" &&
         action != "--status" && action != "--retry") {
-        std::cout << "Usage: rimes-launch [--dialog] {buffer|capsule|mailbox|settings|--status|--retry}\n";
+        std::cout << "Usage: rimes-launch [--dialog] {buffer|capsule|mailbox|music|settings|--status|--retry}\n";
         return action == "--help" ? 0 : 2;
     }
     auto response = Call("GetStatus");

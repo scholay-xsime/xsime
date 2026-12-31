@@ -262,4 +262,28 @@ UserLexiconResult UserLexiconService::Export(UserLexiconKind kind, const std::fi
   AtomicExport(destination, annotated);
   return {kind, content.entries, destination, true, content.snapshot};
 }
+std::string UserLexiconService::ExportText(UserLexiconKind kind) {
+  std::lock_guard lock(mutex_);
+  PrivateDirectory(root_);
+  Temporary temporary{root_ / (L".lexicon-" + Unique() + L".tsv")};
+  WriteNew(temporary.path, "");
+  std::string error;
+  if (backend_.export_data(UserLexiconDictionary(kind), temporary.path, &error) < 0)
+    throw std::runtime_error(error.empty() ? "Rime 未能导出学习词库。" : error);
+  return Read(temporary.path);
+}
+void UserLexiconService::ImportText(UserLexiconKind kind, const std::string& text) {
+  std::lock_guard lock(mutex_);
+  PrivateDirectory(root_);
+  Temporary temporary{root_ / (L".lexicon-" + Unique() + L".tsv")};
+  WriteNew(temporary.path, text);
+  std::string error;
+  if (backend_.import_data(UserLexiconDictionary(kind), temporary.path, &error) < 0)
+    throw std::runtime_error(error.empty() ? "Rime 未能导入学习词库。" : error);
+}
+std::string ReadPrivateFile(const std::filesystem::path& path) { return Read(path); }
+void WritePrivateFile(const std::filesystem::path& path, const std::string& text) {
+  PrivateDirectory(path.parent_path());
+  AtomicExport(path, text);
+}
 }  // namespace rimes::windows::workbench

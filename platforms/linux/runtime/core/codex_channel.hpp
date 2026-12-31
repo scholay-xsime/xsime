@@ -35,7 +35,9 @@ struct CodexRequest {
 };
 bool SafeCodexAuthorizationURL(const std::string& url);
 std::filesystem::path LocateCodex();
-bool HasCodexCredential(const std::filesystem::path& root);
+// Whether there is a ChatGPT sign-in, or nothing when that cannot be read.
+std::optional<bool> CodexCredential(const std::filesystem::path& root);
+inline bool HasCodexCredential(const std::filesystem::path& root) { return CodexCredential(root).value_or(false); }
 Json CodexContract();
 std::vector<std::string> CodexArguments(const std::filesystem::path& workspace, bool image);
 std::map<std::string, std::string> CodexEnvironment(const std::filesystem::path& executable,

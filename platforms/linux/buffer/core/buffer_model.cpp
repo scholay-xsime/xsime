@@ -47,6 +47,8 @@ std::string OriginTag(Origin origin) {
             return "local";
         case Origin::Mailbox:
             return "mailbox";
+        case Origin::Conversation:
+            return "conversation";
     }
     return "rime";
 }
@@ -64,6 +66,7 @@ bool ParseOrigin(std::string_view tag, Origin* origin) {
         return true;
     }
     if (tag == "mailbox") { *origin = Origin::Mailbox; return true; }
+    if (tag == "conversation") { *origin = Origin::Conversation; return true; }
     if (tag == "local") {
         *origin = Origin::Local;
         return true;
@@ -392,12 +395,12 @@ bool BufferModel::insert_pasted_text(std::string_view text, Origin origin) {
     return true;
 }
 
-bool BufferModel::stage_mailbox(std::string_view text) {
+bool BufferModel::stage_mailbox(std::string_view text, Origin origin) {
     if (secure_ || password_field_ || text.empty() || text.size() > kMaxBlockBytes || text.find('\0') != text.npos) return false;
     const auto segments = SplitSegments(text);
     if (segments.empty() || segments.size() + blocks_.size() > kMaxBlocks) return false;
     std::vector<Block> incoming;
-    for (const auto& text : segments) incoming.push_back({NewBlockId(), text, Origin::Mailbox, UnixTimeMs()});
+    for (const auto& text : segments) incoming.push_back({NewBlockId(), text, origin, UnixTimeMs()});
     // Reserve before changing any existing content or routing state.
     blocks_.reserve(blocks_.size() + incoming.size());
     pause_capture_preserving_content(); clear_selection(); finish_direct_run();

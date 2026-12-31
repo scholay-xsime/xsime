@@ -1,10 +1,12 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 
 #include "capsule_model.hpp"
+#include "cloud_status.hpp"
 
 namespace rimes::capsule {
 
@@ -34,6 +36,9 @@ enum class CommandOp {
     Favorite,
     Remove,
     ClearHistory,
+    SyncNow,
+    SyncFolder,
+    SyncOff,
     Unknown,
 };
 
@@ -82,6 +87,7 @@ struct Snapshot {
     int detail_selected = -1, detail_offset = 0, detail_count = 0;
     std::vector<DetailRow> detail_rows;
     std::vector<std::string> detail_headings;
+    std::optional<cloud::SyncStatus> sync; // absent: this host cannot sync
 };
 
 Snapshot MakeSnapshot(const CapsuleModel& model);

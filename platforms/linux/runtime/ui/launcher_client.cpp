@@ -23,7 +23,7 @@ struct SharedConnection {
 }
 void LauncherCall(const std::string& method, const std::string& action, GCancellable* cancel,
                   std::function<void(Json)> completion) {
-    if (method != "Open" && method != "GetStatus" && method != "Retry" && method != "BeginRecording" && method != "EndRecording") {
+    if (method != "Open" && method != "GetStatus" && method != "Retry" && method != "BeginRecording" && method != "EndRecording" && method != "CapsuleSync") {
         completion(Unavailable()); return;
     }
     auto* request = new Request{method, action, cancel ? G_CANCELLABLE(g_object_ref(cancel)) : nullptr, std::move(completion)};
@@ -37,7 +37,7 @@ void LauncherCall(const std::string& method, const std::string& action, GCancell
         // calls. A process exit still releases the recorder automatically.
         static SharedConnection connection;
         if (!connection.bus) connection.bus = G_DBUS_CONNECTION(g_object_ref(bus));
-        const bool argument = request->method == "Open" || request->method == "BeginRecording" || request->method == "EndRecording";
+        const bool argument = request->method == "Open" || request->method == "BeginRecording" || request->method == "EndRecording" || request->method == "CapsuleSync";
         auto* parameters = argument ? g_variant_new("(s)", request->action.c_str()) : nullptr;
         auto* pending = request.release();
         using namespace runtime;

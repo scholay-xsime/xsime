@@ -45,7 +45,7 @@ ClipboardWriteResult CopyClipboardArchive(HWND owner, Store& store, const Json& 
 bool ClipboardRequiresNativePaste(const Json& item) {
   if (!item.contains("clipboard")) return false;
   const auto& archive = item.at("clipboard");
-  if (!archive.value("files", Json::array()).empty()) return false;
+  if (!archive.value("files", Json::array()).empty()) return true;
   const auto formats = archive.value("formats", Json::array());
   return formats.size() != 1 || formats.at(0).value("name", "") != "CF_UNICODETEXT";
 }
@@ -108,7 +108,8 @@ LRESULT CALLBACK ClipboardFeedback::Proc(HWND hwnd, UINT message, WPARAM wp, LPA
   if (message == WM_NCHITTEST) return HTTRANSPARENT;
   return DefWindowProcW(hwnd, message, wp, lp);
 }
-void ClipboardFeedback::Show(const std::wstring& text, ui::ThemeId theme, HWND anchor) {
+void ClipboardFeedback::Show(const std::wstring& text, ui::ThemeId theme, HWND anchor, About about) {
+  const bool phone = about == About::kPhone;
   if (!hwnd_) {
     WNDCLASSW wc{};
     wc.lpfnWndProc = Proc;
@@ -122,13 +123,13 @@ void ClipboardFeedback::Show(const std::wstring& text, ui::ThemeId theme, HWND a
   if (!hwnd_) return;
   SetWindowTextW(hwnd_, text.c_str());
   const auto dpi = anchor ? GetDpiForWindow(anchor) : 96U;
-  const auto width = std::clamp(56 + static_cast<int>(text.size()) * 12, 208, 520);
+  const auto width = std::clamp(56 + static_cast<int>(text.size()) * 12, 208, phone ? 640 : 520);
   ui::LayeredFrame frame;
   if (!frame.Resize(MulDiv(width, dpi, 96), MulDiv(34, dpi, 96))) return;
   appearance::Paint p(frame.dc(), dpi);
   const auto colors = appearance::Palette(theme, false);
   p.Fill(p.R(0, 0, width, 34), colors.background);
-  appearance::Icon(p, appearance::Glyph::Copy, p.R(13, 9, 16, 16), colors.secondary);
+  appearance::Icon(p, phone ? appearance::Glyph::Phone : appearance::Glyph::Copy, p.R(13, 9, 16, 16), colors.secondary);
   p.Text(text, p.R(38, 0, width - 50, 34), 12, colors.text);
   frame.RoundAlpha(static_cast<float>(p.S(10)));
   MONITORINFO monitor{sizeof(monitor)};
@@ -138,6 +139,6 @@ void ClipboardFeedback::Show(const std::wstring& text, ui::ThemeId theme, HWND a
       monitor.rcWork.bottom - p.S(96 + 34), p.S(width), p.S(34), SWP_NOACTIVATE);
   frame.Present(hwnd_);
   ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
-  SetTimer(hwnd_, 1, 1400, nullptr);
+  SetTimer(hwnd_, 1, phone ? 3500 : 1400, nullptr);
 }
 }  // namespace rimes::windows::peripherals

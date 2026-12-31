@@ -1,0 +1,15 @@
+{
+  "formatVersion": 1,
+  "source": "https://github.com/jedisct1/libsodium/releases/tag/1.0.23-RELEASE",
+  "repository": "https://github.com/jedisct1/libsodium",
+  "tag": "1.0.23-RELEASE",
+  "version": "1.0.23",
+  "license": "ISC",
+  "licenseFile": "LICENSES/libsodium-1.0.23-ISC.txt",
+  "archive": {
+    "name": "libsodium-1.0.23.tar.gz",
+    "url": "https://github.com/jedisct1/libsodium/releases/download/1.0.23-RELEASE/libsodium-1.0.23.tar.gz",
+    "sha256": "7a43b97568d3a6b6dbfe1ccef8f13a7a0a04d8ec06499c0353014d5bfe47adf4",
+    "size": 2148616
+  }
+}

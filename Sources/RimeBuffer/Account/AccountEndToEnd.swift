@@ -158,10 +158,10 @@ private final class AccountEndToEnd {
             account: MacBuiltInAI.account,
             storage: DeviceLinkStorage(secrets: KeychainDeviceSecretStore(service: place.devicesItem), directory: place.devices, host: DeviceHost.digest()),
             platform: .macos, name: "测试 Mac", inbox: inbox, settings: MacSyncedSettings(habits: habits, defaults: defaults, notifications: NotificationCenter(), reloadHabits: {}))
-        mac = MacAccount(account: ServiceAccountModel(account: MacBuiltInAI.account, address: address, deviceName: "测试 Mac"), devices: DeviceLinkModel(link: link),
+        mac = MacAccount(account: ServiceAccountModel(account: MacBuiltInAI.account, address: address, deviceName: "测试 Mac", official: address, saveAddress: { _ in }), devices: DeviceLinkModel(link: link),
                          inbox: inbox, selection: selection, catalog: catalog, usesDefaultAI: { false }, browser: { page, _ in try await site.agree(to: page) })
         let account = ServiceAccount(store: AccountPreviewSite())
-        phoneAccount = ServiceAccountModel(account: account, address: address, deviceName: "测试 iPhone")
+        phoneAccount = ServiceAccountModel(account: account, address: address, deviceName: "测试 iPhone", official: address, saveAddress: { _ in })
         phone = DeviceLinkModel(link: DeviceLink(account: account, storage: DeviceLinkStorage(secrets: MemoryDeviceSecretStore(), directory: files.appendingPathComponent("phone")),
                                                  platform: .ios, name: "测试 iPhone", inbox: phoneInbox, settings: phoneSettings))
     }

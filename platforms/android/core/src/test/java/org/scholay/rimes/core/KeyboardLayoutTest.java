@@ -11,7 +11,10 @@ public class KeyboardLayoutTest {
                 List<KeyboardLayout.Key> keys=KeyboardLayout.keys(width,landscape,mode);
                 assertFalse(keys.stream().anyMatch(k -> k.action==KeyboardLayout.Action.EMOJI));
                 float previous=-1;
-                for(KeyboardLayout.Action action:new KeyboardLayout.Action[]{KeyboardLayout.Action.NUMBERS,
+                // The nine-key bottom row puts Space between 123 and the language key.
+                for(KeyboardLayout.Action action:mode==KeyboardLayout.Mode.NINE_KEY?new KeyboardLayout.Action[]{KeyboardLayout.Action.SYMBOLS,
+                        KeyboardLayout.Action.NUMBERS,KeyboardLayout.Action.SPACE,KeyboardLayout.Action.LANGUAGE,KeyboardLayout.Action.RETURN}
+                        :new KeyboardLayout.Action[]{KeyboardLayout.Action.NUMBERS,
                         KeyboardLayout.Action.LANGUAGE,KeyboardLayout.Action.SPACE,KeyboardLayout.Action.RETURN}) {
                     KeyboardLayout.Key key=find(keys,action);
                     assertEquals(KeyboardLayout.height(landscape),key.y+key.height,0.01);
@@ -77,11 +80,34 @@ public class KeyboardLayoutTest {
         List<KeyboardLayout.Key> keys=KeyboardLayout.keys(400,false,KeyboardLayout.Mode.NINE_KEY);
         int digits=0;
         for(KeyboardLayout.Key key:keys) if(key.action==KeyboardLayout.Action.TEXT) {
-            digits++; assertEquals(80,key.width,0.01); assertEquals(51.5,key.height,0.01);
-            if(key.text.equals("2")) { assertEquals(160,key.x,0.01); assertEquals(0,key.y,0.01); }
-            if(key.text.equals("9")) { assertEquals(240,key.x,0.01); assertEquals(103,key.y,0.01); }
+            // (400-4*6)/(3+2*0.85) wide caps, each with its share of the gap.
+            digits++; assertEquals(86,key.width,0.01); assertEquals(80,key.visualWidth,0.01); assertEquals(51.5,key.height,0.01);
+            if(key.text.equals("2")) { assertEquals(157,key.x,0.01); assertEquals(0,key.y,0.01); }
+            if(key.text.equals("9")) { assertEquals(243,key.x,0.01); assertEquals(103,key.y,0.01); }
         }
-        assertEquals(8,digits);
+        assertEquals(9,digits);
+    }
+    @Test public void nineKeyTouchCellsCoverTheKeyboardWithoutGapsOrOverlaps() {
+        for(int width:new int[]{280,392,840}) for(boolean landscape:new boolean[]{false,true}) {
+            List<KeyboardLayout.Key> keys=KeyboardLayout.keys(width,landscape,KeyboardLayout.Mode.NINE_KEY); float area=0;
+            for(KeyboardLayout.Key key:keys) {
+                area+=key.width*key.height;
+                assertTrue(key.x>=-0.01 && key.x+key.width<=width+0.01 && key.visualX>=key.x-0.01 && key.visualX+key.visualWidth<=key.x+key.width+0.01);
+                for(KeyboardLayout.Key other:keys) if(other!=key) assertTrue(other.x>=key.x+key.width-0.01 || key.x>=other.x+other.width-0.01
+                        || other.y>=key.y+key.height-0.01 || key.y>=other.y+other.height-0.01);
+            }
+            assertEquals(width*KeyboardLayout.height(landscape),area,0.5);
+            // The letters are the biggest single keys: that is the point of this layout.
+            KeyboardLayout.Key five=keys.stream().filter(key -> key.text.equals("5")).findFirst().orElseThrow();
+            assertTrue(five.width>width/5f && five.visualWidth>find(keys,KeyboardLayout.Action.DELETE).visualWidth);
+            assertEquals(3*KeyboardLayout.height(landscape)/4f,find(keys,KeyboardLayout.Action.PUNCTUATION).height,0.01);
+        }
+    }
+    @Test public void slidingUpOnNineKeysTypesTheDigitInBothLanguages() {
+        for(boolean chinese:new boolean[]{false,true}) for(int digit=1;digit<=9;digit++)
+            assertEquals(String.valueOf(digit),OrdinaryKeyAlternates.text(KeyboardLayout.Mode.NINE_KEY,String.valueOf(digit),chinese));
+        assertNull(OrdinaryKeyAlternates.text(KeyboardLayout.Mode.NINE_KEY,"0",true));
+        assertEquals("，",OrdinaryKeyAlternates.text(KeyboardLayout.Mode.QWERTY,"a",true));
     }
     @Test public void letterCapsKeepTheIosReferenceWhileFrequentControlsRemainReachable() {
         assertEquals(206,KeyboardLayout.height(false)); assertEquals(143,KeyboardLayout.height(true));
@@ -96,11 +122,11 @@ public class KeyboardLayoutTest {
         assertEquals(162,space.visualY,0.01);
         List<KeyboardLayout.Key> nine=KeyboardLayout.keys(392,false,KeyboardLayout.Mode.NINE_KEY);
         KeyboardLayout.Key enter=find(nine,KeyboardLayout.Action.RETURN),nineSpace=find(nine,KeyboardLayout.Action.SPACE);
-        assertEquals(318.4,enter.visualX,0.01); assertEquals(108,enter.visualY,0.01);
-        assertEquals(73.6,enter.visualWidth,0.01); assertEquals(98,enter.visualHeight,0.01);
-        assertEquals(159.2,nineSpace.visualX,0.01); assertEquals(153.2,nineSpace.visualWidth,0.01);
+        assertEquals(325.45,enter.visualX,0.01); assertEquals(108,enter.visualY,0.01);
+        assertEquals(66.55,enter.visualWidth,0.01); assertEquals(98,enter.visualHeight,0.01);
+        assertEquals(125.53,nineSpace.visualX,0.01); assertEquals(140.94,nineSpace.visualWidth,0.01);
         List<KeyboardLayout.Key> wide=KeyboardLayout.keys(840,true,KeyboardLayout.Mode.NINE_KEY);
-        assertEquals(32,wide.get(0).visualHeight,0.01);
+        assertEquals(106,wide.get(0).visualHeight,0.01);
         assertEquals(69,find(wide,KeyboardLayout.Action.RETURN).visualHeight,0.01);
     }
     @Test public void dailyControlsHaveDirectMarksCenteredSpaceAndNoBackspaceDeadZone() {
@@ -114,7 +140,7 @@ public class KeyboardLayoutTest {
             assertTrue(delete.visualWidth>=width*0.14f-0.01);
             assertEquals(width/2f,find(q,KeyboardLayout.Action.SPACE).visualX+find(q,KeyboardLayout.Action.SPACE).visualWidth/2,0.01);
             List<KeyboardLayout.Key> nine=KeyboardLayout.keys(width,landscape,KeyboardLayout.Mode.NINE_KEY);
-            assertEquals(width*0.6f,find(nine,KeyboardLayout.Action.SPACE).x+find(nine,KeyboardLayout.Action.SPACE).width/2,0.01);
+            assertEquals(width*0.5f,find(nine,KeyboardLayout.Action.SPACE).x+find(nine,KeyboardLayout.Action.SPACE).width/2,0.01);
             assertEquals(KeyboardLayout.height(landscape)/4f,find(nine,KeyboardLayout.Action.DELETE).height,0.01);
             assertEquals(3*KeyboardLayout.height(landscape)/4f,find(nine,KeyboardLayout.Action.NUMBERS).y,0.01);
         }

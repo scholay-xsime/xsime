@@ -48,6 +48,14 @@ Check 'failed worker is never reported as successful completion' $rejected
     function Get-BrokerAutostart {return $script:cleanupStartup}
     function Restore-BrokerAutostart($Value) {$script:cleanupStartup=$Value}
     function Get-SettingsShortcutPath {return $script:cleanupShortcut}
+    $cleanupKey='Software\Scholay\XSIME-Uninstall-Tests\'+[guid]::NewGuid().ToString('N')
+    function Get-SignInAddressKey {return $cleanupKey}
+    function Get-KeptSignInAddressKey {return $cleanupKey+'-kept'}
+    function Set-CleanupValue([string]$Part,[string]$Name,[string]$Value) {
+        $key=[Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($cleanupKey+$Part)
+        try {$key.SetValue($Name,$Value)} finally {$key.Dispose()}
+    }
+    $ownedAddress=Get-SignInAddressCommand $cleanupActive
     function New-BrokerMaintenanceReservation {return $null}
     function Write-FixtureShortcut([string]$Arguments='--settings') {
         New-Item -ItemType Directory -Path (Split-Path -Parent $script:cleanupShortcut) -Force | Out-Null
@@ -65,14 +73,41 @@ Check 'failed worker is never reported as successful completion' $rejected
     }
     foreach($workerCode in @(0,3010)) {
         $script:cleanupStartup=$ownedStartup
+        Set-SignInAddressCommand $ownedAddress
         Write-FixtureShortcut
         $returned=Invoke-UserUninstall $cleanupRoot $cleanupActive {
             $script:cleanupStartup=$ownedStartup
+            Set-SignInAddressCommand $ownedAddress
             Write-FixtureShortcut
             return $workerCode
         }
-        Check ($workerCode.ToString()+' final cleanup removes recreated owned entries') ($returned -eq $workerCode -and $null -eq $script:cleanupStartup -and -not (Test-Path -LiteralPath $script:cleanupShortcut))
+        Check ($workerCode.ToString()+' final cleanup removes recreated owned entries') ($returned -eq $workerCode -and $null -eq $script:cleanupStartup -and $null -eq (Read-SignInAddress) -and -not (Test-Path -LiteralPath $script:cleanupShortcut))
     }
+    Set-SignInAddressCommand $ownedAddress
+    $refused=$false
+    try {Assert-UserUninstallCleanup $cleanupRoot}catch{$refused=$true}
+    Check 'final verification rejects a remaining managed xsime address' $refused
+    # What stands in the way of our own command goes when it is registered anew.
+    Set-CleanupValue '\shell\open\command' 'DelegateExecute' '{00000000-0000-0000-0000-000000000001}'
+    Set-CleanupValue '\shell\open\ddeexec' '' '[open("%1")]'
+    Set-CleanupValue '\DefaultIcon' '' 'C:\Foreign\Other.exe,1'
+    Set-SignInAddressCommand $ownedAddress
+    $tree=Read-UserRegistryTree $cleanupKey
+    Check 'a leftover that would win over the command is cleared' (-not $tree.keys['shell'].keys['open'].keys['command'].values.ContainsKey('DelegateExecute') -and -not $tree.keys['shell'].keys['open'].keys.ContainsKey('ddeexec') -and $null -eq (Read-UserRegistryTree (Get-KeptSignInAddressKey)))
+    Remove-OwnedSignInAddress $cleanupRoot
+    $tree=Read-UserRegistryTree $cleanupKey
+    Check 'only what is ours is removed' ($null -eq (Read-SignInAddress) -and $tree.values.Count -eq 0 -and $tree.keys.Count -eq 1 -and $tree.keys['DefaultIcon'].values[''].value -eq 'C:\Foreign\Other.exe,1')
+    Restore-SignInAddress $null
+    Set-SignInAddressCommand $ownedAddress
+    Remove-OwnedSignInAddress $cleanupRoot
+    Check 'and nothing at all is left where nobody else had it' ($null -eq (Read-UserRegistryTree $cleanupKey))
+    Set-CleanupValue '\shell\open\command' '' '"C:\Foreign\First.exe" "%1"'
+    Set-SignInAddressCommand $ownedAddress
+    Set-CleanupValue '\shell\open\command' '' '"C:\Foreign\Other.exe" "%1"'
+    Assert-UserUninstallCleanup $cleanupRoot
+    Remove-OwnedSignInAddress $cleanupRoot
+    Check 'an xsime address another program took over since is left alone' ((Read-SignInAddress) -eq '"C:\Foreign\Other.exe" "%1"' -and $null -eq (Read-UserRegistryTree (Get-KeptSignInAddressKey)))
+    Restore-SignInAddress $null
     $script:cleanupStartup=$ownedStartup
     Write-FixtureShortcut
     $failed=$false
@@ -185,6 +220,8 @@ $script:fixtureStartup='synthetic-startup'
 function Get-BrokerAutostart {return $script:fixtureStartup}
 function Restore-BrokerAutostart($Value) {$script:fixtureStartup=$Value;$Value | Set-Content -LiteralPath (Join-Path $env:RIMES_UNINSTALL_APP_FIXTURE 'startup.log')}
 function Get-SettingsShortcutPath {return (Join-Path $env:RIMES_UNINSTALL_APP_FIXTURE 'nonexistent-shortcut.lnk')}
+function Get-SignInAddressKey {return 'Software\Scholay\XSIME-Uninstall-Tests\none'}
+function Get-KeptSignInAddressKey {return 'Software\Scholay\XSIME-Uninstall-Tests\none-kept'}
 function Start-Process([string]$FilePath,[string]$Verb,[string]$WindowStyle,[string]$ArgumentList,[switch]$Wait,[switch]$PassThru){
     if($Verb -ne 'RunAs' -or $WindowStyle -ne 'Hidden' -or -not $Wait -or -not $PassThru -or $ArgumentList -notmatch '-MachineOnly -ExpectedUserSid "S-1-'){throw 'Unexpected machine-worker invocation'}
     'called' | Set-Content -LiteralPath (Join-Path $env:RIMES_UNINSTALL_APP_FIXTURE 'worker.log')

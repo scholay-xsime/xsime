@@ -152,10 +152,16 @@ int main() {
                     auto wait_journal = [&](const std::string& id) {
                         const auto deadline =
                             std::chrono::steady_clock::now() + std::chrono::seconds(5);
-                        while (!store.Get(id).contains("linuxBufferTransfer")) {
+                        // A step queued before the record was written may run; the one
+                        // queued after it would finish the transfer and remove the record.
+                        const auto queued = [&] {
+                            std::lock_guard lock(pending_mutex);
+                            return !pending.empty();
+                        };
+                        for (bool before = queued(); !store.Get(id).contains("linuxBufferTransfer"); before = queued()) {
                             Check(std::chrono::steady_clock::now() < deadline,
                                   "transfer never reached durable review");
-                            pump();
+                            if (before) pump();
                             std::this_thread::sleep_for(std::chrono::milliseconds(3));
                         }
                     };

@@ -857,6 +857,232 @@ void TestCodexConnectorAndReturn() {
   Check(runtime.Snapshot()["result"] == "" && runtime.Snapshot()["source"] == "Another request.", "connector revocation rejects completed results from another plugin owner");
   runtime.Stop();
 }
+// Installing runs on its own thread, also for a package that is already here.
+void InstallAndEnable(workbench::Runtime& runtime, const char* id) {
+  bool started = false;  // Wait asks once more at the end; a second install would find the first running
+  Wait([&] { return started = started || runtime.ManagePlugin(id, "install", nullptr); }, "bundled package installs offline");
+  Wait([&] { return runtime.ManagePlugin(id, "enable", nullptr); }, "bundled package can be switched on");
+}
+// Polisher and LaTeX: any connector, one finished text, nothing half-written.
+void TestAcademicPlugins() {
+  std::atomic<bool> release{false};
+  std::string answer = R"({"blocks":[{"text":"A clear, rigorous sentence. And a second one.","title":null}]})";
+  std::string expected = workbench::kCodexKind;
+  workbench::Runtime runtime([&](const workbench::Settings& config, const workbench::Generation& job,
+      const std::function<bool(const std::string&)>& chunk, const std::function<bool()>&, std::string*) {
+    const bool codex = config.ai_connector == workbench::kCodexKind, claude = config.ai_connector == workbench::kClaudeKind;
+    Check(config.ai_connector == expected && official::Academic(job.plugin_id) && job.whole && job.by_ai, "chosen connector serves the plugin");
+    Check(job.connector_id == (codex ? official::kCodex : claude ? official::kClaude : ""), "the connector's own package is checked too");
+    Check(!claude || (job.model == "sonnet" && job.effort == "low"), "Claude keeps its own model and depth");
+    Check(job.instruction.find(job.plugin_id == official::kPolisher ? "academic language" : "LaTeX formula") != std::string::npos &&
+          job.instruction.find("exactly one JSON block") != std::string::npos, "package instruction and the answer's form");
+    if (codex) Check(job.snapshot(answer.substr(0, 20)), "partial answer is accepted");
+    while (!release) Sleep(2);
+    return codex ? job.snapshot(answer) : chunk(answer.substr(0, 9)) && chunk(answer.substr(9));
+  });
+  const auto original = runtime.Configuration(); auto config = original;
+  Check(workbench::SelectConnection(&config, "codex") && runtime.Configure(config, {}, false, nullptr), "current connector is ChatGPT");
+  const auto peer = GetCurrentProcessId() + 1; const auto target = runtime.Register(peer, 996, 996);
+  runtime.Focus(target); runtime.Bind(peer); runtime.Paste("make this better");
+  Check(!runtime.SelectBufferPlugin(official::kPolisher) && !runtime.SelectBufferPlugin(official::kLatex) &&
+        !runtime.SelectBufferPlugin(official::kClaude), "an update switches none of them on");
+  for (const auto* id : {official::kPolisher, official::kLatex, official::kClaude})
+    InstallAndEnable(runtime, id);
+  Check(runtime.SelectBufferPlugin(official::kPolisher) && runtime.Snapshot()["connector"] == workbench::kCodexKind, "Polisher follows the current connector");
+  runtime.Generate(false);
+  Wait([&] { return runtime.Snapshot().value("busy", false); }, "polishing started");
+  Sleep(50);
+  Check(runtime.Snapshot()["preview"] == "" && runtime.Snapshot()["stream_blocks"].empty(), "partial JSON is never shown");
+  release = true;
+  Wait([&] { return !runtime.Snapshot().value("busy", false); }, "polishing finished");
+  Check(runtime.Snapshot()["result"] == "A clear, rigorous sentence. And a second one." &&
+        runtime.Snapshot()["result_blocks"].size() == 1 && runtime.Snapshot().value("ai_text", false), "one labelled result");
+  Check(!runtime.SetPluginConnector(official::kCodex, workbench::kApiKind) && !runtime.SetPluginConnector(official::kLatex, "other"), "only these plugins choose, only known connectors");
+  Check(runtime.SetClaudeInference("sonnet", "low") && !runtime.SetClaudeInference("sonnet", "ultra") &&
+        !runtime.SetClaudeInference("gpt-6-sol", "low"), "Claude model and depth are checked");
+  Check(runtime.SelectBufferPlugin(official::kLatex) && runtime.SetPluginConnector(official::kLatex, workbench::kClaudeKind), "LaTeX through Claude");
+  Check(runtime.Snapshot()["connector"] == workbench::kClaudeKind, "the choice belongs to this plugin");
+  expected = workbench::kClaudeKind; answer = "```latex\nx^2 + y^2 = r^2\n```";
+  runtime.Generate(false);
+  Wait([&] { return !runtime.Snapshot().value("busy", false) && runtime.Snapshot()["result"] != ""; }, "formula ready");
+  Check(runtime.Snapshot()["result"] == "x^2 + y^2 = r^2", "a fence is not part of the formula");
+  runtime.ReturnToEdit(); answer = R"({"blocks":[]})"; runtime.Generate(false);
+  Wait([&] { return !runtime.Snapshot().value("busy", false) && runtime.Snapshot().value("status", "").find("原文已保留") != std::string::npos; }, "an unusable answer is reported");
+  Check(runtime.Snapshot()["result"] == "" && runtime.Snapshot()["source"] == "make this better", "an unusable answer keeps the text");
+  workbench::Settings stored;
+  Check(workbench::LoadSettings(&stored, nullptr) && stored.latex_connector == workbench::kClaudeKind &&
+        stored.polisher_connector.empty() && stored.claude_model == "sonnet" && stored.claude_effort == "low", "choices survive a restart");
+  for (const auto* id : {official::kPolisher, official::kLatex, official::kClaude})
+    Check(runtime.ManagePlugin(id, "uninstall", nullptr), "remove fixture plugins");
+  Check(runtime.Configure(original, {}, false, nullptr), "restore settings");
+  runtime.Stop();
+}
+// Reference: two questions to the connector, one search, one citable answer.
+void TestReference() {
+  const std::string found = R"({"success":true,"data":{"items":[{"id":"p1","source":"s","title":"Sleep and memory",)"
+      R"("abstract":"Sleep supports memory.","year":2020,"venue":"J. Sleep","doi":"10.1/x","authors":[{"name":"An Lin"}]}]}})";
+  const auto body = [](const std::string& text) { return core::Json{{"blocks", {{{"text", text}, {"title", nullptr}}}}}.dump(); };
+  std::atomic<unsigned> asked{0}, searched{0};
+  std::atomic<bool> invent{false}, hold{false}, stopped{false};
+  std::atomic<int> service{200};
+  workbench::Runtime runtime([&](const workbench::Settings& config, const workbench::Generation& job,
+      const std::function<bool(const std::string&)>& chunk, const std::function<bool()>&, std::string*) {
+    Check(config.ai_connector == workbench::kClaudeKind && job.plugin_id == official::kReference && job.connector_id == official::kClaude, "its own connector writes");
+    Check(job.source.find("sk-") == std::string::npos && job.instruction.find("sk-") == std::string::npos, "the key never reaches the AI");
+    if (asked++ % 2 == 0) {
+      Check(job.source.find("睡眠帮助记忆") != std::string::npos, "the viewpoint is in the question");
+      return chunk(body("sleep memory consolidation"));
+    }
+    Check(job.source.find("Sleep supports memory.") != std::string::npos, "the papers are in the second question");
+    return chunk(body(invent ? "没有来源[[7]]。" : "睡眠有助于记忆巩固[[1]]。"));
+  });
+  const std::string key = "sk-" + std::string(rimes::reference::kMaximumKeyBytes - 3, 'a');
+  std::atomic<bool> has_key{false};
+  runtime.reference_key = [&] { return has_key ? key : std::string(); };
+  runtime.reference_search = [&](const rimes::reference::HttpRequest& request, const std::function<bool()>& cancelled)
+      -> std::optional<workbench::PaperAnswer> {
+    ++searched;
+    Check(request.scheme == "https" && request.host == "www.minicod.com" && request.body.find("sleep memory consolidation") != std::string::npos, "the search");
+    while (hold) { if (cancelled()) { stopped = true; return {}; } Sleep(2); }
+    if (!service) return {};
+    return workbench::PaperAnswer{service, found};
+  };
+  const auto original = runtime.Configuration();
+  auto configured = original; configured.reference_style = "apa7";
+  Check(runtime.Configure(configured, {}, false, nullptr), "settings");
+  for (const auto* id : {official::kReference, official::kClaude, official::kMorse, official::kMusic}) InstallAndEnable(runtime, id);
+  Check(runtime.Instruments().size() == 2 && !runtime.SelectBufferPlugin(official::kMorse) && !runtime.SelectBufferPlugin(official::kMusic),
+        "instruments have windows, the Buffer does not write with them");
+  Check(runtime.SetMorseSpeed("fast") && !runtime.SetMorseSpeed("other"), "Morse speed is checked");
+  Check(runtime.SelectBufferPlugin(official::kReference) && runtime.SetPluginConnector(official::kReference, workbench::kClaudeKind), "Reference through Claude");
+  const auto peer = GetCurrentProcessId() + 1; const auto target = runtime.Register(peer, 1050, 1050);
+  runtime.Focus(target); runtime.Bind(peer); runtime.Paste("睡眠帮助记忆");
+  Check(runtime.Snapshot()["source"] == "睡眠帮助记忆", "the viewpoint is in the Buffer");
+  const auto finish = [&](const char* reason) { Wait([&] { return !runtime.Snapshot().value("busy", false); }, reason); return runtime.Snapshot(); };
+  runtime.Generate(false);
+  Check(finish("without a key")["result"] == "" && !asked && !searched && runtime.Snapshot().value("status", "").find("API Key") != std::string::npos, "a missing key is named first");
+  has_key = true;
+  runtime.Generate(false);
+  auto state = finish("written");
+  const auto text = state.value("result", "");
+  Check(asked == 2 && searched == 1 && text.find("睡眠有助于记忆巩固") != std::string::npos && text.find("Sleep and memory") != std::string::npos &&
+        text.find("[[1]]") == std::string::npos && state["result_blocks"].size() == 1 && state.value("ai_text", false), "one text with its reference");
+  Check(runtime.SetReferenceStyle("mla9") && !runtime.SetReferenceStyle("gbT7714"), "citation styles");
+  runtime.ReturnToEdit(); invent = true; runtime.Generate(false);
+  Check(finish("invented")["result"] == "", "an invented citation is refused");
+  runtime.ReturnToEdit(); invent = false; service = 0; asked = 0; runtime.Generate(false);
+  Check(finish("offline")["result"] == "" && runtime.Snapshot().value("status", "").find("Minicod") != std::string::npos, "the service is named when it does not answer");
+  runtime.ReturnToEdit(); service = 200; hold = true; asked = 0; runtime.Generate(false);
+  Wait([&] { return asked == 1 && searched >= 4; }, "search is waiting");
+  runtime.SelectBufferPlugin("");
+  Wait([&] { return stopped.load(); }, "choosing another plug-in ends the search");
+  workbench::Settings stored;
+  Check(workbench::LoadSettings(&stored, nullptr) && stored.reference_style == "mla9" && stored.morse_speed == "fast" &&
+        stored.reference_connector == workbench::kClaudeKind, "choices survive a restart");
+  for (const auto* id : {official::kReference, official::kClaude, official::kMorse, official::kMusic})
+    Check(runtime.ManagePlugin(id, "uninstall", nullptr), "remove fixture plugins");
+  Check(runtime.Configure(original, {}, false, nullptr), "restore settings");
+  runtime.Stop();
+}
+// 意识流输入: pinyin in, whole readings out, sent piece by piece.
+void TestStreamInput() {
+  std::atomic<std::uint64_t> now{1000};
+  std::atomic<unsigned> calls{0};
+  std::atomic<bool> hold{false}, cancelled_one{false};
+  std::mutex text_mutex; std::string prompt;
+  const auto body = [](const char* first, const char* second) {
+    return core::Json{{"blocks", {{{"text", first}, {"title", nullptr}}, {{"text", second}, {"title", nullptr}}}}}.dump();
+  };
+  workbench::Runtime runtime([&](const workbench::Settings& config, const workbench::Generation& job,
+      const std::function<bool(const std::string&)>& chunk, const std::function<bool()>& cancelled, std::string*) {
+    Check(config.ai_connector == workbench::kCodexKind && job.plugin_id == official::kStream && job.connector_id == official::kCodex &&
+          !job.plugin_grant.empty() && !job.connector_grant.empty(), "stream request is granted and uses its own connector");
+    Check(job.instruction.find("Return 1 to 3 complete") != std::string::npos && job.request_body.empty(), "candidate limit reaches the instruction");
+    { std::lock_guard lock(text_mutex); prompt = job.source; }
+    ++calls;
+    while (hold && !cancelled()) Sleep(2);
+    if (cancelled()) { cancelled_one = true; return false; }
+    const auto answer = body("今天天气很好，我们出去走走。然后吃饭。", "今天天气很好我们出去坐坐然后吃饭");
+    return chunk(answer.substr(0, 30)) && chunk(answer.substr(30));
+  }, {}, [&] { return now.load(); });
+  const auto original = runtime.Configuration();
+  Check(!runtime.SelectBufferPlugin(official::kStream), "an update does not switch it on");
+  InstallAndEnable(runtime, official::kStream);
+  const auto peer = GetCurrentProcessId() + 1; const auto target = runtime.Register(peer, 1040, 1041);
+  runtime.Focus(target); runtime.Bind(peer); runtime.Paste("An ordinary draft.");
+  Check(runtime.SelectBufferPlugin(official::kStream) && runtime.Snapshot()["connector"] == workbench::kApiKind, "starts with its own connector");
+  Check(runtime.SetPluginConnector(official::kStream, workbench::kCodexKind) && runtime.SetStreamChoices(3, "fast") &&
+        !runtime.SetStreamChoices(6, "fast") && !runtime.SetStreamChoices(3, "other"), "choices are checked");
+  Check(runtime.Snapshot()["source"] == "" && runtime.Snapshot()["stream"]["candidates"] == 3, "the draft of the other mode is not its input");
+  const auto type = [&](const std::string& text, bool direct) {
+    engine::EngineSnapshot commit; commit.commit_text = text; runtime.Capture(target, &commit, direct);
+    Check(commit.commit_text.empty(), "typed text never reaches the application");
+  };
+  const auto press = [&](unsigned code, unsigned modifiers = 0) {
+    core::KeyEvent key; key.virtual_key = code; key.modifiers = modifiers;
+    key.event_flags = static_cast<unsigned>(core::KeyEventFlags::kKeyDown);
+    const bool owned = runtime.BeforeKey(target, key, false);
+    key.event_flags = 0; runtime.BeforeKey(target, key, false);
+    return owned;
+  };
+  const auto send = [&] { return press(VK_RETURN, core::ShortcutModifiers(MOD_ALT | MOD_SHIFT)); };
+  const auto next = [&](const char* kind) {
+    core::Json event;
+    for (int i = 0; i < 50; ++i) { event = runtime.Control({{"op", "wait"}, {"session", 1040}}, peer); if (event["kind"] == kind) break; }
+    Check(event["kind"] == kind, kind); return event;
+  };
+  Check(!press(VK_UP) && !press('A'), "keys it does not need stay with the application and Rime");
+  for (const char letter : std::string("jintian")) type(std::string(1, letter), true);
+  runtime.Tick();
+  Check(calls == 0 && runtime.Snapshot()["source"] == "jintian", "a fast burst does not ask for every letter");
+  Check(next("buffer_arrows")["enabled"] == true, "the text service learns that the arrows are needed");
+  Check(press(VK_BACK) && runtime.Snapshot()["source"] == "jintia" && press(VK_SPACE) && runtime.Snapshot()["source"] == "jintia ", "backspace and pause");
+  Wait([&] { return runtime.Snapshot()["complete_result"] == true; }, "a pause asks and readings arrive");
+  { std::lock_guard lock(text_mutex); Check(prompt.find("jintia ") != std::string::npos, "the whole line is asked"); }
+  auto state = runtime.Snapshot();
+  Check(state["stream"]["rows"].size() == 2 && state.value("ai_text", false) && state["stream"]["rows"][0][0]["selected"] == true, "both readings are shown and labelled");
+  Check(press(VK_DOWN) && runtime.Snapshot()["result"] == "今天天气很好我们出去坐坐然后吃饭" && press(VK_UP), "arrows choose a reading");
+  Check(runtime.PrepareCopy()["text"] == "今天天气很好，我们出去走走。然后吃饭。", "the chosen reading can be copied");
+  Check(send(), "send chord");
+  auto event = next("deliver");
+  const auto first = event["text"].get<std::string>();
+  Check(std::string("今天天气很好，我们出去走走。然后吃饭。").starts_with(first) && runtime.Snapshot()["stream"]["rows"].size() == 1, "the first piece is sent, the other reading is gone");
+  Check(runtime.Control({{"op", "delivery_guard"}, {"session", 1040}, {"request", event["request"]}}, peer)["kind"] == "ok", "guard accepts the confirmed piece");
+  type("mingtian", false);
+  Check(runtime.Snapshot()["source"] == "jintia ", "typing during a delivery waits");
+  runtime.Control({{"op", "ack"}, {"session", 1040}, {"request", event["request"]}, {"accepted", true}}, peer);
+  Check(runtime.Snapshot()["source"] == "mingtian", "and starts the next line, without the text already sent");
+  Wait([&] { return runtime.Snapshot()["complete_result"] == true; }, "next line answered");
+  Check(send(), "send again");
+  std::string sent;
+  for (int i = 0; i < 20 && runtime.Snapshot()["source"] != ""; ++i) {
+    event = next("deliver"); sent += event["text"].get<std::string>();
+    runtime.Control({{"op", "ack"}, {"session", 1040}, {"request", event["request"]}, {"accepted", true}}, peer);
+    if (runtime.Snapshot()["source"] != "") send();
+  }
+  Check(sent == "今天天气很好，我们出去走走。然后吃饭。", "every piece exactly once, in order");
+  type("houtian", false);
+  Wait([&] { return runtime.Snapshot()["complete_result"] == true; }, "third line answered");
+  send(); event = next("deliver");
+  runtime.Control({{"op", "ack"}, {"session", 1040}, {"request", event["request"]}, {"accepted", false}}, peer);
+  Check(runtime.Snapshot()["source"] == "houtian" && runtime.Snapshot()["complete_result"] == true, "a refused piece is kept");
+  hold = true; const auto before = calls.load(); type("zai", false);
+  Wait([&] { return calls > before; }, "a held request");
+  Check(runtime.SelectBufferPlugin(""), "leave the mode");
+  Wait([&] { return cancelled_one.load(); }, "leaving stops the request");
+  Check(runtime.Snapshot()["source"] == "An ordinary draft." && !runtime.Snapshot().contains("stream"), "the ordinary draft is back");
+  Check(runtime.SelectBufferPlugin(official::kStream) && runtime.Snapshot()["source"] == "", "what was typed is not kept");
+  hold = false; type("yi", false);
+  const auto other = runtime.Register(peer, 1042, 1043);
+  runtime.Focus(other); runtime.Bind(peer);
+  Check(runtime.Snapshot()["source"] == "", "pinyin belongs to the field it was typed for");
+  workbench::Settings stored;
+  Check(workbench::LoadSettings(&stored, nullptr) && stored.stream_connector == workbench::kCodexKind && stored.stream_candidates == 3 &&
+        stored.stream_pace == "fast", "choices survive a restart");
+  Check(runtime.ManagePlugin(official::kStream, "disable", nullptr) && runtime.Snapshot()["plugin"] == "", "switching it off returns to the draft");
+  Check(runtime.ManagePlugin(official::kStream, "uninstall", nullptr) && runtime.Configure(original, {}, false, nullptr), "restore fixture");
+  runtime.Stop();
+}
 void TestStreamingInferenceAndRetirement() {
   std::atomic<bool> entered=false, release=false, finished=false, stale_body=true, stale_summary=true;
   workbench::Runtime runtime([&](const workbench::Settings&, const workbench::Generation& job,
@@ -1161,7 +1387,10 @@ void TestBufferFocusFoldAndResume() {
   Check(proof["request"] == 0 && !runtime.Snapshot().value("visible", true), "closed Buffer stays closed on next focus");
   runtime.Bind(peer); proof = focus(first); runtime.Protect();
   Check(runtime.Control(proof, peer)["kind"] == "stale", "protection revokes pending focus");
-  runtime.DiscardBuffer(); Check(runtime.StageExternal("Reviewed note."), "stage peripheral review");
+  runtime.DiscardBuffer(); Check(runtime.StageExternal("Answer.", true) && runtime.Snapshot().value("ai_text", false),
+      "an answer from a conversation is labelled in Buffer");
+  runtime.DiscardBuffer(); Check(runtime.StageExternal("Reviewed note.") && !runtime.Snapshot().value("ai_text", true),
+      "stage peripheral review");
   proof = focus(second);
   Check(proof["request"] == 0 && !runtime.Capturing(second), "external review cannot silently opt into following input");
   Check(runtime.Configure(original, {}, false, nullptr), "restore focus fixture configuration");
@@ -1658,6 +1887,9 @@ int main() {
   run(TestChordFallback);
   run(TestCodexConnectorAndReturn);
   run(TestStreamingInferenceAndRetirement);
+  run(TestAcademicPlugins);
+  run(TestReference);
+  run(TestStreamInput);
   run(TestReadinessConfigurationCancellationAndWaitingClock);
   run(TestResetOnApplicationSwitchPreservesExternalDrafts);
   std::filesystem::remove_all(root);

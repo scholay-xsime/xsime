@@ -35,6 +35,8 @@ CompletionToast::CompletionToast(std::function<void(const std::string&)> open)
     Add(row, dot);
     label_ = Label("", "mailbox-toast-label");
     gtk_label_set_ellipsize(GTK_LABEL(label_), PANGO_ELLIPSIZE_END);
+    // It fills the notice, which does not grow with a long name.
+    gtk_label_set_max_width_chars(GTK_LABEL(label_), 1);
     Add(row, label_, true);
     Add(row, Icon("chevron.right", 10));
     gtk_container_add(GTK_CONTAINER(button), row);
@@ -86,6 +88,8 @@ void CompletionToast::Show(const std::string& thread, const std::string& label,
     }
     target_ = thread;
     gtk_label_set_text(GTK_LABEL(label_), label.c_str());
+    // A button keeps its label from screen readers when it has a name of its own.
+    atk_object_set_description(gtk_widget_get_accessible(gtk_bin_get_child(GTK_BIN(window_))), label.c_str());
     panel_->Place(292, 48, {}, true);
     auto* display = gtk_widget_get_display(window_);
     auto* pointer = gdk_seat_get_pointer(gdk_display_get_default_seat(display));

@@ -193,6 +193,77 @@ func runCapsuleCloudSyncSmokeTest() -> Bool {
             )
         }
 
+        // A file that is still here but cannot be exchanged (damaged, retired,
+        // or changed to a kind that stays on the device) is not a deletion.
+        let withheld = try storeA.put(CapsuleContentWriteRequest(
+            type: .note,
+            title: "Temporarily unreadable note",
+            content: "must-survive-on-every-device"
+        ))
+        guard try engineA.synchronize().uploaded == 1,
+              try engineB.synchronize().downloaded == 1 else {
+            return capsuleCloudSyncSmokeFail("withheld note baseline")
+        }
+        let withheldURL = try storeA.record(id: withheld.id).summary.fileURL
+        let withheldBytes = try Data(contentsOf: withheldURL)
+        let withheldText = String(decoding: withheldBytes, as: UTF8.self)
+        let withheldCloudURL = cloudRoot.appendingPathComponent(
+            "v1/entries/\(withheld.id.uuidString.lowercased()).md"
+        )
+        func rewritten(as kind: String) -> String {
+            withheldText.split(separator: "\n", omittingEmptySubsequences: false)
+                .map { $0.hasPrefix("capsule:") ? "capsule: \(kind)" : String($0) }
+                .joined(separator: "\n")
+        }
+        for (name, text) in [
+            ("damaged", "no front matter any more"),
+            ("retired kind", rewritten(as: "prompt")),
+            ("device-only kind", rewritten(as: "skill").replacingOccurrences(
+                of: "must-survive-on-every-device", with: sensitiveSkillPath
+            )),
+        ] {
+            guard text != withheldText else {
+                return capsuleCloudSyncSmokeFail("withheld fixture: \(name)")
+            }
+            try Data(text.utf8).write(to: withheldURL, options: .atomic)
+            guard capsuleCloudSyncSmokeIsNoop(try engineA.synchronize()),
+                  capsuleCloudSyncSmokeIsNoop(try engineB.synchronize()),
+                  fileManager.fileExists(atPath: withheldCloudURL.path),
+                  try Data(contentsOf: withheldURL) == Data(text.utf8),
+                  try storeB.record(id: withheld.id).content
+                    == "must-survive-on-every-device" else {
+                return capsuleCloudSyncSmokeFail(
+                    "withheld note counted as deleted: \(name)"
+                )
+            }
+        }
+        // An edit from the other device waits and arrives after the repair.
+        _ = try storeB.put(CapsuleContentWriteRequest(
+            id: withheld.id,
+            type: .note,
+            title: "Temporarily unreadable note",
+            content: "edited-elsewhere-meanwhile"
+        ))
+        guard try engineB.synchronize().uploaded == 1,
+              capsuleCloudSyncSmokeIsNoop(try engineA.synchronize()) else {
+            return capsuleCloudSyncSmokeFail("remote edit of a withheld note")
+        }
+        try withheldBytes.write(to: withheldURL, options: .atomic)
+        guard try engineA.synchronize().downloaded == 1,
+              try storeA.record(id: withheld.id).content
+                == "edited-elsewhere-meanwhile" else {
+            return capsuleCloudSyncSmokeFail("repaired note resumes")
+        }
+        // A real deletion still reaches the other device.
+        try storeA.remove(id: withheld.id)
+        guard try engineA.synchronize().deleted == 1,
+              try engineB.synchronize().deleted == 1,
+              capsuleCloudSyncSmokeRecordIsAbsent(withheld.id, in: storeB),
+              capsuleCloudSyncSmokeIsNoop(try engineA.synchronize()),
+              capsuleCloudSyncSmokeIsNoop(try engineB.synchronize()) else {
+            return capsuleCloudSyncSmokeFail("real deletion after a repair")
+        }
+
         // Obsidian or another editor may normalize an ISO-8601 timestamp by
         // removing fractional seconds. Both the cloud codec and the local
         // apply path must accept that standards-compliant spelling.

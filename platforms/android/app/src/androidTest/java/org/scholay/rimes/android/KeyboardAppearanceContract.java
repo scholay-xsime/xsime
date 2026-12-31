@@ -75,7 +75,7 @@ final class KeyboardAppearanceContract {
         int width=Math.round(360*density),height=Math.round(206*density);
         FrameLayout panelParent=fixture(context,panel,width,height);
         panel.schemes("rimes_pinyin",schemas::add);
-        panel.action("清空 Buffer",context.getString(R.string.clear),clear::incrementAndGet);
+        panel.action("清空缓冲区",context.getString(R.string.clear),clear::incrementAndGet);
         panel.action("粘贴剪贴板文字",context.getString(R.string.clipboard_paste),paste::incrementAndGet);
         panel.render("qwerty",KeyboardTheme.ALL[0]);
         layout(panelParent,width,height);
@@ -92,7 +92,7 @@ final class KeyboardAppearanceContract {
         check(visible(find(panel,"布局 26 键")) && !visible(find(panel,"配色 原生")),"layout tab switches pages");
         find(panel,"布局 9 键").performClick(); check(layouts.equals(List.of("nineKey")),"nine-key choice remains reachable");
         find(panel,"中文方案 五笔").performClick(); check(schemas.equals(List.of("rimes_wubi")),"schema choice remains reachable");
-        findText(panel,"清空 Buffer").performClick(); findText(panel,"粘贴剪贴板文字").performClick();
+        findText(panel,"清空缓冲区").performClick(); findText(panel,"粘贴剪贴板文字").performClick();
         check(clear.get()==1 && paste.get()==1,"removed rail buttons remain explicit panel actions");
         panel.showPets(); layout(panelParent,width,height); check(visible(find(panel,"配色 原生")),"a fresh open returns to pets");
         find(panel,"返回键盘").performClick(); check(dismiss.get()==1,"return closes the panel without changing skin");

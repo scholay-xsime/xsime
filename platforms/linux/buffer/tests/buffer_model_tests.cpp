@@ -109,6 +109,10 @@ int main() {
            "receipt replaced selection, lost content or provenance");
     Expect(!received.capture_enabled() && !received.processing_active() && !received.visible() && received.capture_token().empty(),
            "receipt staging captured or auto-delivered into old target");
+    Origin origin{};
+    Expect(received.stage_mailbox("回答", Origin::Conversation) && received.blocks().back().origin == Origin::Conversation &&
+           rimes::buffer::ParseOrigin(rimes::buffer::OriginTag(Origin::Conversation), &origin) && origin == Origin::Conversation,
+           "an AI answer lost its origin");
     BufferModel full;
     for (int i = 0; i < BufferModel::kMaxBlocks - 1; ++i) full.append("已有", Origin::Rime);
     full.activate_capture("keep-target"); full.select_all(); const auto generation = full.generation();

@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
-Name=XSIME Settings
-Name[zh_CN]=犀术IME设置
-Name[zh_TW]=犀術IME設定
+Name=XSIME Input Schemes
+Name[zh_CN]=XSIME 输入方案
+Name[zh_TW]=XSIME 輸入方案
 Comment=Import and manage Rime input schemes
 Exec=rimes-schemes
 Icon=rimes

@@ -1,12 +1,10 @@
 package org.scholay.rimes.android;
 
-import android.app.*;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
-import android.provider.OpenableColumns;
-import android.view.View;
-import android.widget.*;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 import java.io.*;
 import java.util.*;
 import java.util.concurrent.*;
@@ -14,97 +12,97 @@ import org.json.*;
 import org.scholay.rimes.core.RimeSchemeArchive;
 
 /** Runs in :scheme_import so compiling a large dictionary cannot retire live IME sessions. */
-public final class RimeSchemesActivity extends Activity {
+public final class RimeSchemesActivity extends SettingsActivity {
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
-    private LinearLayout content;
-    private RimeSchemeStore store;
-    private boolean busy,destroyed;
-    private String message="";
-    @Override public void onCreate(Bundle state) {super.onCreate(state);store=new RimeSchemeStore(this);render();}
-    @Override protected void onDestroy() {destroyed=true;worker.shutdown();super.onDestroy();}
+    private RimeSchemeStore store; private boolean busy,destroyed; private String message="",title=""; private RimeSchemeArchive.Review review;
+    private final Set<String> chosen=new LinkedHashSet<>();
+    @Override public void onCreate(Bundle state) { super.onCreate(state); store=new RimeSchemeStore(this); onBack(this::goBack); render(); }
+    @Override protected void onDestroy() { destroyed=true; worker.shutdown(); if(review!=null && !busy) review.archive.delete(); super.onDestroy(); }
+    // API 33+ uses the native dispatcher registered by onBack; this hook serves API 26–32.
+    @android.annotation.SuppressLint("GestureBackNavigation") @Override public void onBackPressed() { goBack(); }
+    private void goBack() {
+        if(busy) { message(t("正在处理，请稍等","Still working, please wait")); return; }
+        if(review==null) { finish(); return; } review.archive.delete(); review=null; message=""; render();
+    }
     private void render() {
-        if(destroyed) return;
-        ScrollView scroll=new ScrollView(this);content=new LinearLayout(this);content.setOrientation(LinearLayout.VERTICAL);
-        int pad=(int)(20*getResources().getDisplayMetrics().density);content.setPadding(pad,pad,pad,pad);scroll.addView(content);setContentView(scroll);
-        label("Rime 方案包",24);label("支持上游 ZIP，以及每行“词条⇥编码⇥可选权重”的 UTF-8 TXT / TSV。编译成功后再选择启用。",15);
-        button("返回设置",() -> finish());
-        RimeSchemeStore.Selection active=store.active();label("当前："+(active==null?"内置方案":active.name),17);
-        if(active!=null) button("停用导入方案，恢复内置",() -> action(() -> store.activate(null,null),"已恢复内置方案，请重新唤起键盘。"));
-        button(busy?"正在处理，请保持页面打开…":"导入方案或文本词库",() -> {
-            Intent picker=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE);
-            picker.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"application/zip","application/x-zip-compressed","application/octet-stream","text/plain","text/tab-separated-values"});startActivityForResult(picker,1);
-        });
-        if(!message.isEmpty()) label(message,15);
+        if(destroyed) return; int scroll=currentScroll==null?0:currentScroll.getScrollY();
+        beginPage(review==null?"settings.page.schemes":"settings.page.schemeReview"); backRow(review==null?t("设置","Settings"):t("Rime 方案包","Rime schemes"),this::goBack);
+        if(review==null) list(); else review(); showPage(null,scroll);
+    }
+    private void status() { if(!message.isEmpty()) { LinearLayout card=group(); paragraph(card,message); card.setTag("schemes.status"); card.setAccessibilityLiveRegion(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE); } }
+    private void list() {
+        heading(t("Rime 方案包","Rime schemes"),false); status(); RimeSchemeStore.Selection active=store.active();
+        LinearLayout use=group(t("正在使用","In use")); row(use,KeyboardIcon.KEYBOARD,active==null?t("内置方案","Built-in scheme"):active.name,null,null,"schemes.active",null);
+        if(active!=null) row(use,KeyboardIcon.CLEAR,t("换回内置方案","Back to the built-in scheme"),null,null,"schemes.builtin",busy?null:() -> action(() -> store.activate(null,null),t("已换回内置方案，下次打开键盘时生效。","The built-in scheme is back. It takes effect the next time the keyboard opens.")));
+        row(group(),KeyboardIcon.PLUS,busy?t("正在处理…","Working…"):t("添加方案或文本词库","Add a scheme or a word list"),t("Rime ZIP，或每行“词条⇥编码⇥权重”的 TXT / TSV","A Rime ZIP, or TXT / TSV with word⇥code⇥weight lines"),null,"schemes.import",busy?null:() -> chooseDocument(1));
         for(JSONObject item:store.packages()) {
-            String id=item.optString("id");label(item.optString("name"),20);JSONArray schemas=item.optJSONArray("schemas");
+            String id=item.optString("id"),name=item.optString("name"); LinearLayout group=group(name); JSONArray schemas=item.optJSONArray("schemas");
             if(schemas!=null) for(int i=0;i<schemas.length();i++) {
-                JSONObject schema=schemas.optJSONObject(i);if(schema==null) continue;
-                String schemaID=schema.optString("id"),name=schema.optString("name");
-                button((active!=null && active.packageID.equals(id) && active.schemaID.equals(schemaID)?"✓ ":"启用 ")+name,
-                    () -> action(() -> store.activate(id,schemaID),"已启用“"+name+"”，下次唤起键盘生效。"));
+                JSONObject schema=schemas.optJSONObject(i); if(schema==null) continue; String schemaID=schema.optString("id"),label=schema.optString("name");
+                choice(group,label,schemaID,"schemes.use."+schemaID,active!=null && active.packageID.equals(id) && active.schemaID.equals(schemaID),() -> { if(!busy) action(() -> store.activate(id,schemaID),t("已启用“"+label+"”，下次打开键盘时生效。","“"+label+"” is on. It takes effect the next time the keyboard opens.")); });
             }
-            button("删除方案包",() -> new AlertDialog.Builder(this).setTitle("删除“"+item.optString("name")+"”？")
-                .setMessage("移除源文件和编译缓存，保留已学习的用户词库；正在启用的方案会恢复为内置方案。")
-                .setNegativeButton("取消",null).setPositiveButton("删除",(dialog,which) -> action(() -> store.remove(id),"已删除方案包")).show());
+            JSONArray warnings=item.optJSONArray("warnings");
+            if(warnings!=null && warnings.length()>0) row(group,KeyboardIcon.BOOK,t("兼容说明","Compatibility"),null,String.valueOf(warnings.length()),"schemes.notes."+id,() -> {
+                StringBuilder text=new StringBuilder(); for(int i=0;i<warnings.length();i++) text.append(i==0?"":"\n\n").append(warnings.optString(i)); new android.app.AlertDialog.Builder(this).setTitle(t("兼容说明","Compatibility")).setMessage(text).setPositiveButton(t("好","OK"),null).show();
+            });
+            row(group,KeyboardIcon.TRASH,t("删除方案包","Delete this package"),null,null,"schemes.delete."+id,busy?null:() -> confirm(t("删除“","Delete “")+name+t("”？","”?"),t("包里的方案会移除，已学会的词会保留。正在使用时会换回内置方案。","Its schemes are removed, learned words are kept. If it is in use, the built-in scheme comes back."),t("删除","Delete"),() -> action(() -> store.remove(id),t("已删除方案包。","The package is deleted."))));
         }
     }
-    private void label(String text,int size) {TextView view=new TextView(this);view.setText(text);view.setTextSize(size);view.setPadding(0,12,0,12);content.addView(view);}
-    private void button(String title,Runnable action) {Button button=new Button(this);button.setText(title);button.setEnabled(!busy);button.setOnClickListener(v -> action.run());content.addView(button);}
-    private interface Operation {void run() throws Exception;}
-    private void action(Operation operation,String success) {try{operation.run();message=success;render();}catch(Exception e){error(e);}}
-    private void error(Throwable failure) {message=failure.getMessage()==null?"操作未完成":failure.getMessage();render();}
+    private void review() {
+        heading(t("选择要安装的方案","Choose schemes to install"),false); status(); LinearLayout facts=group();
+        row(facts,KeyboardIcon.STACK_LAYERS,title,null,android.text.format.Formatter.formatShortFileSize(this,review.expandedBytes),"schemes.review.file",null);
+        LinearLayout schemes=group(t("方案","Schemes"));
+        for(RimeSchemeArchive.Scheme scheme:review.schemes) {
+            toggle(schemes,scheme.name+(scheme.recommended?t(" · 推荐"," · Recommended"):""),"schemes.review."+scheme.id,chosen.contains(scheme.id),on -> { if(on) chosen.add(scheme.id); else chosen.remove(scheme.id); });
+            if(!scheme.dependencies.isEmpty()) paragraph(schemes,t("会一起准备：","Prepared with it: ")+String.join("、",scheme.dependencies));
+        }
+        TextView install=button(content,busy?t("正在安装…","Installing…"):t("安装所选方案","Install the chosen schemes"),"schemes.install",true,this::install); install.setEnabled(!busy); install.setAlpha(busy?0.5f:1);
+        if(!review.warnings.isEmpty()) { LinearLayout notes=group(t("兼容说明","Compatibility")); for(String warning:review.warnings) paragraph(notes,warning); }
+    }
+    private interface Operation { void run() throws Exception; }
+    private void action(Operation operation,String success) { try { operation.run(); message=success; render(); } catch(Exception error) { error(error); } }
+    private void error(Throwable failure) { message=failure.getMessage()==null?t("操作未完成","The action did not finish"):failure.getMessage(); render(); }
     @Override protected void onActivityResult(int request,int result,Intent data) {
-        super.onActivityResult(request,result,data);if(request!=1 || result!=RESULT_OK || data==null || data.getData()==null) return;
-        Uri uri=data.getData();busy=true;message="正在检查 ZIP…";render();
+        super.onActivityResult(request,result,data); if(request!=1 || result!=RESULT_OK || data==null || data.getData()==null) return;
+        Uri uri=data.getData(); busy=true; message=t("正在检查方案与依赖…","Checking the schemes…"); render();
         worker.execute(() -> {
             File archive=null;
             try {
-                String title="导入方案";
-                try(android.database.Cursor cursor=getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)) {
-                    if(cursor!=null && cursor.moveToFirst()) title=cursor.getString(0);
-                }
-                if(title==null) title="导入方案";title=title.substring(0,Math.min(120,title.length()));
+                String name=documentName(uri); if(name.isEmpty()) name=t("导入方案","Imported scheme"); name=name.substring(0,Math.min(120,name.length()));
                 archive=File.createTempFile("scheme-",".zip",getCacheDir());
                 try(InputStream in=getContentResolver().openInputStream(uri);OutputStream out=new FileOutputStream(archive)) {
-                    if(in==null) throw new IOException("无法打开所选 ZIP");long size=0;byte[] block=new byte[32768];int n;
+                    if(in==null) throw new IOException("无法打开所选文件"); long size=0; byte[] block=new byte[32768]; int n;
                     RimeSchemeArchive.requireSpace(getCacheDir(),RimeSchemeArchive.DISK_RESERVE+block.length);
                     while((n=in.read(block))!=-1) {
-                        if(Thread.currentThread().isInterrupted()) throw new IOException("导入已取消");
-                        size+=n;if(size>RimeSchemeArchive.MAX_ARCHIVE) throw new IOException("ZIP 超过 2 GiB");
+                        if(destroyed) throw new IOException("导入已取消");
+                        size+=n; if(size>RimeSchemeArchive.MAX_ARCHIVE) throw new IOException("ZIP 超过 2 GiB");
                         if(size%(16L<<20)<block.length) RimeSchemeArchive.requireSpace(getCacheDir(),RimeSchemeArchive.DISK_RESERVE+(16L<<20));
                         out.write(block,0,n);
                     }
                 }
-                RimeSchemeArchive.Review review;
-                if(title.toLowerCase(java.util.Locale.ROOT).endsWith(".txt") || title.toLowerCase(java.util.Locale.ROOT).endsWith(".tsv")) {
+                RimeSchemeArchive.Review found; String lower=name.toLowerCase(Locale.ROOT);
+                if(lower.endsWith(".txt") || lower.endsWith(".tsv")) {
                     File generated=File.createTempFile("text-scheme-",".zip",getCacheDir());
-                    try {review=RimeSchemeArchive.inspectTextDictionary(archive,title,generated);}
-                    catch(Exception error) {generated.delete();throw error;}
-                    archive.delete();archive=generated;
-                } else review=RimeSchemeArchive.inspect(archive);
-                String name=title;File stagedArchive=archive;
-                runOnUiThread(() -> {busy=false;if(destroyed){stagedArchive.delete();return;}review(review,name);});
-            } catch(Exception | LinkageError e) {if(archive!=null) archive.delete();runOnUiThread(() -> {busy=false;error(e);});}
+                    try { found=RimeSchemeArchive.inspectTextDictionary(archive,name,generated); } catch(Exception error) { generated.delete(); throw error; }
+                    archive.delete(); archive=generated;
+                } else found=RimeSchemeArchive.inspect(archive);
+                String shown=name; RimeSchemeArchive.Review ready=found;
+                runOnUiThread(() -> {
+                    busy=false; if(destroyed) { ready.archive.delete(); return; } review=ready; title=shown; message=""; chosen.clear();
+                    for(RimeSchemeArchive.Scheme scheme:ready.schemes) if(scheme.recommended) chosen.add(scheme.id);
+                    if(chosen.isEmpty() && !ready.schemes.isEmpty()) chosen.add(ready.schemes.get(0).id); currentScroll=null; render();
+                });
+            } catch(Exception | LinkageError error) { if(archive!=null) archive.delete(); runOnUiThread(() -> { busy=false; error(error); }); }
         });
     }
-    private void review(RimeSchemeArchive.Review review,String title) {
-        render();boolean[] chosen=new boolean[review.schemes.size()];String[] titles=new String[chosen.length];
-        for(String warning:review.warnings) label(warning,14);
-        for(int i=0;i<chosen.length;i++) {RimeSchemeArchive.Scheme s=review.schemes.get(i);titles[i]=s.name+" · "+s.id;chosen[i]=s.recommended;}
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("选择需要的输入方案")
-            .setMultiChoiceItems(titles,chosen,(d,which,value) -> chosen[which]=value).setNegativeButton("取消",(d,w) -> review.archive.delete())
-            .setPositiveButton("编译并安装",null).create();
-        dialog.setOnCancelListener(d -> review.archive.delete());dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-            List<String> selected=new ArrayList<>();for(int i=0;i<chosen.length;i++) if(chosen[i]) selected.add(review.schemes.get(i).id);
-            try {review.deploymentOrder(selected);}catch(Exception e){Toast.makeText(this,e.getMessage(),Toast.LENGTH_LONG).show();return;}
-            dialog.dismiss();busy=true;message="正在编译词典与输入方案，大词库首次部署可能需要几分钟…";render();
-            getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-            worker.execute(() -> {
-                try {store.install(review,title,selected);runOnUiThread(() -> {message="安装完成。选择上方的方案启用；当前输入方式尚未改变。";done();});}
-                catch(Exception | LinkageError e) {runOnUiThread(() -> {busy=false;error(e);done();});}
-                finally {review.archive.delete();}
-            });
-        }));dialog.show();
+    private void install() {
+        if(busy) return; List<String> selected=new ArrayList<>(); for(RimeSchemeArchive.Scheme scheme:review.schemes) if(chosen.contains(scheme.id)) selected.add(scheme.id);
+        try { review.deploymentOrder(selected); } catch(Exception error) { error(error); return; }
+        RimeSchemeArchive.Review source=review; String name=title; busy=true; message=t("正在安装。大词库第一次可能需要几分钟，请不要离开这一页。","Installing. A large dictionary may take some minutes the first time; please stay on this page."); currentScroll=null; render();
+        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        worker.execute(() -> {
+            Throwable failure=null; try { store.install(source,name,selected); } catch(Exception | LinkageError error) { failure=error; } finally { source.archive.delete(); }
+            Throwable error=failure; runOnUiThread(() -> { busy=false; review=null; getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); if(error!=null) error(error); else { message=t("安装好了。点一下方案就能启用。","Installed. Tap a scheme to use it."); render(); } });
+        });
     }
-    private void done() {busy=false;getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);render();}
 }

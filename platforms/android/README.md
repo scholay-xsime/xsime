@@ -15,15 +15,108 @@ Upgrade with the same package and signing identity, preserving application data.
 ## Main app settings
 
 Open **XSIME** from the launcher (**XSIME Dev** for a debug build), or the system input-method settings entry.
-The home follows the iOS grouped navigation: welcome, getting started, typing,
-and data/privacy. Try typing has its own page; trial text is never restored.
-Settings include the default Chinese scheme, standard and chord layouts, an
-actual geometry preview, 18 themes, all 427 built-in chord mappings, local
-translation direction, OpenAI-compatible provider configuration, the AI Mock switch, word learning and bundled licenses.
+Four pages sit at the bottom, as on the iPhone:
+
+- **首页 (Home)**: brand card, typing figures as a mosaic, getting started and
+  the practice page, whose text is never restored.
+- **插件 (Plug-ins)**: 缓冲区 (Buffer plug-ins, assistants, poem forms and word
+  cards), 信箱 (Mailbox: what the user's computers sent, once signed in) and
+  内置扩展 (official plug-ins, slide chords and chord maps). Capsule gets its
+  segment when it does something on Android.
+- **设置 (Settings)**: default scheme, Rime scheme import with per-scheme
+  switches, typing habits, layouts and skins, AI services, settings sync, data management.
+- **我的 (Me)**: the account, one's own devices, updates, privacy and licenses.
+
 The keyboard and main app share validated preferences. Nine-key selects Pinyin;
 another Chinese scheme returns it to QWERTY. Selecting a regular scheme exits
-chord mode. Turning Mock off cancels existing AI work and revokes its output while
-preserving Buffer source; local translation remains available.
+chord mode. The demonstration AI (Mock) exists in debug builds only; a release
+without a configured AI service says so instead of answering.
+
+## Account and 犀术AI
+
+Signing in is optional. Typing, dictionaries and one's own AI service work without
+it, offline, and when the account's store cannot be opened. 服务与账号 shows the
+membership, what is left of 犀术AI, the switch 帮助改进犀术AI, signing out and
+deleting the account.
+
+- [Shared/ServiceCore](../../Shared/ServiceCore/README.md) does the work, as
+  `libxsime_service.so`. [UserAccount](app/src/main/java/org/scholay/rimes/android/UserAccount.java)
+  owns its one object, in the main process, which the app and the keyboard share.
+  It is loaded on a background thread when the app is opened or 犀术AI is asked,
+  never by the keyboard starting or by typing.
+- [BuiltInAi](app/src/main/java/org/scholay/rimes/android/BuiltInAi.java) is what
+  the keyboard reads: whether 犀术AI is there and whether it is the service in use.
+  It holds no name, address or token. A service with a key of one's own that was
+  enabled before signing in stays the one in use until the user chooses.
+- The browser returns through `xsime://sign-in`. An answer without a sign-in that
+  waits for it does nothing.
+- Translation uses the offline dictionary, or one's own service, which goes on translating while 犀术AI does the rest.
+- Tokens are in `no_backup/service/secrets`, encrypted with a Keystore key.
+
+A debug build can use a practice service on the developer's machine instead of the
+official one. A release build cannot, and only debug builds may use plain HTTP, to
+`127.0.0.1` alone:
+
+```sh
+./gradlew -PxsimePracticeService=http://127.0.0.1:18850 :app:assembleDebug
+adb reverse tcp:18850 tcp:18850
+```
+
+The instrumentation mode `account` needs no service: it brings an invented one
+along. With `-e pictures <folder>` it saves a picture of each page in the app's
+external files.
+
+## One's own devices
+
+Members can pair this phone with their computers by scanning a code, send text
+from the Buffer to them, receive text from them and keep a few settings the same.
+All devices belong to one account. What leaves is encrypted on the device.
+
+- [Shared/ServiceCore](../../Shared/ServiceCore/README.md) holds the keys, the
+  pairing and the delivery. `UserAccount` runs its connection while the app is in
+  front. The keyboard asks once shortly after it appears, never before its keys
+  work, and nothing it does waits for an answer.
+- The paper-plane key sends the Buffer to the computer once one is paired, and
+  inserts as before when none is. Holding it shows the computers. The Buffer is
+  emptied only when the text was handed over; what was written behind it meanwhile
+  stays, and so does everything if the text was edited. A text that is refused after
+  its field was left comes back into the empty Buffer of the next field that may have
+  one. Until then it is in memory only.
+- A text that waits for a connection goes out when the network returns. `UserAccount`
+  listens for that only while one waits.
+- A text that arrives is kept by [DeviceInbox](app/src/main/java/org/scholay/rimes/android/DeviceInbox.java)
+  in `no_backup`, one file each, until the user deletes it. In the keyboard a tap
+  puts it into the Buffer; it never goes into an app by itself. The same text
+  delivered twice is kept once.
+- [SyncedSettings](app/src/main/java/org/scholay/rimes/android/SyncedSettings.java)
+  names what is synced: the five habits of the two Wubi schemes and the translation
+  languages. A setting that was never chosen here is not sent.
+- The scan page asks for the camera when it opens. Pictures stay in memory and are
+  dropped after one look; neither they nor the code are kept or logged.
+  [CodeReader](app/src/main/java/org/scholay/rimes/android/CodeReader.java) uses
+  ZXing Core, pinned by checksum in the build.
+
+The instrumentation mode `devices` needs no service. The mode `device-transfer`
+pairs the app with a real second client on a practice service and sends both ways;
+[device-transfer.py](scripts/device-transfer.py) describes how to run it.
+
+## Typing figures
+
+While ordinary Buffer is open, the keyboard measures characters, keystrokes and
+speed for the current session, never the text itself. Password and private fields
+and plug-ins are not counted. Nothing is stored until the person keeps a card:
+its five figures then appear on 首页, and the card can be saved or shared as a
+picture through the system share sheet.
+
+## Own layouts and chord maps
+
+**设置 → 键盘布局与换肤 → 自由排列与导入布局** starts from three templates, moves,
+adds and resizes keys, and imports layouts exported by the iPhone or taken from
+Hamster keyboard files. **插件 → 内置扩展 → 滑动并击与键位** holds own chord maps,
+which begin as a copy of the built-in map or as a file exported by the iPhone.
+Both formats are the iPhone's own: files work in either direction. An incomplete
+layout or map can be saved as a draft but not used. Choosing a standard layout
+leaves the own one at once; nothing is deleted.
 
 ## Input
 
@@ -41,6 +134,12 @@ preserving Buffer source; local translation remains available.
 - Space selects the first candidate on the current page. Without composition it
   inserts a space. Return during composition confirms the raw input code only;
   the same press never also sends Buffer. Delete edits composition first.
+- Hold Delete, slide left and release to clear the unfinished word, or, while the
+  Buffer is open, everything in it. Text already in the editor is not touched. The key shows 清空 while release would clear;
+  sliding back cancels. Leaving the key in any other direction stops deleting.
+- After a word is committed the candidate row can offer continuations (联想),
+  taken from the bundled dictionary and from what was chosen before. The switch
+  is under 输入习惯, the clearing under 数据管理. Private fields never learn.
 - Switching language/schema settles raw code into the current route. Buffer's
   existing blocks remain. Buffer cannot toggle during composition or queued work;
   turning it off never sends stored blocks.
@@ -87,7 +186,8 @@ independent of their hit areas. Nine-key Return spans two visible rows (98 / 69 
   row three. The footer has numbers, emoji, language, a wide Space, and Return.
   Return displays the real editor action, raw-code confirmation or Buffer insert.
 - **9-key Pinyin** uses the iOS telephone arrangement, `ABC` through `WXYZ`, a
-  double-height Return, separator, punctuation and spelling selection. Choosing
+  double-height Return, separator, punctuation and spelling selection. The nine middle keys are wider
+  than the side columns, as in the iPhone's redesign. Choosing
   this layout selects Pinyin. Natural-code, Wubi, English and protected fields
   use QWERTY; returning to Pinyin restores the chosen nine-key preference.
   `64426` offers `你好` through librime. “选拼音” opens a separate spelling row
@@ -116,7 +216,7 @@ independent of their hit areas. Nine-key Return spans two visible rows (98 / 69 
 - **18 palettes** mirror iOS: native, Rhino, hermit crab, kitten, puppy, piglet,
   dog, poodle, pig, rabbit, crab, penguin, fox, panda, turtle, octopus, frog and
   chick. Every palette has light/dark colors, functional caps and visible press
-  feedback. Palette names and colors are retained; controls use one pinned Lucide vector family. Tap the top-left pet to cycle through the 18 skins; hold it to open the pet chooser, then select Key layout & schema for input options. Animated pets are not included.
+  feedback. Palette names and colors are retained; controls use one pinned Lucide vector family. Tap the top-left pet to cycle through the 18 skins; hold it to open the pet chooser, then select Key layout & schema for input options. The animal skins move while the keyboard is open, with a coloured light while a plug-in works, finishes or fails; they stand still when the system animations are off. **宠物轮换** in the app chooses which of them take turns.
 - **Buffer's two rows** match the iOS source/output positions: ordinary Buffer
   has source above statistics; a selected plugin has output above source. Send
   stays at the upper right; settings, the optional Run button and plugin selector
@@ -133,7 +233,7 @@ independent of their hit areas. Nine-key Return spans two visible rows (98 / 69 
   Buffer. Long-press opens its settings; switching keeps source blocks intact.
   Translation defaults to the bundled local Chinese–English dictionary. Configure
   an OpenAI-compatible provider in the main app for real AI and optional contextual AI translation;
-  otherwise AI entries use a clearly labelled OpenAI-format local Mock. Translation runs automatically 400 ms after confirmed Buffer input; further edits cancel the older result. Other AI plugins use Run; Cancel stops work,
+  otherwise AI entries say that no AI service is configured. What an AI wrote carries the mark “AI 生成” at the end of the output line; the mark is not inserted with the text. Translation runs automatically 400 ms after confirmed Buffer input; further edits cancel the older result. Other AI plugins use Run; Cancel stops work,
   and Send/Return insert only a completed result. Private/password fields have no entries.
   Punctuation remains on the numeric/symbol page and nine-key punctuation control.
   Key labels size within fixed touch cells for system fonts.
@@ -144,8 +244,8 @@ shows both hand fragments and the combined preview. Holding or releasing only
 one hand sends nothing to the engine or host; the released hand remains frozen.
 The final finger lift resolves once into Natural Code input, then normal Rime
 candidate selection confirms Chinese through the direct or Buffer route. The
-nine built-in endpoint slide shortcuts also follow iOS. This is not an arbitrary
-custom gesture system.
+nine built-in endpoint slide shortcuts also follow iOS. With an own chord map the
+keys, endpoints and results come from that map.
 
 Chord Space is a single “空格” tap target for candidate selection or a space.
 iOS's divided Space with two glyphs supports left-half hold/drag for Buffer
@@ -194,7 +294,7 @@ without a URL retain their original CometAPI recipient and encrypted key.
 Changing to another host or port requires entering that provider's key.
 Ask, polish, poem and art send the current Buffer source only after explicit Run.
 When the user enables AI translation, confirmed input in the selected Translation plugin is sent automatically after the same debounce. Local dictionary lookup, ordinary non-plugin typing, password and private fields do not call the service. Ask, polish and poem
-produce real text; art still produces text prompts, not images. Online AI
+produce real text; art draws a small text picture on a fixed grid. Poem forms (free, first-letter and last-letter acrostics, characters per line, quatrain, regulated verse, couplet, modern) and word cards are chosen in the panel or in the app. Online AI
 translation translates sentences rather than performing dictionary lookup.
 
 The key is encrypted with AES-GCM using a non-exportable Android Keystore key.
@@ -202,7 +302,7 @@ Settings show only a blank masked input; blank on Save preserves the existing ke
 Remove key disables the online route. Configuration changes revoke in-flight and
 completed results. There are no embedded credentials, key/prompt/response logs,
 request history, automatic retries, or redirects. Network errors preserve source
-and do not fall back to mock replies. HTTP 401/403, 402, 429, redirects, server
+and never fall back to invented replies. HTTP 401/403, 402, 429, redirects, server
 errors, wrong content types, truncation and invalid UTF-8 fail closed.
 
 Requests have a 10-second connect timeout, 20-second read timeout and 60-second
@@ -211,8 +311,7 @@ limited to 2,048 tokens and 16,384 UTF-16 units; wire size is limited to 1 MiB.
 DeepSeek requests disable thinking. The JSON/SSE codec requires a successful
 `finish_reason` plus `[DONE]` and complete stream validation before Send is enabled.
 
-When online AI is off, the optional **Mock** remains an explicitly labelled local
-demo. Its fragmented UTF-8 SSE frames and 40 ms delays test the same streaming
+In debug builds an optional **Mock** is an explicitly labelled local demo. Its fragmented UTF-8 SSE frames and 40 ms delays test the same streaming
 interface; they are not real model inference or provider-performance evidence.
 
 Type source into the lower Buffer rail. Translation runs automatically after confirmed input; other AI plugins start with Run or a clean Return.
@@ -235,7 +334,7 @@ UTF-16 units. Ordinary Buffer retains its existing next/all block delivery behav
 
 “Learn words on this device” in Setup is on by default. Rime candidate selections,
 including Buffer selections, update local user dictionaries. There is no complete
-input-history log or cloud synchronization. Open Buffer and tap its paste button
+input-history log, and learned words are never synchronized. Open Buffer and tap its paste button
 to explicitly read the current clipboard text; it is appended as a preserved block,
 without inserting into the host or running a plugin. Empty/non-text and over-capacity
 clips leave the draft intact. Composition, private fields, hidden keyboards and
@@ -248,14 +347,19 @@ Entries can be deleted or cleared and tapped into Buffer; no AI or host insertio
 runs automatically. Private fields cannot view, collect or insert the history.
 This is local explicit collection, not a background clipboard history or sync service.
 The INTERNET
-permission serves explicitly configured and invoked online AI and user-requested
-official plugin downloads.
+permission serves explicitly configured and invoked online AI, user-requested
+official plugin downloads, and the account and own devices of a user who has
+signed in. The CAMERA permission serves the pairing scan alone, and
+ACCESS_NETWORK_STATE a text that waits for a connection.
 Turning learning off preserves existing data and uses precompiled schema variants
 with `enable_user_dict: false`. A live setting change settles unfinished raw code
 through the current route, preserves confirmed Buffer blocks, and switches the
 engine before subsequent keys. Private editors use the same variants and disable
 Buffer. Password/numeric input bypasses Chinese composition; passwords have no
 candidate UI. An OEM may independently substitute its own secure keyboard.
+
+Own layouts, chord maps, imported schemes and the kept card live in the app's
+private files as well and survive updates.
 
 System assets live in versioned `no_backup/rime-system/<manifest hash>` directories.
 User dictionaries live separately in `no_backup/rime-user`; upgrades do not replace

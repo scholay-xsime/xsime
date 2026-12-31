@@ -125,6 +125,36 @@ class X11Backend final : public ClipboardBackend {
         }
         FinishType("", 0);
     }
+    std::string WindowClass(xcb_window_t window) {
+        auto name = Reply<xcb_get_property_reply_t>(
+            xcb_get_property(connection_, false, window, Atom("WM_CLASS"), XCB_ATOM_STRING, 0, 128)
+                .sequence);
+        if (!name || name->type != XCB_ATOM_STRING || name->format != 8)
+            return {};
+        auto* raw = static_cast<const char*>(xcb_get_property_value(name.get()));
+        const auto size = xcb_get_property_value_length(name.get());
+        return {raw, std::find(raw, raw + size, '\0')};
+    }
+    // GTK and Qt own the clipboard with a hidden window that has no name. The
+    // windows the same program shows share the upper bits of its identifier.
+    std::string Application() {
+        auto name = WindowClass(owner_);
+        if (!name.empty())
+            return name;
+        const auto own_bits = xcb_get_setup(connection_)->resource_id_mask;
+        auto list = Reply<xcb_get_property_reply_t>(
+            xcb_get_property(connection_, false, root_, Atom("_NET_CLIENT_LIST"), XCB_ATOM_WINDOW, 0,
+                             1024)
+                .sequence);
+        if (!list || list->type != XCB_ATOM_WINDOW || list->format != 32)
+            return {};
+        auto* windows = static_cast<const xcb_window_t*>(xcb_get_property_value(list.get()));
+        const auto count = xcb_get_property_value_length(list.get()) / sizeof(xcb_window_t);
+        for (std::size_t i = 0; i < count && name.empty(); ++i)
+            if ((windows[i] & ~own_bits) == (owner_ & ~own_bits))
+                name = WindowClass(windows[i]);
+        return name;
+    }
     void FinishType(std::string bytes, int format) {
         if (!Current()) {
             Cancel();
@@ -149,15 +179,7 @@ class X11Backend final : public ClipboardBackend {
             Convert(types_[at_].first);
         } else {
             ClipboardSource source{"x11", "", std::to_string(owner_)};
-            auto name = Reply<xcb_get_property_reply_t>(xcb_get_property(connection_, false, owner_,
-                                                                         Atom("WM_CLASS"),
-                                                                         XCB_ATOM_STRING, 0, 128)
-                                                            .sequence);
-            if (name && name->type == XCB_ATOM_STRING && name->format == 8) {
-                auto* raw = static_cast<const char*>(xcb_get_property_value(name.get()));
-                const auto size = xcb_get_property_value_length(name.get());
-                source.application = std::string(raw, std::find(raw, raw + size, '\0'));
-            }
+            source.application = Application();
             if (Current() && !capture_.representations.empty())
                 state_.capture(std::move(capture_), std::move(source), capture_epoch_);
             Cancel();

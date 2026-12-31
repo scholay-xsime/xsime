@@ -14,6 +14,8 @@ public:
     ~DesktopShortcuts();
     void Configure(const Json& bindings, bool enabled);
     Json Status() const;
+    // Settings talk to the Capsule host over the same private bus name.
+    void SetCapsuleSync(Open request);
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

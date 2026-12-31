@@ -16,9 +16,11 @@
 #include <fcitx/instance.h>
 
 #include "background_jobs.hpp"
+#include "session/shortcut_dip.hpp"
 #include "capsule_model.hpp"
 #include "capsule_protocol.hpp"
 #include "capsule_store.hpp"
+#include "capsule_sync_service.hpp"
 #include "capsule_transport.hpp"
 
 namespace fcitx {
@@ -62,6 +64,8 @@ public:
 
     std::string SocketPath() const { return socket_path_; }
     void Publish();
+    // Cloud-folder sync for the settings window: status, now, folder, off.
+    rimes::capsule::cloud::Json CloudSync(const std::string& request);
 
 private:
     bool AllowsModule();
@@ -131,7 +135,7 @@ private:
     void WriteAll(const std::string& payload, bool revoke = false);
     std::string output_scope_;
     bool output_has_copy_ = false;
-    void ScheduleUiRespawn();
+    void ScheduleUiRespawn(pid_t dropped);
     void ArmUiRespawnTimer(int delay_us);
     bool HasUiClients();
 
@@ -154,7 +158,9 @@ private:
     int ui_respawn_attempt_ = 0;
     int focus_grace_ms_ = 5000;
     std::string pending_unfocus_token_;
+    ShortcutDip shortcut_dip_;
     bool headless_ = false;
+    std::unique_ptr<CapsuleSyncService> sync_;
 };
 
 }  // namespace fcitx

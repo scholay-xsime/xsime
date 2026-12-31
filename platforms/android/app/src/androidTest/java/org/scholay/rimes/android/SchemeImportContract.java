@@ -81,8 +81,10 @@ final class SchemeImportContract {
     private static void check(boolean condition,String message) {if(!condition)throw new AssertionError(message);}
     private static void fixture(File file) throws Exception {
         Map<String,String> files=new LinkedHashMap<>();
-        files.put("upstream/demo.schema.yaml","schema:\n  schema_id: demo\n  name: Public fixture\n  version: '1'\nengine:\n  processors: [lua_processor@*probe, speller, selector, navigator, express_editor]\n  segmentors: [abc_segmentor, fallback_segmentor]\n  translators: [table_translator]\nspeller:\n  alphabet: abcdefghijklmnopqrstuvwxyz\ntranslator:\n  dictionary: dicts/demo\n  enable_sentence: false\n");
-        files.put("upstream/dicts/demo.dict.yaml","---\nname: demo\nversion: '1'\n...\n你好\tnihao\t100\n");
+        files.put("upstream/demo.schema.yaml","schema:\n  schema_id: demo\n  name: Public fixture\n  version: '1'\nengine:\n  processors: [lua_processor@*probe, speller, selector, navigator, express_editor]\n  segmentors: [abc_segmentor, fallback_segmentor]\n  translators: [table_translator]\nspeller:\n  alphabet: abcdefghijklmnopqrstuvwxyz\ntranslator:\n  dictionary: demo\n  enable_sentence: false\n");
+        // As published packages do it: the main dictionary on top, its parts imported from a folder.
+        files.put("upstream/demo.dict.yaml","---\nname: demo\nversion: '1'\nimport_tables: [dicts/words]\n...\n");
+        files.put("upstream/dicts/words.dict.yaml","---\nname: words\nversion: '1'\n...\n你好\tnihao\t100\n");
         files.put("upstream/lua/probe/init.lua","return {init=function(env) env.db=assert(UserDb('lua/sequence','userdb')); assert(env.db:open()); assert(env.db:update('public','fixture')) end, func=function(key,env) return 2 end, fini=function(env) env.db:close() end}\n");
         try(ZipOutputStream zip=new ZipOutputStream(new FileOutputStream(file))) {
             for(Map.Entry<String,String> entry:files.entrySet()) {zip.putNextEntry(new ZipEntry(entry.getKey()));zip.write(entry.getValue().getBytes(StandardCharsets.UTF_8));zip.closeEntry();}

@@ -1,3 +1,4 @@
+#include "claude_cli.hpp"
 #include "codex_cli.hpp"
 #include "parity_settings.hpp"
 #include <filesystem>
@@ -71,6 +72,8 @@ ConnectorUiServices NativeConnectorUiServices() {
       const std::function<void(const std::string&)>& url, std::string* error) {
     std::string output, prior;
     try {
+      // The CLI opens the browser itself; its links and codes stay in it.
+      if (profile.kind == kClaudeKind) return LoginClaude(ResolveClaude(profile.executable), cancelled, error);
       return RunCodexControl(ResolveCodex(profile.executable), {L"login"}, cancelled, error, 300000,
           [&](std::string_view chunk) {
             if (output.size() + chunk.size() > 65536) return;
@@ -95,6 +98,14 @@ ConnectionProbeResult ProbeConnection(const ConnectionProfile &profile,
           result.success
               ? "Codex 专用授权已就绪。模型留空可使用 CLI 默认值。"
               : "Codex 尚未授权；点击登录 ChatGPT，完成浏览器授权。";
+      return result;
+    }
+    if (profile.kind == kClaudeKind) {
+      const auto state = CheckClaude(ResolveClaude(profile.executable), [] { return false; });
+      result.success = state.ready;
+      result.message = state.ready ? "Claude 授权已就绪。模型留空可使用 CLI 默认值。"
+          : state.supported ? "Claude 尚未登录；点击登录 Claude，完成浏览器授权。"
+                            : "这个版本的 Claude Code 不能用于生成，请先更新。";
       return result;
     }
     std::wstring secret = draft_key;
@@ -220,6 +231,8 @@ ConnectionProbeResult ProbeConnection(const ConnectionProfile &profile,
   } catch (...) {
     result.message = profile.kind == "codex-cli"
         ? "未找到可用的 Codex CLI。请安装官方 CLI，填写 codex.exe 路径，并在终端运行 codex login。"
+        : profile.kind == kClaudeKind
+        ? "未找到可用的 Claude Code。请先安装官方 CLI，或在高级配置中填写 claude.exe 路径。"
         : "连接检查失败。请检查地址、密钥、网络和 /models 支持；也可手动填写模型。";
   }
   return result;

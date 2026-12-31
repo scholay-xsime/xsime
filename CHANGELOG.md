@@ -4,6 +4,224 @@
 [Conventional Commits](https://www.conventionalcommits.org/zh-hans/v1.0.0/) 生成，请勿手工编辑。
 每个版本的安装方式与校验和见 [GitHub Releases](https://github.com/scholay-xsime/xsime/releases)。
 
+## [v1.2.2](https://github.com/scholay-xsime/xsime/releases/tag/v1.2.2) — 2026-12-24
+
+### 合并的 PR
+
+- #387
+- #386
+- #385
+- #384
+- #383
+- #382
+- #381
+- #380
+- #378
+- #375
+- #370
+- #365
+- #368
+- #361
+- #367
+- #366
+- #364
+- #363
+- #362
+- #360
+- #359
+- #357
+- #358
+- #347
+- #348
+- #346
+- #345
+- #344
+- #342
+- #341
+- #340
+- #339
+
+### 新功能
+
+- **ios:** send to the computer with the paper-plane key (86b12acc)
+- **ios:** say on the sync and inbox pages that a clock is wrong (2b725177)
+- **macos:** name XSIME AI where it is the one that answers (815a3562)
+- **shared:** say when this device's clock is days behind (b9600236)
+- **macos:** turn settings sync on without a question (80c72f92)
+- **macos:** mark typed text only for a service that knows the mark (603b46ee)
+- **macos:** take back an answer that the review stopped (a709ab89)
+- **macos:** let signing in be all it takes to use the built-in AI (bf598b22)
+- **macos:** say that consciousness-stream input sends what is typed (d4bec51f)
+- **macos:** label what an AI wrote (d5d1abb2)
+- **macos:** tell XSIME AI which requests were sent while typing (2ff8d817)
+- **ios:** agree to the AI once, where the account signs in (fe6048d1)
+- **ios:** carry the account's choice to improve the AI, and say when the safety review refuses (582c4e50)
+- **ios:** my devices, the inbox, text to and from the computer, settings sync (4bcac501)
+- **macos:** account page, my devices, text to and from the phone, settings sync (dc83d248)
+- **ios:** accounts, membership and 犀术AI work out of the box (a8aea511)
+- **shared:** clear synced settings, and names that cannot rearrange a question (ef7aaa9e)
+- **shared:** device pairing, text transfer and settings sync (e06fa3be)
+- **ios:** Home draws the stats as a mosaic in the app's colours (f3d3a68a)
+- **ios:** Plugins shows its hosts as pages under a segmented switch (c24ef122)
+- **ios:** Home names the account and draws the stats as the card does (5006ed7d)
+- **ios:** Home, Plugins, Settings and Me; hosts entered from Plugins (74051a8a)
+- **ios:** four pages under a bottom tab bar, with typing stats on Home (96c3bbf4)
+- **ios:** keep a saved stats card's figures beside it (d1f56726)
+- **service:** show the account entry in every build (ff914073)
+- **service:** show a membership the service's owner granted (b9eb8505)
+- **linux:** list the 邮箱 module in the plug-in catalog (1f5744c2)
+- **mailbox:** re-authorize an account whose code was revoked (e46c49b2)
+- **mailbox:** make adding a mail account discoverable (eea84fc5)
+- **mailbox:** polish the 邮箱 workspace (40ec9cb1)
+- **windows:** 邮箱 module on the shared mail core (51598067)
+- **linux:** 邮箱 module on the shared mail core (823d0b9a)
+- **mail:** shared C++ mail core for IMAP, SMTP and MIME (cdf0a604)
+- **ios:** nine-key redesign, height-gap diagnostic, lighter keystrokes (#184) (5be57704)
+- **mail:** compose, reply and send over SMTP with a Sent copy (691d3e8f)
+- **ios:** Apple Watch companion that asks 犀术AI (ff578847)
+- **ios-release:** one-command TestFlight upload signed by the Xcode account (3d9126a8)
+- **mail:** recognize hosted mail on custom domains by MX; add Aliyun presets (fcd1b1f0)
+- **macos:** Mailbox 邮箱 module that receives QQ, NetEase, Sina and Gmail over IMAP (58c8382d)
+- **ios-release:** send an uploaded build to external TestFlight groups (1aeb9913)
+- **ios:** show the account and 犀术AI in TestFlight builds (9c13f745)
+- **ai:** 犀术AI talks to the service in the messages format (macOS, iOS) (c507093a)
+- **client:** delete the service account from inside the app (macOS, iOS) (b8498379)
+- **client:** sign in through xsime.com and use its AI as 犀术AI (macOS, iOS) (410a0ed1)
+- **server:** add the service skeleton and account module (S1) (90291a84)
+- **capsule:** sync through ordinary folders mirrored by Syncthing or 坚果云 (cb706a93)
+- **capsule:** describe sync as a generic cloud folder and list supported drives (692e59bf)
+
+### 修复
+
+- **ios:** send people to the app and the page that are on their phone (b2bb37ea)
+- **ios:** keep the user dictionary open only while the keyboard shows (af334734)
+- **ios:** keep the connection of an app that is left and opened again at once (ec90edb5)
+- **shared:** keep the new connection of an app that is back at once (85998fe8)
+- **macos:** offer no reset of settings sync while the clock is wrong (f584d95d)
+- **macos:** offer nothing on the account page that would not be done (1a39decc)
+- **shared:** offer a phone that came back only once (1f75b31f)
+- **shared:** answer a text that may have been here before (f82c4342)
+- **ios:** do not say a text is being sent once it has been (e7f0631d)
+- **shared:** do not show a sign-out that was not done (b03fe2d9)
+- **ios:** keep a stopped question on the watch away from the next one (f1a7d499)
+- **shared:** say what to do when the service cannot be reached (c6a9e3c2)
+- **ios:** let the account, device and sync pages say how things stand now (b511e694)
+- **ios:** ask for background time whenever the device link holds its lock (a201b2a3)
+- **ios:** keep one copy of a text that the app and the keyboard both get (819c968d)
+- **shared:** follow the service's contract on cursors and replaced streams (fe740fea)
+- **macos:** keep a copied keychain from ending the sign-in, and the pairing question from a stray click (aa5ddfdb)
+- **ios:** send a text to the computer once when the button is tapped twice at once (0e41cf09)
+- **ios:** ask before the inbox is emptied, and fit two English labels (c6cd27e7)
+- **shared:** make up for what gets lost, and trust neither clocks nor numbers (d102fea0)
+- **ios:** keep the app and the keyboard at one about what is new in the inbox (feae854e)
+- **ios:** make this iPhone one of the account's devices right after signing in (8409dca0)
+- **shared:** never lose the sign-in when the app and the keyboard refresh together (9aa8fb75)
+- **shared:** let fetching and sending run to their end, and read past what has to wait (41070baf)
+- **ios:** call the polishing plugin 润色 on the plugin page (98d8becf)
+- **ios:** keep a plugin on or off when an update brings a new package (a25deca5)
+- **shared:** say when a failed step is not retried by itself (09618b35)
+- **ios:** keep imported schemes' learned words out of device backup (2c7f13e7)
+- **service:** sign in and delete accounts that have no password (c5e8ad1a)
+- **macos:** unblock Mailbox and Capsule interactions; label official plug-ins XSIME 官方 (68a3082f)
+- **mailbox:** stop retrying a code the provider rejected (4665e136)
+- **windows:** include charset.hpp in the mail view (64e82612)
+- **mail:** log only the recipient count, not the message (f6aee80a)
+- **ios-build:** let each target pick its SDK so the watch app builds (5564e8ba)
+- **shared:** accept the mail Mailbox module in the shared package validator (a4d29ba4)
+- **mail:** build the DNS-name smoke bytes step by step (480a88b4)
+- **client:** offer 犀术AI whenever the site's AI answers, without its model list (106009cd)
+- **client:** keep the built-in AI's model names off the device (macOS, iOS) (86b04395)
+- **capture:** dismiss a dragged-out card, hold auto-close under the pointer, copy on capture (344c75ff)
+- **capsule:** keep command keys in the rail, explain refusals, shield revealed secrets (56c773a1)
+- **capsule:** keep a device's version when a provider overwrites it unseen (906ca3ec)
+- **android:** stop the toolbar and Return key blinking on every key (4af90015)
+- **release:** automate authorized publishing and resume drafts (3dd839db)
+
+### 性能
+
+- **shared:** send a new text first and check a name once (8bea283d)
+- **ios:** reuse candidate buttons; latency harness and nine-key screenshots (0b360cbc)
+
+### 重构
+
+- **ios:** take the sync page's sentence from the shared texts (8716da76)
+
+### 文档
+
+- **release:** describe 1.2.2, with 邮箱 on Windows and Linux on trial (5c8dffa9)
+- **ios:** record that the terms of service are live (d8ff4325)
+- **ios:** take the watch app out of the store texts of 1.2.2 (ec450acb)
+- **ios:** bring the store materials to the paper plane and the terms (44b0a272)
+- **ios:** bring the 1.2.2 check list to the state after the launch (d8a66461)
+- **ios:** say what the account keeps, as the privacy notice of xsime.com does (b841cbcb)
+- **ios:** say which version the new features need (24b7a654)
+- **ios:** lead users and reviewers to the account the way the app does (ff30f066)
+- **ios:** bring the 1.2.2 store materials in line with the final texts and main (eda4c0ec)
+- **protocols:** record that the review has passed (2ca144e4)
+- how the device pages recover once the service has them (38c30497)
+- what the iPhone says when a clock is wrong or the service is not there yet (264d951e)
+- the iPhone went through the Center's new code too (b632738f)
+- **ios:** signing in leads straight back to the app, and the Mac waits for the server too (04ea4257)
+- **ios:** say where the Mac shows its QR code (ae307d2a)
+- **ios:** the iPhone screens are final, the watch app still has to run (21819139)
+- **ios:** name the Apple translation page as the app does (6df7cb61)
+- **ios:** call the second privacy link the iPhone privacy policy (528089b9)
+- **ios:** the sign-in page and the notice come in English too (a6eb66d1)
+- **ios:** the app no longer asks for consent, so the sign-in page must be ready first (fe3ae3be)
+- **ios:** tell the reviewer how to get through the Chinese sign-in page (8fedf25e)
+- **ios:** say in one paragraph what becomes of text sent with an account (7eb234dc)
+- **protocols:** bring the specifications in line with the two reviews (00f13d12)
+- **ios:** people already signed in have to sign in once more (920c2e21)
+- **ios:** one paragraph on the account, and a link to the notice (bd903271)
+- **ios:** shorter store texts, and where consent is given (c03332a1)
+- **ios:** stream input on the Mac is the one exception to the 30 days (e2d306a1)
+- **ios:** sending text when several computers are paired (38a7e4cb)
+- **ios:** say before signing in that this iPhone becomes a device of the account (5d216c94)
+- **ios:** check list for submitting 1.2.2 (da3be121)
+- **ios:** privacy and help pages for 1.2.2 (66503885)
+- **ios:** App Store texts for 1.2.2 (c35ae412)
+- **ios:** say in the app what else the account keeps, and until when (cd743a5b)
+- **ios:** say in the app what devices, sync and deleting keep (74b04b72)
+- **ios:** say in the app what the account and 犀术AI keep (8308b078)
+- **ios:** list what the account keeps on the server (b71a4579)
+- keep the nine-key comparison pictures out of Git (1267df69)
+- **ios:** say that XSIME AI conversations are kept (2d62f5f1)
+- **protocols:** draft pairing, envelope and settings sync for 1.2.2 (835c6a67)
+- **service:** say how the account page asks, and what the site already serves (f34983c8)
+- **plans:** the site side of sign-in and account deletion is live (1a1a65be)
+- **plans:** design the official service and add contacts to device transfer (a99ae1e1)
+- **plans:** audit capture and Capsule interactions and password text handling (e70043d4)
+- **ios:** record 1.2.1 App Review submission (18e93db7)
+- **release:** record verified 1.2.1 delivery (365f4871)
+- **ios:** record publisher device acceptance decision (4e31d99d)
+- **ios:** record voice submission risk (26390eaf)
+
+### 维护
+
+- **release:** prepare version 1.2.2 (e7e0605c)
+- **ios:** ship 1.2.2 without the watch app (a659b635)
+- **ios:** sign the Watch app in CI and show testers this build's notes (df372a70)
+- **shared:** let time stand still in the tests of the devices (fd5ccf79)
+- **macos:** ask until the service has said that there is no switch (64a0acac)
+- **shared:** let the device tests pass on a slow machine too (6abfed48)
+- **macos:** measure the rows of a form, not its controls (08fbbf73)
+- **shared:** hold the client to the service's own code (a991835e)
+- **ios:** give the watch's questions time on a slow machine (a767947e)
+- **shared:** look for a code in brackets, not for the word (c2b8dd29)
+- **macos:** press the account page as a user does (a800503a)
+- **shared:** let Apple's compiler take the list of odd receipts (9a2ae87f)
+- **shared:** run the whole sign-in against the Center's own code too (46395027)
+- **macos:** measure the toolbar itself in a narrow workbench (581e16c2)
+- **shared:** a removed phone that signs in again is one new device (e1fa76fc)
+- **shared:** cover what a reverse check of the review fixes found open (4030b216)
+- **macos:** walk through account, pairing, texts, settings sync and AI against the Center's code (0d0d48ba)
+- pin OfficialPlugins to the mail branch synced with main (e0b90cac)
+- **ios:** build TestFlight-only releases from ios-vX.Y.Z-beta.N tags (5c6a0a53)
+- pin OfficialPlugins to the navigation-only mail manifest (a94e33a8)
+- **release:** prepare iOS 1.2.2 for TestFlight (e9d51bc7)
+- **windows:** stop two 32-bit CI tests from failing on slow runners (6497577b)
+- **catalog:** remove unused release asset staging modes (e11c9cf6)
+
 ## [v1.2.1](https://github.com/scholay-xsime/xsime/releases/tag/v1.2.1) — 2026-11-26
 
 ### 合并的 PR

@@ -93,10 +93,13 @@ function Read-VerifiedPackage([string]$Directory) {return [pscustomobject]@{vers
 function Assert-InstalledAppRegistration([string]$Root,[string]$Directory,$Manifest) {Test-CompletionLock 'registration-read'}
 function Get-BrokerAutostart {Test-CompletionLock 'startup-read';return 'retained-startup'}
 function Read-SettingsShortcut {return $null}
+function Read-SignInAddressState {return $null}
 function Invoke-UserDictionaryDeployment([string]$Directory) {Test-CompletionLock 'deployment'}
 function Restore-BrokerAutostart($Value) {Test-CompletionLock 'startup-write'}
 function Restore-SettingsShortcut($Value) {Test-CompletionLock 'shortcut-recovery'}
 function Write-SettingsShortcut([string]$Root,[string]$Directory) {Test-CompletionLock 'shortcut-write'}
+function Restore-SignInAddress($Value) {Test-CompletionLock 'address-recovery'}
+function Write-SignInAddress([string]$Root,[string]$Directory) {Test-CompletionLock 'address-write'}
 '@
 $fixtureCommon.Replace('__COMMON__',$common.Replace("'","''")) | Set-Content -LiteralPath "$completionTools\Package.Common.ps1" -Encoding UTF8
 @'
@@ -117,7 +120,7 @@ function Test-CompletionLock([string]$Phase){
 }
 try{
     & "$completionTools\Initialize-User.ps1" -InstallRoot $global:RimesCompletionLockRoot -ExpectedPackageDirectory $completionTools -NoAutostart | Out-Host
-    foreach($phase in @('owner-check','state-read','deployment','startup-write','shortcut-write','verification')){
+    foreach($phase in @('owner-check','state-read','deployment','startup-write','shortcut-write','address-write','verification')){
         Check ("original-user completion keeps the root transaction through $phase") ($global:RimesCompletionLockPhases -contains $phase)
     }
     Check 'user completion releases its transaction after verification' ((Probe-Lock $global:RimesCompletionLockRoot) -eq 0)

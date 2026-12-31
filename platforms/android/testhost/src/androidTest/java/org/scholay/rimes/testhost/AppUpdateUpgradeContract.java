@@ -1,7 +1,11 @@
 package org.scholay.rimes.testhost;
 
 import android.app.Instrumentation;
+import android.content.BroadcastReceiver;
 import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.ActivityInfo;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
@@ -18,6 +22,8 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Arrays;
 import java.util.Iterator;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 /** External process survives replacement of the actual keyboard app. No simulated completion flag. */
 final class AppUpdateUpgradeContract {
@@ -35,15 +41,22 @@ final class AppUpdateUpgradeContract {
             shell(instrumentation,"appops set "+PACKAGE+" REQUEST_INSTALL_PACKAGES allow");
             openUpdater(instrumentation);
             String oldPid=string(shell(instrumentation,"pidof "+PACKAGE)).trim();
-            click(instrumentation,PACKAGE,new String[]{"安装更新 / Install"},15000);
-            click(instrumentation,"packageinstaller",new String[]{"Update","Install","更新","安装"},30000);
-            long deadline=SystemClock.uptimeMillis()+90000;
-            PackageInfo after=before;
-            while (SystemClock.uptimeMillis()<deadline) {
-                try { after=pm.getPackageInfo(PACKAGE,0); if (code(after)==expected) break; }
-                catch (PackageManager.NameNotFoundException replacing) { }
-                SystemClock.sleep(200);
-            }
+            // The new version can be read before Android has finished: an app opened in between is started
+            // from the package just deleted, and is ended again. The broadcast comes when all of it is done.
+            CountDownLatch replaced=new CountDownLatch(1);
+            BroadcastReceiver receiver=new BroadcastReceiver() {
+                @Override public void onReceive(Context context,Intent intent) {
+                    if (intent.getData()!=null && PACKAGE.equals(intent.getData().getSchemeSpecificPart())) replaced.countDown();
+                }
+            };
+            IntentFilter filter=new IntentFilter(Intent.ACTION_PACKAGE_REPLACED); filter.addDataScheme("package");
+            Context host=instrumentation.getTargetContext(); host.registerReceiver(receiver,filter);
+            try {
+                click(instrumentation,PACKAGE,new String[]{"安装更新 / Install"},15000);
+                click(instrumentation,"packageinstaller",new String[]{"Update","Install","更新","安装"},30000);
+                if (!replaced.await(90,TimeUnit.SECONDS)) throw new AssertionError("Android did not finish replacing the package; "+diagnostic(instrumentation));
+            } finally { host.unregisterReceiver(receiver); }
+            PackageInfo after=pm.getPackageInfo(PACKAGE,0);
             if (code(after)!=expected || !fixture.getString("expectedVersion").equals(after.versionName)) throw new AssertionError("Android did not install the expected package");
             openUpdater(instrumentation);
             awaitText(instrumentation,"Updated to "+after.versionName,15000);

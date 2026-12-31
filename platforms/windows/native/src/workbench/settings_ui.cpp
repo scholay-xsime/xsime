@@ -63,9 +63,10 @@ void SettingsUiHost::OpenInputHabits() {
   try {
     auto config = callbacks_.load();
     auto options = callbacks_.input_options(config.schema);
-    options.erase(std::remove_if(options.begin(), options.end(), [](const auto& option) {
-      return option.name == "ascii_punct"; // Existing native punctuation checkbox owns this choice.
-    }), options.end());
+    // The punctuation checkbox owns this choice, for all schemes at once. The two Wubi schemes have
+    // one of their own as well, which syncs with the user's other devices.
+    const bool wubi = config.input_scope == "builtin" && (config.schema == "wubi86" || config.schema == "lingxi_wubi");
+    if (!wubi) options.erase(std::remove_if(options.begin(), options.end(), [](const auto& option) { return option.name == "ascii_punct"; }), options.end());
     if (options.empty()) {
       MessageBoxW(hwnd_, L"当前方案未提供可配置的双状态开关；原方案文件保持不变。", L"输入习惯", MB_OK);
       return;
@@ -178,6 +179,27 @@ void SettingsUiHost::Toggle(HWND owner) {
   }
   Open(owner);
 }
+void SettingsUiHost::AccountChanged() {
+  if (!hwnd_ || !ready_ || !account_) return;
+  if (parity_ && callbacks_.load) {
+    const auto config = callbacks_.load();
+    updating_controls_ = true;
+    const bool changed = parity_->Adopt(config);
+    // Another device, or the Buffer's own menu, may have chosen other languages. What is shown
+    // here would be written back with the next change.
+    if (!pending_save_) {
+      const auto show = [](HWND edit, const std::string& value) {
+        if (GetFocus() != edit && GetText(edit) != Wide(value)) SetWindowTextW(edit, Wide(value).c_str());
+      };
+      show(edit_lang_, config.target_language);
+      show(edit_source_lang_, config.source_language);
+    }
+    updating_controls_ = false;
+    if (changed) Relayout();
+  }
+  account_->Refresh();
+  // Nothing of this object from here on: see the timer.
+}
 void SettingsUiHost::Open(HWND owner, bool visible) {
   owner_ = owner;
   if (hwnd_) {
@@ -191,6 +213,7 @@ void SettingsUiHost::Open(HWND owner, bool visible) {
     return;
   }
   if (callbacks_.load) SyncDraftFromConfig(callbacks_.load());
+  draft_.account = static_cast<bool>(callbacks_.account.view);
   ready_ = false;
   pending_save_ = false;
   draft_.save_error.clear();
@@ -237,7 +260,8 @@ void SettingsUiHost::Open(HWND owner, bool visible) {
   parity_->Create(hwnd_, callbacks_.load ? callbacks_.load() : Settings{}, callbacks_.connectors);
   if (callbacks_.metrics) extensions_ = std::make_unique<ExtensionPages>(hwnd_, ExtensionCallbacks{
       callbacks_.metrics, callbacks_.load, callbacks_.plugins, callbacks_.manage_plugin,
-      [this](ui::SettingsPage page) { OpenPage(owner_, page); }});
+      [this](ui::SettingsPage page) { OpenPage(owner_, page); }, callbacks_.open_plugin});
+  if (callbacks_.account.view) account_ = std::make_unique<AccountPage>(hwnd_, callbacks_.account);
   for (const auto id : {5112, 6000, 6007, 6011, 6023, 6032})
     SetWindowSubclass(GetDlgItem(hwnd_, id), ComboProcedure, 1, reinterpret_cast<DWORD_PTR>(this));
   SetWindowSubclass(GetDlgItem(hwnd_, 6070), ConnectorScrollProcedure, 1, reinterpret_cast<DWORD_PTR>(this));
@@ -315,6 +339,7 @@ bool SettingsUiHost::HandleDialogMessage(MSG* message) {
     if (GetDlgCtrlID(message->hwnd) == 7004) return false;
     return IsDialogMessageW(extensions_->window(), message) != FALSE;
   }
+  if (account_ && account_->Owns(message->hwnd)) return IsDialogMessageW(account_->window(), message) != FALSE;
   const bool down = message->message == WM_KEYDOWN || message->message == WM_SYSKEYDOWN;
   const bool up = message->message == WM_KEYUP || message->message == WM_SYSKEYUP;
   if ((down || up) && recorded_key_ && message->wParam == recorded_key_) {
@@ -389,7 +414,7 @@ bool SettingsUiHost::HandleDialogMessage(MSG* message) {
         if (control && IsWindowVisible(control) && IsWindowEnabled(control)) controls.push_back(control);
       for (const auto control : maintenance_actions_)
         if (control && IsWindowVisible(control) && IsWindowEnabled(control)) controls.push_back(control);
-      for (const auto control : {plugin_filter_, plugin_previous_, plugin_next_, clipboard_recording_, peripheral_open_, home_action_})
+      for (const auto control : {plugin_filter_, plugin_previous_, plugin_next_, clipboard_recording_, peripheral_open_, cloud_actions_[0], cloud_actions_[1], cloud_actions_[2], home_action_})
         if (control && IsWindowVisible(control) && IsWindowEnabled(control)) controls.push_back(control);
       if (home_document_ && IsWindowVisible(home_document_)) controls.push_back(home_document_);
       for (const auto control : home_links_)
@@ -557,6 +582,11 @@ void SettingsUiHost::CreateOrUpdateChildren() {
   make_check(&check_vertical_, L"竖向排列候选", 404);
   make_check(&check_close_after_, L"全部发送完成后关闭 Buffer", 412);
   make_check(&clipboard_recording_, L"自动记录剪贴板历史", 424);
+  if (!cloud_status_) cloud_status_ = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | SS_LEFT | SS_NOPREFIX, 0, 0, 1, 1, hwnd_,
+      reinterpret_cast<HMENU>(static_cast<INT_PTR>(459)), GetModuleHandleW(nullptr), nullptr);
+  make_button(cloud_actions_[0], L"选择云端文件夹…", 456);
+  make_button(cloud_actions_[1], L"立即同步", 457);
+  make_button(cloud_actions_[2], L"停用自动同步…", 458);
   auto make_combo = [&](HWND& slot, int id, std::initializer_list<const wchar_t*> labels) {
     if (slot) return;
     slot = CreateWindowExW(0, L"COMBOBOX", L"", WS_CHILD | WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS,
@@ -610,6 +640,42 @@ void SettingsUiHost::CreateOrUpdateChildren() {
   UpdatePlugins(); ThemeEdits();
 }
 
+void SettingsUiHost::UpdateCloud() {
+  const bool shown = draft_.page == ui::SettingsPage::kCapsule && callbacks_.cloud_folder;
+  const auto folder = shown ? callbacks_.cloud_folder() : SettingsUiCallbacks::CloudFolder{};
+  const auto text = [&](HWND control, const std::wstring& value) {
+    std::wstring now(static_cast<std::size_t>(GetWindowTextLengthW(control)) + 1, L'\0');
+    now.resize(static_cast<std::size_t>(GetWindowTextW(control, now.data(), static_cast<int>(now.size()))));
+    if (now == value) return;
+    SetWindowTextW(control, value.c_str());
+    InvalidateRect(control, nullptr, TRUE);
+  };
+  if (shown) {
+    text(cloud_status_, L"云端自动同步\n" + folder.status);
+    text(cloud_actions_[0], folder.chosen ? L"更换文件夹…" : L"选择云端文件夹…");
+  }
+  const auto left = layout_.body.left;
+  auto top = layout_.body.top + 392;
+  // A state that names files can need more than the two usual lines.
+  auto height = 48.f;
+  if (shown) {
+    const auto status = GetText(cloud_status_);
+    RECT lines{0, 0, DipToPx({left, top, layout_.body.right, top}, dpi_).right - DipToPx({left, top, left, top}, dpi_).left, 0};
+    const auto dc = GetDC(hwnd_);
+    const auto old = SelectObject(dc, fonts_.body);
+    DrawTextW(dc, status.c_str(), -1, &lines, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+    SelectObject(dc, old);
+    ReleaseDC(hwnd_, dc);
+    height = (std::max)(height, static_cast<float>(lines.bottom) * 96.f / static_cast<float>(dpi_) + 8.f);
+  }
+  Place(cloud_status_, {left, top, layout_.body.right, top + height}, dpi_, shown);
+  top += height - 48.f;
+  Place(cloud_actions_[0], {left, top + 54, left + 150, top + 86}, dpi_, shown);
+  Place(cloud_actions_[1], {left + 162, top + 54, left + 262, top + 86}, dpi_, shown && folder.chosen);
+  Place(cloud_actions_[2], {left + 274, top + 54, left + 414, top + 86}, dpi_, shown && folder.chosen);
+  SendMessageW(cloud_status_, WM_SETFONT, reinterpret_cast<WPARAM>(fonts_.body), FALSE);
+  for (const auto control : cloud_actions_) SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(fonts_.body), FALSE);
+}
 void SettingsUiHost::UpdatePlugins() {
   // The extension gallery owns this page when available. Updating the hidden
   // legacy labels still sends repaint notifications through the shared host.
@@ -704,7 +770,7 @@ void SettingsUiHost::Relayout() {
     draft_.theme_detail = -1;
   RECT client{};
   GetClientRect(hwnd_, &client);
-  dpi_ = GetDpiForWindow(hwnd_);
+  dpi_ = fixed_dpi_ ? fixed_dpi_ : GetDpiForWindow(hwnd_);
   fonts_.Ensure(dpi_);
   const float width = static_cast<float>(client.right) * 96.0f /
                       static_cast<float>(dpi_);
@@ -819,6 +885,7 @@ void SettingsUiHost::Relayout() {
   Place(clipboard_recording_, {layout_.body.left,layout_.body.top+154,layout_.body.right,layout_.body.top+186}, dpi_, capsule);
   EnableWindow(clipboard_recording_, static_cast<bool>(callbacks_.save_clipboard_recording));
   SendMessageW(clipboard_recording_, WM_SETFONT, reinterpret_cast<WPARAM>(fonts_.body), TRUE);
+  UpdateCloud();
   const auto peripheral_y = layout_.body.top + (capsule ? 204 : 150);
   Place(peripheral_open_, {layout_.body.left,peripheral_y,layout_.body.left+220,peripheral_y+34}, dpi_, peripheral);
   SendMessageW(peripheral_open_, WM_SETFONT, reinterpret_cast<WPARAM>(fonts_.body), TRUE);
@@ -844,6 +911,7 @@ void SettingsUiHost::Relayout() {
   }
   if (parity_) parity_->Layout(draft_.page, draft_.subpage, layout_.body, dpi_, fonts_.body);
   if (extensions_) extensions_->Layout(draft_.page, draft_.subpage, layout_.body, dpi_, draft_.preview_theme);
+  if (account_) account_->Layout(draft_.page == ui::SettingsPage::kAccount, draft_.subpage, layout_.body, dpi_, draft_.preview_theme);
   // WS_CLIPCHILDREN excludes native labels/controls from the shell repaint.
   // They must also redraw after navigation, resizing or a theme preview.
   // Coalesce child layout/notification changes into the next complete frame.
@@ -1012,10 +1080,16 @@ bool SettingsUiHost::CommitSave() {
     }
     config.ascii = draft_.ascii;
     config.traditional = draft_.traditional;
+    if (config.ascii_punctuation != draft_.ascii_punctuation) {
+      // The checkbox means the scheme in use, also where that has a choice of its own.
+      const auto own = config.input_options.find(config.input_scope + ":" + config.schema);
+      if (own != config.input_options.end() && own->contains("ascii_punct")) (*own)["ascii_punct"] = draft_.ascii_punctuation;
+    }
     config.ascii_punctuation = draft_.ascii_punctuation;
     config.vertical_candidates = draft_.vertical_candidates;
     auto key = GetText(edit_key_);
     std::string error;
+    if (parity_) parity_->Adopt(config);
     if (parity_ && !parity_->Read(&config, &error)) {
       SaveError(Wide(error)); return false;
     }
@@ -1036,7 +1110,7 @@ bool SettingsUiHost::CommitSave() {
     pending_save_ = false;
     draft_.save_error.clear();
     updating_controls_ = true;
-    if (parity_) parity_->Saved();
+    if (parity_) { parity_->Saved(); if (callbacks_.load) parity_->Adopt(callbacks_.load()); }
     if (!GetText(edit_key_).empty()) SetWindowTextW(edit_key_, L"");
     updating_controls_ = false;
     InvalidateRect(hwnd_, nullptr, FALSE);
@@ -1181,6 +1255,9 @@ LRESULT CALLBACK SettingsUiHost::Procedure(HWND hwnd, UINT message,
       if (self->parity_ && self->parity_->Tick()) self->Relayout();
       self->updating_controls_ = false;
       if (wparam == 11 && self->draft_.page == ui::SettingsPage::kPlugins) self->UpdatePlugins();
+      if (wparam == 11 && self->draft_.page == ui::SettingsPage::kCapsule) self->UpdateCloud();
+      // Last: it may ask or tell something, and the program can end meanwhile.
+      if (wparam == 11) self->AccountChanged();
       return 0;
     case WM_APP + 73:
       self->Relayout();
@@ -1195,6 +1272,12 @@ LRESULT CALLBACK SettingsUiHost::Procedure(HWND hwnd, UINT message,
           self->clipboard_recording_enabled_ = enabled;
         else if (!error.empty()) self->SaveError(Wide(error));
         InvalidateRect(self->clipboard_recording_, nullptr, FALSE);
+        return 0;
+      }
+      if (LOWORD(wparam) >= 456 && LOWORD(wparam) <= 458 && HIWORD(wparam) == BN_CLICKED) {
+        if (self->callbacks_.cloud_action)
+          self->callbacks_.cloud_action(static_cast<SettingsUiCallbacks::CloudAction>(LOWORD(wparam) - 456), hwnd);
+        if (self->hwnd_) self->UpdateCloud();
         return 0;
       }
       if (LOWORD(wparam) >= 6200 && LOWORD(wparam) < 6205 && HIWORD(wparam) == BN_CLICKED && self->draft_.page == ui::SettingsPage::kHome) {
@@ -1230,7 +1313,7 @@ LRESULT CALLBACK SettingsUiHost::Procedure(HWND hwnd, UINT message,
           const auto id = LOWORD(wparam);
           if ((HIWORD(wparam) == BN_CLICKED &&
                (id == 6001 || id == 6002 || id == 6003 || id == 6013 || id == 6016 ||
-                id == 6024 || id == 6025 || id == 6041 || id == 6042 || id == 6050 || id == 6060 || id == 6062)))
+                id == 6024 || id == 6025 || id == 6041 || id == 6042 || id == 6050 || (id >= 6060 && id <= 6062))))
             self->QueueSave(true);
           else if (id == 6000 && HIWORD(wparam) == CBN_SELCHANGE && self->pending_save_)
             self->CommitSave();
@@ -1419,6 +1502,7 @@ LRESULT CALLBACK SettingsUiHost::Procedure(HWND hwnd, UINT message,
                                dpi);
       limits->ptMinTrackSize = {min_client.right - min_client.left,
                                 min_client.bottom - min_client.top};
+      if (self->fixed_dpi_) limits->ptMaxTrackSize = {8192, 8192};
       return 0;
     }
     case WM_SIZE:
@@ -1557,7 +1641,9 @@ LRESULT CALLBACK SettingsUiHost::Procedure(HWND hwnd, UINT message,
         return 0;
       }
       if (wparam >= '1' && wparam <= '9' && (GetKeyState(VK_CONTROL) & 0x8000)) {
-        self->SelectPage(ui::kSettingsNavOrder[wparam - '1']);
+        auto place = wparam - '1';
+        for (const auto page : ui::kSettingsNavOrder)
+          if (ui::SettingsPageAvailable(self->draft_, page) && !place--) { self->SelectPage(page); break; }
         return 0;
       }
       if (wparam == VK_UP || wparam == VK_DOWN || wparam == VK_LEFT ||
@@ -1607,6 +1693,7 @@ LRESULT CALLBACK SettingsUiHost::Procedure(HWND hwnd, UINT message,
       self->ready_ = false;
       KillTimer(hwnd, 12);
       self->extensions_.reset();
+      self->account_.reset();
       self->parity_.reset();
       self->recording_shortcut_ = -1; self->recorded_key_ = 0;
       self->edit_send_ = self->combo_send_modifiers_ = nullptr;
@@ -1621,7 +1708,8 @@ LRESULT CALLBACK SettingsUiHost::Procedure(HWND hwnd, UINT message,
       self->lexicon_button_ = nullptr;
       self->peripheral_open_ = self->home_action_ = self->home_document_ = nullptr;
       self->home_links_ = {};
-      self->clipboard_recording_ = nullptr;
+      self->clipboard_recording_ = self->cloud_status_ = nullptr;
+      self->cloud_actions_ = {};
       self->plugin_filter_ = self->plugin_previous_ = self->plugin_next_ = self->plugin_page_ = nullptr;
       self->edit_font_ = self->edit_candidate_count_ = self->edit_hotkey_ = self->edit_base_ = nullptr;
       self->combo_hotkey_modifiers_ = nullptr;

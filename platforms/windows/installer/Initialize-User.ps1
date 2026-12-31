@@ -14,6 +14,7 @@ if((Get-FileHash -LiteralPath "$ExpectedPackageDirectory\PACKAGE.json" -Algorith
 Assert-InstalledAppRegistration $InstallRoot $state.active $state.manifest
 $oldAutostart=Get-BrokerAutostart
 $oldShortcut=Read-SettingsShortcut
+$oldAddress=Read-SignInAddressState
 try {
     # Never deploy dictionaries or start a user-data-aware Broker as the UAC
     # administrator. These operations inherit the original user's token.
@@ -26,12 +27,14 @@ try {
         if($LASTEXITCODE){throw 'Autostart registration failed'}
     }
     Write-SettingsShortcut $InstallRoot $state.active
+    Write-SignInAddress $InstallRoot $state.active
     & "$PSScriptRoot\Verify.ps1" -InstallRoot $InstallRoot | Out-Host
 } catch {
     $failure=$_
     $recoveryFailures=@()
     try{Restore-BrokerAutostart $oldAutostart}catch{$recoveryFailures+=$_.ToString()}
     try{Restore-SettingsShortcut $oldShortcut}catch{$recoveryFailures+=$_.ToString()}
+    try{Restore-SignInAddress $oldAddress}catch{$recoveryFailures+=$_.ToString()}
     throw "RIMES system files were installed, but setup for this Windows user is incomplete. Run Setup.exe again from this account to retry. Dictionaries were retained. $failure Recovery errors: $($recoveryFailures -join '; ')"
 }
 } finally { $installRootLock.Dispose() }

@@ -5,3 +5,5 @@ native/out/
 # Per-machine Visual Studio and CMake configuration.
 /native/.vs/
 /native/CMakeUserPresets.json
+# Drum samples, copied here by scripts/prepare-official-plugins.py
+/music/

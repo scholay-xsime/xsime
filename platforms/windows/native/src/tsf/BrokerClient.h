@@ -21,7 +21,9 @@ enum class BrokerKeyPhase {
   kTestKeyUp,
   kKeyUp,
   kPreservedKey,
-  kInputModeToggle, // Native language-bar action; never an injected host key.
+  // A tap of Shift or a click on the language-bar item; never a host key. The
+  // scan code in key_data tells the right Shift (0x36) from the left one.
+  kInputModeToggle,
 };
 
 struct BrokerKeyEvent {

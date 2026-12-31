@@ -11,6 +11,7 @@
 #include "official_plugins.hpp"
 #include "parity_settings.hpp"
 #include "metrics_ui.hpp"
+#include "account_page.hpp"
 #include "../../../../../Shared/InputHabits/rime_options.hpp"
 
 namespace rimes::windows::workbench {
@@ -32,13 +33,19 @@ struct SettingsUiCallbacks {
   std::function<std::string()> plugin_status;
   std::function<bool()> open_schemes;
   std::function<void(HWND, ui::ThemeId)> open_lexicon;
+  std::function<bool(const std::string&, HWND, ui::ThemeId)> open_plugin;
   std::function<void()> open_capsule, open_mailbox;
   std::function<void()> move_buffer_to_screen;
   std::function<bool(std::string*)> restart_broker;
   std::function<bool(unsigned)> open_maintenance_location;
   std::function<bool()> load_clipboard_recording;
   std::function<bool(bool, std::string*)> save_clipboard_recording;
+  struct CloudFolder { bool chosen = false; std::wstring status; };
+  enum class CloudAction { kChoose, kSync, kStop };
+  std::function<CloudFolder()> cloud_folder;
+  std::function<void(CloudAction, HWND)> cloud_action;
   std::shared_ptr<metrics::Service> metrics;
+  AccountPageActions account;
   // Optional fixture override; production opens these fixed destinations with the OS.
   std::function<bool(const std::wstring&)> open_brand_link;
   ConnectorUiServices connectors;
@@ -53,6 +60,9 @@ class SettingsUiHost {
 
   void Open(HWND owner, bool visible = true);
   void Toggle(HWND owner);
+  void AccountChanged();  // the account or the connections it brings
+  // For pictures at a scale this computer's screen does not have.
+  void FixScale(unsigned dpi) { fixed_dpi_ = dpi; Relayout(); }
   void OpenPage(HWND owner, ui::SettingsPage page, int subpage = 0, bool visible = true);
   void Close();
   [[nodiscard]] bool IsOpen() const noexcept { return hwnd_ != nullptr; }
@@ -68,6 +78,7 @@ class SettingsUiHost {
   void ApplyControlTheme();
   void ThemeEdits();
   void UpdatePlugins();
+  void UpdateCloud();
   bool CommitSave();
   void QueueSave(bool immediate);
   void SaveError(const std::wstring& message);
@@ -82,6 +93,7 @@ class SettingsUiHost {
 
   std::shared_ptr<ui::SmoothShapesSession> smooth_shapes_ = ui::AcquireSmoothShapes();
   std::unique_ptr<ParitySettings> parity_;
+  std::unique_ptr<AccountPage> account_;
   std::unique_ptr<ExtensionPages> extensions_;
   SettingsUiCallbacks callbacks_;
   ui::SettingsDraft draft_{};
@@ -127,12 +139,14 @@ class SettingsUiHost {
   std::size_t plugin_offset_ = 0;
   HWND peripheral_open_ = nullptr;
   HWND clipboard_recording_ = nullptr;
+  HWND cloud_status_ = nullptr;
+  std::array<HWND, 3> cloud_actions_{};
   bool clipboard_recording_enabled_ = true;
   HWND home_action_ = nullptr, home_document_ = nullptr;
   std::array<HWND, 5> home_links_{};
   std::vector<PluginView> plugin_rows_;
   HBRUSH edit_brush_ = nullptr;
-  unsigned dpi_ = 96;
+  unsigned dpi_ = 96, fixed_dpi_ = 0;
   int pressed_hit_ = -2;
   std::array<int, ui::kSettingsPageCount> remembered_subpages_{};
 };

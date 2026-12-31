@@ -23,8 +23,16 @@
   "nameZH": "摩斯电码",
   "notice": "RIMES Official Plugins\nCopyright 2026 scholay\n\nCore maintainer / 核心维护者: 学术海\nMaintainer homepage: https://pm.scholay.com\nPlugin repository: https://github.com/scholay/rimes-plugins\nHost project: https://github.com/scholay/rimes\n\nThis repository is maintained for official free plugins for RIMES.\nRIMES provides Chinese text input using the Rime Input Method Engine (librime).\nRime / librime: https://github.com/rime/librime\n\nThe Rime reference identifies the host platform's input engine. Individual\nplugins have their own component dependencies and attribution records.\nSee THIRD_PARTY_NOTICES.md and individual plugin documentation.\n",
   "platforms": {
+    "linux": {
+      "distribution": "download",
+      "legacyID": "builtin.morse"
+    },
     "macos": {
       "distribution": "download",
+      "legacyID": "builtin.morse"
+    },
+    "windows": {
+      "distribution": "bundled",
       "legacyID": "builtin.morse"
     }
   },
@@ -33,5 +41,5 @@
   "sdkVersion": 1,
   "summaryEN": "Morse Code official plugin; user data remains owned by the RIMES host.",
   "summaryZH": "用空格键拍发摩斯电码：短按为点、长按为划，停顿即成字母，带侧音与解码提示音；上方显示映射槽、待组合槽与走纸线，下方输出英文。",
-  "version": "0.1.0"
+  "version": "0.2.0"
 }

@@ -102,6 +102,14 @@ add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../../Shared/ProductDocuments" 
 # Portable IMAP/SMTP/MIME core of the Mailbox 「邮箱」 module; its unit tests
 # (mail-core, mail-core-providers) run in this CTest tree.
 add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../../Shared/MailCore" "mail-core")
+# The cloud-folder format and engine all desktops share.
+add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../../Shared/CapsuleSync" "capsule-sync")
+# The account, 犀术AI and the user's own devices, with WinHTTP, DPAPI and a static libsodium.
+# Its own suites run in service-core.yml, for both architectures, so they stay out of this tree.
+block()
+    set(BUILD_TESTING OFF)
+    add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../../Shared/ServiceCore" "service-core")
+endblock()
 
 set(rimes_core_sources
     src/core/broker_protocol.cpp
@@ -141,26 +149,48 @@ add_library(RimesWorkbench STATIC
     src/workbench/parity_settings.cpp
     src/workbench/connection_probe.cpp
     src/workbench/codex_cli.cpp src/workbench/local_translation.cpp
+    src/workbench/claude_cli.cpp src/plugin_core/latex_core.cpp
+    src/plugin_core/stream_core.cpp src/plugin_core/stream_session.cpp
+    src/plugin_core/semantic_segments.cpp src/plugin_core/pinyin_hints.cpp
+    src/plugin_core/unicode_text.cpp src/workbench/runtime_stream.cpp
+    src/plugin_core/lexicon_core.cpp src/workbench/lexicon_review.cpp
+    src/workbench/lexicon_review_ui.cpp src/workbench/tool_window.cpp
+    src/plugin_core/reference_core.cpp src/workbench/reference_writer.cpp
+    src/plugin_core/morse_core.cpp src/plugin_core/music_core.cpp src/plugin_core/music_synth.cpp
+    src/workbench/sound_output.cpp src/workbench/music_engine.cpp
+    src/workbench/morse_window.cpp src/workbench/music_window.cpp
     src/workbench/runtime.cpp
     src/workbench/settings_ui.cpp src/workbench/application_update.cpp
     src/workbench/user_lexicon.cpp src/workbench/user_lexicon_ui.cpp
     src/workbench/metrics.cpp
     src/workbench/metrics_articles.cpp
     src/workbench/metrics_ui.cpp
+    src/workbench/account_service.cpp
+    src/workbench/account_page.cpp
+    src/workbench/device_inbox.cpp
+    src/workbench/phone_sending.cpp
+    src/workbench/synced_values.cpp
     src/workbench/window.cpp
     src/workbench/local_gateway.cpp
     src/workbench/buffer_anchor.cpp
     src/peripherals/store.cpp
+    src/peripherals/capsule_files.cpp
+    src/peripherals/cloud_sync.cpp
     src/peripherals/terminal.cpp
     src/peripherals/window.cpp
     src/peripherals/media.cpp
     src/peripherals/clipboard_actions.cpp
     src/peripherals/capture.cpp
+    src/peripherals/capture_pin.cpp
+    src/peripherals/recorder.cpp
+    src/peripherals/recording_bar.cpp
+    src/peripherals/text_recognition.cpp
+    src/peripherals/reference_window.cpp
     src/peripherals/messages.cpp
     src/peripherals/mail_platform.cpp
     src/peripherals/mail_view.cpp
 )
-target_link_libraries(RimesWorkbench PUBLIC RimesMailCore secur32 dnsapi RimesProductDocuments RimesCore RimesEngine RimesSchemeImport RimesTypingMaterials comdlg32 winhttp ws2_32 bcrypt crypt32 advapi32 user32 d2d1 dwrite shell32 wtsapi32 ole32 oleaut32 uuid comctl32 gdi32 msimg32 dwmapi windowscodecs icu normaliz imm32)
+target_link_libraries(RimesWorkbench PUBLIC RimesMailCore RimesCapsuleSync XsimeServicePlatform secur32 dnsapi RimesProductDocuments RimesCore RimesEngine RimesSchemeImport RimesTypingMaterials comdlg32 winhttp ws2_32 bcrypt crypt32 advapi32 user32 d2d1 dwrite shell32 wtsapi32 ole32 oleaut32 uuid comctl32 gdi32 msimg32 dwmapi windowscodecs icu normaliz imm32 mfuuid runtimeobject uxtheme)
 target_include_directories(RimesWorkbench SYSTEM PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/third_party")
 rimes_harden_target(RimesWorkbench)
 
@@ -189,9 +219,18 @@ target_link_libraries(RimesBroker PRIVATE
 rimes_harden_target(RimesBroker)
 rimes_use_unicode_console_entrypoint(RimesBroker)
 rimes_use_utf8_paths(RimesBroker)
+# The browser starts the Broker for a moment when somebody has signed in, and a
+# console program would open a window for it. From Windows 11 24H2 on it gets a
+# console only where it is started from one; what it prints there or into a
+# file stays the same. Earlier versions do not know the setting.
+if(MSVC)
+    target_sources(RimesBroker PRIVATE src/broker/no_console_window.manifest)
+endif()
 add_custom_command(TARGET RimesBroker POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory
-        "${CMAKE_CURRENT_SOURCE_DIR}/../translation" "$<TARGET_FILE_DIR:RimesBroker>/translation")
+        "${CMAKE_CURRENT_SOURCE_DIR}/../translation" "$<TARGET_FILE_DIR:RimesBroker>/translation"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${CMAKE_CURRENT_SOURCE_DIR}/../music" "$<TARGET_FILE_DIR:RimesBroker>/music")
 
 add_library(RimesTsf SHARED
     src/tsf/BrokerClient.cpp
@@ -321,6 +360,20 @@ if(RIMES_BUILD_TESTS)
     rimes_harden_target(RimesRecoveryTsf)
     rimes_use_static_runtime(RimesRecoveryTsf)
 
+    # The real text service under the test COM identity, talking only to the
+    # isolated Broker, for typing into real windows (Test-RimesHostKeys.ps1).
+    add_library(RimesHostKeysTsf SHARED ${recovery_tsf_sources})
+    target_include_directories(RimesHostKeysTsf PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tsf")
+    target_compile_definitions(RimesHostKeysTsf PRIVATE RIMES_RECOVERY_TEST_IDENTITY=1 RIMES_E2E_TEST_IDENTITY=1)
+    target_link_libraries(RimesHostKeysTsf PRIVATE RimesTsfCore advapi32 gdi32 msimg32 ole32 oleaut32 user32 uuid)
+    rimes_harden_target(RimesHostKeysTsf)
+    rimes_use_static_runtime(RimesHostKeysTsf)
+    add_executable(RimesHostKeysProbe src/e2e/host_keys_probe.cpp)
+    target_include_directories(RimesHostKeysProbe PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_compile_definitions(RimesHostKeysProbe PRIVATE RIMES_RECOVERY_TEST_IDENTITY=1)
+    target_link_libraries(RimesHostKeysProbe PRIVATE imm32 ole32 oleaut32 user32 uuid)
+    rimes_harden_target(RimesHostKeysProbe)
+
     # A fresh, static-CRT host checks the actual DLL's imports before loading it,
     # then exercises the COM destruction path which crashed with QQ's old CRT.
     add_executable(RimesTsfRuntimeTests src/tsf/runtime_compatibility_tests.cpp)
@@ -382,12 +435,21 @@ if(RIMES_BUILD_TESTS)
     rimes_use_unicode_console_entrypoint(RimesMetricsUiTests)
     add_test(NAME RimesHistoryRefresh COMMAND RimesMetricsUiTests --history-refresh)
     add_executable(RimesPeripheralTests src/peripherals/tests.cpp)
-    target_link_libraries(RimesPeripheralTests PRIVATE RimesWorkbench)
+    target_link_libraries(RimesPeripheralTests PRIVATE RimesWorkbench mfplat mfreadwrite mf mfuuid)
     rimes_harden_target(RimesPeripheralTests)
     rimes_use_unicode_console_entrypoint(RimesPeripheralTests)
     add_test(NAME RimesPeripherals COMMAND RimesPeripheralTests)
+    add_test(NAME RimesMailboxSelection COMMAND RimesPeripheralTests --selection)
+    set_tests_properties(RimesMailboxSelection PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE)
     add_test(NAME RimesCapture COMMAND RimesPeripheralTests --capture-ui)
     set_tests_properties(RimesCapture PROPERTIES TIMEOUT 45 RUN_SERIAL TRUE)
+    add_test(NAME RimesCaptureTools COMMAND RimesPeripheralTests --capture-tools)
+    set_tests_properties(RimesCaptureTools PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE)
+    add_test(NAME RimesRecording COMMAND RimesPeripheralTests --recording)
+    set_tests_properties(RimesRecording PROPERTIES TIMEOUT 90 RUN_SERIAL TRUE)
+    add_executable(RimesCaptureEffectsTests src/peripherals/capture_effects_tests.cpp)
+    rimes_harden_target(RimesCaptureEffectsTests)
+    add_test(NAME RimesCaptureEffects COMMAND RimesCaptureEffectsTests)
     target_link_libraries(RimesRuntimeTests PRIVATE RimesWorkbench)
     rimes_harden_target(RimesRuntimeTests)
     add_test(NAME RimesRuntime COMMAND RimesRuntimeTests)
@@ -412,6 +474,10 @@ if(RIMES_BUILD_TESTS)
     rimes_harden_target(RimesCodexFixture)
     rimes_use_unicode_console_entrypoint(RimesCodexFixture)
     add_test(NAME RimesCodexConnector COMMAND RimesCodexTests $<TARGET_FILE:RimesCodexFixture>)
+    add_executable(RimesClaudeTests src/workbench/claude_cli_tests.cpp)
+    target_link_libraries(RimesClaudeTests PRIVATE RimesWorkbench)
+    rimes_harden_target(RimesClaudeTests)
+    add_test(NAME RimesClaudeConnector COMMAND RimesClaudeTests $<TARGET_FILE:RimesCodexFixture>)
     add_executable(RimesCodexProbe src/workbench/codex_cli_probe.cpp)
     add_executable(RimesConnectorProbe src/workbench/connector_probe.cpp)
     target_link_libraries(RimesConnectorProbe PRIVATE RimesWorkbench)
@@ -448,6 +514,40 @@ if(RIMES_BUILD_TESTS)
     rimes_use_utf8_paths(RimesUserLexiconTests)
     add_test(NAME RimesUserLexicon COMMAND RimesUserLexiconTests)
     set_tests_properties(RimesUserLexicon PROPERTIES TIMEOUT 30)
+    # Against ServiceCore's own stand-ins: no network, no browser, no user's data.
+    add_executable(RimesAccountTests
+        src/workbench/account_tests.cpp
+        src/workbench/device_tests.cpp
+        ../../../Shared/ServiceCore/tests/harness.cpp
+    )
+    target_link_libraries(RimesAccountTests PRIVATE RimesWorkbench ws2_32)
+    add_dependencies(RimesAccountTests RimesCodexFixture)
+    rimes_harden_target(RimesAccountTests)
+    rimes_use_utf8_paths(RimesAccountTests)
+    add_test(NAME RimesAccount COMMAND RimesAccountTests)
+    set_tests_properties(RimesAccount PROPERTIES TIMEOUT 180)
+    add_executable(RimesLexiconReviewTests src/workbench/lexicon_review_tests.cpp)
+    target_link_libraries(RimesLexiconReviewTests PRIVATE RimesWorkbench)
+    rimes_harden_target(RimesLexiconReviewTests)
+    rimes_use_unicode_console_entrypoint(RimesLexiconReviewTests)
+    rimes_use_utf8_paths(RimesLexiconReviewTests)
+    add_test(NAME RimesLexiconReview COMMAND RimesLexiconReviewTests)
+    set_tests_properties(RimesLexiconReview PROPERTIES TIMEOUT 60)
+    add_executable(RimesInstrumentTests src/workbench/instruments_tests.cpp)
+    target_link_libraries(RimesInstrumentTests PRIVATE RimesWorkbench)
+    rimes_harden_target(RimesInstrumentTests)
+    rimes_use_unicode_console_entrypoint(RimesInstrumentTests)
+    rimes_use_utf8_paths(RimesInstrumentTests)
+    add_test(NAME RimesInstruments COMMAND RimesInstrumentTests "${CMAKE_CURRENT_SOURCE_DIR}/../music")
+    set_tests_properties(RimesInstruments PROPERTIES TIMEOUT 60)
+    add_executable(RimesCloudSyncTests src/peripherals/cloud_sync_tests.cpp)
+    target_link_libraries(RimesCloudSyncTests PRIVATE RimesWorkbench)
+    rimes_harden_target(RimesCloudSyncTests)
+    rimes_use_unicode_console_entrypoint(RimesCloudSyncTests)
+    rimes_use_utf8_paths(RimesCloudSyncTests)
+    add_test(NAME RimesCloudSync COMMAND RimesCloudSyncTests
+        "${CMAKE_CURRENT_SOURCE_DIR}/../../../Shared/CapsuleSync/fixtures/mac-library.json")
+    set_tests_properties(RimesCloudSync PROPERTIES TIMEOUT 120)
     add_executable(RimesBufferLayoutTests src/workbench/buffer_layout_tests.cpp)
     target_include_directories(RimesBufferLayoutTests PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/src"
@@ -520,6 +620,10 @@ if(RIMES_BUILD_TESTS)
     )
     rimes_harden_target(RimesCandidateLayoutTests)
 
+    add_executable(RimesShiftTapTests src/tsf/shift_tap_tests.cpp)
+    target_include_directories(RimesShiftTapTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tsf")
+    rimes_harden_target(RimesShiftTapTests)
+
     # Own-window mouse/no-activation contracts; never touches an installed IME
     # or a user's input window and is safe in the SSH test session.
     add_executable(RimesCandidateWindowTests
@@ -563,7 +667,7 @@ if(RIMES_BUILD_TESTS)
 
     add_test(NAME RimesBrokerHelp COMMAND RimesBroker --help)
     set_tests_properties(RimesBrokerHelp PROPERTIES
-        TIMEOUT 10 PASS_REGULAR_EXPRESSION "--settings")
+        TIMEOUT 10 PASS_REGULAR_EXPRESSION "--open-address")
 
     # Fail-open contract for a disconnected BrokerClient. Does not launch a
     # Broker or touch Session 1; safe as a default CTest.
@@ -623,6 +727,7 @@ if(RIMES_BUILD_TESTS)
         src/workbench/chord_profile.cpp
         src/workbench/provider.cpp
         src/workbench/codex_cli.cpp src/workbench/local_translation.cpp
+        src/workbench/claude_cli.cpp
         src/workbench/model.cpp
         src/tsf/CandidateWindow.cpp
         src/tsf/ModuleState.cpp
@@ -683,8 +788,10 @@ if(RIMES_BUILD_TESTS)
     add_test(NAME RimesEngineUnit COMMAND RimesEngineTests)
     add_test(NAME RimesBrokerKeyTranslation
              COMMAND RimesBrokerKeyTranslationTests)
-    add_test(NAME RimesBrokerOptions COMMAND RimesBrokerOptionsTests)
+    add_test(NAME RimesBrokerOptions COMMAND RimesBrokerOptionsTests $<$<BOOL:${MSVC}>:$<TARGET_FILE:RimesBroker>>)
+    add_dependencies(RimesBrokerOptionsTests RimesBroker)
     add_test(NAME RimesCandidateLayout COMMAND RimesCandidateLayoutTests)
+    add_test(NAME RimesShiftTap COMMAND RimesShiftTapTests)
     add_test(NAME RimesBrokerClientContract
              COMMAND RimesBrokerClientContractTests)
     add_test(NAME RimesRegistrarMetadata COMMAND RimesRegistrar metadata)
@@ -752,7 +859,7 @@ endforeach()
 
 # The same licensed vector glyphs are embedded in production and UI fixtures.
 configure_file(src/fluent_icons.rc.in generated/fluent_icons.rc @ONLY)
-foreach(icon_target RimesBroker RimesVisualPreview RimesSettingsUiTests RimesSurfaceTests RimesE2EBroker RimesMetricsUiTests RimesUiCommandTests RimesPeripheralTests)
+foreach(icon_target RimesBroker RimesVisualPreview RimesSettingsUiTests RimesSurfaceTests RimesE2EBroker RimesMetricsUiTests RimesUiCommandTests RimesPeripheralTests RimesAccountTests)
     if(TARGET ${icon_target})
         target_sources(${icon_target} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated/fluent_icons.rc")
     endif()

@@ -178,7 +178,7 @@ int main(int argc, char** argv) {
                 .substr(0, 24);
         auto* app = gtk_application_new(identity.c_str(), G_APPLICATION_HANDLES_COMMAND_LINE);
         g_application_add_main_option(G_APPLICATION(app), "module", 0, G_OPTION_FLAG_NONE,
-                                      G_OPTION_ARG_STRING, "Mailbox module: inbox, chat, terminal",
+                                      G_OPTION_ARG_STRING, "Mailbox module: inbox, chat, terminal, mail",
                                       "MODULE");
         g_application_add_main_option(G_APPLICATION(app), "thread", 0, G_OPTION_FLAG_NONE,
                                       G_OPTION_ARG_STRING, "Open an existing Mailbox thread",
@@ -244,7 +244,7 @@ int main(int argc, char** argv) {
                 g_variant_dict_lookup(options, "module", "&s", &module);
                 g_variant_dict_lookup(options, "thread", "&s", &thread);
                 if ((*module && std::string(module) != "inbox" && std::string(module) != "chat" &&
-                     std::string(module) != "terminal") ||
+                     std::string(module) != "terminal" && std::string(module) != "mail") ||
                     (*thread && !rimes::capsule::LooksLikeUuid(thread)) ||
                     (*notification && (!rimes::capsule::LooksLikeUuid(notification) || *thread || *module))) {
                     g_application_command_line_printerr(command,

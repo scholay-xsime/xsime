@@ -1,0 +1,15 @@
+# Sound output for plug-ins that play something (电音演奏, 摩斯电码).
+pkg_check_modules(RimesAudioGst REQUIRED IMPORTED_TARGET gstreamer-1.0 gstreamer-app-1.0)
+add_library(RimesAudio STATIC audio_output.cpp)
+target_include_directories(RimesAudio PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(RimesAudio PRIVATE PkgConfig::RimesAudioGst Threads::Threads)
+set_target_properties(RimesAudio PROPERTIES POSITION_INDEPENDENT_CODE ON)
+rimes_harden(RimesAudio)
+
+if(RIMES_BUILD_TESTS)
+    add_executable(rimes-audio-output-tests tests/audio_output_tests.cpp)
+    target_link_libraries(rimes-audio-output-tests PRIVATE RimesAudio PkgConfig::RimesAudioGst)
+    rimes_harden(rimes-audio-output-tests)
+    add_test(NAME audio-output COMMAND rimes-audio-output-tests)
+    set_tests_properties(audio-output PROPERTIES TIMEOUT 90)
+endif()

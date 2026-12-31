@@ -58,6 +58,15 @@ public:
     bool StartBackgroundMaintenance(bool full_check,
                                     std::string* error = nullptr) noexcept;
 
+    // Lets go of the user dictionaries so that the lexicon worker can open
+    // them. All sessions must be closed first; until End the engine counts as
+    // deploying. End starts librime again if it no longer answers, and may be
+    // called again after it failed.
+    bool BeginDictionaryWork(std::string* error = nullptr) noexcept;
+    bool EndDictionaryWork(std::string* error = nullptr) noexcept;
+    // The lock to hand over; -1 while the engine is not running.
+    [[nodiscard]] int UserLockDescriptor() const noexcept;
+
     SessionId CreateSession(std::string* error = nullptr) noexcept;
     bool DestroySession(SessionId session, std::string* error = nullptr) noexcept;
 
@@ -75,6 +84,8 @@ public:
                    std::string_view option,
                    bool value,
                    std::string* error = nullptr) noexcept;
+
+    [[nodiscard]] bool Option(SessionId session, std::string_view option) const noexcept;
 
     // Applies one key and drains commit/context/status into output.
     bool ProcessKey(SessionId session,

@@ -39,7 +39,7 @@ void Theme(const std::string &name, GdkScreen *screen) {
       "button.compact-switch, button.compact-switch:hover, button.compact-switch:active, button.compact-switch:checked, button.compact-switch:disabled { background: transparent; border: 0; padding: 0; min-width: 0; min-height: 0; box-shadow: none; outline: 0; opacity: 1; }"
       "* { font-family: 'SF Pro Text', Inter, 'Noto Sans CJK SC', sans-serif; "
       "font-size: 11px; -gtk-icon-shadow: none; text-shadow: none; }"
-      "window, .settings { background: " +
+      "window, dialog, messagedialog, .settings { background: " +
       c("settingsBackground") + "; color: " + c("textPrimary") +
       "; }"
       ".settings viewport { background: transparent; } drawingarea { color: " +
@@ -47,6 +47,11 @@ void Theme(const std::string &name, GdkScreen *screen) {
       "; }"
       "label { color: " +
       c("textPrimary") +
+      "; }"
+      // Menus and the lists of choice boxes would keep the colour of the desktop
+      // theme under the words above.
+      "menu { background: " + c("settingsBackground") +
+      "; } menuitem:hover { background: " + c("surfaceTertiary") +
       "; }"
       "button { background-image: none; background-color: #626366; color: "
       "white; border: 0; border-radius: 5px; box-shadow: none; padding: 2px "
@@ -219,7 +224,7 @@ GtkWidget *Button(const std::string &title, std::function<void()> clicked,
 GtkWidget *Column(int spacing) {
   return gtk_box_new(GTK_ORIENTATION_VERTICAL, spacing);
 }
-GtkWidget *CompactSwitch(const std::string &label, std::function<void()> clicked) {
+GtkWidget *CompactSwitch(const std::string &label, std::function<void()> clicked, bool on) {
   auto *button = Class(gtk_toggle_button_new(), "compact-switch");
   gtk_widget_set_can_focus(button, FALSE);
   gtk_widget_set_valign(button, GTK_ALIGN_CENTER);
@@ -257,9 +262,12 @@ GtkWidget *CompactSwitch(const std::string &label, std::function<void()> clicked
     cairo_set_source_rgba(cr, 1, 1, 1, enabled ? 1 : 0.70); cairo_fill(cr);
     return FALSE;
   })), button);
+  // Before anybody listens: GTK reports this as a click.
+  gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(button), on);
   auto *action = new std::function<void()>(std::move(clicked));
   g_signal_connect_data(button, "clicked", G_CALLBACK(+[](GtkButton *, gpointer data) {
-    (*static_cast<std::function<void()> *>(data))();
+    const auto work = *static_cast<std::function<void()> *>(data); // it may destroy the button
+    work();
   }), action, +[](gpointer data, GClosure *) { delete static_cast<std::function<void()> *>(data); }, GConnectFlags(0));
   return button;
 }
@@ -372,6 +380,10 @@ GtkWidget *Icon(const std::string &name, int size) {
         } else if (icon == "terminal") {
           cairo_rectangle(cr, 3, 4, 18, 15);
           line(6, 8, 9, 11); cairo_line_to(cr, 6, 14); line(12, 14, 17, 14);
+        } else if (icon == "person.crop.circle") {
+          cairo_arc(cr, 12, 12, 9, 0, 2 * M_PI); cairo_new_sub_path(cr);
+          cairo_arc(cr, 12, 9.6, 3.1, 0, 2 * M_PI); cairo_new_sub_path(cr);
+          cairo_arc(cr, 12, 19.6, 5.8, M_PI * 1.12, M_PI * 1.88);
         } else if (icon == "envelope") {
           cairo_rectangle(cr, 3, 5, 18, 14);
           line(3, 6, 12, 13); cairo_line_to(cr, 21, 6);
@@ -494,6 +506,13 @@ GtkWidget *Icon(const std::string &name, int size) {
           cairo_close_path(cr);
           cairo_fill(cr);
           line(10, 14, 18, 6);
+        } else if (icon == "iphone") {
+          constexpr double left = 6, top = 2, right = 18, bottom = 22, r = 3;
+          cairo_new_sub_path(cr);
+          cairo_arc(cr, right - r, top + r, r, -M_PI / 2, 0); cairo_arc(cr, right - r, bottom - r, r, 0, M_PI / 2);
+          cairo_arc(cr, left + r, bottom - r, r, M_PI / 2, M_PI); cairo_arc(cr, left + r, top + r, r, M_PI, 3 * M_PI / 2);
+          cairo_close_path(cr);
+          line(10, 18.5, 14, 18.5);
         } else if (icon == "sparkles") {
           line(12, 2, 14, 9);
           cairo_line_to(cr, 22, 12);
@@ -538,6 +557,10 @@ GtkWidget *Icon(const std::string &name, int size) {
           line(11, 7, 16, 7);
           line(11, 11, 16, 11);
           line(11, 15, 16, 15);
+        } else if (icon == "book.closed") {
+          line(20, 17, 20, 3); cairo_line_to(cr, 6, 3); cairo_curve_to(cr, 4.5, 3, 4, 4, 4, 5);
+          cairo_line_to(cr, 4, 19); cairo_curve_to(cr, 4, 20, 4.5, 21, 6, 21); cairo_line_to(cr, 20, 21);
+          line(20, 17, 6, 17); cairo_curve_to(cr, 4.5, 17, 4, 18, 4, 19);
         } else if (icon == "rimes.brand.scholay") {
           for (int i = 0; i < 12; ++i) {
             const auto a = i * M_PI / 6 - M_PI / 2, r = (i % 2 ? 6.1 : 11.3);

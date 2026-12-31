@@ -111,6 +111,7 @@ final class AccountSettingsPage: NSView {
         var field: NSTextField?
         if let text = question.field {
             let input = NSTextField(string: text)
+            input.placeholderString = question.placeholder
             input.frame = NSRect(x: 0, y: 0, width: 260, height: 24)
             alert.accessoryView = input
             alert.window.initialFirstResponder = input

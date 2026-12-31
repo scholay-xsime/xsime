@@ -15,6 +15,34 @@ void Check(bool ok, const char* message) {
 }
 int main() {
   Target a{10, 1, 1}, b{10, 2, 2};
+  {
+    Model label;
+    label.Focus(a); label.Open(); label.generated_mode = true; label.Append("问题。");
+    label.Append("粘贴。", InputKind::kExternal);
+    Check(!label.ShowsAIText(), "own and pasted text has no AI label");
+    auto job = label.Generate(1, false);
+    Check(!label.ShowsAIText(), "waiting shows nothing an AI wrote yet");
+    label.reasoning_summary = "正在比较两种写法";
+    Check(label.ShowsAIText(), "the label is there from the first thought on");
+    label.reasoning_summary.clear();
+    label.Stream(job, 1, "回答。");
+    Check(label.ShowsAIText(), "text still being written has the label");
+    label.Finish(job, 1, true);
+    Check(label.ShowsAIText(), "the finished answer keeps the label");
+    auto parked = label.ParkResults();
+    Check(!label.ShowsAIText(), "another plugin does not inherit the label");
+    label.RestoreResults(std::move(parked));
+    Check(label.ShowsAIText(), "coming back to the result brings its label back");
+    label.ReturnToEdit();
+    Check(!label.ShowsAIText(), "back in the own text there is no label");
+    label.Append("对话里的回答。", InputKind::kExternalAI);
+    Check(label.ShowsAIText(), "an answer staged from a conversation keeps the label");
+    Model local;
+    local.Focus(a); local.Open(); local.translate = true; local.Append("原文。");
+    auto translation = local.Generate(1, true); translation.by_ai = false;
+    local.Stream(translation, 1, "Text."); local.Finish(translation, 1, true);
+    Check(!local.result.empty() && !local.ShowsAIText(), "local translation is not text of an AI");
+  }
   Model editing;
   editing.Focus(a); editing.Open(); editing.Append("A"); editing.Append("C");
   Check(editing.MoveInsertion(-1) && editing.Append("B") && editing.SourceText() == "ABC",

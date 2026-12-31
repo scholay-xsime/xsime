@@ -2,9 +2,12 @@ package org.scholay.rimes.android;
 
 import android.app.Instrumentation;
 import android.content.Context;
+import android.content.SharedPreferences;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.Collections;
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 /** Install and revoke real, hashed packages without touching the device's active profile. */
@@ -26,8 +29,8 @@ final class OfficialPluginContract {
         OfficialPluginStore store=new OfficialPluginStore(context);
         check(store.entries().size()==6,"Android has six actual adapters");
         OfficialPluginStore.Entry polish=store.entry("polish"),chord=store.entry("chord");
-        check(!store.state(polish).installed && !store.enabled("polish"),"fresh optional plugin is absent");
-        check(store.enabled("chord") && store.enabled("translate"),"bundled features available");
+        for(OfficialPluginStore.Entry entry:store.entries()) check(store.enabled(entry.legacyID),"there from the start: "+entry.legacyID);
+        store.uninstall(polish);check(!store.state(polish).installed && !store.enabled("polish"),"a removed plugin is absent");
         File source=new File(context.getFilesDir(),"keep-user-draft.txt");Files.write(source.toPath(),"Keep me".getBytes(StandardCharsets.UTF_8));
         byte[] data=asset(context,polish);String old=store.state(polish).grant;
         store.installData(polish,data,old);
@@ -48,12 +51,33 @@ final class OfficialPluginContract {
         check(!store.enabled("polish"),"tampered package cannot execute");
         try { store.installData(polish,new byte[]{0},store.state(polish).grant);throw new AssertionError("invalid hash installed"); }
         catch(IOException expected) { check(true,"bad hash rejected before install"); }
+        store.installData(polish,data,store.state(polish).grant);store.setEnabled(polish,true);
+        SharedPreferences saved=context.getSharedPreferences(OfficialPluginStore.PREFERENCES,0);String key="state."+polish.id,kept=store.grant("polish");
+        older(saved,key,null);
+        check(kept!=null && kept.equals(store.grant("polish")),"an update of the app keeps an enabled plugin");
+        check(polish.version.equals(store.packageData(polish).getString("version")),"the content is the package in the app");
+        store.setEnabled(polish,false);older(saved,key,null);
+        check(store.state(polish).installed && !store.enabled("polish"),"an update keeps a disabled plugin off");
+        store.setEnabled(polish,true);older(saved,key,new JSONArray());
+        check(store.state(polish).installed && !store.enabled("polish"),"an update takes no new right by itself");
+        store.setEnabled(polish,true);check(store.enabled("polish"),"the new right can be granted");
+        store.uninstall(polish);older(saved,key,null);
+        check(!store.state(polish).installed && store.grant("polish")==null,"an update brings back no removed plugin");
+        saved.edit().putString(key,"{\"grant\":\"x\",\"installed\":true,\"enabled\":true,\"bundled\":true,\"sha256\":\"older\"}").commit();
+        check(!store.state(polish).installed,"a damaged state grants nothing");
         store.uninstall(chord);check(!store.enabled("chord"),"bundled input plugin can be uninstalled");
         store.install(chord);check(!store.enabled("chord"),"bundled reinstall still requires enable");
         store.setEnabled(chord,true);check(store.enabled("chord"),"bundled restore executes validated content");
         check(source.exists(),"plugin lifecycle retains user data");
-        context.getSharedPreferences(KeyboardSettings.PREFERENCES_NAME,0).edit().putString("schema","rimes_pinyin").commit();
-        check(!new OfficialPluginStore(context).state(store.entry("ask")).installed,"later settings save does not turn a fresh install into legacy");
+        // Up to 1.2.2 a new installation recorded that these had to be downloaded first.
+        saved.edit().putBoolean("migration",true).putBoolean("legacy",false).commit();
+        check(new OfficialPluginStore(context).enabled("ask") && !new OfficialPluginStore(context).state(polish).installed,"that record holds nothing back, and a removed plugin stays removed");
+    }
+    /** As it was written before an update of the app, by a version that knew these capabilities. */
+    private static void older(SharedPreferences saved,String key,JSONArray capabilities) throws Exception {
+        JSONObject state=new JSONObject(saved.getString(key,null)).put("sha256",String.join("",Collections.nCopies(64,"0"))).put("bundled",false);
+        if(capabilities==null) state.remove("capabilities"); else state.put("capabilities",capabilities);
+        saved.edit().putString(key,state.toString()).commit();
     }
     private void legacy(PluginTestContext context) throws Exception {
         OfficialPluginStore store=new OfficialPluginStore(context);

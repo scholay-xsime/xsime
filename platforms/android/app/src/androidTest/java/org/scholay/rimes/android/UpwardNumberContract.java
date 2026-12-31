@@ -56,6 +56,7 @@ final class UpwardNumberContract {
         onMain(() -> {
             key=null;
             for(int i=0;i<surface.getChildCount();i++) {
+                if(!(surface.getChildAt(i) instanceof KeyButton)) continue; // The nine-key list of marks.
                 KeyButton button=(KeyButton)surface.getChildAt(i);
                 if(text.contentEquals(button.getContentDescription())) { key=button; break; }
             }
@@ -189,11 +190,10 @@ final class UpwardNumberContract {
         onMain(() -> {mode=KeyboardLayout.Mode.NINE_KEY;render();});idle();
         for(boolean chineseMode:new boolean[]{false,true}) {
             onMain(() -> {chinese=chineseMode;render();});idle();
-            String[] values=chineseMode?new String[]{"，","。","？","！","：","；","、","…"}:new String[]{",",".","?","!",":",";","/","…"};
-            for(int i=0;i<8;i++) {
-                String expected=values[i];findKey(String.valueOf(i+2));expectHint(expected);
+            for(int i=1;i<=9;i++) {
+                String expected=String.valueOf(i);findKey(expected);expectHint(expected);
                 int[] before=counts();press();hold();up(0,-24);
-                onMain(() -> check(letters.size()==before[0] && numbers.size()==before[1]+1 && expected.equals(numbers.get(numbers.size()-1)),"nine-key literal mark "+expected));
+                onMain(() -> check(letters.size()==before[0] && numbers.size()==before[1]+1 && expected.equals(numbers.get(numbers.size()-1)),"nine-key literal digit "+expected));
             }
         }
         onMain(() -> {mode=KeyboardLayout.Mode.QWERTY;chinese=true;render();});idle();findKey("a");

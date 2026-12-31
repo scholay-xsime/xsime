@@ -102,6 +102,45 @@ public class BufferSessionTest {
         assertEquals("Hello ", buffer.text());
     }
 
+    @Test public void whatWasWrittenBehindACaptureStaysWhenTheCaptureIsTakenAway() {
+        BufferSession buffer = editing();
+        buffer.appendCommittedBlock("第一句");
+        BufferSession.Capture sent = buffer.capture();
+        buffer.appendCommittedBlock("第二句");
+        assertTrue(buffer.beginsWith(sent));
+        assertTrue(buffer.acknowledgeBeginning(sent));
+        assertEquals("第二句", buffer.text());
+        assertFalse(buffer.acknowledgeBeginning(sent));
+        // A word that went on growing: only its new letters are left, and they can still grow.
+        buffer.clear(); buffer.appendLiteral("Hel"); sent = buffer.capture(); buffer.appendLiteral("lo 👋 you");
+        assertTrue(buffer.acknowledgeBeginning(sent));
+        assertEquals("lo 👋 you", buffer.text());
+        buffer.appendLiteral("r");
+        assertEquals("lo 👋 your", buffer.text());
+        // Nothing was written behind it.
+        sent = buffer.capture();
+        assertTrue(buffer.acknowledgeBeginning(sent));
+        assertEquals("", buffer.text());
+    }
+
+    @Test public void anEditedCaptureIsLeftAlone() {
+        BufferSession buffer = editing();
+        buffer.appendCommittedBlock("甲"); buffer.appendCommittedBlock("乙");
+        BufferSession.Capture sent = buffer.capture();
+        // Deleted and written anew: the same words, but the user has written them since.
+        buffer.deleteLastBlock(); buffer.appendCommittedBlock("乙"); buffer.appendCommittedBlock("丙");
+        assertFalse(buffer.acknowledgeBeginning(sent));
+        assertEquals("甲乙丙", buffer.text());
+        sent = buffer.capture();
+        assertTrue(buffer.acknowledge(buffer.prepare(false)));
+        assertFalse(buffer.acknowledgeBeginning(sent));
+        sent = buffer.capture();
+        buffer.beginTarget(true); buffer.setEnabled(true); buffer.appendCommittedBlock("乙丙");
+        assertFalse(buffer.acknowledgeBeginning(sent));
+        assertEquals("乙丙", buffer.text());
+        assertFalse(buffer.acknowledgeBeginning(null));
+    }
+
     @Test public void capturedSourceIsFrozenAndConsumesOnlyItsExactRevision() {
         BufferSession buffer = editing();
         buffer.appendCommittedBlock("你好😀");

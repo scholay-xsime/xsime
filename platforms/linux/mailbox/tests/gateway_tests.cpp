@@ -313,15 +313,18 @@ void Transport(const std::filesystem::path& root, const std::filesystem::path& o
     config.Save(next, next.at("revision"));
     host->Configure(config.Load());
     Eventually([&] { return host->Status().at("state") == "running"; }, "enabled listener failed");
+    const auto written = [&] {
+        return Json::parse(*rt::PrivateDirectory(root / "gateway").Read("status.json", 4096))
+            .at("state");
+    };
+    Eventually([&] { return written() == "running"; }, "running listener not written down");
     {
         GatewayServer duplicate(root);
         duplicate.Configure(config.Load());
         duplicate.SetModuleEnabled(true);
         duplicate.SetSessionProtected(false);
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
-        Check(Json::parse(*rt::PrivateDirectory(root / "gateway").Read("status.json", 4096))
-                      .at("state") == "running",
-              "second profile owner overwrote status");
+        Check(written() == "running", "second profile owner overwrote status");
     }
     host->SetModuleEnabled(false);
     Eventually([&] { return host->Status().at("state") == "module-disabled"; },

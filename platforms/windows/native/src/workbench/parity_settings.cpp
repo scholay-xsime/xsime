@@ -1,5 +1,6 @@
 ﻿#include "parity_settings.hpp"
 #include "chord_profile.hpp"
+#include "claude_cli.hpp"
 #include "codex_cli.hpp"
 #include "local_gateway.hpp"
 #include <atomic>
@@ -55,7 +56,7 @@ struct ParitySettings::Impl {
   bool gateway_enabled = true, advanced = false, auth_known = false, auth_ready = false;
   std::string auth_identity;
   std::map<std::string, std::pair<std::string, bool>> stored_keys;
-  std::string login_url, last_api_id;
+  std::string login_url, last_api_id, known_active;
   std::wstring feedback;
   bool feedback_error = false;
   std::map<unsigned, HWND> controls;
@@ -166,15 +167,16 @@ struct ParitySettings::Impl {
     const auto endpoint = Utf8(Text(H(6006)));
     return HasKey() || (ValidConnectionURL(endpoint) && endpoint.starts_with("http://"));
   }
-  bool TextReady() const { return EndpointReady() && KeyReady() && !Text(H(6007)).empty(); }
+  bool ServiceAi() const { return config.connections.at(selected).id == kServiceAiConnection; }
+  bool TextReady() const { return ServiceAi() || (EndpointReady() && KeyReady() && !Text(H(6007)).empty()); }
   void RefreshControls() {
     const auto& c = config.connections.at(selected);
-    const bool api = c.kind != "codex-cli", busy = probe != nullptr;
+    const bool claude = c.kind == kClaudeKind, api = c.kind == kApiKind, busy = probe != nullptr;
     for (unsigned i = 0; i < 3; ++i) {
       const auto h = H(6060 + i);
-      if ((api && i == 2) || (!api && i == 0)) SetPropW(h, L"RimesSelectedSegment", reinterpret_cast<HANDLE>(1));
+      if (i == (api ? 2U : claude ? 1U : 0U)) SetPropW(h, L"RimesSelectedSegment", reinterpret_cast<HANDLE>(1));
       else RemovePropW(h, L"RimesSelectedSegment");
-      EnableWindow(h, i != 1);
+      EnableWindow(h, TRUE);
       InvalidateRect(h, nullptr, FALSE);
     }
     EnableWindow(H(6009), !busy && services.probe && (!api || (EndpointReady() && KeyReady())));
@@ -182,7 +184,7 @@ struct ParitySettings::Impl {
     EnableWindow(H(6042), api && TextReady() && c.id != config.active_connection);
     EnableWindow(H(6064), ValidConnectionURL(Utf8(Text(H(6063))), true) && services.open_url);
     EnableWindow(H(6040), services.login && (!busy || (probe->login && !probe->cancelled)));
-    Set(H(6040), probe && probe->login ? (probe->cancelled ? L"正在取消…" : L"取消登录") : auth_ready ? L"重新登录 ChatGPT" : L"登录 ChatGPT");
+    Set(H(6040), probe && probe->login ? (probe->cancelled ? L"正在取消…" : L"取消登录") : ((auth_ready ? L"重新登录 " : L"登录 ") + std::wstring(claude ? L"Claude" : L"ChatGPT")).c_str());
     Set(H(6160), busy && !api ? (probe->login ? L"等待授权" : L"正在检查…") : auth_known ? (auth_ready ? L"可用" : L"不可用") : L"尚未检查");
     if (auth_ready) SetPropW(H(6160), L"RimesAccent", reinterpret_cast<HANDLE>(1)); else RemovePropW(H(6160), L"RimesAccent");
     Set(H(6162), HasKey() ? L"API Key 已保存或已填写（脱敏）" : L"尚未保存 API Key；本机 HTTP 服务可不填。");
@@ -195,7 +197,8 @@ struct ParitySettings::Impl {
     const auto c = config.connections.at(selected);
     auto state = std::make_shared<Probe>(); state->id = c.id; state->identity = c.id + "|" + c.executable;
     state->login = login; probe = state; probe_generation = generation; login_url.clear();
-    Status(login ? L"正在启动 ChatGPT 授权…" : L"正在检查连接…");
+    const bool claude = c.kind == kClaudeKind;
+    Status(login ? (claude ? L"请在浏览器完成 Claude 授权…" : L"正在启动 ChatGPT 授权…") : L"正在检查连接…");
     SetTimer(parent, 13, 80, nullptr);
     auto key = secrets.contains(c.id) ? secrets.at(c.id) : saved_secrets.contains(c.id) ? saved_secrets.at(c.id) : std::wstring();
     const auto service = services;
@@ -207,7 +210,7 @@ struct ParitySettings::Impl {
           result.success = service.login(c, [state] { return state->cancelled.load(); },
               [state](const std::string& url) { std::lock_guard lock(state->mutex); if (!state->cancelled) state->url = url; }, &error);
           if (result.success && service.probe) result = service.probe(c, L"");
-          result.message = result.success ? "ChatGPT 授权成功，连接器已就绪。" : state->cancelled ? "已取消登录。" : "授权未完成，请重试或检查高级配置。";
+          result.message = result.success ? "授权成功，连接器已就绪。" : state->cancelled ? "已取消登录。" : "授权未完成，请重试或检查高级配置。";
         } else result = service.probe(c, key);
       } catch (...) { result.message = "连接检查失败，请检查配置后重试。"; }
       if (!key.empty()) SecureZeroMemory(key.data(), key.size() * sizeof(wchar_t));
@@ -219,13 +222,14 @@ struct ParitySettings::Impl {
     if (config.connections.empty())
       return;
     auto &p = config.connections.at(selected);
+    if (p.id == kServiceAiConnection) return;  // the account's, nothing to edit
     p.name = Utf8(Text(H(6004)));
-    if (p.kind == "codex-cli")
+    if (p.kind != kApiKind)
       p.executable = Utf8(Text(H(6006)));
     else
       p.base_url = Utf8(Text(H(6006)));
     p.model = Utf8(Text(H(6007)));
-    if (p.kind != "codex-cli") p.documentation_url = Utf8(Text(H(6063)));
+    if (p.kind == kApiKind) p.documentation_url = Utf8(Text(H(6063)));
     auto key = Text(H(6008));
     if (p.kind == "openai-compatible") {
       auto prior = secrets.find(p.id);
@@ -261,22 +265,27 @@ struct ParitySettings::Impl {
     SendMessageW(H(6000), CB_SETCURSEL, picker_index, 0);
     const auto &p = config.connections.at(selected);
     Set(H(6004), Wide(p.name));
-    if (p.kind != "codex-cli") last_api_id = p.id;
-    if (services.has_secret && p.kind != "codex-cli") stored_keys[p.id] = {p.base_url, services.has_secret(p)};
+    if (p.kind == kApiKind) last_api_id = p.id;
+    if (services.has_secret && p.kind == kApiKind) stored_keys[p.id] = {p.base_url, services.has_secret(p)};
     Set(H(6063), Wide(p.documentation_url));
-    Set(H(6006), Wide(p.kind == "codex-cli" ? p.executable : p.base_url));
+    const bool program = p.kind != kApiKind, claude = p.kind == kClaudeKind;
+    Set(H(6006), Wide(program ? p.executable : p.base_url));
     SendMessageW(H(6007), CB_RESETCONTENT, 0, 0);
+    if (claude) for (const auto& choice : kClaudeModels) { const auto id = Wide(choice.id); SendMessageW(H(6007), CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(id.c_str())); }
+    Set(H(6161), claude ? L"Claude Code" : L"Codex CLI");
     Set(H(6007), Wide(p.model));
     Set(H(6008), secrets.contains(p.id) ? secrets.at(p.id)
         : saved_secrets.contains(p.id) ? saved_secrets.at(p.id) : L"");
-    EnableWindow(H(6008), p.kind != "codex-cli");
-    Set(H(6106), p.kind == "codex-cli" ? L"Codex 路径" : L"API 地址");
-    Set(H(6009), p.kind == "codex-cli" ? L"检查授权状态" : L"查询模型 / 测试连接");
-    Set(H(6110), p.kind == "codex-cli"
+    EnableWindow(H(6008), !program);
+    Set(H(6106), claude ? L"Claude 路径" : program ? L"Codex 路径" : L"API 地址");
+    Set(H(6009), program ? L"检查授权状态" : L"查询模型 / 测试连接");
+    Set(H(6110), claude
+        ? L"使用本机 Claude Code 的登录；不会使用它的工具、MCP、Hook 或历史对话。"
+        : program
         ? L"使用输入法专用的 ChatGPT 登录；不会读取个人 Codex 的 MCP、工具、Hook 或技能。"
         : L"每个 Provider 独立保存地址、模型与密钥；选择当前文本模型后供 AI 插件使用。");
     const auto identity = p.id + "|" + p.executable;
-    if (p.kind == "codex-cli" && auth_identity != identity) { auth_identity = identity; auth_known = auth_ready = false; }
+    if (program && auth_identity != identity) { auth_identity = identity; auth_known = auth_ready = false; }
     syncing = false;
     RefreshControls();
   }
@@ -361,6 +370,7 @@ void ParitySettings::Create(HWND parent, const Settings &settings, ConnectorUiSe
   for (std::size_t i = 0; i < p.config.connections.size(); ++i)
     if (p.config.connections[i].id == p.config.active_connection)
       p.selected = i;
+  p.known_active = p.config.active_connection;
   p.profile = settings.chord_profile.is_null() ? BuiltinChordProfile()
                                                : settings.chord_profile;
   p.Combo(6000);
@@ -368,17 +378,13 @@ void ParitySettings::Create(HWND parent, const Settings &settings, ConnectorUiSe
   p.Button(6002, L"添加 OpenRouter");
   p.Button(6003, L"删除");
   p.Edit(6004);
-  p.Button(6060, L"ChatGPT"); p.Button(6061, L"Claude · 暂未实现"); p.Button(6062, L"AI Provider");
+  p.Button(6060, L"ChatGPT"); p.Button(6061, L"Claude"); p.Button(6062, L"AI Provider");
   p.Edit(6063); p.Button(6064, L"打开文档"); p.Button(6065, L"复制登录链接");
   p.Button(6067, L"高级配置…");
   p.Label(6160, L"尚未检查"); p.Label(6161, L"Codex CLI");
   p.Label(6162, L""); p.Label(6163, L"");
   p.Label(6164, L"模型路由");
   p.Label(6165, L"OpenAI Chat Completions · 文本生成 / 流式文本");
-  p.Label(6166, L"Native Decisions / Jev · Windows 暂未实现，已禁用");
-  // This is a noninteractive capability label. WS_DISABLED makes STATIC use
-  // Windows' embossed gray text instead of the application's theme palette.
-  SetPropW(p.H(6166), L"RimesMuted", reinterpret_cast<HANDLE>(1));
   p.Add(6070, L"SCROLLBAR", L"", SBS_VERT);
   p.Label(6109, L"文档");
   p.Edit(6006);
@@ -476,8 +482,9 @@ void ParitySettings::Layout(ui::SettingsPage page, int subpage,
       SendMessageW(h, WM_SETFONT, reinterpret_cast<WPARAM>(desired_font), FALSE);
   }
   const bool connector = page == ui::SettingsPage::kApi;
-  const bool codex = p.config.connections[p.selected].kind == "codex-cli";
-  const float height = subpage == 1 ? 472.f : codex ? (p.advanced ? 340.f : 238.f) : 512.f;
+  const bool codex = p.config.connections[p.selected].kind != kApiKind;
+  const bool service_ai = subpage == 0 && p.ServiceAi();
+  const float height = subpage == 1 ? 472.f : service_ai ? 268.f : codex ? (p.advanced ? 340.f : 238.f) : 512.f;
   p.scroll_max = connector ? (std::max)(0, static_cast<int>(height - body.height())) : 0;
   p.scroll = (std::clamp)(p.scroll, 0, p.scroll_max);
   const float x = body.left, y = body.top - p.scroll, w = body.width();
@@ -561,7 +568,14 @@ void ParitySettings::Layout(ui::SettingsPage page, int subpage,
         if (!p.auth_known && !p.probe && p.services.probe) p.BeginProbe(false);
       } else {
         put(6000, 12, 92, w - 306, 200);
-        put(6001, w - 286, 92, 62, 28); put(6002, w - 216, 92, 124, 28); put(6003, w - 84, 92, 72, 28);
+        put(6001, w - 286, 92, 62, 28); put(6002, w - 216, 92, 124, 28);
+        if (service_ai) {
+          put(6042, 12, 128, 156, 28);
+          put(6164, 12, 164, w - 24, 22);
+          p.route = {x + 12, y + 192, x + w - 12, y + 254};
+          put(6165, 22, 200, w - 44, 20); put(6163, 22, 224, w - 44, 18);
+        } else {
+        put(6003, w - 84, 92, 72, 28);
         field(6004, 6104, 128); field(6006, 6106, 162); field(6063, 6109, 196);
         field(6007, 6107, 230, true); field(6008, 6108, 264);
         put(6162, 96, 298, w - 108, 18);
@@ -571,8 +585,6 @@ void ParitySettings::Layout(ui::SettingsPage page, int subpage,
         put(6164, 12, 398, w - 24, 22);
         p.route = {x + 12, y + 426, x + w - 12, y + 500};
         put(6165, 22, 434, w - 44, 20); put(6163, 22, 458, w - 44, 18);
-        if (p.config.connections[p.selected].base_url.find("openrouter.ai") != std::string::npos) {
-          put(6166, 22, 480, w - 44, 18);
         }
       }
     } else {
@@ -711,7 +723,7 @@ bool ParitySettings::DrawControl(const DRAWITEMSTRUCT& draw, ui::ThemeId theme, 
     const auto detail_font = CreateFontW(-scale(10),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Microsoft YaHei UI");
     SelectObject(draw.hDC, detail_font); SetTextColor(draw.hDC, color(colors.text_muted));
     label = {scale(12),scale(40),draw.rcItem.right-scale(12),scale(60)};
-    DrawTextW(draw.hDC, draw.CtlID == 6060 ? L"浏览器授权 · 隔离运行" : draw.CtlID == 6061 ? L"Windows 暂未实现 · 已禁用" : L"多个 OpenAI 兼容 Provider", -1, &label, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+    DrawTextW(draw.hDC, draw.CtlID == 6060 ? L"浏览器授权 · 隔离运行" : draw.CtlID == 6061 ? L"浏览器授权 · 隔离运行" : L"多个 OpenAI 兼容 Provider", -1, &label, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
     SelectObject(draw.hDC, old); DeleteObject(detail_font);
   }
   SelectObject(draw.hDC, old);
@@ -724,7 +736,7 @@ bool ParitySettings::Command(unsigned id, unsigned notification) {
   if (notification == BN_CLICKED && p.H(id) && !IsWindowEnabled(p.H(id))) return false;
   if ((id >= 6004 && id <= 6008 || id == 6063) &&
       (notification == EN_CHANGE || notification == CBN_EDITCHANGE || notification == CBN_SELCHANGE)) {
-    if (id == 6006 && p.config.connections[p.selected].kind == "codex-cli") {
+    if (id == 6006 && p.config.connections[p.selected].kind != kApiKind) {
       p.auth_known = p.auth_ready = false;
       p.auth_identity = p.config.connections[p.selected].id + "|" + Utf8(Text(p.H(6006)));
       if (p.probe) p.probe->cancelled = true;
@@ -745,16 +757,17 @@ bool ParitySettings::Command(unsigned id, unsigned notification) {
         p.selected = static_cast<std::size_t>(selected);
       p.ShowConnection();
       p.Status(L"正在编辑此连接器；使用“设为当前文本模型”切换。");
-    } else if ((id == 6060 || id == 6062) && notification == BN_CLICKED) {
-      const bool codex = id == 6060;
+    } else if (id >= 6060 && id <= 6062 && notification == BN_CLICKED) {
+      const bool codex = id != 6062;
       p.CaptureConnection(); ++p.generation;
-      const std::string kind = codex ? "codex-cli" : "openai-compatible";
+      const std::string kind = id == 6060 ? kCodexKind : id == 6061 ? kClaudeKind : kApiKind;
+      if (p.probe && kind != p.config.connections[p.selected].kind) p.probe->cancelled = true;
       auto found = std::find_if(p.config.connections.begin(), p.config.connections.end(),
           [&](const auto& c) { return c.kind == kind && (codex || c.id == p.last_api_id); });
       if (found == p.config.connections.end()) found = std::find_if(p.config.connections.begin(), p.config.connections.end(), [&](const auto& c) { return c.kind == kind; });
       if (found == p.config.connections.end()) {
         if (p.config.connections.size() >= 32) throw std::runtime_error("最多保存 32 个连接器。");
-        p.config.connections.push_back({ID(), codex ? "Codex" : "新的 API", kind, "", "", "", ""});
+        p.config.connections.push_back({ID(), id == 6060 ? "Codex" : id == 6061 ? "Claude" : "新的 API", kind, "", "", "", ""});
         p.selected = p.config.connections.size() - 1;
       } else p.selected = static_cast<std::size_t>(found - p.config.connections.begin());
       SelectConnection(&p.config, p.config.connections[p.selected].id);
@@ -771,7 +784,7 @@ bool ParitySettings::Command(unsigned id, unsigned notification) {
       p.ShowConnection();
     } else if (id == 6003 && notification == BN_CLICKED) {
       const auto removed = p.config.connections[p.selected];
-      if (removed.kind == "codex-cli" || !p.services.confirm_delete || !p.services.confirm_delete(p.parent, Wide(removed.name))) return false;
+      if (removed.kind != kApiKind || !p.services.confirm_delete || !p.services.confirm_delete(p.parent, Wide(removed.name))) return false;
       ++p.generation;
       p.config.connections.erase(p.config.connections.begin() + static_cast<std::ptrdiff_t>(p.selected));
       if (p.config.connections.empty()) p.config.connections.push_back({ID(), "Codex", "codex-cli", "", "", "", ""});
@@ -929,7 +942,7 @@ bool ParitySettings::Tick() {
     SendMessageW(p.H(6007), CB_RESETCONTENT, 0, 0);
     for (const auto &model : state->result.models) { const auto name = Wide(model); SendMessageW(p.H(6007), CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name.c_str())); }
     Set(p.H(6007), current);
-    if (p.config.connections[p.selected].kind == "codex-cli") { p.auth_known = true; p.auth_ready = state->result.success; }
+    if (p.config.connections[p.selected].kind != kApiKind) { p.auth_known = true; p.auth_ready = state->result.success; }
     p.Status(Wide(state->result.message), !state->result.success && !state->cancelled);
   } else if (state->identity == p.auth_identity && !state->cancelled) { p.auth_known = true; p.auth_ready = state->result.success; }
   p.probe.reset(); p.RefreshControls();
@@ -996,6 +1009,31 @@ void ParitySettings::Saved() {
   p.RefreshControls();
   // Keep the masked editor and its caret intact while the user is typing.
   // Capturing an unchanged value does not rewrite that vault entry again.
+}
+bool ParitySettings::Adopt(const Settings& current) {
+  auto& p = *impl_;
+  const auto entry = [](const Settings& s) {
+    const auto found = std::find_if(s.connections.begin(), s.connections.end(), [](const auto& c) { return c.id == kServiceAiConnection; });
+    return found == s.connections.end() ? std::string() : found->base_url;
+  };
+  const bool moved = current.active_connection != p.known_active;
+  p.known_active = current.active_connection;
+  if (!moved && entry(current) == entry(p.config)) return false;
+  p.CaptureConnection();
+  const auto shown = p.config.connections.at(p.selected).id, before = p.config.active_connection;
+  KeepServiceAi(current, &p.config);
+  if (moved) SelectConnection(&p.config, current.active_connection);
+  const auto index = [&](const std::string& id) {
+    return static_cast<std::size_t>(std::find_if(p.config.connections.begin(), p.config.connections.end(),
+        [&](const auto& c) { return c.id == id; }) - p.config.connections.begin());
+  };
+  // Who was looking at the one in use goes on doing so.
+  p.selected = index(shown == before ? p.config.active_connection : shown);
+  if (p.selected >= p.config.connections.size()) p.selected = index(p.config.active_connection);
+  if (p.selected >= p.config.connections.size()) p.selected = 0;
+  ++p.generation;
+  p.ShowConnection();
+  return true;
 }
 std::vector<HWND> ParitySettings::VisibleControls() const {
   std::vector<HWND> result;

@@ -1,3 +1,5 @@
+import java.security.MessageDigest
+
 plugins { id("com.android.application") }
 
 val rimesVersion = rootProject.file("VERSION").readText().trim()
@@ -13,6 +15,11 @@ if (updateFixtureCode != null) {
             "rimesUpdateFixtureVersionCode is forbidden for release tasks"
         }
     }
+}
+// A practice service on the developer's own machine, for debug builds alone: see the README.
+val practiceService = providers.gradleProperty("xsimePracticeService").orNull
+if (practiceService != null) {
+    require(Regex("http://127\\.0\\.0\\.1:[0-9]{2,5}").matches(practiceService)) { "A practice service answers on 127.0.0.1 only" }
 }
 val signingNames = listOf("RIMES_ANDROID_KEYSTORE", "RIMES_ANDROID_STORE_PASSWORD",
     "RIMES_ANDROID_KEY_ALIAS", "RIMES_ANDROID_KEY_PASSWORD")
@@ -43,7 +50,11 @@ android {
     sourceSets.getByName("androidTest").assets.srcDir(rootProject.file("../../Shared/AppUpdate/fixtures"))
     sourceSets.getByName("main") {
         assets.srcDir("build/generated/rime/assets")
+        // One copy of the pet pictures for both phones; licence note in assets/licenses.
+        assets.srcDir(rootProject.file("../ios/Resources/Pets"))
         jniLibs.srcDir("build/generated/rime/jniLibs")
+        // The Java side of libxsime_service.so.
+        java.srcDir(rootProject.file("../../Shared/ServiceCore/adapters/android/java"))
     }
     signingConfigs {
         if (hasReleaseSigning) {
@@ -57,9 +68,16 @@ android {
         }
     }
     buildTypes {
-        getByName("debug") { applicationIdSuffix = ".debug" }
+        getByName("debug") {
+            applicationIdSuffix = ".debug"
+            buildConfigField("String", "SERVICE_ADDRESS", if (practiceService == null) "null" else "\"$practiceService\"")
+        }
         getByName("release") {
+            // The official service.
+            buildConfigField("String", "SERVICE_ADDRESS", "null")
             isMinifyEnabled = false
+            // Not used until the code is minified; the library finds these classes by name.
+            proguardFile(rootProject.file("../../Shared/ServiceCore/adapters/android/consumer-rules.pro"))
             isDebuggable = false
             if (hasReleaseSigning) signingConfig = signingConfigs.getByName("rimesRelease")
         }
@@ -69,7 +87,23 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 }
-dependencies { implementation(project(":core")) }
+// Reads the code a computer shows when the user pairs it. Only what stands here goes into the app.
+val codeReader = "com.google.zxing:core:3.5.4"
+val codeReaderSha256 = "71de5d89341b5fcf5dd89da7f44e84d825d0e084cdf3ec77c9abe26b0f0ceb13"
+dependencies {
+    implementation(project(":core"))
+    implementation(codeReader) { isTransitive = false }
+}
+val codeReaderFile = configurations.detachedConfiguration(dependencies.create(codeReader)).apply { isTransitive = false }
+val verifyCodeReader = tasks.register("verifyCodeReader") {
+    val file: FileCollection = codeReaderFile
+    val expected = codeReaderSha256
+    inputs.files(file)
+    doLast {
+        val actual = MessageDigest.getInstance("SHA-256").digest(file.singleFile.readBytes()).joinToString("") { "%02x".format(it) }
+        if (actual != expected) throw GradleException("ZXing Core is not the pinned file: $actual")
+    }
+}
 
 tasks.named("preBuild") { dependsOn(rootProject.tasks.named("prepareOfficialPlugins")) }
 
@@ -80,4 +114,4 @@ tasks.register("verifyEngineResources", Exec::class) {
 tasks.register("verifyOfflineDictionary", Exec::class) {
     commandLine("python3", "../resources/dictionary/verify-dictionary.py", "--check")
 }
-tasks.named("preBuild") { dependsOn("verifyEngineResources", "verifyOfflineDictionary") }
+tasks.named("preBuild") { dependsOn("verifyEngineResources", "verifyOfflineDictionary", verifyCodeReader) }

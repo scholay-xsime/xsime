@@ -16,6 +16,7 @@ enum class Origin {
     Clipboard,
     Local,
     Mailbox,
+    Conversation, // an AI answer taken over from a Mailbox conversation
 };
 
 enum class InputRoute {
@@ -108,7 +109,7 @@ public:
     bool insert_pasted_text(std::string_view text, Origin origin = Origin::Clipboard);
     // All-or-nothing external staging. Never replaces a selection, truncates a
     // receipt, activates capture, or enables automatic delivery.
-    bool stage_mailbox(std::string_view text);
+    bool stage_mailbox(std::string_view text, Origin origin = Origin::Mailbox);
     bool remove_last_block();
     bool remove_block(std::string_view id);
     bool set_insertion_point(int index);

@@ -6,6 +6,7 @@
 #include <string_view>
 #include <vector>
 
+#include "morse_core.hpp"
 #include "buffer_model.hpp"
 #include "derived_workspace.hpp"
 
@@ -50,8 +51,19 @@ struct Command {
     int peer = -1; // Filled by the host socket, never trusted from JSON.
 };
 
+// The settings a plug-in may show in the toolbar. Keys and paths are not among them.
+bool ToolbarOption(std::string_view id);
 struct PluginChoice { std::string id, name; };
 struct PluginOption { std::string id, title, value; std::vector<PluginChoice> choices; };
+// 摩斯电码: what the window draws. Times are seconds on CLOCK_MONOTONIC, the
+// same for both processes, so the window moves the line by itself.
+struct MorseBar {
+    bool shown = false;
+    rimes::morse::TapeSnapshot tape;
+    double dash_threshold = 0, rejected_until = 0;
+    rimes::morse::TapeSnapshot At(double now) const;
+    bool Moving(double now) const;
+};
 struct Snapshot {
     int width = 760;
     std::uint64_t generation = 0;
@@ -81,6 +93,7 @@ struct Snapshot {
     std::vector<PluginOption> plugin_options;
     DerivedPhase phase = DerivedPhase::Idle;
     std::string message;
+    bool ai_text = false; // something shown here was written by an AI
     bool can_generate = false;
     bool can_deliver = false;
     bool mailbox_image = false;
@@ -88,6 +101,7 @@ struct Snapshot {
     std::string selected_result;
     std::vector<DerivedResult> results;
     std::vector<Block> result_blocks;
+    MorseBar morse;
 };
 
 Snapshot MakeSnapshot(const BufferModel& model);

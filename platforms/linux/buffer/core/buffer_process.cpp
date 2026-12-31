@@ -3,6 +3,7 @@
 #include <cerrno>
 #include <csignal>
 #include <unistd.h>
+#include <sys/socket.h>
 #include <sys/wait.h>
 
 namespace rimes::buffer {
@@ -39,6 +40,12 @@ void DiscardUiProcess(pid_t pid) {
 
 bool ShouldForceUiRespawn(pid_t current_pid, pid_t dropped_pid) {
     return current_pid > 0 && dropped_pid > 0 && current_pid == dropped_pid;
+}
+
+pid_t PeerProcess(int fd) {
+    ucred peer{};
+    socklen_t length = sizeof(peer);
+    return getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &length) == 0 ? peer.pid : 0;
 }
 
 }  // namespace rimes::buffer

@@ -122,6 +122,8 @@ final class AccountPreview {
         /// Whether macOS lets the input method see where the cursor of another app is.
         var maySeeCursor = true
         var timesAskedForCursor = 0
+        /// What was kept as the user's own server, in order: nil for the official service.
+        var keptAddresses: [String?] = []
     }
 
     init(isMember: Bool, inbox: MacDeviceInbox? = nil, phoneInbox: DeviceTextInbox? = nil,
@@ -132,7 +134,8 @@ final class AccountPreview {
         selection = AITextConnectorSelectionStore(defaults: defaults)
         catalog = AIProviderProfileCatalogStore(rootDirectory: folder, legacyConfigurationStore: OpenAICompatibleConfigurationStore(rootDirectory: folder))
         source = MacAccount(
-            account: ServiceAccountModel(account: ServiceAccount(store: site, transport: site), address: AccountPreviewSite.address, deviceName: "书房的 Mac"),
+            account: ServiceAccountModel(account: ServiceAccount(store: site, transport: site), address: AccountPreviewSite.address, deviceName: "书房的 Mac",
+                                         saveAddress: { [surroundings] in surroundings.keptAddresses.append($0) }),
             devices: demo.computer, inbox: inbox, selection: selection, catalog: catalog,
             usesDefaultAI: { [surroundings] in surroundings.usesDefaultAI },
             browser: { page, _ in
@@ -229,6 +232,11 @@ func renderAccountPages(to directory: String) async -> Bool {
         $0.site.setDown(true)
         await $0.source.account.refresh()
     }
+    await render("account-own-server-signed-out", .account, signedIn: false) { _ = await $0.source.account.useServer("192.168.1.20:8443") }
+    await render("account-own-server", .account, signedIn: false) {
+        _ = await $0.source.account.useServer("192.168.1.20:8443")
+        await $0.source.perform(.signIn, ask: { _ in nil })
+    }
     await render("devices-signed-out", .devices, signedIn: false)
     await render("devices", .devices, isMember: false) { await $0.demo.computer.link.loadDevices() }
     await render("devices-member", .devices) { await $0.demo.computer.link.loadDevices() }
@@ -316,7 +324,8 @@ private func renderSheets(to folder: URL) async -> Bool {
         try? preview.site.signIn(hasPassword: hasPassword)
         // Not asked for the account: the made-up one always has a password.
         preview.site.setDown(true)
-        let model = ServiceAccountModel(account: ServiceAccount(store: preview.site, transport: preview.site), address: AccountPreviewSite.address, deviceName: "书房的 Mac")
+        let model = ServiceAccountModel(account: ServiceAccount(store: preview.site, transport: preview.site), address: AccountPreviewSite.address, deviceName: "书房的 Mac",
+                                        saveAddress: { _ in })
         await model.load()
         let sheet = ServiceAccountDeleteSheet(model: model, isPresented: .constant(true))
         isFine = await draw(NSHostingController(rootView: sheet), hasPassword ? "delete" : "delete-on-site") && isFine

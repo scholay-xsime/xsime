@@ -1,4 +1,5 @@
 #include "plugin_store.hpp"
+#include "official_catalog.hpp"
 #include "package_binding.hpp"
 #include "http_download.hpp"
 #include <atomic>
@@ -60,7 +61,36 @@ void CheckConcurrentSnapshots(const std::filesystem::path& root) {
     Check(files.Read("snapshot", a.size()) == a, "final snapshot was not published");
 }
 
-int main() {
+// Every compiled adapter with the package it is offered from. An adapter that the
+// store refuses could be listed but never installed.
+void CheckOfficialPackages(const std::filesystem::path& root, const std::filesystem::path& plugins) {
+    std::map<std::string, Json> manifests;
+    for (const auto& entry : std::filesystem::directory_iterator(plugins)) {
+        std::ifstream file(entry.path() / "plugin.json");
+        if (!file) continue;
+        auto manifest = Json::parse(file);
+        manifests[manifest.at("id")] = manifest;
+    }
+    int number = 0;
+    for (const auto& [id, adapter] : CompiledAdapters()) {
+        Check(manifests.count(id) && manifests[id].at("platforms").contains("linux"), ("no Linux package for " + id).c_str());
+        const auto& manifest = manifests[id];
+        const bool bundled = manifest.at("platforms").at("linux").at("distribution") == "bundled";
+        std::map<std::string, std::string> shipped;
+        if (bundled) shipped[id] = manifest.dump();
+        PackageStore store(root / std::to_string(++number), Catalog(manifest), shipped,
+                           CompiledAdapters(), RIMES_PRODUCT_VERSION);
+        if (!bundled) store.Install(id, manifest.dump(), store.Inspect(id).grant);
+        const auto view = store.Inspect(id);
+        Check(view.installed && view.error.empty(), ("cannot be installed: " + id).c_str());
+        if (!view.enabled) store.Enable(id, true, view.grant);
+        Check(store.Package(id).at("version") == adapter.version, ("adapter and package differ: " + id).c_str());
+    }
+    Check(number > 10, "adapters missing");
+}
+
+int main(int argc, char** argv) {
+    Check(argc == 2, "need the plugins folder");
     char name[] = "/tmp/xsime-plugin-store-XXXXXX";
     const char* created = mkdtemp(name);
     Check(created, "cannot create fixture");
@@ -68,6 +98,7 @@ int main() {
     const std::string id = "builtin.openai-compatible";
     const std::map<std::string, Descriptor> adapters{{id, {id, "AI API", "1.0.0", Kind::Buffer, {"buffer.read", "ai.generate"}}}};
     try {
+        CheckOfficialPackages(root / "official", argv[1]);
         auto manifest = Manifest();
         auto catalog = Catalog(manifest);
         PackageStore store(root / "plugins", catalog, {}, adapters, "1.1.5");
@@ -115,6 +146,45 @@ int main() {
         Check(!update.Inspect(id).enabled && !store.Inspect(id).enabled, "update inherited old authorization");
         update.Enable(id, true, update.Inspect(id).grant);
         Check(update.Package(id).at("version") == "1.0.1", "upgrade did not publish new content");
+
+        // The program brings the newer package itself: the user's choice stays.
+        {
+            const auto folder = root / "adopted";
+            const auto files = [&] {
+                int count = 0;
+                for (const auto& item : std::filesystem::directory_iterator(folder))
+                    if (item.path().filename().string().find(".state.") == std::string::npos && item.path().extension() == ".json") ++count;
+                return count;
+            };
+            PackageStore before(folder, catalog, {{id, manifest.dump()}}, adapters, "1.1.5");
+            before.Install(id, manifest.dump(), before.Inspect(id).grant);
+            PackageStore after(folder, Catalog(next), {{id, next.dump()}}, adapters, "1.1.5");
+            Check(after.Inspect(id).installed && !after.Inspect(id).enabled && after.Inspect(id).error.empty(), "an update changed a plugin that was off");
+            before.Enable(id, true, before.Inspect(id).grant);
+            const auto kept = after.Inspect(id);
+            Check(kept.enabled && kept.grant == before.Inspect(id).grant, "an update turned a plugin off");
+            Check(after.Package(id).at("version") == "1.0.1", "an update kept the older content");
+            after.Enable(id, false, kept.grant);
+            Check(after.Inspect(id).installed && !after.Inspect(id).enabled, "an updated plugin could not be turned off");
+            after.Uninstall(id, after.Inspect(id).grant);
+            Check(!before.Inspect(id).installed && !after.Inspect(id).installed, "an update brought back a removed plugin");
+
+            // Removed right after an update, the older file goes as well.
+            before.Install(id, manifest.dump(), before.Inspect(id).grant);
+            Check(files() == 1, "no downloaded package");
+            after.Uninstall(id, after.Inspect(id).grant);
+            Check(files() == 0, "the older package was left behind");
+
+            // More than the user agreed to: it stays installed, and off.
+            before.Install(id, manifest.dump(), before.Inspect(id).grant);
+            before.Enable(id, true, before.Inspect(id).grant);
+            auto receipt = Json::parse(*PrivateDirectory(folder).Read(id + ".state.json", 8192));
+            receipt["capabilities"] = {"buffer.read"};
+            PrivateDirectory(folder).Write(id + ".state.json", receipt.dump());
+            Check(after.Inspect(id).installed && !after.Inspect(id).enabled, "an update took a new right by itself");
+            after.Enable(id, true, after.Inspect(id).grant);
+            Check(after.Inspect(id).enabled, "the new right could not be granted");
+        }
 
         // Persistent user content lives outside the package directory.
         PrivateDirectory content(root / "content"); content.Write("learning.json", "keep");

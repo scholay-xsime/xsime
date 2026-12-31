@@ -1,4 +1,6 @@
 #include "ai_api.hpp"
+#include "account_client.hpp"
+#include "built_in_ai.hpp"
 #include "chat_codec.hpp"
 #include "native_ai_contract.hpp"
 #include <algorithm>
@@ -19,7 +21,7 @@ struct Transfer {
     openai::Decoder decoder;
     AIError error = AIError::None;
     std::string content_type, previous;
-    bool conversation = false;
+    bool conversation = false, raw = false;
     std::size_t wire = 0;
     std::chrono::steady_clock::time_point last;
     Transfer(CURL* handle, std::atomic<bool>& stop, AIReceive callback) : curl(handle), cancelled(stop), receive(std::move(callback)) {}
@@ -58,7 +60,7 @@ size_t Write(char* bytes, size_t size, size_t count, void* opaque) noexcept {
         if (state.decoder.Done()) return 0;
         const auto now = std::chrono::steady_clock::now();
         if (now - state.last >= std::chrono::milliseconds(33)) {
-            auto preview = state.decoder.Preview(state.conversation ? "\n\n" : "");
+            auto preview = state.raw ? state.decoder.Text() : state.decoder.Preview(state.conversation ? "\n\n" : "");
             if (!preview.empty() && preview != state.previous) {
                 state.previous = preview; state.last = now;
                 state.receive({std::move(preview), false, AIError::None, {}});
@@ -77,7 +79,47 @@ std::string Endpoint(std::string url) {
     if (!ValidEndpoint(url)) throw std::runtime_error("Invalid endpoint");
     return url;
 }
+std::string Preview(const std::string& text, const char* separator) {
+    // As if it had come from a Provider: the decoder knows what can be shown of half an answer.
+    openai::Decoder decoder;
+    try {
+        const Json choice{{"index", 0}, {"delta", {{"content", text}}}};
+        decoder.Feed("data: " + Json{{"choices", Json::array({choice})}}.dump() + "\n\n");
+        return decoder.Preview(separator);
+    } catch (const std::exception&) { return {}; } // the end decides
 }
+// 犀术AI: rimes-account holds the sign-in and asks the service. `body` is in the chat format.
+void AskBuiltInAI(const std::string& body, bool conversation, std::atomic<bool>& cancelled,
+                  const AIReceive& receive, std::chrono::milliseconds timeout) {
+    receive({"", false, AIError::None, {}, "正在连接犀术AI"});
+    std::string previous;
+    account::Hooks hooks;
+    hooks.progress = [&](const std::string& answer, bool thinking) {
+        if (thinking) { receive({"", false, AIError::None, {}, "模型正在思考"}); return; }
+        auto preview = Preview(answer, conversation ? "\n\n" : "");
+        if (preview.empty() || preview == previous) return;
+        previous = preview;
+        receive({std::move(preview), false, AIError::None, {}});
+    };
+    const auto reply = account::Call("ask", {{"chat", body}}, cancelled, hooks, timeout);
+    if (cancelled.load() || reply.kind == "cancelled") { receive({"", true, AIError::Cancelled, {}}); return; }
+    if (reply.kind == "timeout") { receive({"", true, AIError::Timeout, {}, reply.message}); return; }
+    if (reply.kind == "answer") {
+        const bool is_long = reply.code == "too_large";
+        receive({"", true, is_long ? AIError::TooLarge : AIError::Incomplete, {},
+                 is_long ? "犀术AI 的回答过长，请缩短内容后重试" : "犀术AI 的回答没有完整结束，请重试"});
+        return;
+    }
+    if (!reply.ok || !reply.result.is_string()) { receive({"", true, AIError::Network, {}, reply.message}); return; }
+    try {
+        auto blocks = openai::LogicalBlocks(reply.result.get<std::string>());
+        receive({openai::Joined(blocks), true, AIError::None, std::move(blocks)});
+    } catch (const openai::Failure& failure) {
+        receive({"", true, DecodeError(failure.code), {}, "犀术AI 的回答格式无效，请重试"});
+    }
+}
+}
+std::string AIMessage(const AIUpdate& update) { return update.message.empty() ? AIErrorMessage(update.error) : update.message; }
 const char* AIErrorMessage(AIError code) {
     switch (code) {
         case AIError::None: return "";
@@ -96,12 +138,14 @@ const char* AIErrorMessage(AIError code) {
 }
 void RunAIRequest(std::string text, RequestConfiguration configuration,
                   std::atomic<bool>& cancelled, AIReceive receive,
-                  std::chrono::milliseconds timeout, std::string prepared_prompt) {
+                  std::chrono::milliseconds timeout, std::string prepared_prompt, std::string prepared_body) {
     AIError error = AIError::None;
+    const bool raw = !prepared_body.empty();
     std::string endpoint, body;
     try {
         endpoint = Endpoint(configuration.provider.at("baseURL"));
-        body = openai::RequestBody(
+        if (prepared_body.size() > openai::kWireLimit) throw std::runtime_error("Request too large");
+        body = !prepared_body.empty() ? std::move(prepared_body) : openai::RequestBody(
             configuration.provider.at("model").get<std::string>(),
             prepared_prompt.empty() ? text : prepared_prompt, rimes::native::aiSystemPrompt,
             prepared_prompt.empty() ? openai::kTextLimit : openai::kWireLimit);
@@ -109,6 +153,12 @@ void RunAIRequest(std::string text, RequestConfiguration configuration,
             [](unsigned char c) { return c <= 32 || c >= 127; })) throw std::runtime_error("Invalid credential");
     } catch (...) { receive({"", true, AIError::Configuration, {}}); return; }
     if (cancelled.load()) { receive({"", true, AIError::Cancelled, {}}); return; }
+    if (IsBuiltInAI(configuration.provider)) {
+        // A request with a body of its own is one of 意识流输入, which is never given 犀术AI.
+        if (raw) { receive({"", true, AIError::Configuration, {}}); return; }
+        AskBuiltInAI(body, !prepared_prompt.empty(), cancelled, receive, timeout);
+        return;
+    }
     static const auto initialized = curl_global_init(CURL_GLOBAL_DEFAULT);
     std::unique_ptr<CURL, CurlClose> curl(initialized == CURLE_OK ? curl_easy_init() : nullptr);
     if (!curl) { receive({"", true, AIError::Network, {}}); return; }
@@ -125,6 +175,7 @@ void RunAIRequest(std::string text, RequestConfiguration configuration,
     std::unique_ptr<curl_slist, HeaderClose> owned_headers(headers);
     Transfer state{curl.get(), cancelled, receive};
     state.conversation = !prepared_prompt.empty();
+    state.raw = raw;
     curl_easy_setopt(curl.get(), CURLOPT_URL, endpoint.c_str());
     curl_easy_setopt(curl.get(), CURLOPT_HTTPHEADER, headers);
     curl_easy_setopt(curl.get(), CURLOPT_POSTFIELDS, body.data());
@@ -155,7 +206,7 @@ void RunAIRequest(std::string text, RequestConfiguration configuration,
     else {
         try {
             state.decoder.Finish(); auto blocks = state.decoder.Blocks();
-            receive({openai::Joined(blocks), true, AIError::None, std::move(blocks)}); return;
+            receive({raw ? state.decoder.Text() : openai::Joined(blocks), true, AIError::None, std::move(blocks)}); return;
         } catch (const openai::Failure& failure) { error = DecodeError(failure.code); }
     }
     receive({"", true, error, {}});
