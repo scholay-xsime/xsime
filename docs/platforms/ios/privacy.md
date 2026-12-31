@@ -54,8 +54,11 @@ Local clipboard reads text only when you explicitly tap Collect current text in
 the keyboard, using the system paste control and Full Access. It never monitors
 the clipboard. Up to 40 entries, 128 KiB total and 16 KiB each remain in private
 keyboard storage, excluded from backup, never uploaded or synced. Delete entries
-or clear the list. Tapping a record only adds it to Buffer, without automatic
-insertion or plugin execution. Saved history is separate from ephemeral Buffer
+or clear the list. Tapping a record adds it to Buffer or, while Buffer
+is off, inserts it into the field being typed in; nothing is inserted without
+that tap, and no plugin runs. Notes kept in Capsule stay on this iPhone, in the
+App Group storage the app and the keyboard share; they are not uploaded or
+synced and can be deleted one by one. Saved history is separate from ephemeral Buffer
 drafts and remains usable without Full Access.
 
 Ordinary typing runs locally. Learned word frequencies and learned next-word
