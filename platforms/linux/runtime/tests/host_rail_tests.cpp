@@ -1,4 +1,4 @@
-// The column that 缓冲区, 胶囊, 信箱 and 设置 share: its width, names, selection, counts and clicks.
+// What 缓冲区, 胶囊, 信箱 and 设置 share: the row of the four places and the column of pages.
 #include "host_rail.hpp"
 #include <iostream>
 #include <stdexcept>
@@ -33,14 +33,18 @@ int main(int argc, char** argv) {
         Check(gtk_init_check(&argc, &argv), "display unavailable");
         Check(HostTitle(Host::Buffer) == "缓冲区" && HostTitle(Host::Capsule) == "胶囊" && HostTitle(Host::Mailbox) == "信箱" &&
               HostTitle(Host::Settings) == "设置", "the names of the places");
-        std::string page, choice, failure;
+        std::string page, failure;
+        int foot = 0;
         std::vector<Host> opened;
         auto* window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
         gtk_window_set_default_size(GTK_WINDOW(window), 400, 300);
+        auto* whole = Column(0);
+        gtk_container_add(GTK_CONTAINER(window), whole);
+        HostBar bar(Host::Mailbox, [&](const std::string& text) { failure = text; }, [&](Host host) { opened.push_back(host); });
+        Add(whole, bar.Widget());
         auto* row = Row(0);
-        gtk_container_add(GTK_CONTAINER(window), row);
-        HostRail rail(Host::Mailbox, [&](const std::string& id) { page = id; }, [&](const std::string& text) { failure = text; },
-                      [&](Host host) { opened.push_back(host); });
+        Add(whole, row, true);
+        HostRail rail([&](const std::string& id) { page = id; });
         Add(row, rail.Widget());
         Add(row, gtk_label_new("content"), true);
         rail.SetPages({{"inbox", "收件", "tray"}, {"chat", "对话", "bubble.left", "named-by-the-window"}});
@@ -49,11 +53,18 @@ int main(int argc, char** argv) {
         Settle();
         Check(gtk_widget_get_allocated_width(rail.Widget()) == kHostRailWidth, "the column is not 64 wide");
         Check(gtk_widget_get_allocated_height(rail.Widget()) == gtk_widget_get_allocated_height(row), "the column is not as high as the window");
-        // The four places, the one in front marked, each with its name for those who cannot see the picture.
+        // The four places by name and in their order, the one in front marked; the column holds none of them.
+        int left = -1;
         for (const auto host : {Host::Buffer, Host::Capsule, Host::Mailbox, Host::Settings}) {
-            auto* button = Find(rail.Widget(), "xsime-host-" + HostAction(host));
-            Check(button && Spoken(button) == (host == Host::Mailbox ? "信箱" : "打开" + HostTitle(host)), "a place has no name");
+            auto* button = Find(bar.Widget(), "xsime-host-" + HostAction(host));
+            Check(button && !Find(rail.Widget(), "xsime-host-" + HostAction(host)), "a place is missing, or stands in the column");
+            Check(std::string(gtk_button_get_label(GTK_BUTTON(button))) == HostTitle(host), "a place does not show its name");
+            Check(Spoken(button) == (host == Host::Mailbox ? "信箱" : "打开" + HostTitle(host)), "a place is not spoken");
             Check(Selected(button) == (host == Host::Mailbox), "the place in front is not the marked one");
+            GtkAllocation box{};
+            gtk_widget_get_allocation(button, &box);
+            Check(box.x > left, "the places are out of order");
+            left = box.x;
             gtk_button_clicked(GTK_BUTTON(button));
         }
         Check((opened == std::vector<Host>{Host::Buffer, Host::Capsule, Host::Settings}), "the place in front opened itself, or another did not open");
@@ -71,30 +82,24 @@ int main(int argc, char** argv) {
         rail.Badge("inbox", "", "");
         Check(Spoken(inbox) == "收件", "the name did not come back");
         rail.Badge("nobody", "1", "x");
-        // The kinds of the page in front stand right under it.
-        rail.SetChoices({{"all", "全部"}, {"text", "文本"}}, "text", [&](const std::string& id) { choice = id; });
+        // The button at the foot of the column, under the pages.
+        rail.SetFoot("slider.horizontal.3", "管理信箱插件", [&] { ++foot; });
         Settle();
-        auto* all = Find(rail.Widget(), "xsime-choice-all");
-        auto* text = Find(rail.Widget(), "xsime-choice-text");
-        Check(all && text && Selected(text) && !Selected(all), "choices");
-        GtkAllocation chat_box{}, inbox_box{}, all_box{};
-        gtk_widget_get_allocation(chat, &chat_box); gtk_widget_get_allocation(inbox, &inbox_box); gtk_widget_get_allocation(all, &all_box);
-        Check(inbox_box.y < chat_box.y && chat_box.y < all_box.y, "the choices are not under the page in front");
-        gtk_button_clicked(GTK_BUTTON(all));
-        Check(choice == "all", "a choice told nobody");
-        rail.Select("inbox");
-        Settle();
-        gtk_widget_get_allocation(chat, &chat_box); gtk_widget_get_allocation(Find(rail.Widget(), "xsime-choice-all"), &all_box);
-        Check(all_box.y < chat_box.y, "the choices did not follow the page in front");
-        rail.SetChoices({}, "", {});
-        Check(!Find(rail.Widget(), "xsime-choice-all"), "choices stayed");
+        auto* last = Find(rail.Widget(), "xsime-rail-foot");
+        Check(last && Spoken(last) == "管理信箱插件", "the foot has no name");
+        int ignored = 0, foot_y = 0, chat_y = 0;
+        gtk_widget_translate_coordinates(last, rail.Widget(), 0, 0, &ignored, &foot_y);
+        gtk_widget_translate_coordinates(chat, rail.Widget(), 0, 0, &ignored, &chat_y);
+        Check(foot_y > chat_y && foot_y + 28 <= gtk_widget_get_allocated_height(rail.Widget()), "the foot is not at the foot");
+        gtk_button_clicked(GTK_BUTTON(last));
+        Check(foot == 1, "the foot told nobody");
         // A page kept its button when the same pages are shown again only if the window asks for it; themes never rebuild.
-        rail.SetTheme("day"); rail.SetTheme("liquidGlass"); rail.SetTheme("unknown");
+        rail.SetTheme("day"); rail.SetTheme("liquidGlass"); rail.SetTheme("unknown"); bar.SetTheme("day"); bar.SetTheme("unknown");
         Check(rail.PageButton("inbox") == inbox, "a theme replaced a button");
         Check(failure.empty(), "something failed");
         // More pages than the window is high: the one in front is brought into sight, and back.
         std::vector<HostRail::Page> many;
-        for (int i = 0; i < 14; ++i) many.push_back({"p" + std::to_string(i), "页面", "tray"});
+        for (int i = 0; i < 14; ++i) many.push_back({"p" + std::to_string(i), "页面", "tray", "", i == 10 ? "内置扩展" : ""});
         rail.SetPages(many);
         Settle();
         auto* scrolled = gtk_widget_get_ancestor(rail.PageButton("p0"), GTK_TYPE_SCROLLED_WINDOW);
@@ -110,9 +115,9 @@ int main(int argc, char** argv) {
         Check(gtk_adjustment_get_value(position) == 0, "the first page stayed out of sight");
         // The window may go before the column does.
         gtk_widget_destroy(window);
-        rail.Select("p0"); rail.SetPages({}); rail.Badge("p0", "1", ""); rail.SetTheme("night"); rail.SetChoices({}, "", {});
+        rail.Select("p0"); rail.SetPages({}); rail.Badge("p0", "1", ""); rail.SetTheme("night"); rail.SetFoot("tray", "x", {}); bar.SetTheme("night");
         Check(!rail.PageButton("p0"), "a button of a window that is gone");
-        std::cout << "Host rail: width, four named places, the one in front, pages, counts, choices, themes and a window that goes first passed\n";
+        std::cout << "Host rail: four named places in a row, the one in front, a 64 px column of pages, counts, the foot, themes and a window that goes first passed\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << "FAILED: host rail: " << error.what() << "\n";

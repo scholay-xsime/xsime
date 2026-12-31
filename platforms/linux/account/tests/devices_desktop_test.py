@@ -17,7 +17,7 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parents[1] / "ime/tests/e2e")]
 from account_buffer_test import LABEL, says, typed  # noqa: E402
 from account_window_test import APP, require  # noqa: E402
-from buffer_windows import AI, GENERATE, PASTE, SEND, UI, Session  # noqa: E402
+from buffer_windows import AI, GENERATE, PASTE, SEND, UI, WINDOW, Session  # noqa: E402
 from devices_window_test import PHONE, SECOND, Devices  # noqa: E402
 from real_desktop import ScreenSaver  # noqa: E402
 
@@ -191,6 +191,51 @@ def from_mailbox(desk, account):
     desk.activate(desk.host_window)
 
 
+def the_phone_page(desk, account):
+    """手机 in 信箱: of two phones the chosen one gets what is written there, and the text of the Buffer on one press."""
+    first, second = account.phones
+    desk.wait(lambda: json.loads(desk.run("rimes-launch", "mailbox"))["ok"], "信箱 was refused")
+    mailbox = desk.window("^信箱$")
+    desk.wait(lambda: desk.focus()[1] == mailbox, "信箱 is not in front")
+    desk.click(MAILBOX, "手机", "push button")
+    desk.widget(MAILBOX, f"已选：{PHONE}", "push button")
+    desk.click(MAILBOX, SECOND, "push button")
+    desk.widget(MAILBOX, f"已选：{SECOND}", "push button")
+    desk.click(MAILBOX, "发给手机的文字", "text")
+    desk.clipboard("写给旧手机的一句")
+    desk.key("ctrl+v")
+    desk.click(MAILBOX, "发送")
+    got(second, "写给旧手机的一句")
+    told(desk, MAILBOX, "已")
+    require("写给旧手机的一句" not in first.texts(), "the other phone got it too")
+    desk.picture("mailbox-phone-page")
+    # What waits in the Buffer comes into the field by one press, and stays in the Buffer.
+    desk.activate(desk.host_window)
+    before = desk.text()
+    desk.open()
+    desk.word()
+    desk.shows(UI, "你好")
+    desk.activate(mailbox)
+    desk.click(MAILBOX, "取用缓冲区文字")
+    told(desk, MAILBOX, "已取用缓冲区文字")
+    desk.click(MAILBOX, "发送")
+    got(second, "你好")
+    require("你好" in desk.texts(UI), "the text left the Buffer")
+    desk.picture("mailbox-phone-page-buffer")
+    [inbox] = [node for node in desk.look(MAILBOX, role="push button") if node.name.startswith("收件")]
+    desk.click(MAILBOX, inbox.name, "push button")
+    desk.key("Escape")
+    # The Buffer paused when another window got the keys; its shortcut takes them back.
+    desk.activate(desk.host_window)
+    desk.key("alt+shift+b")
+    desk.wait(lambda: not desk.windows(WINDOW) or "已暂停" not in desk.texts(UI), "the Buffer stays paused")
+    if not desk.windows(WINDOW):
+        desk.open()
+    desk.click(UI, SEND)
+    desk.holds(before + "你好")
+    desk.gone()
+
+
 def from_capsule(desk, account):
     """The menu of a copied text names both phones."""
     for name in ("temporary", "notes"):
@@ -298,7 +343,7 @@ def main():
             desk.host()
             desk.plugin("builtin.mailbox.inbox")
             desk.plugin("builtin.mailbox.chat")
-            for part in (no_phone, an_open_mailbox, pairing, the_first_phone, a_conversation, from_the_buffer, an_answer, received, from_mailbox, from_capsule, a_phone_that_is_off, offline,
+            for part in (no_phone, an_open_mailbox, pairing, the_first_phone, a_conversation, from_the_buffer, an_answer, received, from_mailbox, the_phone_page, from_capsule, a_phone_that_is_off, offline,
                          after_a_restart, locked_keyring):
                 started = time.monotonic()
                 try:

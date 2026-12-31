@@ -11,6 +11,7 @@
 #include "cloud_dialogs.hpp"
 #include "desktop.hpp"
 #include "host_rail.hpp"
+#include <map>
 #include "official_catalog.hpp"
 #include "private_files.hpp"
 #include <algorithm>
@@ -61,8 +62,10 @@ struct ManagerWindow::Impl {
     std::string suspended_resource_key;
     bool suspended_resource_import = false;
     GtkWidget *window, *root, *header, *toolbar, *list, *list_scroll, *editor;
+    std::unique_ptr<HostBar> hosts;
     std::unique_ptr<HostRail> rail;
-    std::string rail_pages;
+    GtkWidget* filters=nullptr;
+    std::string rail_pages, filter_kinds; std::map<std::string,GtkWidget*> filter_buttons;
     GtkWidget *count, *search, *create, *hint, *title, *summary, *format, *body, *status, *save, *remove, *divider, *heading;
     GtkCssProvider* css = gtk_css_provider_new();
     Snapshot state;
@@ -193,9 +196,11 @@ struct ManagerWindow::Impl {
         g_signal_connect(root,"draw",G_CALLBACK(+[](GtkWidget* widget,cairo_t* cr,gpointer)->gboolean {
             gtk_render_background(gtk_widget_get_style_context(widget),cr,0,0,gtk_widget_get_allocated_width(widget),gtk_widget_get_allocated_height(widget)); return FALSE;
         }),nullptr);
-        header = Row(9); auto* caption=Label("胶囊","capsule-heading"); Add(header,caption);
+        // Where to go stands at the top of the window, as on the phone; 胶囊 is the one in front.
+        hosts=std::make_unique<HostBar>(Host::Capsule,
+            [this,life=alive](const std::string& message) { if(life->load()) gtk_label_set_text(GTK_LABEL(status),message.c_str()); });
+        header = Row(9); Add(header,hosts->Widget());
         count=Label("0 ITEMS","capsule-count"); Add(header,count); Add(header,gtk_label_new(""),true);
-        auto* plugins_button=Button("胶囊插件…",[this] { g_spawn_command_line_async("rimes-settings",nullptr); },"capsule-link");
         auto* rail_button=Class(IconButton("gearshape","返回胶囊底栏",[this] { Navigate({{"v",1},{"op","rail"}}); }),"capsule-gear");
         auto* close_button=Class(IconButton("xmark","关闭胶囊",[this] { Navigate({{"v",1},{"op","close"}}); }),"capsule-close");
         sync_status=Label("","capsule-hint"); gtk_label_set_ellipsize(GTK_LABEL(sync_status),PANGO_ELLIPSIZE_END);
@@ -209,14 +214,13 @@ struct ManagerWindow::Impl {
         gtk_widget_set_name(sync_status,"capsule-sync-status"); gtk_widget_set_name(sync_now,"capsule-sync-now");
         gtk_widget_set_name(sync_manage,"capsule-sync-manage");
         for(auto* button:{sync_now,sync_manage}) gtk_widget_set_size_request(button,-1,18);
-        gtk_widget_set_size_request(plugins_button,-1,18);
-        for(auto* action:{plugins_button,rail_button,close_button}) {
+        for(auto* action:{rail_button,close_button}) {
             gtk_widget_set_valign(action,GTK_ALIGN_CENTER); Add(header,action);
         }
-        // The places on top, the modules of 胶囊 and the kinds of the one in front below them.
-        rail=std::make_unique<HostRail>(Host::Capsule,
-            [this](const std::string& id) { Navigate({{"v",1},{"op","module"},{"text",id}}); },
-            [this,life=alive](const std::string& message) { if(life->load()) gtk_label_set_text(GTK_LABEL(status),message.c_str()); });
+        // The modules of 胶囊 at the left, its plug-ins at the foot; the kinds of the module in front in a row above the list.
+        rail=std::make_unique<HostRail>([this](const std::string& id) { Navigate({{"v",1},{"op","module"},{"text",id}}); });
+        rail->SetFoot("slider.horizontal.3","胶囊插件…",[] { g_spawn_command_line_async("rimes-settings",nullptr); });
+        filters=Row(2); gtk_widget_set_name(filters,"capsule-filters");
         toolbar=Row(8); search=gtk_search_entry_new(); gtk_entry_set_placeholder_text(GTK_ENTRY(search),"搜索标题或内容");
         Class(search,"capsule-search");
         gtk_widget_set_tooltip_text(search,"搜索胶囊"); Add(toolbar,search,true);
@@ -454,7 +458,7 @@ struct ManagerWindow::Impl {
                  {bullet_bar, "capsule-bullet-tools"}})
             gtk_widget_set_name(item.first,item.second);
         hint=Label("管理本机胶囊","capsule-hint"); gtk_label_set_xalign(GTK_LABEL(hint),0);
-        for (auto* child : {rail->Widget(),header,toolbar,list_scroll,divider,editor,hint}) gtk_layout_put(GTK_LAYOUT(root),child,0,0);
+        for (auto* child : {rail->Widget(),header,toolbar,filters,list_scroll,divider,editor,hint}) gtk_layout_put(GTK_LAYOUT(root),child,0,0);
         g_signal_connect(root,"size-allocate",G_CALLBACK(+[](GtkWidget*,GtkAllocation* bounds,gpointer data) {
             auto* self=static_cast<Impl*>(data);
             if(self->layout_width==bounds->width && self->layout_height==bounds->height) return;
@@ -528,12 +532,12 @@ struct ManagerWindow::Impl {
         const int list_x=kHostRailWidth+10, rule_x=list_x+list_width+12, editor_x=rule_x+15;
         auto place=[&](GtkWidget* child,int x,int y,int w,int h) { gtk_layout_move(GTK_LAYOUT(root),child,x,y); gtk_widget_set_size_request(child,std::max(w,1),std::max(h,1)); };
         place(rail->Widget(),0,0,kHostRailWidth,height); place(header,list_x,12,width-list_x-inset,30);
-        place(toolbar,list_x,56,list_width,22); place(list_scroll,list_x,90,list_width,height-119);
+        place(toolbar,list_x,56,list_width,22); place(filters,list_x,86,list_width,20); place(list_scroll,list_x,114,list_width,height-143);
         place(divider,rule_x,56,1,height-85); place(editor,editor_x,56,width-editor_x-inset,height-85);
         place(hint,list_x,height-20,width-list_x-inset,10);
     }
     void SetTheme(const std::string& name) {
-        theme=name; Theme(name,gtk_widget_get_screen(window)); rail->SetTheme(name);
+        theme=name; Theme(name,gtk_widget_get_screen(window)); rail->SetTheme(name); hosts->SetTheme(name);
         const auto& palette=Visuals().at("palettes").at(name=="liquidGlass"?"day":name);
         auto c=[&](const char* key){ return palette.at(key).get<std::string>(); };
         const bool light=name=="day" || name=="liquidGlass";
@@ -605,6 +609,10 @@ struct ManagerWindow::Impl {
             ".capsule-link { background: alpha(" +
             c("textSecondary") +
             ",0.10); padding: 0 5px; min-height: 16px; border-radius: 12px; }"
+            ".capsule-manager .capsule-filter { background: transparent; padding: 0 7px; min-height: 18px; min-width: 0; border-radius: 9px; }"
+            ".capsule-manager .capsule-filter label { font-size: 10px; color: " + c("textSecondary") + "; }"
+            ".capsule-manager .capsule-filter.selected { background: alpha(" + c("accentText") + ",0.16); }"
+            ".capsule-manager .capsule-filter.selected label { color: " + c("accentText") + "; font-weight: 600; }"
             ".capsule-manager .capsule-gear { min-width: 22px; min-height: 22px; "
             "background: alpha(" +
             c("accentGreen") +
@@ -1015,16 +1023,31 @@ struct ManagerWindow::Impl {
     }
 
     void ShowModules() {
-        std::vector<HostRail::Page> pages; std::vector<HostRail::Choice> choices; std::string shown;
+        std::vector<HostRail::Page> pages; std::string shown, kinds;
+        const Json* choices=nullptr;
         for (auto module : state.modules) {
             const auto& definition=ModuleDefinition(module);
             pages.push_back({ModuleRaw(module),definition.at("title"),definition.at("icon")}); shown+=ModuleRaw(module)+std::string("\n");
-            if (state.module==ModuleRaw(module)) for(const auto& filter:definition.at("filters")) choices.push_back({filter.at("id"),filter.at("title")});
+            if (state.module==ModuleRaw(module)) choices=&definition.at("filters");
         }
         // A new button under a pressed mouse would lose the click.
         if (std::exchange(rail_pages,shown)!=shown) rail->SetPages(pages);
         rail->Select(state.module);
-        rail->SetChoices(choices,state.filter,[this](const std::string& id) { Navigate({{"v",1},{"op","filter"},{"text",id}}); });
+        if (choices) for(const auto& filter:*choices) kinds+=filter.at("id").get<std::string>()+"\n";
+        if (std::exchange(filter_kinds,kinds)!=kinds) {
+            Clear(filters); filter_buttons.clear();
+            if (choices) for(const auto& filter:*choices) {
+                const auto id=filter.at("id").get<std::string>();
+                auto* choice=Button(filter.at("title"),[this,id] { Navigate({{"v",1},{"op","filter"},{"text",id}}); },"capsule-filter");
+                gtk_widget_set_name(choice,("capsule-filter-"+id).c_str());
+                Add(filters,choice); filter_buttons[id]=choice;
+            }
+            gtk_widget_show_all(filters);
+        }
+        for(const auto& [id,button]:filter_buttons) {
+            auto* style=gtk_widget_get_style_context(button);
+            if(id==state.filter) gtk_style_context_add_class(style,"selected"); else gtk_style_context_remove_class(style,"selected");
+        }
     }
     void Apply(const Snapshot& snapshot) {
         if(password_view)password_view->Apply(snapshot);

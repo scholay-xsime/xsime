@@ -6,6 +6,7 @@
 #include "clipboard_desktop.hpp"
 #include "desktop.hpp"
 #include "host_rail.hpp"
+#include "phone_workspace.hpp"
 #include "inbox_actions.hpp"
 #include "launcher_client.hpp"
 #include "mail_workspace.hpp"
@@ -316,6 +317,7 @@ struct Workspace::Impl {
         std::uint64_t epoch = 0;
     };
     const bool fixture;
+    static constexpr int kHostsHeight = 36;
     std::filesystem::path root = runtime::UserRoot() / "mailbox";
     plugins::PackageStore packages{runtime::UserRoot() / "plugins", plugins::OfficialCatalog(),
                                    plugins::BundledPackages(), plugins::CompiledAdapters(),
@@ -337,9 +339,12 @@ struct Workspace::Impl {
     GtkWidget *window, *root_view, *content, *overlay, *layout, *side, *main,
         *index, *search, *filters, *heading, *source, *toolbar, *transcript, *composer, *hint,
         *send, *feedback, *scrim, *placeholder;
+    std::unique_ptr<HostBar> hosts;
     std::unique_ptr<HostRail> rail;
     std::unique_ptr<CompletionToast> toast;
     std::unique_ptr<account::PhoneSending> phones;
+    std::unique_ptr<PhoneWorkspace> phone;
+    bool phone_shown = false;
     std::unique_ptr<TerminalWorkspace> terminal;
     std::unique_ptr<MailWorkspace> mail;
     std::map<std::string, std::string> notified;
@@ -372,16 +377,28 @@ struct Workspace::Impl {
         minimum.min_width = Metric("minimumWidth");
         minimum.min_height = Metric("minimumHeight");
         gtk_window_set_geometry_hints(GTK_WINDOW(window), nullptr, &minimum, GDK_HINT_MIN_SIZE);
-        root_view = Named(Class(Row(0), "mailbox"), "mailbox-root");
+        root_view = Named(Class(Column(0), "mailbox"), "mailbox-root");
         gtk_container_add(GTK_CONTAINER(window), root_view);
-        // The places on top, the modules of 信箱 below them, their content to the right.
-        rail = std::make_unique<HostRail>(Host::Mailbox, [this](const std::string& name) { SelectModule(name); },
-                                          [life = alive, this](const std::string& message) {
-                                              if (life->load()) Notice(message);
-                                          });
-        Add(root_view, Class(rail->Widget(), "mailbox-side"));
+        // Where to go at the top, the modules of 信箱 at the left, their content to the right.
+        hosts = std::make_unique<HostBar>(Host::Mailbox, [life = alive, this](const std::string& message) {
+            if (life->load()) Notice(message);
+        });
+        auto* top = Named(Class(Row(0), "mailbox-side"), "mailbox-hosts");
+        gtk_widget_set_size_request(top, -1, kHostsHeight);
+        gtk_widget_set_margin_start(hosts->Widget(), 8);
+        Add(top, hosts->Widget());
+        Add(root_view, top);
+        auto* below = Row(0);
+        Add(root_view, below, true);
+        rail = std::make_unique<HostRail>([this](const std::string& name) { SelectModule(name); });
+        rail->SetFoot("slider.horizontal.3", "管理信箱插件", [this] {
+            OpenHost(Host::Settings, [life = alive, this](const std::string& message) {
+                if (life->load()) Notice(message);
+            });
+        });
+        Add(below, Class(rail->Widget(), "mailbox-side"));
         content = Column(0);
-        Add(root_view, content, true);
+        Add(below, content, true);
         BuildMessages();
         gtk_widget_show_all(overlay);
         gtk_widget_set_no_show_all(overlay, TRUE);
@@ -398,8 +415,14 @@ struct Workspace::Impl {
         gtk_widget_set_no_show_all(mail->Widget(), TRUE);
         gtk_widget_hide(mail->Widget());
         Add(content, mail->Widget(), true);
+        PhoneWorkspace::Options phone_options;
+        phone_options.buffer_text = [] { return BufferText([] { return true; }); };
+        phone_options.allowed = [this] { return !Protected(); };
+        phone = std::make_unique<PhoneWorkspace>(nullptr, phone_options);
+        gtk_widget_hide(phone->Widget());
+        Add(content, phone->Widget(), true);
         ApplyTheme(theme, root_view);
-        rail->SetTheme(theme);
+        rail->SetTheme(theme); hosts->SetTheme(theme);
         g_signal_connect(window, "delete-event",
                          G_CALLBACK(+[](GtkWidget*, GdkEvent*, gpointer p) -> gboolean {
                              static_cast<Impl*>(p)->Hide();
@@ -451,9 +474,11 @@ struct Workspace::Impl {
                 capsule::DesktopClipboard::Capture{}, [](std::string) {});
             clipboard->Configure(false, true);
             phones = std::make_unique<account::PhoneSending>([this] {
+                phone->Refresh();
                 rendered_revision.clear();
                 if (ready) RenderDetail();
             });
+            phone->Attach(phones.get());
             g_signal_connect(window, "map", G_CALLBACK((+[](GtkWidget*, gpointer p) { static_cast<Impl*>(p)->phones->Look(); })), this);
             Watch(root);
             Watch(runtime::UserRoot() / "plugins");
@@ -729,13 +754,23 @@ struct Workspace::Impl {
         std::vector<HostRail::Page> pages;
         for (const auto& name : {"terminal", "chat", "inbox", "mail"})
             if (grants.count(name))
+            {
                 pages.push_back({name, Caption(name), ModuleContract(name).at("symbol"),
                                  "mailbox-nav-" + std::string(name)});
+                // 手机 is no plug-in: it stands after 收件 as on the phone, or last.
+                if (name == std::string("inbox"))
+                    pages.push_back({"phone", "手机", "iphone", "mailbox-nav-phone"});
+            }
+        if (!grants.count("inbox"))
+            pages.push_back({"phone", "手机", "iphone", "mailbox-nav-phone"});
         rail->SetPages(pages);
         UpdateNavigation();
     }
     void UpdateNavigation() {
         rail->Select(module);
+        if (phone_shown)
+            rail->Select("phone");
+        phone->Refresh();
         if (grants.count("inbox")) {
             const auto count = Unread(state);
             rail->Badge("inbox", count > 9 ? "9+" : count ? std::to_string(count) : "",
@@ -748,10 +783,24 @@ struct Workspace::Impl {
         }
     }
     void SelectModule(const std::string& requested, bool mark_read = true) {
+        if (requested == "phone") {
+            Revoke();
+            phone_shown = true;
+            for (auto* other : {overlay, terminal->Widget(), mail->Widget()})
+                gtk_widget_hide(other);
+            if (phones)
+                phones->Look();
+            phone->Refresh();
+            gtk_widget_show(phone->Widget());
+            UpdateNavigation();
+            return;
+        }
         if (!IsModule(requested) || !grants.count(requested))
             return;
         Revoke();
         module = requested;
+        phone_shown = false;
+        gtk_widget_hide(phone->Widget());
         gtk_widget_set_visible(overlay, !Standalone(module));
         gtk_widget_set_visible(terminal->Widget(), module == "terminal");
         gtk_widget_set_visible(mail->Widget(), module == "mail");
@@ -1914,7 +1963,7 @@ struct Workspace::Impl {
                     if (theme != next_theme) {
                         theme = next_theme;
                         ApplyTheme(theme, root_view);
-                        rail->SetTheme(theme);
+                        rail->SetTheme(theme); hosts->SetTheme(theme);
                     }
                     if (first && !prefs.empty()) {
                         width =
@@ -1927,7 +1976,8 @@ struct Workspace::Impl {
                     if (changed || first)
                         RenderNavigation();
                     if (grants.empty()) {
-                        gtk_widget_hide(terminal->Widget()); gtk_widget_hide(mail->Widget()); gtk_widget_show(overlay);
+                        gtk_widget_hide(terminal->Widget()); gtk_widget_hide(mail->Widget());
+                        if (!phone_shown) gtk_widget_show(overlay);
                         selected.clear();
                         Clear(index);
                         streaming = cancel_chat = retry_chat = nullptr;
@@ -1943,7 +1993,9 @@ struct Workspace::Impl {
                     } else {
                         if (!grants.count(module))
                             module = grants.begin()->first;
-                        if (changed || first) {
+                        if (phone_shown) {
+                            // 手机 stays in front; the module behind it is drawn anew when the user goes back to it.
+                        } else if (changed || first) {
                             SelectModule(module);
                         } else {
                             EnsureSelection();
@@ -2102,15 +2154,19 @@ void Workspace::Fixture(Snapshot state, const std::string& theme, const std::str
     impl_->LoadChatModels(runtime::ConfigurationStore::Defaults());
     impl_->theme = theme;
     ApplyTheme(theme, impl_->root_view);
-    impl_->rail->SetTheme(theme);
+    impl_->rail->SetTheme(theme); impl_->hosts->SetTheme(theme);
     impl_->ready = impl_->storage_available = true;
     impl_->grants = {{"terminal", "fixture"}, {"chat", "fixture"}, {"inbox", "fixture"}};
     impl_->RenderNavigation();
+    // 手机 with two phones of a member, as a picture shows it; no account is asked.
+    const bool phone = module == "phone";
+    if (phone)
+        impl_->phone->Show({{"fixture-a", "口袋里的手机"}, {"fixture-b", "旧手机"}}, true, "");
     impl_->SelectModule(module);
     if (!thread.empty() || module == "chat")
         impl_->SelectThread(thread);
     gtk_widget_show_all(impl_->root_view);
-    gtk_widget_set_visible(impl_->overlay, !Standalone(module));
+    gtk_widget_set_visible(impl_->overlay, !phone && !Standalone(module));
     gtk_widget_set_visible(impl_->terminal->Widget(), module == "terminal");
     gtk_widget_set_visible(impl_->mail->Widget(), module == "mail");
     impl_->Layout();
@@ -2119,7 +2175,7 @@ void Workspace::Fixture(Snapshot state, const std::string& theme, const std::str
 TerminalWorkspace& Workspace::Terminal() { return *impl_->terminal; }
 MailWorkspace& Workspace::Mail() { return *impl_->mail; }
 Json Workspace::Inspect() const {
-    return {{"terminal", impl_->terminal->Inspect()}, {"mail", impl_->mail->Inspect()}, {"module", impl_->module},
+    return {{"terminal", impl_->terminal->Inspect()}, {"mail", impl_->mail->Inspect()}, {"module", impl_->phone_shown ? std::string("phone") : impl_->module},
             {"thread", impl_->selected},
             {"revision", impl_->state.revision},
             {"busy", impl_->busy},

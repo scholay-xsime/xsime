@@ -64,7 +64,9 @@ int main(int argc,char** argv) {
                 return rect.x==x && rect.y==y && rect.width==w && rect.height==h;
             };
             return bounds("xsime-rail",0,0,64,height) &&
-                bounds("capsule-list",74,90,list_width,height-119) &&
+                bounds("xsime-hosts",74,gtk_widget_get_allocated_height(get("xsime-hosts"))==24?15:-1,gtk_widget_get_allocated_width(get("xsime-hosts")),24) &&
+                bounds("capsule-filters",74,86,list_width,20) &&
+                bounds("capsule-list",74,114,list_width,height-143) &&
                 bounds("capsule-editor",editor_x,56,width-editor_x-14,height-85);
         };
         auto contents=[&](const char* value){gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(body)),value,-1);};

@@ -83,7 +83,7 @@ def scenario(desktop):
     window.click(cls="xsime-rail-page", label="资源")
     lists("公开图片", "公开文档", "公开文献", "公开技能")
     for name, title in (("文献", "公开文献"), ("文档", "公开文档"), ("Skills", "公开技能"), ("其他", "公开图片")):
-        window.click(cls="xsime-rail-choice", label=name)
+        window.click(cls="capsule-filter", label=name)
         lists(title)
         window.click(cls="capsule-entry")
         window.one(text=title, type="GtkEntry")
@@ -99,7 +99,7 @@ def scenario(desktop):
                              for row in window.find(type="GtkDrawingArea")), f"picture of {title}")
 
     # A skill and a video keep what this window does not know.
-    window.click(cls="xsime-rail-choice", label="Skills")
+    window.click(cls="capsule-filter", label="Skills")
     window.click(cls="capsule-entry")
     window.reveal(form, up=True, name="capsule-resource-title")
     window.fill("改名的技能", name="capsule-resource-title")
@@ -108,9 +108,9 @@ def scenario(desktop):
     lists("改名的技能")
     assert "capsule: skill\n" in skill.read_text() and 'x_public: "保留"' in skill.read_text(), skill.read_text()
     window.click(cls="xsime-rail-page", label="捕获")
-    window.click(cls="xsime-rail-choice", label="图片")
+    window.click(cls="capsule-filter", label="图片")
     lists()
-    window.click(cls="xsime-rail-choice", label="视频")
+    window.click(cls="capsule-filter", label="视频")
     lists("公开视频")
     assert not window.nameless(), window.nameless()
     assert "capsule: video\n" in video.read_text() and 'x_public: "保留"' in video.read_text()

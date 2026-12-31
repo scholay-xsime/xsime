@@ -59,6 +59,7 @@ struct Settings {
   std::unique_ptr<LexiconReview> lexicon_review;
   std::unique_ptr<LexiconPane> lexicon_pane;
   GtkWidget *window = nullptr, *root = nullptr, *content = nullptr, *feedback = nullptr;
+  std::unique_ptr<HostBar> hosts;
   std::unique_ptr<HostRail> rail;
   std::string route = "core.rimes", subpage = "about", message;
   std::string gateway_client = "cursor";
@@ -145,6 +146,7 @@ struct Settings {
     saved = config.Load();
     Theme(saved.at("theme"));
     if (rail) rail->SetTheme(saved.at("theme"));
+    if (hosts) hosts->SetTheme(saved.at("theme"));
     if (lexicon_review) lexicon_review->Refresh();
     Message(cleaned ? "已保存" : "已保存；旧密钥清理未完成，请检查目录权限。");
   }
@@ -210,24 +212,29 @@ struct Settings {
           return TRUE;
         }),
         this);
-    if (!offscreen) {
-      auto *bar = Row(6);
-      gtk_widget_set_margin_start(bar, 10);
-      gtk_widget_set_valign(bar, GTK_ALIGN_CENTER);
+    // Where to go stands at the top of the window, as on the phone.
+    hosts = std::make_unique<HostBar>(Host::Settings, [this, life = alive](const std::string &text) { if (life->load()) Message(text); });
+    hosts->SetTheme(saved.at("theme"));
+    auto *bar = Row(8);
+    gtk_widget_set_margin_start(bar, 10);
+    gtk_widget_set_valign(bar, GTK_ALIGN_CENTER);
+    if (!offscreen)
       Add(bar, IconButton("xmark", "关闭设置",
                           [this] { if ((!chord_pane || chord_pane->CanLeave()) && (!practice_pane || practice_pane->CanLeave())) gtk_widget_destroy(window); }));
-      Add(bar, Label("XSIME 设置", "tiny"), true);
-      gtk_container_add(GTK_CONTAINER(titlebar), bar);
-    }
+    Add(bar, hosts->Widget());
+    gtk_container_add(GTK_CONTAINER(titlebar), bar);
     Add(root, titlebar);
     auto *body = Row(0);
     Add(root, body, true);
-    // The places on top, the pages of the settings below them, their content to the right.
-    rail = std::make_unique<HostRail>(Host::Settings, [this](const std::string &id) { Select(id); },
-                                      [this, life = alive](const std::string &text) { if (life->load()) Message(text); });
+    rail = std::make_unique<HostRail>([this](const std::string &id) { Select(id); });
     rail->SetTheme(saved.at("theme"));
     std::vector<HostRail::Page> pages;
-    for (const auto &r : routes) pages.push_back({r.at("id"), r.at("title"), r.at("icon")});
+    bool extensions = false;
+    for (const auto &r : routes) {
+      const bool extension = r.at("id").get<std::string>().rfind("extension.", 0) == 0;
+      pages.push_back({r.at("id"), r.at("title"), r.at("icon"), "", extension && !extensions ? "内置扩展" : ""});
+      extensions = extensions || extension;
+    }
     rail->SetPages(pages);
     Add(body, Class(rail->Widget(), "sidebar"));
     content = Column(0);

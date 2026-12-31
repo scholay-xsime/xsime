@@ -33,9 +33,9 @@ def page(desk, title):
         column = [node for node in desk.widgets(APP, hidden=True) if node.role == "push button" and node.name in PAGES]
         shown = [node.showing for node in column]
         at = next((index for index, node in enumerate(column) if node.name == title), None)
-        top = desk.widget(APP, "设置", "push button").box
+        top = desk.widget(APP, "关闭设置").box
         low = max(node.box[1] + node.box[3] for node in desk.look(APP, role="frame"))
-        high = top[1] + top[3] + 9
+        high = top[1] + top[3]
         if at is None:
             return False
         box = column[at].box
@@ -43,7 +43,7 @@ def page(desk, title):
             return True
         # What is past the upper edge has pages in sight after it.
         up = any(shown[at + 1:]) if not shown[at] else box[1] < high
-        desk.point(top[0], (high + low) // 2, "click", 4 if up else 5)
+        desk.point(top[0] + 10, (high + low) // 2, "click", 4 if up else 5)
         return False
     desk.wait(in_sight, f"{title} cannot be turned into sight")
     desk.click(APP, title, "push button")
