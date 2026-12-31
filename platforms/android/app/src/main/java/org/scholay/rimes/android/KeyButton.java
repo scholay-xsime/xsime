@@ -90,6 +90,13 @@ final class KeyButton extends Button {
         if(icon!=value) { iconDrawable=value==null?null:value.drawable(getContext()); iconTint=0; }
         icon=value; iconSize=sizeDp; iconWithText=withText; requestLayout(); invalidate();
     }
+    /** A small picture after the label of a glyph-and-label tile: what a second tap opens. Null removes it. */
+    void hint(KeyboardIcon value) {
+        if(hint==value) return; hint=value; hintDrawable=value==null?null:value.drawable(getContext()); hintTint=0; invalidate();
+    }
+    private KeyboardIcon hint;
+    private Drawable hintDrawable;
+    private int hintTint;
     void theme(KeyboardTheme theme) {
         int uiMode=getResources().getConfiguration().uiMode;
         if(currentTheme==theme && currentUiMode==uiMode) return;
@@ -238,13 +245,20 @@ final class KeyButton extends Button {
             float glyphSize=Math.max(1,Math.min(iconSize*density,Math.min(availableWidth,availableHeight-2*density)));
             float gap=iconWithText && !text.isEmpty()?3*density:0;
             if(iconWithText && !text.isEmpty()) {
-                float scale=Math.min(1,Math.min(Math.max(1,availableWidth-glyphSize-gap)/Math.max(1,textWidth),availableHeight/(metrics.descent-metrics.ascent)));
+                // The label shrinks before anything is cut off.
+                float tail=hintDrawable==null?0:11*density;
+                float scale=Math.min(1,Math.min(Math.max(1,availableWidth-glyphSize-gap-tail)/Math.max(1,textWidth),availableHeight/(metrics.descent-metrics.ascent)));
                 if(scale<1) textPaint.setTextSize(originalSize*scale);
                 textWidth=textPaint.measureText(text); metrics=textPaint.getFontMetrics();
-                float left=x+(width-glyphSize-gap-textWidth)/2;
+                float left=x+(width-glyphSize-gap-textWidth-tail)/2;
                 drawIcon(canvas,left,centreY-glyphSize/2,glyphSize);
                 textPaint.setColor(getCurrentTextColor());
                 canvas.drawText(text,left+glyphSize+gap,centreY-(metrics.ascent+metrics.descent)/2,textPaint);
+                if(hintDrawable!=null) {
+                    int color=getCurrentTextColor(); if(hintTint!=color) { hintTint=color; hintDrawable.setTint(color); }
+                    float hx=left+glyphSize+gap+textWidth+2*density,hy=centreY-4.5f*density;
+                    hintDrawable.setBounds(Math.round(hx),Math.round(hy),Math.round(hx+9*density),Math.round(hy+9*density)); hintDrawable.draw(canvas);
+                }
             } else {
                 drawIcon(canvas,x+(width-glyphSize)/2,centreY-glyphSize/2,glyphSize);
             }

@@ -77,12 +77,12 @@ final class KeyboardEntriesContract {
         float density=context.getResources().getDisplayMetrics().density; List<String> chosen=new ArrayList<>();
         for(boolean low:new boolean[]{false,true}) {
             int width=Math.round((low?640:360)*density),height=Math.round((low?143:206)*density);
-            KeyboardRibbon ribbon=new KeyboardRibbon(context,"keyboard.test",low); FrameLayout parent=fixture(context,ribbon,width,height); chosen.clear();
+            KeyboardRibbon ribbon=new KeyboardRibbon(context,"keyboard.test",low,44); FrameLayout parent=fixture(context,ribbon,width,height); chosen.clear();
             KeyButton first=ribbon.item("one",KeyboardIcon.INBOX,"收件",() -> chosen.add("one")),second=ribbon.item("two",KeyboardIcon.COMPUTER,"电脑",() -> chosen.add("two"));
             View page=ribbon.page(new View(context)); KeyButton gear=ribbon.settings("设置",() -> chosen.add("settings"));
             ribbon.render(KeyboardTheme.ALL[0],"two"); layout(parent,width,height);
-            check(first.getWidth()==Math.round(KeyboardRibbon.COLUMN_DP*density) && second.getWidth()==first.getWidth() && gear.getWidth()==first.getWidth(),"the column is 44 dp wide");
-            check(left(page,ribbon)>=first.getWidth() && page.getWidth()>=width-Math.round((KeyboardRibbon.COLUMN_DP+4)*density)-1 && page.getHeight()==height,"the content has the rest, at full height");
+            check(first.getWidth()==Math.round(44*density) && second.getWidth()==first.getWidth() && gear.getWidth()==first.getWidth(),"the column is 44 dp wide");
+            check(left(page,ribbon)>=first.getWidth() && page.getWidth()>=width-Math.round((44+4)*density)-1 && page.getHeight()==height,"the content has the rest, at full height");
             check(!first.isSelected() && second.isSelected() && !gear.isSelected(),"one item of the column is selected");
             check("收件".contentEquals(first.getContentDescription()) && "电脑".contentEquals(second.getContentDescription()) && "设置".contentEquals(gear.getContentDescription()),"every icon has words for TalkBack");
             check("keyboard.test.item.one".equals(first.getTag()) && "keyboard.test.settings".equals(gear.getTag()),"items can be found by what they are");

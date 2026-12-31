@@ -73,7 +73,7 @@ final class KeyboardAppearanceContract {
         KeyboardAppearancePanel panel=new KeyboardAppearancePanel(context,layouts::add,themes::add);
         float density=context.getResources().getDisplayMetrics().density;
         // The width that is left beside the ribbon of a 360 dp keyboard.
-        int width=Math.round((360-KeyboardRibbon.COLUMN_DP-4)*density),height=Math.round(206*density);
+        int width=Math.round((360-KeyboardRibbon.columnDp(360)-4)*density),height=Math.round(206*density);
         FrameLayout panelParent=fixture(context,panel,width,height);
         panel.schemes("rimes_pinyin",schemas::add);
         panel.action("清空缓冲区",context.getString(R.string.clear),clear::incrementAndGet);

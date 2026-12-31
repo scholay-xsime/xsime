@@ -171,7 +171,7 @@ with the pet at its left and the mark of the Buffer at its right.
 | Entry | Tap | Tap again, or hold |
 |---|---|---|
 | 键盘 | plain typing: Buffer off, panels closed. Every new field starts here | the keyboard's settings, as a panel |
-| 缓冲区 | Buffer on, with the tool it was last used with. The keys stay | the list of Buffer tools |
+| 缓冲区 | Buffer on, with the tool it was last used with. The keys stay, beside a column of its tools | nothing more; held, it opens the Buffer |
 | 胶囊 | a panel; its one page is 剪贴板, the local clipboard | closes the panel |
 | 信箱 | a panel with the pages 收件 (texts that came) and 电脑 (the computers to send to, or what to do before one can) | closes the panel |
 
@@ -185,11 +185,21 @@ with the pet at its left and the mark of the Buffer at its right.
   (emoji, Insert all, Clear Buffer, paste the clipboard into Buffer, the system keyboard picker).
 - While a panel of 键盘, 胶囊 or 信箱 is open over an open Buffer, the Buffer's lower row
   is hidden and the panel has its height.
-- Buffer keeps the keys, so it has no ribbon. The button at the left of its lower row
-  shows the tool in use: the plain Buffer or a plug-in. A tap unfolds the user's tools
-  beside it, with 插件 at the right end for the settings of all of them; picking the
-  tool in use returns to the plain Buffer, and holding a tool opens its settings, whose
-  ribbon is the same list. The tool is remembered until the keyboard's process ends.
+- Buffer keeps the keys. Its tools are a column that the user unfolds and folds away; it
+  starts folded away, the choice is stored (`buffer_tools_open_v1`), and nothing but a tap
+  changes it. Folded away, the keys have the whole width and a button at the left of the
+  Buffer's lower row shows the tool in use: a tap unfolds the column, a hold opens that
+  tool's settings. Unfolded, the button is hidden and the column stands at the left of the
+  key area (44 dp; 40 dp on a screen of 375 dp or less; 2 dp from the keys): a chevron that
+  folds it away, 缓冲区 for the plain Buffer, then the user's tools in their order, and a
+  gear pinned at the bottom. Choosing a tool leaves it unfolded.
+  A tap picks a tool; holding a tool opens its settings in the place of the keys, with the
+  column still beside them; the gear opens and closes the settings of the tool in use, or
+  of all tools while the Buffer is plain. The keys are laid out in the width that is left,
+  every row in proportion, and 键盘 gives them the whole width back. With a chord layout
+  the column stands beside the chord keys; the row of 123, Shift, Space, 中/英 and Return
+  below them keeps the whole width. The tool last used is stored (`buffer_tool_v1`, its
+  name only) and returns with the Buffer, also after the keyboard's process ended.
 - A field that may have no Buffer (passwords, private fields) offers 键盘 alone.
 
 ## Keyboard layouts and appearance
@@ -256,18 +266,18 @@ independent of their hit areas. Nine-key Return spans two visible rows (98 / 69 
   feedback. Palette names and colors are retained; controls use one pinned Lucide vector family. Tap the pet to cycle through the 18 skins; hold it to open the keyboard's settings at the pet chooser. The pet stands in the Buffer area, and at the left of the candidates while Buffer is off. The animal skins move while the keyboard is open, with a coloured light while a plug-in works, finishes or fails; they stand still when the system animations are off. **宠物轮换** in the app chooses which of them take turns.
 - **Buffer's two rows** match the iOS source/output positions: ordinary Buffer
   has source above statistics; a selected plugin has output above source. Send
-  stays at the upper right; the tool button, the optional Run button and plugin settings
-  occupy the lower row. The duplicate edit and close buttons have been removed; explicit paste and clear remain in the keyboard's settings, on the page 更多操作. Only one pet control is visible while Buffer is open. Long-press Send inserts all ordinary Buffer blocks.
+  stays at the upper right; the tool button (while the column of tools is folded away) and
+  the optional Run button occupy the lower row. The duplicate edit and close buttons have been removed; explicit paste and clear remain in the keyboard's settings, on the page 更多操作. Only one pet control is visible while Buffer is open. Long-press Send inserts all ordinary Buffer blocks.
   A confirmed block has its own rounded chip, and preedit stays in the active chip. Visual block gaps never become spaces in delivered text. Near
   the 16,384-unit limit only visible chips are drawn; unchanged confirmed blocks
   are not remeasured when composition changes. Target loss clears both drawing
   and accessibility projections.
 - Candidate refreshes reuse the keyboard surface. Candidates are plain text with
   press feedback, natural widths and horizontal scrolling. With no composition,
-  candidates or held chord, this row shows the four entries. The Buffer plugin shortcuts
-  (翻译, 快问, 润色, 作诗 and 画画 by default, each 68 × 30 dp with a 6 dp gap) unfold
-  from the tool button of the Buffer area.
-  A tap selects the plugin; tapping it again returns to ordinary
+  candidates or held chord, this row shows the four entries, each with its picture and
+  its name. The Buffer plugin shortcuts (翻译, 快问, 润色, 作诗 and 画画 by default) are
+  the icons of the column beside the keys while 缓冲区 is selected.
+  A tap selects the plugin; 缓冲区, at the top of the column, returns to ordinary
   Buffer. Long-press opens its settings; switching keeps source blocks intact.
   Translation defaults to the bundled local Chinese–English dictionary. Configure
   an OpenAI-compatible provider in the main app for real AI and optional contextual AI translation;

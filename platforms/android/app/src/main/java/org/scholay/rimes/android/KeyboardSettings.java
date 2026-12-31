@@ -33,6 +33,8 @@ public final class KeyboardSettings {
     public static final String KEY_ASSOCIATION_RESET="association_reset";
     public static final String KEY_INPUT_HABITS="input_habits_v1";
     public static final String KEY_AI_MOCK_ENABLED="ai_mock_enabled";
+    public static final String KEY_BUFFER_TOOL="buffer_tool_v1";
+    public static final String KEY_BUFFER_TOOLS_OPEN="buffer_tools_open_v1";
     public static final String DEFAULT_SCHEMA="rimes_pinyin";
     public static final String DEFAULT_LAYOUT="qwerty";
     public static final String DEFAULT_THEME="apple";
@@ -110,6 +112,15 @@ public final class KeyboardSettings {
     }
     public String keyStyle() { Object value=preferences.getAll().get(KEY_KEY_STYLE); return value instanceof String && values("auto","flat","legacy").contains(value)?(String)value:"flat"; }
     public void setKeyStyle(String value) { preferences.edit().putString(KEY_KEY_STYLE,normalized(value,values("auto","flat","legacy"),"flat")).apply(); }
+    /** The tool the Buffer was last used with; null is the plain Buffer. Only its name is kept. */
+    public String bufferTool() { Object value=preferences.getAll().get(KEY_BUFFER_TOOL); return value instanceof String && !((String)value).isEmpty() && ((String)value).length()<=128?(String)value:null; }
+    /** Whether the column of the Buffer's tools stands beside the keys. It starts folded away, and only the user changes it. */
+    public boolean bufferToolsOpen() { return Boolean.TRUE.equals(preferences.getAll().get(KEY_BUFFER_TOOLS_OPEN)); }
+    public void setBufferToolsOpen(boolean open) { if(open!=bufferToolsOpen()) preferences.edit().putBoolean(KEY_BUFFER_TOOLS_OPEN,open).apply(); }
+    public void setBufferTool(String id) {
+        if(java.util.Objects.equals(id,bufferTool())) return;
+        if(id==null) preferences.edit().remove(KEY_BUFFER_TOOL).apply(); else preferences.edit().putString(KEY_BUFFER_TOOL,id).apply();
+    }
     public String getTheme() { return snapshot().theme; }
     public String getTranslationDirection() { return snapshot().translationDirection; }
     public boolean isLearningEnabled() { return snapshot().learning; }

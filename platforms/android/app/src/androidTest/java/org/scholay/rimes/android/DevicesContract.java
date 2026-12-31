@@ -247,6 +247,16 @@ class DevicesContract extends UserAccountContract {
     void openInbox() { press("keyboard.entry.mailbox"); until("the list",() -> key("keyboard.devices")!=null); }
     /** The entry 信箱 carries its dot, and says how many texts were not seen. */
     boolean unread(int count) { View entry=key("keyboard.entry.mailbox"); return entry!=null && context.getString(R.string.entry_mailbox_unread,context.getString(R.string.entry_mailbox),count).contentEquals(entry.getContentDescription()); }
+    /** A real touch at the middle of a key, through the keyboard's window: whether the key under the finger is that key. */
+    boolean touched(String name) {
+        until("the key "+name,() -> key(name)!=null && key(name).isEnabled()); View view=key(name); boolean[] pressed={false};
+        instrumentation.runOnMainSync(() -> {
+            View root=view.getRootView(); int[] at=new int[2],origin=new int[2]; view.getLocationInWindow(at); root.getLocationInWindow(origin);
+            float x=at[0]-origin[0]+view.getWidth()/2f,y=at[1]-origin[1]+view.getHeight()/2f; long down=SystemClock.uptimeMillis();
+            android.view.MotionEvent event=android.view.MotionEvent.obtain(down,down,android.view.MotionEvent.ACTION_DOWN,x,y,0); root.dispatchTouchEvent(event); event.recycle(); pressed[0]=view.isPressed();
+            event=android.view.MotionEvent.obtain(down,SystemClock.uptimeMillis(),android.view.MotionEvent.ACTION_UP,x,y,0); root.dispatchTouchEvent(event); event.recycle();
+        }); instrumentation.waitForIdleSync(); SystemClock.sleep(120); return pressed[0];
+    }
     boolean selected(String name) { View view=key(name); return view!=null && view.isSelected(); }
     void hold(String name) { until("the key "+name,() -> key(name)!=null && key(name).isEnabled()); View view=key(name); instrumentation.runOnMainSync(view::performLongClick); instrumentation.waitForIdleSync(); }
     String written() { AtomicReference<String> text=new AtomicReference<>(); instrumentation.runOnMainSync(() -> text.set(editor.getText().toString())); return text.get(); }
@@ -263,15 +273,30 @@ class DevicesContract extends UserAccountContract {
             press("keyboard.settings.item.more"); until("the page of actions",() -> selected("keyboard.settings.item.more") && key(context.getString(R.string.switch_keyboard))!=null); picture("16-keyboard-settings-more");
             check(key("keyboard.action.inbox")==null && key("keyboard.action.send")==null && key(context.getString(R.string.clipboard_history))==null,"信箱, sending and the clipboard have left the settings");
             press("keyboard.entry.keyboard"); until("back at the keys",() -> key("keyboard.settings")==null && key("q")!=null && selected("keyboard.entry.keyboard"));
-            // 缓冲区 keeps the keys; its tools unfold beside their button.
-            press("keyboard.entry.buffer"); until("the Buffer",() -> selected("keyboard.entry.buffer") && key("缓冲区工具：缓冲区")!=null && key("q")!=null);
-            press("keyboard.buffer.tool"); until("the tools",() -> key("keyboard.buffer.tools")!=null && key("缓冲区插件：翻译")!=null); picture("16-keyboard-buffer-tools"); check(key("q")!=null,"the keys stay under the unfolded tools");
-            press("缓冲区插件：翻译"); until("the tool in use",() -> key("keyboard.buffer.tools")==null && selected("缓冲区工具：翻译")); picture("16-keyboard-buffer-tool");
-            press("keyboard.entry.keyboard"); until("plain typing",() -> selected("keyboard.entry.keyboard") && key("keyboard.buffer.tool")==null);
-            press("keyboard.entry.buffer"); until("the tool is remembered",() -> selected("keyboard.entry.buffer") && selected("缓冲区工具：翻译"));
-            hold("keyboard.entry.buffer"); until("holding 缓冲区 unfolds the tools",() -> key("keyboard.buffer.tools")!=null); hold("缓冲区插件：作诗");
-            until("the settings of a tool",() -> key("keyboard.plugin")!=null && selected("keyboard.plugin.item.poem") && selected("keyboard.entry.buffer")); picture("16-keyboard-plugin-settings");
-            press("keyboard.entry.keyboard"); until("plain typing again",() -> key("keyboard.plugin")==null && selected("keyboard.entry.keyboard") && key("keyboard.buffer.tool")==null && key("q")!=null); check(written().isEmpty(),"choosing where types nothing");
+            // 缓冲区 keeps the keys and puts its tools in a column beside them.
+            int full=key("q").getWidth();
+            press("keyboard.entry.buffer"); until("the Buffer",() -> selected("keyboard.entry.buffer") && key("q")!=null && (key("keyboard.buffer.tool")!=null || key("keyboard.tools")!=null));
+            // The column of tools is folded away until the user unfolds it; an earlier run may have left it unfolded.
+            if(key("keyboard.tools")!=null) press("keyboard.tools.item.collapse");
+            until("the folded column",() -> key("keyboard.tools")==null && key("缓冲区工具：缓冲区")!=null && key("q").getWidth()==full); picture("16-keyboard-buffer-folded");
+            check(touched("q") && touched("p"),"the finger finds the keys at their whole width"); until("letters are being written",() -> key("keyboard.entries")==null);
+            press(context.getString(R.string.backspace)); press(context.getString(R.string.backspace)); until("the letters are gone",() -> key("keyboard.entries")!=null && selected("keyboard.entry.buffer"));
+            press("keyboard.buffer.tool"); until("the column",() -> key("keyboard.tools")!=null && selected("keyboard.tools.item.") && key("keyboard.buffer.tool")==null && key("q").getWidth()<full); picture("16-keyboard-buffer");
+            check(key("缓冲区插件：翻译")!=null && key("keyboard.tools.settings")!=null && key("收起工具栏")!=null,"the tools stand beside the keys");
+            // A finger on the narrower keys lands on the key under it.
+            for(String letter:new String[]{"q","p","m"}) check(touched(letter),"the finger finds "+letter+" beside the column");
+            until("letters are being written",() -> key("keyboard.entries")==null); press(context.getString(R.string.backspace)); press(context.getString(R.string.backspace)); press(context.getString(R.string.backspace));
+            until("the letters are gone",() -> key("keyboard.entries")!=null && selected("keyboard.entry.buffer"));
+            press("缓冲区插件：翻译"); until("the tool in use",() -> selected("keyboard.tools.item.translate") && !selected("keyboard.tools.item.")); picture("16-keyboard-buffer-tool");
+            press("keyboard.entry.keyboard"); until("plain typing",() -> selected("keyboard.entry.keyboard") && key("keyboard.tools")==null && key("q").getWidth()==full);
+            press("keyboard.entry.buffer"); until("the tool is remembered",() -> selected("keyboard.entry.buffer") && selected("keyboard.tools.item.translate"));
+            hold("缓冲区插件：作诗");
+            until("the settings of a tool",() -> key("keyboard.plugin")!=null && selected("keyboard.tools.item.poem") && selected("keyboard.tools.settings") && selected("keyboard.entry.buffer")); picture("16-keyboard-plugin-settings");
+            press("keyboard.tools.settings"); until("the keys again",() -> key("keyboard.plugin")==null && key("q")!=null && selected("keyboard.tools.item.poem"));
+            press("keyboard.entry.capsule"); until("a panel over the Buffer",() -> key("keyboard.capsule")!=null && key("keyboard.tools")==null); press("keyboard.entry.buffer"); until("back in the Buffer",() -> key("keyboard.capsule")==null && key("keyboard.tools")!=null && key("q")!=null);
+            press("keyboard.tools.item."); until("the plain Buffer",() -> selected("keyboard.tools.item."));
+            press("keyboard.tools.item.collapse"); until("folded away again",() -> key("keyboard.tools")==null && key("keyboard.buffer.tool")!=null && key("q").getWidth()==full);
+            press("keyboard.entry.keyboard"); until("plain typing again",() -> key("keyboard.plugin")==null && selected("keyboard.entry.keyboard") && key("keyboard.tools")==null && key("q")!=null); check(written().isEmpty(),"choosing where types nothing");
             until("the dot on 信箱",() -> unread(1)); picture("17-keyboard-unread"); check(written().isEmpty(),"a text that comes is not typed");
             press("keyboard.entry.mailbox"); until("the texts",() -> keyText("keyboard.devices").contains("从电脑来的一句话")); until("seen",() -> account.inbox().unread()==0); picture("18-keyboard-inbox"); check(written().isEmpty(),"nor when the list is open");
             until("the dot is gone",() -> !unread(1)); check(selected("keyboard.entry.mailbox") && !selected("keyboard.entry.keyboard") && selected("keyboard.mailbox.item.inbox"),"信箱 is selected, on the page 收件");

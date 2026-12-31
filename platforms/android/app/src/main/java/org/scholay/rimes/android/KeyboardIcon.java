@@ -48,7 +48,8 @@ enum KeyboardIcon {
     WARNING(R.drawable.rimes_icon_warning),
     PAW(R.drawable.rimes_icon_paw),
     CHART(R.drawable.rimes_icon_chart),
-    CLIPBOARD(R.drawable.rimes_icon_clipboard);
+    CLIPBOARD(R.drawable.rimes_icon_clipboard),
+    CAPSULE(R.drawable.rimes_icon_capsule);
 
     private final int resource;
     KeyboardIcon(int resource) { this.resource=resource; }
