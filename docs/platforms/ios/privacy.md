@@ -58,7 +58,10 @@ or clear the list. Tapping a record adds it to Buffer or, while Buffer
 is off, inserts it into the field being typed in; nothing is inserted without
 that tap, and no plugin runs. Notes kept in Capsule stay on this iPhone, in the
 App Group storage the app and the keyboard share; they are not uploaded or
-synced and can be deleted one by one. Saved history is separate from ephemeral Buffer
+synced and can be deleted one by one. The keyboard asks a paired computer for
+the text on its clipboard only on a tap on Fetch clipboard, and only if that
+computer allows it. The texts travel end-to-end encrypted, are held in memory
+while the page is open, and are saved only if the user takes or keeps one. Saved history is separate from ephemeral Buffer
 drafts and remains usable without Full Access.
 
 Ordinary typing runs locally. Learned word frequencies and learned next-word
