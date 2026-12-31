@@ -1597,7 +1597,7 @@ void DeviceLinkBody::AnswerClipboard(const ClipboardWish& wish) {
 
 void DeviceLinkBody::TakeClipboardAnswer(const DeviceId& from, const DeviceClipboardAnswer& answer) {
     using Refusal = DeviceClipboardRefusal;
-    using Kind = DeviceClipboardError::Kind;
+    using Why = DeviceClipboardError::Kind;
     const auto found = clipboard_asks_.find(from);
     // Not asked for, asked of another computer, or answered already: it is shown nowhere.
     if (found == clipboard_asks_.end() || found->second->id != answer.request || found->second->IsOver()) return;
@@ -1606,12 +1606,12 @@ void DeviceLinkBody::TakeClipboardAnswer(const DeviceId& from, const DeviceClipb
         ask.items = answer.items;
     } else {
         switch (*answer.refusal) {
-        case Refusal::Off: ask.failure = Kind::Off; break;
-        case Refusal::NotPaired: ask.failure = Kind::NotPaired; break;
-        case Refusal::Busy: ask.failure = Kind::Busy; break;
-        case Refusal::Stale: ask.failure = Kind::Stale; break;
-        case Refusal::Unavailable: ask.failure = Kind::Unavailable; break;
-        case Refusal::Other: ask.failure = Kind::Refused; break;
+        case Refusal::Off: ask.failure = Why::Off; break;
+        case Refusal::NotPaired: ask.failure = Why::NotPaired; break;
+        case Refusal::Busy: ask.failure = Why::Busy; break;
+        case Refusal::Stale: ask.failure = Why::Stale; break;
+        case Refusal::Unavailable: ask.failure = Why::Unavailable; break;
+        case Refusal::Other: ask.failure = Why::Refused; break;
         }
     }
     changed_.notify_all();
@@ -1628,15 +1628,15 @@ void DeviceLinkBody::TakeClipboardReceipt(const DeviceId& from, const Bytes& abo
 
 std::vector<DeviceClipboardItem> DeviceLinkBody::RequestClipboard(const DeviceId& computer, std::size_t limit, double wait) {
     using Failure = DeviceClipboardError;
-    using Kind = DeviceClipboardError::Kind;
+    using Why = DeviceClipboardError::Kind;
     try {
         entitlements_ = Outside([&] { return cloud_->Entitlements(); });
     } catch (const std::exception&) {
-        throw Failure(Kind::Storage);
+        throw Failure(Why::Storage);
     }
-    if (!entitlements_) throw Failure(Kind::SignedOut);
-    if (!Allows(entitlements_, kRelayEntitlement)) throw Failure(Kind::Membership);
-    if (clipboard_asks_.count(computer) != 0) throw Failure(Kind::Pending);
+    if (!entitlements_) throw Failure(Why::SignedOut);
+    if (!Allows(entitlements_, kRelayEntitlement)) throw Failure(Why::Membership);
+    if (clipboard_asks_.count(computer) != 0) throw Failure(Why::Pending);
     const auto ask = std::make_shared<ClipboardAsk>();
     // From here on nobody else asks that computer, also while this waits without the lock.
     clipboard_asks_[computer] = ask;
@@ -1653,7 +1653,7 @@ std::vector<DeviceClipboardItem> DeviceLinkBody::RequestClipboard(const DeviceId
             const auto* peer = stored.FindPeer(computer);
             const auto record = stored.RecordOf(computer);
             // Whom this device trusts is in its own list alone, never in the service's.
-            if (!peer || !peer->confirmed || !record || !IsComputer(record->platform())) throw Failure(Kind::UnknownComputer);
+            if (!peer || !peer->confirmed || !record || !IsComputer(record->platform())) throw Failure(Why::UnknownComputer);
             return Envelope::Seal(DeviceMessage::ClipboardRequest(std::clamp<std::size_t>(limit, 1, device_clipboard::kMaximumItems)), stored.Identity(), *record, Time());
         });
         ask->id = sealed.id;
@@ -1662,12 +1662,12 @@ std::vector<DeviceClipboardItem> DeviceLinkBody::RequestClipboard(const DeviceId
     } catch (const Failure&) {
         throw;
     } catch (const CloudError& error) {
-        if (error.kind == ErrorKind::SignedOut) throw Failure(Kind::SignedOut);
-        if (error.kind == ErrorKind::Membership) throw Failure(Kind::Membership);
-        if (error.kind == ErrorKind::NotRegistered) throw Failure(Kind::UnknownComputer);
-        throw Failure(Kind::Service, error);
+        if (error.kind == ErrorKind::SignedOut) throw Failure(Why::SignedOut);
+        if (error.kind == ErrorKind::Membership) throw Failure(Why::Membership);
+        if (error.kind == ErrorKind::NotRegistered) throw Failure(Why::UnknownComputer);
+        throw Failure(Why::Service, error);
     } catch (const StorageError&) {
-        throw Failure(Kind::Storage);
+        throw Failure(Why::Storage);
     }
 
     // With a connection the service says when something waits. Without one, as in a keyboard,
@@ -1688,7 +1688,7 @@ std::vector<DeviceClipboardItem> DeviceLinkBody::RequestClipboard(const DeviceId
         changed_.wait_for(mutex_, std::chrono::duration<double>(until - now), [&] { return ask->IsOver(); });
     }
     if (ask->items) return *ask->items;
-    throw Failure(ask->failure.value_or(Kind::NoAnswer));
+    throw Failure(ask->failure.value_or(Why::NoAnswer));
 }
 
 } // namespace xsime::service
