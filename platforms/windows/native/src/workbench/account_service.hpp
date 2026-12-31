@@ -41,6 +41,9 @@ struct AccountView {
   bool wanted = false;
   // Whether text plug-ins ask 犀术AI now. Whoever draws the page fills it in.
   bool uses_service_ai = false;
+  // Whether the user's phones may fetch this computer's clipboard: a switch of this computer
+  // alone. Whoever draws the page fills it in.
+  bool gives_clipboard = false;
   // Whether a phone's question has been on the screen long enough to be answered with yes. The
   // page fills it in: a click meant for something else must not let a phone in.
   bool may_allow = false;
@@ -80,8 +83,10 @@ class AccountService {
   AccountService& operator=(const AccountService&) = delete;
 
   // Where texts from other devices go, and the settings that sync. Before anything else is used.
+  // `clipboard` is what the user's phones may ask for: without one they are told no.
   void Provide(std::shared_ptr<xsime::service::DeviceTextInbox> inbox, std::shared_ptr<xsime::service::SyncedSettingsSource> settings,
-               std::function<void()> stop = {});  // called when all of it ends, so that neither keeps it waiting
+               std::function<void()> stop = {},  // called when all of it ends, so that neither keeps it waiting
+               std::shared_ptr<xsime::service::DeviceClipboardSource> clipboard = {});
   // Goes on with a sign-in from before. Does nothing where there never was one.
   void Resume();
   // The page has come into view.
@@ -156,6 +161,7 @@ class AccountService {
   std::shared_ptr<xsime::service::UserService> user_;
   std::shared_ptr<xsime::service::DeviceTextInbox> inbox_;
   std::shared_ptr<xsime::service::SyncedSettingsSource> settings_;
+  std::shared_ptr<xsime::service::DeviceClipboardSource> clipboard_;
   std::function<void()> stop_providing_;
   bool failed_ = false, closing_ = false, showing_ = false;
   bool devices_shown_ = false, showing_devices_ = false;

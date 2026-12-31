@@ -11,6 +11,7 @@
 #include "../workbench/window.hpp"
 #include "../workbench/account_service.hpp"
 #include "../workbench/device_inbox.hpp"
+#include "../workbench/phone_clipboard.hpp"
 #include "../workbench/synced_values.hpp"
 #include "../peripherals/store.hpp"
 #include "../workbench/local_translation.hpp"
@@ -262,7 +263,9 @@ int wmain(const int argc, wchar_t** argv) {
   if (account) {
     devices.inbox = std::make_shared<workbench::DeviceInbox>(peripherals::DefaultRoot());
     devices.settings = std::make_shared<workbench::SyncedSettings>(runtime);
-    account->Provide(devices.inbox, devices.settings, [settings = devices.settings] { settings->Stop(); });
+    devices.clipboard = std::make_shared<workbench::PhoneClipboard>(
+        workbench::PhoneClipboard::Parts{peripherals::DefaultRoot(), options.engine.log_dir / L"clipboard-fetch.log", {}});
+    account->Provide(devices.inbox, devices.settings, [settings = devices.settings] { settings->Stop(); }, devices.clipboard);
     account->ObserveOffer([&runtime](const std::optional<std::string>& offer) { runtime.ServiceAiOffered(offer); });
     account->Resume();
   }

@@ -15,7 +15,7 @@ enum class AccountCommand {
   kSignIn, kCancelSignIn, kRetry, kManage, kPrivacy, kUseServiceAi, kImprove,
   kForgetConversations, kReport, kSignOut, kDeleteAccount,
   kRename, kRemoveDevice, kShowCode, kClosePairing, kAllowPairing, kDeclinePairing, kProtection,
-  kSetSync, kExplainSync, kResetSync, kClearSync, kCount
+  kSetSync, kExplainSync, kResetSync, kClearSync, kSetClipboard, kCount
 };
 enum class AccountTab { kAccount, kDevices, kSync };
 
@@ -49,6 +49,7 @@ struct AccountPageActions {
   std::function<void(std::string name)> rename;
   std::function<void(xsime::service::DeviceId)> remove_device;
   std::function<void(bool)> set_sync;
+  std::function<void(bool)> set_clipboard;  // whether phones may fetch this computer's clipboard
   std::function<std::vector<AccountOutcome>()> outcomes;
   std::function<bool(const std::string& address)> open;
   std::function<bool()> locked;  // whether the screen is; not set: never

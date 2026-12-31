@@ -26,7 +26,7 @@ class DeviceLinkBody {
     using ErrorKind = CloudError::Kind;
 
     DeviceLinkBody(std::shared_ptr<DeviceCloud> cloud, DeviceStorage storage, Platform platform, std::string name, std::shared_ptr<DeviceTextInbox> inbox,
-                   std::shared_ptr<SyncedSettingsSource> settings, double pace, WallClock now);
+                   std::shared_ptr<SyncedSettingsSource> settings, double pace, WallClock now, std::shared_ptr<DeviceClipboardSource> clipboard);
     ~DeviceLinkBody() { Close(); }
 
     void Close();
@@ -70,6 +70,7 @@ class DeviceLinkBody {
     void ClosePairing();
     DeviceTransfer Send(const std::string& text, const DeviceId& to, const std::string& title);
     void Fetch();
+    std::vector<DeviceClipboardItem> RequestClipboard(const DeviceId& computer, std::size_t limit, double wait);
     void SetSync(bool is_on);
     void ResetSync();
     void ClearSync();
@@ -257,8 +258,26 @@ class DeviceLinkBody {
         /// nothing that has expired, so it is a clock that is wrong, and the message is good.
         WrongTime,
     };
+    /// A phone's wish for the clipboard, as far as it can be judged while `Alone`.
+    struct ClipboardWish {
+        Bytes id;
+        DeviceId phone;
+        std::string phone_name;
+        Platform platform;
+        std::size_t max_items;
+        /// Not made just now, or possibly here before.
+        bool is_stale;
+    };
+    /// A request this device has made and still waits for.
+    struct ClipboardAsk {
+        Bytes id;
+        std::optional<std::vector<DeviceClipboardItem>> items = {};
+        std::optional<DeviceClipboardError::Kind> failure = {};
+        bool IsOver() const { return items || failure; }
+    };
     struct Reading {
         bool is_wrong_time = false, wants_sync = false;
+        std::optional<ClipboardWish> clipboard = {};
         /// A new text. Nothing about it is written down before the app has it.
         std::optional<ReceivedDeviceText> text = {};
         std::optional<AuthenticEnvelope> envelope = {};
@@ -272,6 +291,16 @@ class DeviceLinkBody {
     /// Everything but a text does the same when it is done twice, so an envelope that comes again is
     /// read again, unless it was answered a short while ago. While `Alone`.
     Reading Read(const Bytes& bytes, const DeviceVault& stored);
+
+    // The computer's clipboard
+
+    /// On the computer: answers a phone, once. The clipboard is read here and nowhere earlier.
+    /// Not while `Alone`.
+    void AnswerClipboard(const ClipboardWish& wish);
+    /// On the phone: an answer has come. Only the one that is waited for counts, and only the first.
+    void TakeClipboardAnswer(const DeviceId& from, const DeviceClipboardAnswer& answer);
+    /// On the phone: a receipt for the request says that the computer did not understand it.
+    void TakeClipboardReceipt(const DeviceId& from, const Bytes& about, const DeviceReceipt& receipt);
 
     // Settings sync
 
@@ -337,6 +366,7 @@ class DeviceLinkBody {
     const std::string system_name_;
     const std::shared_ptr<DeviceTextInbox> inbox_;
     const std::shared_ptr<SyncedSettingsSource> settings_;
+    const std::shared_ptr<DeviceClipboardSource> clipboard_;
     const double pace_;
     const WallClock now_;
 
@@ -414,6 +444,11 @@ class DeviceLinkBody {
     std::optional<CancelSource> used_codes_;
     std::optional<DeviceId> pairing_device_;
     std::optional<CancelSource> pairing_watch_;
+
+    /// The computers this phone is asking, each once at a time.
+    std::map<DeviceId, std::shared_ptr<ClipboardAsk>> clipboard_asks_;
+    /// When each phone last asked this computer and was not told to wait. In memory only.
+    std::map<DeviceId, WallTime> clipboard_asked_at_;
 };
 
 } // namespace xsime::service

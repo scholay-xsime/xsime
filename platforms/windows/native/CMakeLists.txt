@@ -169,6 +169,7 @@ add_library(RimesWorkbench STATIC
     src/workbench/account_page.cpp
     src/workbench/device_inbox.cpp
     src/workbench/phone_sending.cpp
+    src/workbench/phone_clipboard.cpp
     src/workbench/synced_values.cpp
     src/workbench/window.cpp
     src/workbench/local_gateway.cpp

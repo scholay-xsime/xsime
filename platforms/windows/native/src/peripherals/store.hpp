@@ -96,6 +96,10 @@ class Store {
   void RememberMailboxSelection(Module);
   bool CollectClipboard() const;
   void SetCollectClipboard(bool);
+  // 设置 › 账号 › 我的设备: whether the user's own phones may fetch this computer's clipboard.
+  // Off until the user says otherwise, and never synced.
+  bool PhonesFetchClipboard() const;
+  void SetPhonesFetchClipboard(bool);
   Json Preferences() const;
   void Preferences(Json);
   std::filesystem::path Asset(const Json&) const;

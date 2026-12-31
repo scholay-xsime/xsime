@@ -36,6 +36,7 @@ parts.platform = service::Platform::Linux;
 parts.device_name = /* the computer's name */;
 parts.inbox = /* DeviceTextInbox */;
 parts.settings = /* SyncedSettingsSource */;
+parts.clipboard = /* DeviceClipboardSource: a computer only, and only if its phones may ask */;
 service::UserService user(std::move(parts));
 user.Observe([] { /* hand on to the thread that draws */ });
 if (user.WasUsed()) user.Start();
@@ -44,6 +45,11 @@ if (user.WasUsed()) user.Start();
 - **`DeviceTextInbox::Receive`** gets each text. It has to be on disk before `Accepted` is
   returned, and a text whose `id` is there already is `Accepted` again. A text waits for the
   user's confirmation like everything else in the Buffer. Never log it.
+- **`DeviceClipboardSource`** lets the user's own phones fetch this computer's clipboard when
+  they tap for it: [clipboard-fetch.md](../../docs/architecture/clipboard-fetch.md). `IsAllowed`
+  is a switch that is off until the user turns it on; `Read` reads the clipboard at that moment
+  and never earlier; `Gave` shows a short notice; `Note` gets the one line that may be logged.
+  Without one, and on every phone, a request is answered with a no. Never log a text.
 - **`SyncedSettingsSource::Values`** returns every setting of `synced_settings::Names()` that this
   app *has*, with `Standard` for one the user never chose. A setting that is missing is taken for
   one the app does not have, and is never applied. `Apply` takes over all it is given or throws.
@@ -183,6 +189,7 @@ and the activity for `xsime://sign-in` calls `answer`.
 | `showCode`, `allowPairing`, `declinePairing`, `closePairing` | | |
 | `scan` | `text` | |
 | `send` | `text`, `device`, `title` | the transfer |
+| `requestClipboard` | `device`, `limit` | `items` (`text`, `copiedAt`) and `empty`, a sentence when there are none; a phone only; within about 8 s |
 | `inboxHasRoom`, `resetSync`, `clearSync`, `syncNow` | | |
 | `settingsChanged` | | at once |
 | `setSync` | `on` | |
@@ -192,6 +199,11 @@ In `state`, `devices.sync.problemKind` names what a sync that `failed` failed of
 for the two that only a reset puts right; `waitingForKey` is the third state with that button.
 `devices.problemKind` names what is wrong with this device: `clock`, `clockBehind`, `storage`,
 `newerData` or `service`. Both are null while nothing is.
+
+`devices.computers` lists the ids of the computers a phone can ask for their clipboard. What
+`requestClipboard` could not get is an error of kind `clipboard` whose `code` is one of `off`,
+`notPaired`, `busy`, `stale`, `unavailable`, `refused`, `needsUpdate`, `noAnswer`, `signedOut`,
+`membership`, `unknownComputer`, `pending`, `storage`, `service`, with the sentence to show.
 
 ## Where things are kept
 

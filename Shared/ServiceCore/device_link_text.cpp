@@ -106,6 +106,33 @@ std::string Protection(bool chinese) { return Pick(chinese,
                 "文字在发出前加密，只有收件的那台设备能解开，服务器读不到内容。服务器能看到是哪些设备在收发、大小、时间和 IP 地址。对方取走后，服务器就删除这份密文；没有取走的最多保留 7 天。",
                 "Text is encrypted before it leaves this device, and only the receiving device can open it; the server cannot read it. The server does see which devices send and receive, the size, the time and the IP address. It deletes the encrypted text once it is fetched, and after seven days at the latest."); }
 
+std::string ClipboardSwitch(bool chinese) { return Pick(chinese, "允许我的手机取这台电脑的剪贴板", "Let my phones fetch this computer's clipboard"); }
+std::string ClipboardTaken(const std::string& phone_name, bool chinese) {
+    return Pick(chinese, "手机「" + phone_name + "」取了剪贴板", "Phone “" + phone_name + "” fetched the clipboard");
+}
+std::string ClipboardEmpty(bool chinese) { return Pick(chinese, "电脑的剪贴板里没有文字", "There is no text on the computer's clipboard"); }
+std::string Clipboard(const DeviceClipboardError& failure, bool chinese) {
+    using Kind = DeviceClipboardError::Kind;
+    switch (failure.kind) {
+    case Kind::Off: return Pick(chinese, "这台电脑没有打开“允许手机取剪贴板”", "This computer does not let phones fetch its clipboard");
+    case Kind::NotPaired: return Pick(chinese, "这台电脑没有和这台手机配对", "This computer is not paired with this phone");
+    case Kind::Busy: return Pick(chinese, "取得太频繁，请稍等再试", "Too often. Try again in a moment");
+    case Kind::Stale: return Pick(chinese, "请求到得太晚。请把两台设备的时间都设为自动", "The request came too late. Set both devices to automatic time");
+    case Kind::Unavailable:
+        return Pick(chinese, "这台电脑现在取不到剪贴板，可能在锁屏或正在输入密码", "The computer's clipboard cannot be read now. It may be locked, or a password is being typed");
+    case Kind::Refused: return Pick(chinese, "电脑没有给出剪贴板", "The computer did not give its clipboard");
+    case Kind::NeedsUpdate: return Pick(chinese, "这台电脑上的犀术IME 需要更新", "XSIME on this computer needs an update");
+    case Kind::NoAnswer: return Pick(chinese, "电脑没有回应", "The computer did not answer");
+    case Kind::SignedOut: return Sending(DeviceSendError::Kind::SignedOut, chinese);
+    case Kind::Membership: return MembersOnly(chinese);
+    case Kind::UnknownComputer: return Pick(chinese, "还没有和那台电脑配对。", "That computer is not paired.");
+    case Kind::Pending: return Pick(chinese, "正在取，请稍等", "Already fetching");
+    case Kind::Storage: return Problem({DeviceLinkProblem::Kind::Storage}, chinese);
+    case Kind::Service: break;
+    }
+    return failure.error ? Service(*failure.error, chinese, false) : Pick(chinese, "电脑没有给出剪贴板", "The computer did not give its clipboard");
+}
+
 std::string SyncNote(bool chinese) { return Pick(chinese,
                 "打开后，这台设备会改成和其他设备一样的设置。加密后才上传，服务器读不到。",
                 "Turned on, this device takes over the settings of your other devices. They are encrypted before they are uploaded, and the server cannot read them."); }

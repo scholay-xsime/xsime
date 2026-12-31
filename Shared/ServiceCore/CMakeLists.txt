@@ -13,6 +13,7 @@ add_library(XsimeServiceCore STATIC
     bytes.cpp
     cancel.cpp
     clock.cpp
+    device_clipboard.cpp
     device_envelope.cpp
     device_identity.cpp
     device_link.cpp
@@ -126,6 +127,7 @@ if(BUILD_TESTING)
     set(XSIME_SERVICE_TESTS
         tests/bridge_tests.cpp
         tests/center_tests.cpp
+        tests/clipboard_tests.cpp
         tests/delivery_tests.cpp
         tests/harness.cpp
         tests/link_tests.cpp
@@ -136,7 +138,7 @@ if(BUILD_TESTING)
         tests/site_cloud_tests.cpp
         tests/sync_tests.cpp
         tests/user_service_tests.cpp)
-    set(XSIME_SERVICE_SUITES account bridge center crypto delivery link model platform protocol qr_code service site_cloud sync user_service)
+    set(XSIME_SERVICE_SUITES account bridge center clipboard crypto delivery link model platform protocol qr_code service site_cloud sync user_service)
     if(TARGET XsimeServicePlatform)
         add_executable(xsime-service-core-tests ${XSIME_SERVICE_TESTS})
         target_link_libraries(xsime-service-core-tests PRIVATE XsimeServicePlatform $<$<BOOL:${WIN32}>:ws2_32>)

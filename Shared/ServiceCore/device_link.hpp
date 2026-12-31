@@ -297,8 +297,11 @@ class DeviceLink {
     /// `pace`: seconds between two looks at the inbox while a pairing is open, and before the
     /// first new attempt after a connection broke. Everything else that waits is counted in
     /// minutes of thirty of these, so that a test need not take that long.
+    ///
+    /// `clipboard`: on a computer, what lets its phones ask for the clipboard's text. Without one
+    /// every such request is answered with `NotPaired`.
     DeviceLink(std::shared_ptr<DeviceCloud> cloud, DeviceStorage storage, Platform platform, std::string name, std::shared_ptr<DeviceTextInbox> inbox,
-               std::shared_ptr<SyncedSettingsSource> settings, double pace = 2, WallClock now = Now);
+               std::shared_ptr<SyncedSettingsSource> settings, double pace = 2, WallClock now = Now, std::shared_ptr<DeviceClipboardSource> clipboard = {});
     /// Closes. Not from an observer.
     ~DeviceLink();
     DeviceLink(const DeviceLink&) = delete;
@@ -365,6 +368,17 @@ class DeviceLink {
     DeviceTransfer Send(const std::string& text, const DeviceId& to, const std::string& title = {});
     /// There is room for received texts again.
     void InboxHasRoom();
+
+    // The computer's clipboard
+
+    /// On a phone: asks a paired computer for the text of its clipboard, once, and waits up to
+    /// `wait` seconds for the answer. Only call this when the user has tapped for it: never when a
+    /// page appears, on a timer or to try again. The request is sent once and kept nowhere, and
+    /// what comes back is not stored here. An empty list: the computer has no text to give.
+    /// Throws `DeviceClipboardError`; `device_link_text::Clipboard` words it. While one request to
+    /// a computer is under way a second one to the same computer ends with `Pending`.
+    std::vector<DeviceClipboardItem> RequestClipboard(const DeviceId& computer, std::size_t limit = device_clipboard::kMaximumItems,
+                                                      double wait = device_clipboard::kWait);
 
     // Settings sync
 

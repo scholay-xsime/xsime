@@ -97,6 +97,7 @@ std::shared_ptr<service::UserService> AccountService::User() {
       std::lock_guard lock(mutex_);
       if (inbox_) parts.inbox = inbox_;
       if (settings_) parts.settings = settings_;
+      if (clipboard_) parts.clipboard = clipboard_;
     }
     made = std::make_shared<service::UserService>(std::move(parts));
   } catch (...) {}
@@ -128,9 +129,10 @@ bool AccountService::Work(std::function<void()> work) {
   return true;
 }
 
-void AccountService::Provide(std::shared_ptr<service::DeviceTextInbox> inbox, std::shared_ptr<service::SyncedSettingsSource> settings, std::function<void()> stop) {
+void AccountService::Provide(std::shared_ptr<service::DeviceTextInbox> inbox, std::shared_ptr<service::SyncedSettingsSource> settings, std::function<void()> stop,
+                             std::shared_ptr<service::DeviceClipboardSource> clipboard) {
   std::lock_guard lock(mutex_);
-  inbox_ = std::move(inbox); settings_ = std::move(settings); stop_providing_ = std::move(stop);
+  inbox_ = std::move(inbox); settings_ = std::move(settings); stop_providing_ = std::move(stop); clipboard_ = std::move(clipboard);
 }
 
 void AccountService::Resume() {

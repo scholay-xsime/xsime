@@ -19,6 +19,7 @@ struct Page {
         parts.device_name = name;
         parts.inbox = inbox;
         parts.settings = std::make_shared<TestSettings>(SettingValues{});
+        parts.clipboard = clipboard;
         parts.address = "https://svc.test";
         parts.pace = 0.03;
         bridge = std::make_unique<ServiceBridge>(
@@ -55,6 +56,7 @@ struct Page {
     const std::shared_ptr<MemoryStore> secrets = std::make_shared<MemoryStore>();
     const std::shared_ptr<MemoryDeviceSecretStore> device_secrets = std::make_shared<MemoryDeviceSecretStore>();
     const std::shared_ptr<TestInbox> inbox = std::make_shared<TestInbox>();
+    const std::shared_ptr<TestClipboard> clipboard = std::make_shared<TestClipboard>();
     std::atomic<int> changes{0};
     mutable std::mutex mutex;
     std::string page;
@@ -151,6 +153,62 @@ TEST(bridge, TwoDevices) {
     EVENTUALLY(phone.State()["account"]["phase"] == "signedOut" || !phone.State()["devices"]["signedIn"].get<bool>());
 }
 
+TEST(bridge, APhoneFetchesTheComputersClipboard) {
+    const auto devices = std::make_shared<ContractSite>();
+    const Page computer(devices, Platform::Windows, "书房的电脑"), phone(devices, Platform::Android, "口袋里的手机");
+    for (const auto* one : {&computer, &phone}) {
+        one->SignIn();
+        one->Get("showDevices");
+    }
+    computer.Get("showCode");
+    const auto pairing = [](const Page& page) { return page.State()["devices"]["pairing"]; };
+    REQUIRE(pairing(computer)["state"] == "showing");
+    phone.Get("scan", {{"text", pairing(computer)["code"]}});
+    EVENTUALLY(pairing(computer)["state"] == "asking");
+    computer.Get("allowPairing");
+    EVENTUALLY(pairing(phone)["state"] == "paired" && phone.State()["devices"]["computers"].size() == 1);
+    phone.Get("closePairing");
+    // Which devices have the button: the computers, and a computer has none.
+    const auto to = phone.State()["devices"]["computers"][0];
+    CHECK(to == phone.State()["devices"]["recipients"][0]);
+    CHECK(computer.State()["devices"]["computers"].empty());
+    CHECK_EQ(phone.Get("words")["clipboardSwitch"], "允许我的手机取这台电脑的剪贴板");
+
+    // Off until the user turns it on, and said in a sentence that is ready to show.
+    computer.clipboard->Hold(std::vector<DeviceClipboardItem>{{"现在的剪贴板 🙂", 0}, {"历史里的一条", 1'800'000'000}});
+    const Json off = phone.Ask("requestClipboard", {{"device", to}});
+    CHECK_EQ(off["error"]["kind"], "clipboard");
+    CHECK_EQ(off["error"]["code"], "off");
+    CHECK_EQ(off["error"]["message"], "这台电脑没有打开“允许手机取剪贴板”");
+    CHECK_EQ(computer.clipboard->reads(), 0);
+
+    computer.clipboard->Allow(true);
+    Json given = phone.Get("requestClipboard", {{"device", to}, {"limit", 5}});
+    // The computer counts two seconds, and here the clock is the real one.
+    CHECK_EQ(phone.Ask("requestClipboard", {{"device", to}})["error"]["code"], "busy");
+    REQUIRE(given["items"].size() == 2);
+    CHECK(given["items"][0] == Json({{"text", "现在的剪贴板 🙂"}, {"copiedAt", nullptr}}));
+    CHECK(given["items"][1] == Json({{"text", "历史里的一条"}, {"copiedAt", 1'800'000'000}}));
+    CHECK(given["empty"].is_null());
+    EVENTUALLY(computer.clipboard->notices().size() == 1);
+    CHECK_EQ(computer.clipboard->notices()[0].first, "口袋里的手机");
+    CHECK(phone.inbox->texts().empty());
+    CHECK(phone.State()["devices"]["transfers"].empty());
+
+    computer.clipboard->Hold(std::vector<DeviceClipboardItem>{});
+    Sleep(2.1);
+    given = phone.Get("requestClipboard", {{"device", to}, {"chinese", false}});
+    CHECK(given["items"].empty());
+    CHECK_EQ(given["empty"], device_link_text::ClipboardEmpty(false));
+
+    CHECK_EQ(phone.Ask("requestClipboard", {})["error"]["kind"], "argument");
+    CHECK_EQ(phone.Ask("requestClipboard", {{"device", to}, {"limit", 0}})["error"]["kind"], "argument");
+    CHECK_EQ(phone.Ask("requestClipboard", {{"device", to}, {"limit", "many"}})["error"]["kind"], "argument");
+    // A computer cannot ask a phone.
+    const Json backwards = computer.Ask("requestClipboard", {{"device", computer.State()["devices"]["devices"][0]["id"]}});
+    CHECK_EQ(backwards["error"]["code"], "unknownComputer");
+}
+
 TEST(bridge, AProblemOfSyncSaysWhatItIs) {
     const auto devices = std::make_shared<ContractSite>();
     const Page page(devices, Platform::Android, "口袋里的手机");
@@ -232,7 +290,7 @@ TEST(bridge, WhatMakesNoSenseIsRefused) {
     CHECK(page.Get("answer", {{"address", "xsime://sign-in?code=x"}}) == false);
     for (const bool chinese : {true, false}) {
         const Json all = page.Get("words", {{"chinese", chinese}});
-        CHECK_EQ(all.size(), 20u);
+        CHECK_EQ(all.size(), 21u);
         for (const auto& [name, words] : all.items()) CHECK_MSG(words.is_string() ? !words.get<std::string>().empty() : !words.empty(), name);
     }
 

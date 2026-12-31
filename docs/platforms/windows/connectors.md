@@ -93,6 +93,17 @@ other. Nobody who is not signed in has a request, a timer or a file for it.
   user typed in stays here. One that arrives is kept also when the translation on this
   computer cannot do it: the Buffer then says that it needs an AI translation.
 
+- 允许我的手机取这台电脑的剪贴板, a switch in 传文字 that is off until the user turns it on,
+  lets a paired phone fetch the clipboard's text when its user taps for it
+  ([clipboard-fetch.md](../../architecture/clipboard-fetch.md)). `PhoneClipboard` reads the
+  clipboard at that moment with the reader Capsule's history uses, so whatever is marked with
+  `ExcludeClipboardContentFromMonitorProcessing`, `CanIncludeInClipboardHistory` 0 or
+  `CanUploadToCloudClipboard` 0 is not given, nor are files; then come the text entries of
+  Capsule's 剪贴板 while that module is on. Passwords are never read. The switch is kept in
+  Capsule's `preferences.json` on this computer and does not sync. Afterwards the bottom of
+  the screen says which phone it was; `logs\clipboard-fetch.log` gets one line for each
+  request with its number and the count or the reason, and never a text.
+
 Neither the key path nor the candidates wait for any of this. The window looks for news
 every 250 ms from memory, and at the settings once a second.
 

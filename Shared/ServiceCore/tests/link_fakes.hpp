@@ -106,6 +106,54 @@ class TestInbox final : public DeviceTextInbox {
     int held_ = 0;
 };
 
+/// A computer's clipboard and the switch for it, which is off until a test turns it on.
+class TestClipboard final : public DeviceClipboardSource {
+  public:
+    void Allow(bool is_allowed) { Set([&] { is_allowed_ = is_allowed; }); }
+    /// What there is to give, the clipboard's own text first. Nothing: it cannot be read now.
+    void Hold(std::optional<std::vector<DeviceClipboardItem>> texts) { Set([&] { texts_ = std::move(texts); }); }
+    void Hold(std::initializer_list<const char*> texts) {
+        std::vector<DeviceClipboardItem> items;
+        for (const char* text : texts) items.push_back({text, 0});
+        Hold(std::move(items));
+    }
+    void SetThrows(bool throws) { Set([&] { throws_ = throws; }); }
+    /// How often the clipboard was read.
+    int reads() const { return Get(reads_); }
+    /// The notices that were shown: whose phone, and how many texts.
+    std::vector<std::pair<std::string, std::size_t>> notices() const { return Get(notices_); }
+    /// What would be in a log.
+    std::vector<std::string> lines() const { return Get(lines_); }
+
+    bool IsAllowed() override {
+        if (Get(throws_)) throw std::runtime_error("settings");
+        return Get(is_allowed_);
+    }
+    std::optional<std::vector<DeviceClipboardItem>> Read(std::size_t) override {
+        Set([&] { ++reads_; });
+        if (Get(throws_)) throw std::runtime_error("clipboard");
+        return Get(texts_);
+    }
+    void Gave(const std::string& phone_name, std::size_t count) override { Set([&] { notices_.emplace_back(phone_name, count); }); }
+    void Note(const DeviceClipboardEvent& event) override { Set([&] { lines_.push_back(event.Line()); }); }
+
+  private:
+    template <typename Change> void Set(Change&& change) {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        change();
+    }
+    template <typename T> T Get(const T& value) const {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        return value;
+    }
+    mutable std::mutex mutex_;
+    bool is_allowed_ = false, throws_ = false;
+    int reads_ = 0;
+    std::optional<std::vector<DeviceClipboardItem>> texts_ = std::vector<DeviceClipboardItem>{};
+    std::vector<std::pair<std::string, std::size_t>> notices_;
+    std::vector<std::string> lines_;
+};
+
 class TestSettings final : public SyncedSettingsSource {
   public:
     explicit TestSettings(const SettingValues& start) {
@@ -282,7 +330,8 @@ class TestDevice {
                std::optional<DeviceStorage> storage = std::nullopt, double pace = kPace, std::shared_ptr<TestClock> clock = std::make_shared<TestClock>())
         : connection(std::move(connection)), folder(std::make_shared<TemporaryFolder>()),
           storage(storage ? *storage : DeviceStorage(std::make_shared<MemoryDeviceSecretStore>(), folder->path() / "devices")), inbox(std::make_shared<TestInbox>()),
-          settings(std::make_shared<TestSettings>(settings)), clock(std::move(clock)), platform(platform), name(std::move(name)), pace(pace), link(MakeLink()) {}
+          settings(std::make_shared<TestSettings>(settings)), clipboard(std::make_shared<TestClipboard>()), clock(std::move(clock)), platform(platform),
+          name(std::move(name)), pace(pace), link(MakeLink()) {}
 
     /// The app after a restart: same sign-in, same storage, nothing in memory.
     TestDevice Restarted() const { return {*this, connection, std::make_shared<TestInbox>()}; }
@@ -295,6 +344,8 @@ class TestDevice {
     const DeviceStorage storage;
     const std::shared_ptr<TestInbox> inbox;
     const std::shared_ptr<TestSettings> settings;
+    /// Every device has one. Only a computer is ever asked for it.
+    const std::shared_ptr<TestClipboard> clipboard;
     const std::shared_ptr<TestClock> clock;
     const Platform platform;
     const std::string name;
@@ -371,10 +422,10 @@ class TestDevice {
 
   private:
     TestDevice(const TestDevice& other, std::shared_ptr<TestConnection> connection, std::shared_ptr<TestInbox> inbox)
-        : connection(std::move(connection)), folder(other.folder), storage(other.storage), inbox(std::move(inbox)), settings(other.settings), clock(other.clock),
+        : connection(std::move(connection)), folder(other.folder), storage(other.storage), inbox(std::move(inbox)), settings(other.settings), clipboard(other.clipboard), clock(other.clock),
           platform(other.platform), name(other.name), pace(other.pace), link(MakeLink()) {}
     std::unique_ptr<DeviceLink> MakeLink() const {
-        return std::make_unique<DeviceLink>(connection, storage, platform, name, inbox, settings, pace, [clock = clock] { return clock->now(); });
+        return std::make_unique<DeviceLink>(connection, storage, platform, name, inbox, settings, pace, [clock = clock] { return clock->now(); }, clipboard);
     }
 };
 

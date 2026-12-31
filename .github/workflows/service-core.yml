@@ -65,7 +65,7 @@ jobs:
         if: matrix.type == 'Release'
         env:
           XSIME_TEST_PATIENCE: '3'
-        run: Shared/ServiceCore/tests/android/jvm.sh build platform bridge account service site_cloud user_service link
+        run: Shared/ServiceCore/tests/android/jvm.sh build platform bridge clipboard account service site_cloud user_service link
 
   windows:
     name: Windows ${{ matrix.architecture }}
