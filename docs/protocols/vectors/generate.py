@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate the pairing, envelope and settings-sync test vectors.
+"""Generate the pairing, envelope, settings-sync and clipboard-fetch test vectors.
 
 Written against docs/protocols/*.md with the Python `cryptography` package. It
 shares no code with the Swift implementation, so agreement between the two is
@@ -518,10 +518,174 @@ def settings_vectors():
     }
 
 
+# --- clipboard fetch ----------------------------------------------------------
+# docs/architecture/clipboard-fetch.md
+
+CLIP_MAX_ITEMS = 10
+CLIP_MAX_TEXT = 65_536
+# The largest content an envelope holds: (66,560 - 100 - 16 - 64) rounded down to whole blocks.
+CLIP_MAX_PLAIN = 66_304
+
+# The code points with the Unicode property White_Space. A text of nothing else is blank.
+CLIP_BLANK = {*range(0x09, 0x0E), 0x20, 0x85, 0xA0, 0x1680, *range(0x2000, 0x200B), 0x2028, 0x2029, 0x202F, 0x205F, 0x3000}
+
+
+def clip_request(max_items):
+    return u8(7) + u8(max_items)
+
+
+def clip_item(text, copied_at=0):
+    raw = text.encode() if isinstance(text, str) else text
+    return u64(copied_at) + u32(len(raw)) + raw
+
+
+def clip_response(request, status, items=(), count=None):
+    body = b"".join(clip_item(*item) for item in items)
+    return u8(8) + request + u8(status) + u8(len(items) if count is None else count) + body
+
+
+def clip_fit(offered, max_items):
+    """What a computer answers with, of the texts it could give, in their order: the indices kept."""
+    kept, seen, size = [], set(), 1 + 16 + 1 + 1
+    for index, (text, _) in enumerate(offered):
+        raw = text.encode()
+        if all(ord(c) in CLIP_BLANK for c in text) or len(raw) > CLIP_MAX_TEXT or text in seen:
+            continue
+        if len(kept) == min(max_items, CLIP_MAX_ITEMS) or size + 12 + len(raw) > CLIP_MAX_PLAIN:
+            break
+        kept.append(index)
+        seen.add(text)
+        size += 12 + len(raw)
+    return kept
+
+
+def clipboard_vectors():
+    counter = [0]
+
+    def fresh():
+        counter[0] += 1
+        label = b"xsime-clipboard-vector-%d" % counter[0]
+        return hashlib.sha256(label + b"-id").digest()[:16], hashlib.sha256(label + b"-eph").digest()
+
+    asked = hashlib.sha256(b"xsime-clipboard-vector-request").digest()[:16]
+    refusals = {1: "off", 2: "not_paired", 3: "busy", 4: "stale", 5: "unavailable"}
+    two = [("https://xsime.com/下载", NOW - 30), ("第一行\n第二行 👋", 0)]
+    messages = [
+        ("request for ten", PHONE, MAC, clip_request(10), {"kind": "clipboard_request", "max_items": 10}),
+        ("request for one", PHONE, MAC, clip_request(1), {"kind": "clipboard_request", "max_items": 1}),
+        ("two texts, one with its time", MAC, PHONE, clip_response(asked, 0, two),
+         {"kind": "clipboard_response", "request": asked.hex(), "status": 0,
+          "items": [{"text": text, "copied_at": at} for text, at in two]}),
+        ("nothing to give", MAC, PHONE, clip_response(asked, 0),
+         {"kind": "clipboard_response", "request": asked.hex(), "status": 0, "items": []}),
+        ("ten texts", MAC, PHONE, clip_response(asked, 0, [("第 %d 条" % n, NOW - n) for n in range(10)]),
+         {"kind": "clipboard_response", "request": asked.hex(), "status": 0,
+          "items": [{"text": "第 %d 条" % n, "copied_at": NOW - n} for n in range(10)]}),
+    ]
+    for status, name in refusals.items():
+        messages.append((f"refused: {name}", MAC, PHONE, clip_response(asked, status),
+                         {"kind": "clipboard_response", "request": asked.hex(), "status": status, "refusal": name, "items": []}))
+    valid = []
+    for name, sender, recipient, plaintext, content in messages:
+        mid, eph_seed = fresh()
+        plaintext = filled(plaintext)
+        sealed = seal(sender, recipient, plaintext, mid, eph_seed)
+        valid.append({"name": name, "from": sender.platform, "id": mid.hex(), "eph_priv": eph_seed.hex(), "created_at": NOW,
+                      "expires_at": NOW + 7 * DAY, "content": content, "plaintext": plaintext.hex(),
+                      "shared": sealed["shared"].hex(), "key": sealed["key"].hex(), "envelope": sealed["envelope"].hex()})
+
+    # A reason a later version gives. It reads as a refusal without a known reason.
+    unknown = []
+    for status in (6, 255):
+        unknown.append({"name": f"status {status}", "from": "macos", "status": status,
+                        "envelope": seal(MAC, PHONE, filled(clip_response(asked, status)), *fresh())["envelope"].hex()})
+
+    # The longest answer there is: one text of the largest size. Rebuild it and compare the digest.
+    mid, eph_seed = fresh()
+    longest = seal(MAC, PHONE, filled(clip_response(asked, 0, [("字" * 21_845 + "a", NOW)])), mid, eph_seed)
+    assert len(longest["envelope"]) <= 66_560
+    longest_answer = {"id": mid.hex(), "eph_priv": eph_seed.hex(), "created_at": NOW, "expires_at": NOW + 7 * DAY,
+                      "request": asked.hex(), "copied_at": NOW, "text": {"repeat": "字", "count": 21_845, "then": "a"},
+                      "unsigned_length": len(longest["envelope"]) - 64,
+                      "unsigned_sha256": hashlib.sha256(longest["envelope"][:-64]).hexdigest()}
+
+    invalid = []
+
+    def bad(name, sender, recipient, plaintext, error="bad_content"):
+        invalid.append({"name": name, "from": sender.platform, "now": NOW, "error": error,
+                        "envelope": seal(sender, recipient, filled(plaintext), *fresh())["envelope"].hex()})
+
+    bad("request for none", PHONE, MAC, clip_request(0))
+    bad("request for eleven", PHONE, MAC, clip_request(11))
+    bad("request without a number", PHONE, MAC, u8(7))
+    bad("request with a trailing byte", PHONE, MAC, clip_request(10) + b"\1")
+    bad("answer cut off in the request's number", MAC, PHONE, u8(8) + asked[:15])
+    bad("answer without a count", MAC, PHONE, u8(8) + asked + u8(0))
+    bad("refusal with a text", MAC, PHONE, clip_response(asked, 1, [("x", 0)]))
+    bad("refusal with a count and no text", MAC, PHONE, clip_response(asked, 1, count=1))
+    bad("eleven texts", MAC, PHONE, clip_response(asked, 0, [("%d" % n, 0) for n in range(11)]))
+    bad("fewer texts than counted", MAC, PHONE, clip_response(asked, 0, [("x", 0)], count=2))
+    bad("more texts than counted", MAC, PHONE, clip_response(asked, 0, [("x", 0), ("y", 0)], count=1))
+    bad("empty text", MAC, PHONE, clip_response(asked, 0, [("", 0)]))
+    bad("text is not UTF-8", MAC, PHONE, clip_response(asked, 0, [(b"\xc3\x28", 0)]))
+    bad("text length larger than the data", MAC, PHONE, u8(8) + asked + u8(0) + u8(1) + u64(0) + u32(2**32 - 1) + b"x")
+    bad("answer with a trailing byte", MAC, PHONE, clip_response(asked, 0, [("x", 0)]) + b"\1")
+
+    # One byte over the limit for a text, in an envelope that is otherwise good: `bad_content`.
+    # Too long to store: seal it from the fields, with the sender's key from `mac`.
+    mid, eph_seed = fresh()
+    too_long = seal(MAC, PHONE, filled(clip_response(asked, 0, [("a" * (CLIP_MAX_TEXT + 1), 0)])), mid, eph_seed)
+    assert len(too_long["envelope"]) <= 66_560
+    oversize_text = {"id": mid.hex(), "eph_priv": eph_seed.hex(), "created_at": NOW, "expires_at": NOW + 7 * DAY,
+                     "request": asked.hex(), "copied_at": 0, "text": {"repeat": "a", "count": CLIP_MAX_TEXT + 1},
+                     "error": "bad_content", "unsigned_length": len(too_long["envelope"]) - 64,
+                     "unsigned_sha256": hashlib.sha256(too_long["envelope"][:-64]).hexdigest()}
+
+    def spec(text):
+        if len(text) > 64 and text == text[0] * len(text):
+            return {"repeat": text[0], "count": len(text)}
+        return {"text": text}
+
+    def fit(name, max_items, texts):
+        offered = [(text, NOW - index) for index, text in enumerate(texts)]
+        kept = clip_fit(offered, max_items)
+        answer = filled(clip_response(asked, 0, [offered[index] for index in kept]))
+        assert len(answer) <= CLIP_MAX_PLAIN
+        return {"name": name, "max_items": max_items, "offered": [dict(spec(text), copied_at=at) for text, at in offered],
+                "kept": kept, "plaintext_length": len(answer), "plaintext_sha256": hashlib.sha256(answer).hexdigest()}
+
+    rest = CLIP_MAX_PLAIN - 19 - (12 + CLIP_MAX_TEXT) - 12
+    fitting = [
+        fit("all of them", 10, ["甲", "乙", "丙"]),
+        fit("as many as were asked for", 2, ["甲", "乙", "丙", "丁", "戊"]),
+        fit("never more than ten", 10, ["%d" % n for n in range(12)]),
+        fit("empty and blank texts are left out and not counted", 2, ["", " \n\t", "甲", "\u3000", "乙", "丙"]),
+        fit("a text over the limit is left out, the rest follows", 10, ["a" * (CLIP_MAX_TEXT + 1), "甲", "乙"]),
+        fit("the same text is given once", 10, ["甲", "乙", "甲", "丙"]),
+        fit("the list ends at the first text that does not fit", 10, ["a" * 30_000, "b" * 30_000, "c" * 30_000, "丁"]),
+        fit("exactly full", 10, ["a" * CLIP_MAX_TEXT, "b" * rest]),
+        fit("one byte too many", 10, ["a" * CLIP_MAX_TEXT, "b" * (rest + 1)]),
+    ]
+    assert fitting[7]["kept"] == [0, 1] and fitting[7]["plaintext_length"] == CLIP_MAX_PLAIN and fitting[8]["kept"] == [0]
+    assert fitting[6]["kept"] == [0, 1]
+    return {
+        "note": "Kinds 7 and 8 of the envelope's content: docs/architecture/clipboard-fetch.md. A request goes from phone to "
+                "mac, an answer from mac to phone; `from` says which. Envelopes are made and compared as in envelope-v1.json. "
+                "`fitting` is the rule for what a computer answers with, on the texts it could give: `kept` are indices "
+                "into `offered`, and `plaintext_*` describe the filled-up content of the answer to `request`.",
+        "mac": MAC.dump(), "phone": PHONE.dump(), "now": NOW, "request": asked.hex(),
+        "limits": {"max_items": CLIP_MAX_ITEMS, "max_text_bytes": CLIP_MAX_TEXT, "max_plaintext_bytes": CLIP_MAX_PLAIN,
+                   "fresh_seconds": 120, "service_lifetime_seconds": 120, "min_interval_seconds": 2, "wait_seconds": 8},
+        "refusals": {name: status for status, name in refusals.items()},
+        "valid": valid, "unknown_refusals": unknown, "longest_answer": longest_answer, "oversize_text": oversize_text,
+        "invalid": invalid, "fitting": fitting,
+    }
+
+
 def main():
     check, failed = "--check" in sys.argv[1:], False
     for name, build in [("pairing-v1.json", pairing_vectors), ("envelope-v1.json", envelope_vectors),
-                        ("settings-sync-v1.json", settings_vectors)]:
+                        ("settings-sync-v1.json", settings_vectors), ("clipboard-fetch-v1.json", clipboard_vectors)]:
         text = json.dumps(build(), ensure_ascii=False, indent=1) + "\n"
         path = HERE / name
         if check:
