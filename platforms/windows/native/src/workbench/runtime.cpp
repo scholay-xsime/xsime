@@ -1124,7 +1124,7 @@ bool Runtime::StageExternal(std::string text, bool by_ai) {
   focus_follow_ = false; // Peripheral review still requires an explicit bind.
   translation_paused_ = true;
   edited_at_ = clock_();
-  model_.status = "已加入暂存。请回到目标输入框并绑定 Buffer 后发送。";
+  model_.status = "已加入暂存。请回到目标输入框并绑定缓冲区后发送。";
   CaptureChanged();
   Changed();
   return true;

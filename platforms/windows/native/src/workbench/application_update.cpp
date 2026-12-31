@@ -288,7 +288,7 @@ LRESULT CALLBACK Procedure(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam
   if (message == WM_TIMER) { Refresh(view); return 0; }
   if (message == WM_COMMAND && HIWORD(wparam) == BN_CLICKED) {
     const auto id = LOWORD(wparam);
-    if (id == 3 && MessageBoxW(hwnd, L"安装器会关闭旧版输入法。请保存尚未发送的 Buffer 内容；若系统提示注销，保存工作后再注销。\n\n继续安装？", L"安装更新", MB_YESNO | MB_ICONINFORMATION) != IDYES) return 0;
+    if (id == 3 && MessageBoxW(hwnd, L"安装器会关闭旧版输入法。请保存尚未发送的缓冲区内容；若系统提示注销，保存工作后再注销。\n\n继续安装？", L"安装更新", MB_YESNO | MB_ICONINFORMATION) != IDYES) return 0;
     if (id >= 1 && id <= 3) Start(view->state, id);
     Refresh(view); return 0;
   }

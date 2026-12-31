@@ -204,6 +204,17 @@ void MessageView::Impl::Format(Panel& p) {
   SendMessageW(p.body, WM_SETREDRAW, FALSE, 0);
   SendMessageW(p.body, EM_SETBKGNDCOLOR, 0, Color(bg));
   SetWindowTextW(p.body, L"");
+  // Sizes follow the scale this view is drawn at, as everything around the text
+  // does: the control says what 12 of these pixels are in its own unit, whatever
+  // scale it takes the screen to have.
+  LONG base = 180;
+  if (font) {
+    SendMessageW(p.body, WM_SETFONT, reinterpret_cast<WPARAM>(font), FALSE);
+    CHARFORMAT2W usual{sizeof(usual)};
+    usual.dwMask = CFM_SIZE;
+    SendMessageW(p.body, EM_GETCHARFORMAT, SCF_DEFAULT, reinterpret_cast<LPARAM>(&usual));
+    if ((usual.dwMask & CFM_SIZE) && usual.yHeight >= 60 && usual.yHeight <= 1440) base = usual.yHeight;
+  }
   p.links.clear();
   std::string source = p.item.body;
   if (p.item.format == "json") {
@@ -219,9 +230,10 @@ void MessageView::Impl::Format(Panel& p) {
                CFM_BACKCOLOR | CFM_LINK;
     f.dwEffects = (span.bold ? CFE_BOLD : 0) | (span.italic ? CFE_ITALIC : 0) |
                   (!span.link.empty() ? CFE_LINK : 0);
-    f.yHeight = span.heading ? (span.heading == 1 ? 210 : 195)
-                : span.code  ? 173
-                             : 180;
+    f.yHeight = MulDiv(span.heading ? (span.heading == 1 ? 210 : 195)
+                       : span.code  ? 173
+                                    : 180,
+                       base, 180);
     f.crTextColor = Color(!span.link.empty() ? colors.accent
                           : span.quote       ? colors.secondary
                                              : colors.text);
@@ -244,11 +256,12 @@ void MessageView::Impl::Format(Panel& p) {
   SendMessageW(p.body, EM_EXSETSEL, 0, reinterpret_cast<LPARAM>(&all));
   PARAFORMAT2 pf{sizeof(pf)};
   pf.dwMask = PFM_SPACEAFTER | PFM_LINESPACING | PFM_TABSTOPS;
-  pf.dySpaceAfter = 60;
+  // The line is as tall as its text is large, or the text is cut.
+  pf.dySpaceAfter = MulDiv(60, base, 180);
   pf.bLineSpacingRule = 4;
-  pf.dyLineSpacing = 270;
+  pf.dyLineSpacing = MulDiv(270, base, 180);
   pf.cTabCount = 12;
-  for (int i = 0; i < 12; ++i) pf.rgxTabs[i] = (i + 1) * 1500;
+  for (int i = 0; i < 12; ++i) pf.rgxTabs[i] = MulDiv((i + 1) * 1500, base, 180);
   SendMessageW(p.body, EM_SETPARAFORMAT, 0, reinterpret_cast<LPARAM>(&pf));
   SendMessageW(p.body, EM_EXSETSEL, 0, reinterpret_cast<LPARAM>(&selection));
   SendMessageW(p.body, WM_SETREDRAW, TRUE, 0);
@@ -346,7 +359,7 @@ void MessageView::Impl::Draw(Panel& p, HDC dc) {
   const auto role = p.item.role == "user"    ? L"你"
                     : p.item.role == "note"  ? L"本地备注"
                     : p.item.role == "inbox" ? L"收件"
-                    : p.item.role == "empty" ? L"Mailbox"
+                    : p.item.role == "empty" ? L"信箱"
                                              : L"助手";
   paint.Text(role, paint.R(16, 12, 100, 22), 12, c.text, FW_SEMIBOLD);
   auto meta =
@@ -625,9 +638,9 @@ void MessageView::Update(const std::string& conversation,
       if (!p->item.image.empty()) p->image = Thumbnail(p->item.image, 900);
       const std::array<std::pair<MessageAction, const wchar_t*>, 7> actions{
           {{MessageAction::Copy, L"复制"},
-           {MessageAction::Stage, L"加入 Buffer"},
+           {MessageAction::Stage, L"加入缓冲区"},
            {MessageAction::Phone, p->item.phone.c_str()},
-           {MessageAction::Save, L"存入 Capsule"},
+           {MessageAction::Save, L"存入胶囊"},
            {MessageAction::OpenImage, L"打开图片"},
            {MessageAction::SaveImage, L"保存图片"},
            {MessageAction::Ignore, L"忽略"}}};

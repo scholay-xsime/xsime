@@ -216,6 +216,15 @@ struct Window {
       UpdateBufferZOrder();
     } catch (const std::exception& e) { MessageBoxW(window, Wide(e.what()).c_str(), L"XSIME", MB_OK | MB_ICONERROR); }
   }
+  // A host pinned on the rail of a host window: the routes the tray menu has.
+  void OpenHost(ui::Host host) {
+    if (host == ui::Host::kBuffer) { runtime.Bind(ForegroundProcess()); return; }
+    if (host == ui::Host::kSettings) { OpenSettings(); return; }
+    try {
+      Peripherals().OpenHost(host);
+      UpdateBufferZOrder();
+    } catch (const std::exception& e) { MessageBoxW(window, Wide(e.what()).c_str(), L"XSIME", MB_OK | MB_ICONERROR); }
+  }
   void UpdateBufferZOrder();
   void Paint();
   void Update();
@@ -437,6 +446,7 @@ void Window::EnsureSettings() {
       return reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", Wide(address).c_str(), nullptr, nullptr, SW_SHOWNORMAL)) > 32;
     };
   }
+  cb.open_host = [this](ui::Host host) { OpenHost(host); };
   cb.open_capsule = [this] { OpenPeripheral(false); };
   cb.open_mailbox = [this] { OpenPeripheral(true); };
   cb.load_clipboard_recording = [this] {
@@ -470,7 +480,7 @@ void Window::EnsureSettings() {
   cb.save = [this](Settings value, const std::wstring& key, bool replace,
                    std::string* error) {
     if (!SaveWithGlobalHotkeys(value, [&] { return runtime.Configure(value, key, replace, error); }, error)) return false;
-    wcscpy_s(tray.szTip, rimes::branding::Text(L"{brand} 输入法与 Buffer").c_str());
+    wcscpy_s(tray.szTip, rimes::branding::Text(L"{brand} 输入法与缓冲区").c_str());
     Shell_NotifyIconW(NIM_MODIFY, &tray);
     RefreshTrayIcon();
     InvalidateRect(window, nullptr, FALSE);
@@ -549,7 +559,7 @@ bool Window::SaveWithGlobalHotkeys(const Settings& value, const std::function<bo
   const unsigned old_keys[] = {previous.hotkey_key, previous.settings_key, previous.capsule_key, previous.capture_key};
   const unsigned old_mods[] = {previous.hotkey_modifiers, previous.settings_modifiers, previous.capsule_modifiers, previous.capture_modifiers};
   BufferHotkeyRegistration* registrations[] = {buffer_hotkey.get(), global_hotkeys[0].get(), global_hotkeys[1].get(), global_hotkeys[2].get()};
-  const wchar_t* names[] = {L"Buffer", L"设置", L"Capsule", L"截图"};
+  const wchar_t* names[] = {L"缓冲区", L"设置", L"胶囊", L"截图"};
   std::array<GlobalHotkeyBinding, 4> bindings;
   for (std::size_t i = 0; i < bindings.size(); ++i)
     bindings[i] = {registrations[i], mods[i], keys[i], keys[i] != old_keys[i] || mods[i] != old_mods[i]};
@@ -593,6 +603,7 @@ void Window::OpenSettings() {
 peripherals::Windows& Window::Peripherals() {
   if (!peripherals) {
     peripherals = std::make_unique<peripherals::Windows>(runtime, peripherals::DefaultRoot(), runtime.Generator());
+    peripherals->SetHostNavigation([this](ui::Host host) { OpenHost(host); });
     OfferPhonesElsewhere();
   }
   return *peripherals;
@@ -655,6 +666,8 @@ void Window::DeviceTick() {
     // Only what the user did last is worth a word on the screen; 我的设备 lists the others.
     if (note.id != phone_sending) continue;
     phone_note.Show(Wide(note.text), theme, IsWindow(phone_from) ? phone_from : window, peripherals::ClipboardFeedback::About::kPhone);
+    // 信箱 › 手机 says it in its own line as well.
+    if (peripherals) peripherals->PhoneNote(phone_from, Wide(note.text));
     if (note.problem) MessageBeep(MB_OK);
   }
   if (devices.settings && GetTickCount64() >= settings_tick) {
@@ -667,7 +680,7 @@ void Window::DeviceTick() {
   if (!name) return;
   if (peripherals) peripherals->InboxChanged();
   // Who it is from, and nothing of what it says. Mailbox opens when the user asks for it.
-  wcscpy_s(tray.szInfoTitle, L"Mailbox");
+  wcscpy_s(tray.szInfoTitle, L"信箱");
   wcsncpy_s(tray.szInfo, (L"收到来自“" + Wide(*name) + L"”的文字 · 点击查看").c_str(), _TRUNCATE);
   tray.dwInfoFlags = NIIF_INFO; tray.uFlags |= NIF_INFO;
   Shell_NotifyIconW(NIM_MODIFY, &tray); tray.uFlags &= ~NIF_INFO;
@@ -878,9 +891,9 @@ void Window::PopupTrayMenu() {
   broker::QueryBrokerAutostart(&startup_command, &startup_enabled);
   const auto config = runtime.Configuration();
   auto menu = BuildOwnerMenu(
-      {{kToggle, L"打开 / 绑定 Buffer"},
-       {kCapsule, L"Capsule 内容库    " + ShortcutTitle(config.capsule_key, config.capsule_modifiers)},
-       {kMailbox, L"Mailbox 工作区    Alt+Shift+M"},
+      {{kToggle, L"打开 / 绑定缓冲区"},
+       {kCapsule, L"胶囊    " + ShortcutTitle(config.capsule_key, config.capsule_modifiers)},
+       {kMailbox, L"信箱    Alt+Shift+M"},
        {kSettings, L"设置"},
        {kDeploy, L"重新部署词库"},
        {kStartup, L"登录时启动", startup_enabled},
@@ -906,7 +919,7 @@ void Window::UpdateTooltip(int hit) {
   switch (static_cast<ui::BufferHitKind>(hit)) {
     case ui::BufferHitKind::kMode: {
       const auto config = runtime.Configuration();
-      text = L"切换缓冲插件\n上一个：" + ShortcutTitle(config.previous_plugin_key, config.previous_plugin_modifiers) +
+      text = L"切换缓冲区插件\n上一个：" + ShortcutTitle(config.previous_plugin_key, config.previous_plugin_modifiers) +
           L"\n下一个：" + ShortcutTitle(config.next_plugin_key, config.next_plugin_modifiers);
       break;
     }
@@ -934,7 +947,7 @@ void Window::UpdateTooltip(int hit) {
     case ui::BufferHitKind::kEdit: text = L"返回编辑，放弃当前生成结果"; break;
     case ui::BufferHitKind::kPhone: text = phones.help; break;
     case ui::BufferHitKind::kAutoSend: text = L"自动发送：手动 / 1 / 2 / 3 / 5 秒"; break;
-    case ui::BufferHitKind::kCloseAfter: text = L"发送最后一块后关闭 Buffer"; break;
+    case ui::BufferHitKind::kCloseAfter: text = L"发送最后一块后关闭缓冲区"; break;
     case ui::BufferHitKind::kSourceLanguage: text = L"原文语言"; break;
     case ui::BufferHitKind::kTargetLanguage: text = L"目标语言"; break;
     case ui::BufferHitKind::kSwapLanguages: text = L"交换原文语言和目标语言"; break;
@@ -944,7 +957,7 @@ void Window::UpdateTooltip(int hit) {
           : L"朗读已关闭；点按开启";
       break;
     case ui::BufferHitKind::kBind:
-      text = L"在当前输入框接收输入到 Buffer";
+      text = L"在当前输入框接收输入到缓冲区";
       break;
     default:
       break;
@@ -1233,7 +1246,7 @@ void Window::Update() {
     const bool available = plugin_hotkeys[i]->Sync(plugin_shortcuts, plugin_modifiers[i], plugin_keys[i]);
     if (plugin_shortcuts && !available && !plugin_hotkey_warning[i]) {
       const auto notice = ShortcutTitle(plugin_keys[i], plugin_modifiers[i]) +
-          L" 已被占用。请修改插件切换快捷键，或使用 Buffer 的插件按钮。";
+          L" 已被占用。请修改插件切换快捷键，或使用缓冲区的插件按钮。";
       wcscpy_s(tray.szInfoTitle, L"插件切换快捷键未启用");
       wcscpy_s(tray.szInfo, notice.c_str());
       tray.dwInfoFlags = NIIF_WARNING; tray.uFlags |= NIF_INFO;
@@ -1858,7 +1871,7 @@ void RunWindow(Runtime& runtime, const std::function<void()>& stop,
                   CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
   HWND window = CreateWindowExW(
       WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_LAYERED, wc.lpszClassName,
-      rimes::branding::Text(L"{brand} Buffer").c_str(), WS_POPUP | WS_THICKFRAME,
+      rimes::branding::Text(L"{brand} 缓冲区").c_str(), WS_POPUP | WS_THICKFRAME,
       area.left + ((area.right - area.left) - MulDiv(760, dpi, 96)) / 2,
       area.bottom - MulDiv(120 + 73, dpi, 96), MulDiv(760, dpi, 96),
       MulDiv(73, dpi, 96), nullptr, nullptr, wc.hInstance, &ui);
@@ -1883,7 +1896,7 @@ void RunWindow(Runtime& runtime, const std::function<void()>& stop,
   const unsigned global_modifiers[] = {config.settings_modifiers, config.capsule_modifiers, config.capture_modifiers};
   const int global_offsets[] = {19, 23, 25};
   std::wstring global_conflicts;
-  const wchar_t* global_names[] = {L"设置", L"Capsule", L"截图"};
+  const wchar_t* global_names[] = {L"设置", L"胶囊", L"截图"};
   for (std::size_t i = 0; i < ui.global_hotkeys.size(); ++i) {
     ui.global_hotkeys[i] = std::make_unique<BufferHotkeyRegistration>(window, global_offsets[i]);
     if (!ui.global_hotkeys[i]->RegisterInitial(global_modifiers[i], global_keys[i])) {
@@ -1901,20 +1914,20 @@ void RunWindow(Runtime& runtime, const std::function<void()>& stop,
   ui.tray.uCallbackMessage = kTray;
   ui.tray.hIcon =
       ui.product_icon ? ui.product_icon : LoadIconW(nullptr, IDI_APPLICATION);
-  wcscpy_s(ui.tray.szTip, rimes::branding::Text(L"{brand} 输入法与 Buffer").c_str());
+  wcscpy_s(ui.tray.szTip, rimes::branding::Text(L"{brand} 输入法与缓冲区").c_str());
   if (!ui.buffer_hotkey->Registered())
-    wcscpy_s(ui.tray.szTip, rimes::branding::Text(L"{brand} · Buffer 快捷键不可用，请使用托盘").c_str());
+    wcscpy_s(ui.tray.szTip, rimes::branding::Text(L"{brand} · 缓冲区快捷键不可用，请使用托盘").c_str());
   ui.AddTrayIcon();
   if (!global_conflicts.empty()) {
     wcscpy_s(ui.tray.szInfoTitle, L"部分快捷键未启用");
-    wcscpy_s(ui.tray.szInfo, (global_conflicts + L"快捷键被占用。可从托盘打开设置，在 Buffer › 窗口与全局快捷键中修改。").c_str());
+    wcscpy_s(ui.tray.szInfo, (global_conflicts + L"快捷键被占用。可从托盘打开设置，在缓冲区 › 窗口与全局快捷键中修改。").c_str());
     ui.tray.dwInfoFlags = NIIF_WARNING; ui.tray.uFlags |= NIF_INFO;
     Shell_NotifyIconW(NIM_MODIFY, &ui.tray); ui.tray.uFlags &= ~NIF_INFO;
   }
   if (!ui.buffer_hotkey->Registered()) {
     const auto notice = BufferHotkeyTitle(config) +
-        L" 未能注册。仍可从托盘打开 Buffer，在设置中选择其他组合或字母。";
-    wcscpy_s(ui.tray.szInfoTitle, L"Buffer 快捷键未启用");
+        L" 未能注册。仍可从托盘打开缓冲区，在设置中选择其他组合或字母。";
+    wcscpy_s(ui.tray.szInfoTitle, L"缓冲区快捷键未启用");
     wcscpy_s(ui.tray.szInfo, notice.c_str());
     ui.tray.dwInfoFlags = NIIF_WARNING;
     ui.tray.uFlags |= NIF_INFO;

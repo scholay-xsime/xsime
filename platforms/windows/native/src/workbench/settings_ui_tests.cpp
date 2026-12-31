@@ -334,7 +334,7 @@ void CheckProductionWindowPlacement(const FixtureWindows& windows) {
 void TestNestedHitTargets() {
   ui::SettingsDraft draft;
   draft.page = ui::SettingsPage::kAppearance;
-  for (const float width : {860.0f, 980.0f, 1300.0f}) {
+  for (const float width : {764.0f, 884.0f, 1300.0f}) {
     for (int index = 0; index < 4; ++index) {
       draft.theme_detail = index;
       const auto layout = ui::LayoutSettings(width, 600, draft);
@@ -350,7 +350,7 @@ void TestNestedHitTargets() {
     }
   }
   draft.subpage = 1;
-  const auto hidden = ui::LayoutSettings(980, 680, draft);
+  const auto hidden = ui::LayoutSettings(884, 680, draft);
   Check(hidden.theme_details.empty() && hidden.theme_popover.width() == 0,
         "size subpage has no stale theme hit targets");
 }
@@ -739,7 +739,7 @@ void TestPluginShortcutControls() {
   Check(saves == 4 && current.previous_plugin_key == VK_UP && current.next_plugin_key == VK_DOWN &&
         current.previous_plugin_modifiers == 5 && current.next_plugin_modifiers == 5, "reset includes both cycle shortcuts");
   ui::SettingsDraft draft; draft.page = ui::SettingsPage::kBuffer;
-  const auto layout = ui::LayoutSettings(860, 600, draft);
+  const auto layout = ui::LayoutSettings(764, 600, draft);
   Check(layout.shortcut_feedback.bottom < layout.body.bottom, "four shortcut rows fit minimum height");
 }
 void TestHoverRepaintScopeAndResources() {
@@ -1424,7 +1424,7 @@ void TestPageControlBounds() {
   host.Open(nullptr, false);
   const auto window = host.hwnd();
   const auto dpi = GetDpiForWindow(window);
-  for (const auto size : {SIZE{860, 600}, SIZE{980, 680}}) {
+  for (const auto size : {SIZE{764, 600}, SIZE{884, 680}}) {
     RECT outer{0, 0, MulDiv(size.cx, dpi, 96), MulDiv(size.cy, dpi, 96)};
     AdjustWindowRectExForDpi(&outer, WS_OVERLAPPEDWINDOW, FALSE, 0, dpi);
     SetWindowPos(window, nullptr, 0, 0, outer.right - outer.left,
@@ -1557,6 +1557,102 @@ void TestPeerHostsAndPluginKinds() {
   // The first core host after Buffer is Mailbox, irrespective of enum ordinals.
   SendMessageW(GetDlgItem(window, 416), BM_CLICK, 0, 0);
   Check(mailbox_opens == 1, "keyboard navigation from Buffer opens the peer Mailbox host");
+  host.Close();
+}
+
+// 设置 has what the other host windows have: the four hosts by name in the top
+// row, its pages on the rail under it.
+void TestHostRail() {
+  for (const bool account : {false, true}) for (const auto& [width, height] : {std::pair{764.0f, 634.0f}, std::pair{884.0f, 714.0f}, std::pair{1600.0f, 1200.0f}}) {
+    ui::SettingsDraft draft;
+    draft.account = account;
+    const auto layout = ui::LayoutSettings(width, height, draft);
+    const auto apart = [](const std::vector<ui::DipRect>& boxes, const ui::DipRect& within) {
+      for (std::size_t i = 0; i < boxes.size(); ++i) {
+        const auto& one = boxes[i];
+        if (one.width() <= 0 || one.height() < 14 || one.left < within.left || one.top < within.top ||
+            one.right > within.right || one.bottom > within.bottom) return false;
+        for (std::size_t j = 0; j < i; ++j)
+          if (!(one.left >= boxes[j].right || boxes[j].left >= one.right || one.top >= boxes[j].bottom || boxes[j].top >= one.bottom))
+            return false;
+      }
+      return true;
+    };
+    std::vector<ui::DipRect> pages;
+    for (const auto page : ui::kSettingsNavOrder)
+      if (ui::SettingsPageAvailable(draft, page)) pages.push_back(layout.nav[static_cast<std::size_t>(page)]);
+    if (layout.nav_group.width() > 0) pages.push_back(layout.nav_group);
+    Check(apart(pages, layout.sidebar), "pages and the group name on the settings rail neither overlap nor leave it");
+    Check(apart({layout.hosts.begin(), layout.hosts.end()}, layout.host_bar),
+          "the four hosts in the top row neither overlap nor leave it");
+    const auto shared = ui::LayoutHostBar(width);
+    Check(layout.host_bar.top == 0 && layout.host_bar.height() == ui::kHostBarHeight && layout.sidebar.top == layout.host_bar.bottom &&
+              layout.content.top == layout.host_bar.bottom && layout.sidebar.width() == 64 && layout.body.left >= layout.sidebar.right,
+          "the top row is over everything; the rail is 64 wide and the content begins to its right");
+    for (int i = 0; i < ui::kHostCount; ++i) {
+      const auto& box = layout.hosts[static_cast<std::size_t>(i)];
+      const auto& same = shared.hosts[static_cast<std::size_t>(i)];
+      Check(box.left == same.left && box.top == same.top && box.right == same.right && box.bottom == same.bottom &&
+                (i == 0 || box.left > layout.hosts[static_cast<std::size_t>(i - 1)].left),
+            "the hosts stand where they stand in every host window, in the same order");
+      Check(ui::HitTestSettings(layout, (box.left + box.right) / 2, (box.top + box.bottom) / 2) == ui::kSettingsHostHit + i,
+            "each host in the top row is its own hit target");
+    }
+  }
+  std::vector<ui::Host> asked;
+  workbench::SettingsUiCallbacks callbacks;
+  callbacks.load = [] { return workbench::Settings{}; };
+  callbacks.open_host = [&](ui::Host host) { asked.push_back(host); };
+  workbench::SettingsUiHost host(callbacks);
+  host.Open(nullptr);
+  const auto window = host.hwnd();
+  ShowWindow(window, SW_SHOWNOACTIVATE);
+  for (const unsigned scale : {96U, 144U, 192U}) {
+    host.FixScale(scale);
+    RECT client{};
+    GetClientRect(window, &client);
+    ui::SettingsDraft draft;
+    const float to_dip = 96.0f / static_cast<float>(scale);
+    const auto layout = ui::LayoutSettings(static_cast<float>(client.right) * to_dip, static_cast<float>(client.bottom) * to_dip, draft);
+    const auto click = [&](const ui::DipRect& box) {
+      const auto point = MAKELPARAM(static_cast<WORD>((box.left + box.right) / 2 / to_dip), static_cast<WORD>((box.top + box.bottom) / 2 / to_dip));
+      SendMessageW(window, WM_LBUTTONDOWN, MK_LBUTTON, point);
+      SendMessageW(window, WM_LBUTTONUP, 0, point);
+    };
+    asked.clear();
+    for (const auto& box : layout.hosts) click(box);
+    Check(asked == std::vector{ui::Host::kBuffer, ui::Host::kCapsule, ui::Host::kMailbox},
+          "缓冲区, 胶囊 and 信箱 open from the top row; 设置 is where one already is");
+    Check(IsWindowVisible(window), "settings stays open when another host is opened from it");
+  }
+  // By keyboard: back from the page list to the top row, along it, and into a host.
+  host.FixScale(0);
+  host.OpenPage(nullptr, ui::SettingsPage::kAbout, 0, true);
+  asked.clear();
+  SetFocus(window);
+  const auto key = [&](WPARAM code, bool shift = false) {
+    BYTE keys[256]{};
+    GetKeyboardState(keys);
+    keys[VK_SHIFT] = shift ? 0x80 : 0;
+    SetKeyboardState(keys);
+    MSG message{window, WM_KEYDOWN, code, 0};
+    if (code != VK_TAB || !host.HandleDialogMessage(&message)) SendMessageW(window, WM_KEYDOWN, code, 0);
+    keys[VK_SHIFT] = 0;
+    SetKeyboardState(keys);
+  };
+  if (GetFocus() == window) {
+    key(VK_TAB, true);
+    key(VK_LEFT);
+    key(VK_SPACE);
+    Check(asked == std::vector{ui::Host::kMailbox}, "Shift+Tab reaches the top row, the arrows move along it, Space opens the host");
+    key(VK_RIGHT);
+    key(VK_SPACE);
+    Check(asked.size() == 1, "设置 itself leads nowhere from the keyboard either");
+    key(VK_TAB);
+    key(VK_DOWN);
+    Check(asked.size() == 1, "Tab goes on to the page list");
+  }
+  host.FixScale(0);
   host.Close();
 }
 
@@ -1792,8 +1888,8 @@ void TestGlobalShortcutsAndWindowPreferences() {
   SendMessageW(GetDlgItem(host.hwnd(), 438), BM_CLICK, 0, 0); host.RecordShortcut(VK_DELETE, 0);
   Check(current.capture_key == '4' && current.settings_key == VK_F9 && saves == 6, "reset one global action preserves other choices");
   host.OpenPage(nullptr, ui::SettingsPage::kCapsule, 1);
-  Check(ui::SettingsTabCount(ui::SettingsPage::kCapsule) == 1 && ui::SettingsTabCount(ui::SettingsPage::kMailbox) == 2,
-        "Capsule duplicate route removed while Mailbox remains unchanged");
+  Check(ui::SettingsTabCount(ui::SettingsPage::kCapsule) == 1 && ui::SettingsTabCount(ui::SettingsPage::kMailbox) == 1,
+        "胶囊 and 信箱 each have one page: neither has a tab that only explains");
   host.OpenPage(nullptr, ui::SettingsPage::kAbout, 0);
   Check(IsVisibleWithinFixture(GetDlgItem(host.hwnd(), 453), host.hwnd()) && !IsWindowEnabled(GetDlgItem(host.hwnd(), 454)), "maintenance exposes restart and explicitly disables reinstall");
   SendMessageW(GetDlgItem(host.hwnd(), 453), BM_CLICK, 0, 0);
@@ -1920,6 +2016,7 @@ int main(int argc, char** argv) {
   };
   run("immediate settings/icons", TestImmediateSettingsAndIcons);
   run("home", TestBrandHome);
+  run("host rail", TestHostRail);
   run("peer hosts/plugins", TestPeerHostsAndPluginKinds);
   run("connectors", TestConnectorInteractions);
   run("page control bounds", TestPageControlBounds);

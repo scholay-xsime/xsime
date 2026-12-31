@@ -230,8 +230,9 @@ void SettingsUiHost::Open(HWND owner, bool visible) {
 
   dpi_ = GetDpiForSystem();
   if (owner) dpi_ = GetDpiForWindow(owner);
-  RECT client{0, 0, MulDiv(980, static_cast<int>(dpi_), 96),
-              MulDiv(680, static_cast<int>(dpi_), 96)};
+  const ui::SettingsMetrics sizes;
+  RECT client{0, 0, MulDiv(sizes.client_width_dip, static_cast<int>(dpi_), 96),
+              MulDiv(sizes.client_height_dip, static_cast<int>(dpi_), 96)};
   AdjustWindowRectExForDpi(&client, WS_OVERLAPPEDWINDOW, FALSE, 0, dpi_);
   MONITORINFO monitor{sizeof(monitor)};
   GetMonitorInfoW(MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST), &monitor);
@@ -307,7 +308,7 @@ void SettingsUiHost::RecordShortcut(unsigned key, unsigned modifiers) {
     return;
   }
   if (key == 'M' && modifiers == (MOD_ALT | MOD_SHIFT)) {
-    SetWindowTextW(shortcut_feedback_, L"Alt+Shift+M 保留给 Mailbox，请使用另一个组合。");
+    SetWindowTextW(shortcut_feedback_, L"Alt+Shift+M 保留给信箱，请使用另一个组合。");
     return;
   }
   const HWND edits[] = {edit_hotkey_, edit_send_, edit_plugin_[0], edit_plugin_[1], edit_global_[0], edit_global_[1], edit_global_[2]};
@@ -434,8 +435,17 @@ bool SettingsUiHost::HandleDialogMessage(MSG* message) {
         SetFocus(hwnd_);
         InvalidateRect(hwnd_, nullptr, FALSE);
       };
+      // The top row of the four hosts comes before the page list.
+      const int own_host = ui::kSettingsHostHit + static_cast<int>(ui::Host::kSettings);
       if (GetFocus() == hwnd_) {
         const int current = draft_.focus;
+        if (current >= ui::kSettingsHostHit) {
+          if (!back) focus_shell(sidebar);
+          else if (!controls.empty()) SetFocus(controls.back());
+          else focus_shell(grid >= 200 && grid < 204 ? 400 + grid - 200 : grid);
+          return true;
+        }
+        if (back && current < ui::kSettingsPageCount) { focus_shell(own_host); return true; }
         if (!back) {
           if (current < ui::kSettingsPageCount && grid != sidebar) focus_shell(grid);
           else if (current >= 200 && current < 204) focus_shell(400 + current - 200);
@@ -452,7 +462,7 @@ bool SettingsUiHost::HandleDialogMessage(MSG* message) {
       }
       if (!controls.empty() && GetFocus() ==
           (back ? controls.front() : controls.back())) {
-        focus_shell(back ? (grid >= 200 && grid < 204 ? 400 + grid - 200 : grid) : sidebar);
+        focus_shell(back ? (grid >= 200 && grid < 204 ? 400 + grid - 200 : grid) : own_host);
         return true;
       }
     }
@@ -561,7 +571,7 @@ void SettingsUiHost::CreateOrUpdateChildren() {
   EnableWindow(maintenance_actions_[3], static_cast<bool>(callbacks_.restart_broker));
   EnableWindow(maintenance_actions_[4], FALSE);
   if (!shortcut_feedback_) shortcut_feedback_ = CreateWindowExW(0, L"STATIC",
-      L"录入时 Esc 取消，Delete 恢复该项默认；完成修改后立即生效。\n切换按已启用插件的工具栏顺序循环，保留原文；仅 Buffer 捕获时生效。\n发送键轻按逐块发送，长按默认 0.6 秒全部发送。",
+      L"录入时 Esc 取消，Delete 恢复该项默认；完成修改后立即生效。\n切换按已启用插件的工具栏顺序循环，保留原文；仅缓冲区捕获时生效。\n发送键轻按逐块发送，长按默认 0.6 秒全部发送。",
       WS_CHILD | SS_LEFT, 0, 0, 1, 1, hwnd_, nullptr, GetModuleHandleW(nullptr), nullptr);
   make_edit(&edit_base_, false);
   make_edit(&edit_codex_path_, false);
@@ -580,7 +590,7 @@ void SettingsUiHost::CreateOrUpdateChildren() {
   make_check(&check_trad_, L"繁体转换", 402);
   make_check(&check_punct_, L"英文标点", 403);
   make_check(&check_vertical_, L"竖向排列候选", 404);
-  make_check(&check_close_after_, L"全部发送完成后关闭 Buffer", 412);
+  make_check(&check_close_after_, L"全部发送完成后关闭缓冲区", 412);
   make_check(&clipboard_recording_, L"自动记录剪贴板历史", 424);
   if (!cloud_status_) cloud_status_ = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | SS_LEFT | SS_NOPREFIX, 0, 0, 1, 1, hwnd_,
       reinterpret_cast<HMENU>(static_cast<INT_PTR>(459)), GetModuleHandleW(nullptr), nullptr);
@@ -626,7 +636,7 @@ void SettingsUiHost::CreateOrUpdateChildren() {
     make(plugin_remove_[i], L"BUTTON", L"卸载", WS_TABSTOP | BS_OWNERDRAW, 2);
   }
   plugin_status_ = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | SS_LEFT, 0, 0, 1, 1, hwnd_, nullptr, GetModuleHandleW(nullptr), nullptr);
-  make_combo(plugin_filter_, 5112, {L"全部", L"缓冲插件", L"Capsule 插件", L"Mailbox 插件", L"内置扩展"});
+  make_combo(plugin_filter_, 5112, {L"全部", L"缓冲区插件", L"胶囊插件", L"信箱插件", L"内置扩展"});
   SendMessageW(plugin_filter_, CB_SETCURSEL, 0, 0);
   plugin_offset_ = 0;
   auto plugin_navigation = [&](int id, const wchar_t* title, bool label = false) {
@@ -655,7 +665,7 @@ void SettingsUiHost::UpdateCloud() {
     text(cloud_actions_[0], folder.chosen ? L"更换文件夹…" : L"选择云端文件夹…");
   }
   const auto left = layout_.body.left;
-  auto top = layout_.body.top + 392;
+  auto top = layout_.body.top + 104;
   // A state that names files can need more than the two usual lines.
   auto height = 48.f;
   if (shown) {
@@ -700,7 +710,7 @@ void SettingsUiHost::UpdatePlugins() {
     if (plugin_offset_ + i >= plugin_rows_.size()) continue;
     const auto& item = plugin_rows_[plugin_offset_ + i];
     const auto name = item.id == "builtin.apple-translation" ? std::string("翻译") : item.name;
-    const std::string kind = item.kind == "capsule" ? "Capsule 插件" : item.kind == "mailbox" ? "Mailbox 插件" : item.kind == "extension" ? "内置扩展" : "缓冲插件";
+    const std::string kind = item.kind == "capsule" ? "胶囊插件" : item.kind == "mailbox" ? "信箱插件" : item.kind == "extension" ? "内置扩展" : "缓冲区插件";
     const auto label = Wide(name + "  " + item.version + "\n" + kind + " · " + (item.installed ? item.enabled ? "已启用" : "已停用" : "未安装"));
     set_text(plugin_labels_[i], label);
     set_text(plugin_install_[i], item.bundled ? L"恢复安装" : L"下载安装");
@@ -882,11 +892,11 @@ void SettingsUiHost::Relayout() {
   const bool capsule = draft_.page == ui::SettingsPage::kCapsule;
   if (capsule && callbacks_.load_clipboard_recording)
     clipboard_recording_enabled_ = callbacks_.load_clipboard_recording();
-  Place(clipboard_recording_, {layout_.body.left,layout_.body.top+154,layout_.body.right,layout_.body.top+186}, dpi_, capsule);
+  Place(clipboard_recording_, {layout_.body.left,layout_.body.top,layout_.body.right,layout_.body.top+32}, dpi_, capsule);
   EnableWindow(clipboard_recording_, static_cast<bool>(callbacks_.save_clipboard_recording));
   SendMessageW(clipboard_recording_, WM_SETFONT, reinterpret_cast<WPARAM>(fonts_.body), TRUE);
   UpdateCloud();
-  const auto peripheral_y = layout_.body.top + (capsule ? 204 : 150);
+  const auto peripheral_y = layout_.body.top + (capsule ? 48 : 0);
   Place(peripheral_open_, {layout_.body.left,peripheral_y,layout_.body.left+220,peripheral_y+34}, dpi_, peripheral);
   SendMessageW(peripheral_open_, WM_SETFONT, reinterpret_cast<WPARAM>(fonts_.body), TRUE);
   const auto* home_link = static_cast<const ui::SettingsHomeLink*>(nullptr);
@@ -1180,6 +1190,8 @@ void SettingsUiHost::InvalidateHover(int hit) {
     bounds = &layout_.theme_cards[static_cast<std::size_t>(hit - 200)];
   else if (hit >= 400 && hit < 400 + static_cast<int>(layout_.theme_details.size()))
     bounds = &layout_.theme_details[static_cast<std::size_t>(hit - 400)];
+  else if (hit >= ui::kSettingsHostHit && hit < ui::kSettingsHostHit + ui::kHostCount)
+    bounds = &layout_.hosts[static_cast<std::size_t>(hit - ui::kSettingsHostHit)];
   if (!bounds) return;
   auto rect = DipToPx(*bounds, dpi_);
   InflateRect(&rect, 2, 2);
@@ -1194,7 +1206,11 @@ void SettingsUiHost::SelectPage(ui::SettingsPage page) {
   Relayout();
 }
 void SettingsUiHost::ActivateHit(int hit) {
-  if (hit >= 0 && hit < ui::kSettingsPageCount) {
+  if (hit >= ui::kSettingsHostHit && hit < ui::kSettingsHostHit + ui::kHostCount) {
+    // 设置 is this window. The others open as their own shortcut or the tray opens them.
+    const auto host = static_cast<ui::Host>(hit - ui::kSettingsHostHit);
+    if (host != ui::Host::kSettings && callbacks_.open_host) callbacks_.open_host(host);
+  } else if (hit >= 0 && hit < ui::kSettingsPageCount) {
     SelectPage(static_cast<ui::SettingsPage>(hit));
   } else if (hit >= 500 && hit < 500 + ui::SettingsTabCount(draft_.page)) {
     draft_.subpage = hit - 500;
@@ -1497,7 +1513,8 @@ LRESULT CALLBACK SettingsUiHost::Procedure(HWND hwnd, UINT message,
     case WM_GETMINMAXINFO: {
       auto* limits = reinterpret_cast<MINMAXINFO*>(lparam);
       const int dpi = static_cast<int>(GetDpiForWindow(hwnd));
-      RECT min_client{0, 0, MulDiv(860, dpi, 96), MulDiv(600, dpi, 96)};
+      const ui::SettingsMetrics sizes;
+      RECT min_client{0, 0, MulDiv(sizes.min_client_width_dip, dpi, 96), MulDiv(sizes.min_client_height_dip, dpi, 96)};
       AdjustWindowRectExForDpi(&min_client, WS_OVERLAPPEDWINDOW, FALSE, 0,
                                dpi);
       limits->ptMinTrackSize = {min_client.right - min_client.left,
@@ -1650,6 +1667,12 @@ LRESULT CALLBACK SettingsUiHost::Procedure(HWND hwnd, UINT message,
           wparam == VK_RIGHT) {
         auto& focus = self->draft_.focus;
         if (focus < 0) focus = static_cast<int>(self->draft_.page);
+        if (focus >= ui::kSettingsHostHit && focus < ui::kSettingsHostHit + ui::kHostCount) {
+          const int step = (wparam == VK_DOWN || wparam == VK_RIGHT) ? 1 : ui::kHostCount - 1;
+          focus = ui::kSettingsHostHit + (focus - ui::kSettingsHostHit + step) % ui::kHostCount;
+          InvalidateRect(hwnd, nullptr, FALSE);
+          return 0;
+        }
         if (focus < ui::kSettingsPageCount) {
           auto index = ui::SettingsNavIndex(static_cast<ui::SettingsPage>(focus));
           do {

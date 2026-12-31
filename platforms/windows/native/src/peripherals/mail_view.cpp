@@ -295,7 +295,7 @@ struct MailView::Impl {
              {kReply, L"回复"},
              {kReplyAll, L"全部回复"},
              {kCopy, L"复制"},
-             {kStage, L"加入 Buffer"},
+             {kStage, L"加入缓冲区"},
              {kNew, L"写邮件"},
              {kSend, L"发送"},
              {kCancel, L"取消"},
@@ -566,7 +566,7 @@ struct MailView::Impl {
       }
     } else {
       label(inner, top + 20, inner_width, 80,
-            L"选择一封邮件阅读。\n\n授权码只保存在 Windows 凭据管理器，邮件内容只有在你点「加入 Buffer」时才会进入 Buffer。",
+            L"选择一封邮件阅读。\n\n授权码只保存在 Windows 凭据管理器，邮件内容只有在你点「加入缓冲区」时才会进入缓冲区。",
             12, true, false, true);
     }
     label(inner, h - 28, inner_width, 20, W(feedback), 11, true);
@@ -932,8 +932,8 @@ struct MailView::Impl {
     } catch (...) {
     }
     receiving = false;
-    Notice(staged ? "已加入 Buffer；在目标输入框重新绑定后发送。"
-                  : "Buffer 正在投递或容量不足，内容未改变。");
+    Notice(staged ? "已加入缓冲区；在目标输入框重新绑定后发送。"
+                  : "缓冲区正在投递或容量不足，内容未改变。");
   }
 
   void ShowSetup() {
