@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -75,8 +76,10 @@ struct HostRailLayout {
   if (pages <= 0) return layout;
   const bool grouped = group_before > 0 && group_before < pages;
   const auto gap = grouped ? static_cast<float>(m.group_gap_dip) : 0.0f;
-  const auto pitch = (std::clamp)((bottom - top - gap) / static_cast<float>(pages),
-                                  static_cast<float>(m.page_min_pitch_dip), static_cast<float>(m.page_pitch_dip));
+  // Whole DIPs: every row then has the same height at every scale, and the same look.
+  const auto pitch = std::floor((std::clamp)((bottom - top - gap) / static_cast<float>(pages),
+                                             static_cast<float>(m.page_min_pitch_dip),
+                                             static_cast<float>(m.page_pitch_dip)));
   const auto item = pitch - (pitch >= 48 ? 4.0f : 2.0f);
   const auto left = static_cast<float>(m.page_left_dip);
   auto y = top;
@@ -132,7 +135,7 @@ inline void DrawHostRailPage(HDC dc, const RECT& box, unsigned dpi, const ThemeP
   using host_rail_detail::Scale;
   host_rail_detail::Frame(dc, box, 8, p, state, dpi);
   const int height = box.bottom - box.top;
-  const bool compact = height < Scale(40, dpi);
+  const bool compact = height * 192 < 79 * static_cast<int>(dpi);  // lower than 39.5 DIP
   const int icon_size = Scale(compact ? 16 : 18, dpi), gap = Scale(compact ? 1 : 3, dpi),
             text_height = Scale(compact ? 13 : 15, dpi);
   const int top = box.top + (std::max)(0, (height - icon_size - gap - text_height) / 2);
