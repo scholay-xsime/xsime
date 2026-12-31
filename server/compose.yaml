@@ -1,7 +1,11 @@
 # Copy .env.example to .env, fill in the domain, then: docker compose up -d --build
 services:
   xsime:
-    build: .
+    build:
+      context: .
+      args:
+        # Where Go modules come from while the image is built. Set GOPROXY in .env to change it.
+        GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
     restart: unless-stopped
     environment:
       XSIME_ORIGIN: https://${XSIME_DOMAIN}

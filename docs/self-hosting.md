@@ -8,7 +8,7 @@ English: [Self-hosting in brief](#self-hosting-in-brief)
 
 - 需要带“服务器地址”设置的版本，也就是 1.2.3 之后的版本。
 - 自建服务器上没有犀术AI。要用 AI，在犀术IME 里填自己的模型服务和密钥。
-- 服务器要有 **https 地址**。只有本机和自己局域网里的地址可以用 `http://`，而且目前 iPhone 和 Mac 上连局域网的 `http://` 地址还不行，所以想让所有设备都能用，就准备一个域名。
+- 服务器要有 **https 地址**，所以要准备一个域名。Mac、iPhone 和 Android 上只能填 `https://` 的地址；只有 Windows 和 Linux 还能连自己局域网里的 `http://` 地址。
 - 传的文字和同步的设置在设备上加密，服务器只保存和转交，读不到内容。服务器上能看到的是：账号邮箱、设备名称和系统、什么时候传过多少东西。
 
 ## 安装
@@ -35,30 +35,36 @@ docker compose up -d --build
 
 证书会自动申请。用浏览器打开 `https://你的域名/`，看到“这台服务器在运行”就好了。
 
-在中国大陆构建镜像时如果下载不动，改用：
+在中国大陆构建镜像时如果下载不动，在 `.env` 里加一行，再执行上面那条命令：
 
-```bash
-docker compose build --build-arg GOPROXY=https://goproxy.cn,direct
+```text
+GOPROXY=https://goproxy.cn,direct
 ```
 
-**只在家里局域网用**（不要域名，只有 Windows、Linux 和 Android 能连）：
+**只在家里局域网用**（不要域名；只有 Windows 和 Linux 的犀术IME 能连，Mac、iPhone 和 Android 不行）：
 
 ```bash
 docker build -t xsime-server .
 ```
 
 ```bash
-docker run -d --name xsime --restart unless-stopped -p 8080:8080 -v xsime-data:/data -e XSIME_ORIGIN=http://192.168.1.20:8080 xsime-server
+docker run -d --name xsime --restart unless-stopped -p 192.168.1.20:8080:8080 -v xsime-data:/data -e XSIME_ORIGIN=http://192.168.1.20:8080 xsime-server
 ```
 
-把 `192.168.1.20` 换成这台机器在局域网里的地址。`XSIME_ORIGIN` 必须和你在 App 里填的地址一模一样。
+两处 `192.168.1.20` 都换成这台机器在局域网里的地址。`-p` 前面写上这个地址，服务器就只在局域网这块网卡上接受连接。`XSIME_ORIGIN` 必须和你在 App 里填的地址一模一样。这种装法下面的命令里，`docker compose exec xsime` 都换成 `docker exec xsime`。
 
 ## 第一个账号
 
-注册要注册码，免得陌生人来注册。看注册码：
+注册要注册码，免得陌生人来注册。注册码在第一次启动时生成，只在那一次的日志里显示一回。之后随时可以这样看：
 
 ```bash
 docker compose exec xsime xsime-server code
+```
+
+注册码传出去了、不想让拿到的人再注册，就换一个。旧的立刻失效，已经注册的账号不受影响：
+
+```bash
+docker compose exec xsime xsime-server code --new
 ```
 
 然后在任意一台设备上：
@@ -88,10 +94,30 @@ docker compose exec xsime xsime-server backup /data/backup.db
 ```
 
 ```bash
-docker compose cp xsime:/data/backup.db ./xsime-backup.db
+docker compose cp xsime:/data/backup.db ./xsime-backup-$(date +%Y%m%d).db
 ```
 
-把 `xsime-backup.db` 存到别处。恢复时停掉服务，把它放回数据卷里并改名为 `server.db`，再启动。
+```bash
+docker compose exec xsime rm /data/backup.db
+```
+
+第一条在数据卷里做出一份完整的副本，第二条把它拿到当前目录、文件名带上日期，第三条删掉数据卷里的那份。备份命令不会覆盖已有的文件，所以第三条不能省。把带日期的文件存到别处。
+
+**恢复**（把文件名换成你要恢复的那一份）：
+
+```bash
+docker compose stop xsime
+```
+
+```bash
+docker compose run --rm --no-deps --user root --entrypoint sh -v "$PWD/xsime-backup-20270101.db:/restore.db:ro" xsime -c 'rm -f /data/server.db-wal /data/server.db-shm && cp /restore.db /data/server.db && chown xsime /data/server.db'
+```
+
+```bash
+docker compose start xsime
+```
+
+中间那条把备份放回数据卷，并删掉旧数据留下的两个临时文件（`server.db-wal`、`server.db-shm`）；不删的话，它们会被套用到恢复回来的数据上。恢复以后，备份之后才登录的设备要重新登录。
 
 备份里的文字和设置是加密的，但账号邮箱、密码摘要和设备信息不是，请当作私人文件保管。
 
@@ -127,7 +153,19 @@ docker compose exec xsime xsime-server accounts
 
 **换回官方服务。** 在“服务器地址”里把地址清空。官方服务的账号和自建服务器的账号互不相通。
 
-**前面已经有自己的反向代理。** 只运行 `xsime` 这一个容器，把 `XSIME_ORIGIN` 设成对外的地址，`XSIME_TRUST_PROXY=on`。给 `/api/account/events` 关掉响应缓冲，读超时设到 60 秒以上：它是一条一直开着的通知流。
+**前面已经有自己的反向代理。** 不用 compose 里的 Caddy，只运行服务器这一个容器，而且只让它在本机接受连接：
+
+```bash
+docker build -t xsime-server .
+```
+
+```bash
+docker run -d --name xsime --restart unless-stopped -p 127.0.0.1:8080:8080 -v xsime-data:/data -e XSIME_ORIGIN=https://你的域名 -e XSIME_TRUST_PROXY=on xsime-server
+```
+
+让你的反向代理把请求转到 `127.0.0.1:8080`，并给 `/api/account/events` 关掉响应缓冲、读超时设到 60 秒以上：它是一条一直开着的通知流。`-p` 前面的 `127.0.0.1` 不能省：`XSIME_TRUST_PROXY=on` 是让服务器相信代理报上来的来源地址，别人要是能绕过代理直接连到 8080 端口，就能冒充任何来源，登录次数的限制就不起作用了。代理和服务器不在同一台机器上时，把 `127.0.0.1` 换成只有代理能连到的那个内网地址，并用防火墙挡住其他来源。
+
+**以前跑过这个目录里更早的服务器。** 1.2.3 之前 `server/` 里是一个没有任何 App 用过的草稿，数据文件叫 `xsime.db`。现在的服务器不读它，启动日志里会提醒一次。那时的账号需要重新注册；确认不需要后把 `xsime.db` 删掉就行。
 
 **它保存多久。** 没被取走的文字最多保存 7 天，取走就删除。同步的设置一直保存，直到你在 App 里清空或注销账号。
 
@@ -138,8 +176,8 @@ docker compose exec xsime xsime-server accounts
 XSIME can use a server of your own for accounts, sending text between your devices and keeping settings in step: no official service, no membership. It needs a version with the “Server address” setting (after 1.2.3). There is no 犀术AI on such a server; enter a model service of your own in the app for AI.
 
 1. On a Linux machine with Docker and a domain name pointing at it: clone this repository, `cd server`, copy `.env.example` to `.env`, set `XSIME_DOMAIN`, then run `docker compose up -d --build`.
-2. Read the registration code with `docker compose exec xsime xsime-server code`.
+2. Read the registration code with `docker compose exec xsime xsime-server code` (it is printed once, at the first start; `code --new` replaces it).
 3. On each device: Settings → Account → Server address → `https://your-domain`, then sign in. Register the first time, with the code. Pair phone and computer once under “My devices”.
-4. Back up with `docker compose exec xsime xsime-server backup /data/backup.db` and copy the file out. Update with `git pull` and `docker compose up -d --build`.
+4. Back up with `docker compose exec xsime xsime-server backup /data/backup.db`, copy the file out and delete it from the volume (a backup never overwrites a file). Update with `git pull` and `docker compose up -d --build`.
 
-The address must be `https://`. Plain `http://` is accepted only for this machine and private network addresses, and not yet on iPhone and Mac.
+The address must be `https://`. XSIME on Windows and Linux also takes plain `http://` for private network addresses; on Mac, iPhone and Android it does not.

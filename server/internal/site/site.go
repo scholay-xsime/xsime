@@ -9,6 +9,7 @@
 package site
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
@@ -19,6 +20,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
@@ -34,22 +36,30 @@ var Version = "0.2.0-dev"
 const maxBody = 4 << 20
 
 // Site holds everything. One lock guards the database: a household's server
-// answers one request at a time and never has to think about two at once.
+// answers one request at a time and never has to think about two at once. The
+// one slow thing, the arithmetic of a password, is done without the lock.
 type Site struct {
 	cfg    config.Config
 	db     *sql.DB
 	mu     sync.Mutex
 	limits *ratelimit.Limiter
 	hub    *hub
-	secure bool // the address is https, so cookies are Secure and named __Host-
-	host   string
+	// Whoever does the arithmetic of a password holds a place here: two at a time.
+	hashers chan struct{}
+	// How long a request waits for such a place before it is told to come back.
+	patience time.Duration
+	// What a page's CSRF value is made with. Read from the data at first use.
+	pageSecret []byte
+	secure     bool // the address is https, so cookies are Secure and named __Host-
+	host       string
 	// The clock runs ahead by this much. Only practice changes it.
 	ahead time.Duration
 }
 
 func New(cfg config.Config, db *sql.DB) *Site {
 	u, _ := url.Parse(cfg.Origin)
-	return &Site{cfg: cfg, db: db, limits: ratelimit.New(), hub: newHub(), secure: u.Scheme == "https", host: u.Host}
+	return &Site{cfg: cfg, db: db, limits: ratelimit.New(), hub: newHub(), hashers: make(chan struct{}, 2), patience: 10 * time.Second,
+		secure: u.Scheme == "https", host: u.Host}
 }
 
 func (s *Site) now() time.Time { return time.Now().Add(s.ahead) }
@@ -80,6 +90,9 @@ type call struct {
 	// Whoever asks: a client's sign-in, or a page's visit.
 	signin *signin
 	visit  *visit
+	// What the first half of a route with a password found, for its second half.
+	account int64
+	salts   [][]byte
 }
 
 func (c *call) text(name string) string {
@@ -124,32 +137,103 @@ func check(err error) {
 	}
 }
 
+// received reads the body of a request. Nil when it could not be read, and said so.
+func received(w http.ResponseWriter, r *http.Request) *call {
+	c := &call{w: w, r: r, body: map[string]any{}}
+	if r.Method == http.MethodPost {
+		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
+		if err != nil {
+			writeRefusal(w, refuse(http.StatusRequestEntityTooLarge, "request_too_large", "The request is too large."))
+			return nil
+		}
+		if len(raw) > 0 && json.Unmarshal(raw, &c.body) != nil {
+			writeRefusal(w, refuse(http.StatusBadRequest, "invalid_request", "The request is not JSON."))
+			return nil
+		}
+	}
+	return c
+}
+
+// reply writes what a route answered.
+func reply(c *call, value any, no *refusal) {
+	if no != nil {
+		writeRefusal(c.w, no)
+		return
+	}
+	status := http.StatusOK
+	if c.r.Method == http.MethodPost {
+		status = http.StatusCreated
+	}
+	writeJSON(c.w, status, value)
+}
+
 // handle reads the body, takes the lock, runs the route and writes its answer.
 func (s *Site) handle(next route) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		c := &call{w: w, r: r, body: map[string]any{}}
-		if r.Method == http.MethodPost {
-			raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
-			if err != nil {
-				writeRefusal(w, refuse(http.StatusRequestEntityTooLarge, "request_too_large", "The request is too large."))
-				return
-			}
-			if len(raw) > 0 && json.Unmarshal(raw, &c.body) != nil {
-				writeRefusal(w, refuse(http.StatusBadRequest, "invalid_request", "The request is not JSON."))
-				return
-			}
+		if c := received(w, r); c != nil {
+			value, no := s.locked(func() (any, *refusal) { return next(c) })
+			reply(c, value, no)
 		}
-		answer, no := s.locked(func() (any, *refusal) { return next(c) })
+	}
+}
+
+// hashing is one password to turn into its key with one salt.
+type hashing struct {
+	password string
+	salt     []byte
+}
+
+// slow is a route with a password in it. Turning a password into its key takes
+// a good part of a second, on purpose, and nobody may hold the lock for that:
+// a few strangers sending passwords would keep every device waiting. So the
+// route comes in two halves, each with the lock, and the arithmetic between
+// them without it. `first` decides whether to do the arithmetic at all (who
+// asks, how often) and names the passwords and salts; `then` gets the keys, and
+// reads again whatever it compares them with, which may have changed meanwhile.
+func (s *Site) slow(first func(c *call) ([]hashing, *refusal), then func(c *call, keys [][]byte) (any, *refusal)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		c := received(w, r)
+		if c == nil {
+			return
+		}
+		var work []hashing
+		_, no := s.locked(func() (any, *refusal) {
+			var no *refusal
+			work, no = first(c)
+			return nil, no
+		})
+		var keys [][]byte
+		if no == nil {
+			keys, no = s.keys(r.Context(), work)
+		}
 		if no != nil {
 			writeRefusal(w, no)
 			return
 		}
-		status := http.StatusOK
-		if r.Method == http.MethodPost {
-			status = http.StatusCreated
-		}
-		writeJSON(w, status, answer)
+		value, no := s.locked(func() (any, *refusal) { return then(c, keys) })
+		reply(c, value, no)
 	}
+}
+
+// keys does the arithmetic, two requests at a time. One that has waited long
+// enough for its turn, or whose asker has gone, is told to come back.
+func (s *Site) keys(ctx context.Context, work []hashing) ([][]byte, *refusal) {
+	wait := time.NewTimer(s.patience)
+	defer wait.Stop()
+	busy := refuse(http.StatusTooManyRequests, "account_rate_limited", "The server is busy. Try again in a moment.")
+	select {
+	case s.hashers <- struct{}{}:
+	case <-ctx.Done():
+		return nil, busy
+	case <-wait.C:
+		return nil, busy
+	}
+	defer func() { <-s.hashers }()
+	keys := make([][]byte, len(work))
+	for i, one := range work {
+		keys[i] = passwordHash(one.password, one.salt)
+	}
+	return keys, nil
 }
 
 // locked runs work with the lock held and turns a database error into a refusal.
@@ -174,22 +258,34 @@ func (s *Site) allow(key string, limit int, period time.Duration) bool {
 	return s.limits.Allow(key, limit, period)
 }
 
-// address is where the caller comes from. Behind a reverse proxy it is the last
-// X-Forwarded-For entry, the one the proxy itself appended.
+// address is where the caller comes from, as the limits count it. Behind a
+// reverse proxy (XSIME_TRUST_PROXY) it is the last X-Forwarded-For entry, the one
+// the proxy itself appended; anything before that is what the caller claimed.
+// An IPv6 caller is its /64: one line at home has that many addresses to itself.
 func (s *Site) address(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
 	if s.cfg.TrustProxy {
-		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-			parts := strings.Split(xff, ",")
-			if ip := strings.TrimSpace(parts[len(parts)-1]); ip != "" {
-				return ip
+		parts := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
+		if last := strings.TrimSpace(parts[len(parts)-1]); last != "" {
+			// What is not an address is not taken from a header: the proxy's own is used.
+			if _, err := netip.ParseAddr(last); err == nil {
+				host = last
 			}
 		}
 	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	ip, err := netip.ParseAddr(host)
 	if err != nil {
-		return r.RemoteAddr
+		return host
 	}
-	return host
+	ip = ip.Unmap().WithZone("")
+	if ip.Is4() {
+		return ip.String()
+	}
+	network, _ := ip.Prefix(64)
+	return network.String()
 }
 
 var b64 = base64.RawURLEncoding

@@ -167,6 +167,11 @@ func (s *Site) writeOne(a *account, entry map[string]any, answered *int) map[str
 	var size int64
 	there := s.one("SELECT version, deleted, size, updated, bytes FROM objects WHERE account = ? AND collection = ? AND id = ?", args(a.id, collection, id),
 		&now.version, &now.deleted, &size, &now.updated, &now.bytes)
+	// Nothing can be deleted that was never there: it would leave a mark for nothing.
+	if deleting && !there && base == 0 {
+		result["error"] = "storage_invalid"
+		return result
+	}
 	if base != now.version {
 		result["error"] = "storage_conflict"
 		// The first always has the object as it is now; the others while the answer stays small.
@@ -199,8 +204,30 @@ func (s *Site) writeOne(a *account, entry map[string]any, answered *int) map[str
 		ON CONFLICT (account, collection, id) DO UPDATE SET version = excluded.version, change = excluded.change, deleted = excluded.deleted,
 		size = excluded.size, updated = excluded.updated, bytes = excluded.bytes`,
 		a.id, collection, id, base+1, a.change, deleting, len(bytes), s.nowMs(), bytes)
+	if deleting {
+		s.spareMarks(a)
+	}
 	result["version"] = base + 1
 	return result
+}
+
+// maxMarks is maxObjects, except in this package's own tests.
+var maxMarks int64 = maxObjects
+
+// spareMarks keeps an account to as many deletion marks as it may have objects.
+// Deleting is never refused for room, so the oldest marks go before their 90
+// days instead, which costs a device that was away a full fetch and nothing else.
+func (s *Site) spareMarks(a *account) {
+	var marks int64
+	s.one("SELECT COUNT(*) FROM objects WHERE account = ? AND deleted = 1", args(a.id), &marks)
+	if marks <= maxMarks {
+		return
+	}
+	var upTo int64
+	s.one("SELECT change FROM objects WHERE account = ? AND deleted = 1 ORDER BY change LIMIT 1 OFFSET ?", args(a.id, marks-maxMarks-1), &upTo)
+	s.exec("DELETE FROM objects WHERE account = ? AND deleted = 1 AND change <= ?", a.id, upTo)
+	s.exec("UPDATE accounts SET cleared = MAX(cleared, ?) WHERE id = ?", upTo, a.id)
+	a.cleared = max(a.cleared, upTo)
 }
 
 // reset deletes everything the account has stored and moves the epoch on: for a

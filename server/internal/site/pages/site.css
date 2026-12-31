@@ -14,7 +14,6 @@ button { font: inherit; padding: .6rem 1.1rem; border: 0; border-radius: 8px; ba
 button:disabled { opacity: .5; cursor: default; }
 button.link { background: none; color: var(--accent); padding: 0; }
 button.danger { background: var(--danger); }
-.note { color: var(--soft); font-size: .9rem; }
 .who { font-weight: 600; overflow-wrap: anywhere; }
 .error { color: var(--danger); }
 code { display: block; padding: .6rem .7rem; background: var(--paper); border-radius: 8px; overflow-wrap: anywhere; user-select: all; }

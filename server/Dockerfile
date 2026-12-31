@@ -1,6 +1,6 @@
 FROM golang:1.27-alpine AS build
 WORKDIR /src
-# Builders in mainland China can pass --build-arg GOPROXY=https://goproxy.cn,direct
+# Builders in mainland China set GOPROXY=https://goproxy.cn,direct (in .env for compose, or with --build-arg).
 ARG GOPROXY=https://proxy.golang.org,direct
 ENV GOPROXY=${GOPROXY}
 COPY go.mod go.sum ./

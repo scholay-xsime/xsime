@@ -62,10 +62,8 @@
     $('password').autocomplete = registering ? 'new-password' : 'current-password';
     show('switch', registration !== 'closed');
     show('code-row', registering && registration === 'code');
-    show('code-note', registering && registration === 'code');
   };
-  const enterForm = (title, note, then) => {
-    $('enter-note').textContent = note;
+  const enterForm = (title, then) => {
     drawForm(title);
     $('switch').onclick = () => { registering = !registering; show('error', false); drawForm(title); };
     $('enter').onsubmit = busy(async () => {
@@ -83,6 +81,7 @@
     async authorize() {
       const session = await ask('/api/account/session');
       registration = session.registration;
+      $('server').textContent = '· ' + session.server;
       const query = new URLSearchParams(location.search);
       const asked = {
         clientId: query.get('client_id') || '', redirectUri: query.get('redirect_uri') || '', codeChallenge: query.get('code_challenge') || '',
@@ -98,7 +97,7 @@
       const form = () => {
         show('allow', false); show('enter');
         // Whoever signs in with this very form has just said that the app may come in.
-        enterForm(say('登录犀术IME', 'Sign in to XSIME'), say(`登录在这台服务器（${session.server}）上进行。`, `You sign in at this server (${session.server}).`), allow);
+        enterForm(say('登录犀术IME', 'Sign in to XSIME'), allow);
       };
       $('yes').onclick = busy(allow);
       $('other').onclick = busy(async () => { await ask('/api/account/sign-out', {}); form(); });
@@ -108,17 +107,21 @@
     async account() {
       const session = await ask('/api/account/session');
       registration = session.registration;
+      $('server').textContent = '· ' + session.server;
       const draw = (state) => {
         show('enter', !state.signedIn); show('signed-in', state.signedIn);
         if (state.signedIn) $('who').textContent = state.account.email;
       };
-      enterForm(say('登录', 'Sign in'), say(`这台服务器（${session.server}）上的账号。`, `An account at this server (${session.server}).`), draw);
+      enterForm(say('登录', 'Sign in'), draw);
       $('change').onsubmit = busy(async () => {
         await ask('/api/account/password', { current: $('current').value, password: $('new').value });
         $('current').value = ''; $('new').value = ''; show('changed');
       });
       $('leave').onclick = busy(async () => draw(await ask('/api/account/sign-out', {})));
       $('delete').onsubmit = busy(async () => {
+        // Said when it is asked for, not as a standing line on the page.
+        if (!confirm(say('账号、它的设备和这台服务器上为它保存的东西都会删除，不能恢复。设备上的词库和设置不受影响。\n\n确定注销这个账号？',
+          'The account, its devices and everything this server keeps for it are deleted for good. Dictionaries and settings on the devices stay.\n\nDelete this account?'))) return;
         await ask('/api/account/delete', { password: $('confirm').value });
         show('signed-in', false); show('deleted');
       });

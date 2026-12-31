@@ -1,8 +1,9 @@
 name: Server
 
+# Runs for a pull request into any branch: the server's changes come stacked on
+# the apps' changes they need.
 on:
   pull_request:
-    branches: [main]
     paths: ['server/**', 'Shared/ServiceCore/**', 'docs/protocols/**', '.github/workflows/server.yml']
   workflow_dispatch:
 
@@ -13,6 +14,11 @@ concurrency:
   group: server-${{ github.ref }}
   cancel-in-progress: true
 
+defaults:
+  run:
+    # Named, so that a step fails when any command of a pipe fails.
+    shell: bash --noprofile --norc -euo pipefail {0}
+
 jobs:
   server:
     name: Server and the apps' tests against it
@@ -22,13 +28,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
       - name: The server's own tests
         working-directory: server
         run: |
           go version
-          test -z "$(gofmt -l .)"
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then echo "gofmt: $unformatted"; exit 1; fi
           go vet ./...
-          go test -race ./...
+          go test -race -count=1 ./...
           go build -o "$RUNNER_TEMP/xsime-server" ./cmd/xsime-server
       - name: Build the apps' service core
         run: |
@@ -48,15 +59,42 @@ jobs:
           XSIME_TEST_PATIENCE: '3'
         run: |
           XSIME_DATA_DIR="$RUNNER_TEMP/data" "$RUNNER_TEMP/xsime-server" > "$RUNNER_TEMP/server.log" 2>&1 &
-          for attempt in 1 2 3 4 5 6 7 8 9 10; do curl -fs http://127.0.0.1:18861/healthz && break; sleep 1; done
+          up=no
+          for attempt in $(seq 30); do
+            if curl -fs http://127.0.0.1:18861/healthz > /dev/null; then up=yes; break; fi
+            sleep 1
+          done
+          if [ "$up" != yes ]; then echo "the server did not start"; cat "$RUNNER_TEMP/server.log"; exit 1; fi
           ./build/xsime-service-core-tests center | tee "$RUNNER_TEMP/center.log"
-          grep -q '^13 tests, 0 failed, 0 skipped' "$RUNNER_TEMP/center.log"
-          ! grep -q 'status=500' "$RUNNER_TEMP/server.log"
+          if ! grep -q '^13 tests, 0 failed, 0 skipped' "$RUNNER_TEMP/center.log"; then echo "not all 13 tests ran and passed"; exit 1; fi
+          if grep 'status=500' "$RUNNER_TEMP/server.log"; then echo "the server answered 500"; exit 1; fi
       - name: Build the image and start it
         run: |
           docker build -t xsime-server:ci server
           docker run -d --name xsime -p 127.0.0.1:18862:8080 -e XSIME_ORIGIN=http://127.0.0.1:18862 xsime-server:ci
-          for attempt in 1 2 3 4 5 6 7 8 9 10; do curl -fs http://127.0.0.1:18862/healthz && break; sleep 1; done
-          curl -fs http://127.0.0.1:18862/ | grep -q 犀术IME
-          docker exec xsime xsime-server code | grep -Eq '^[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$'
-          docker logs xsime 2>&1 | tail -5
+          up=no
+          for attempt in $(seq 30); do
+            if curl -fs http://127.0.0.1:18862/healthz > /dev/null; then up=yes; break; fi
+            sleep 1
+          done
+          if [ "$up" != yes ]; then echo "the container did not start"; docker logs xsime; exit 1; fi
+          curl -fs http://127.0.0.1:18862/ > "$RUNNER_TEMP/home.html"
+          grep -q 犀术IME "$RUNNER_TEMP/home.html"
+          # The code is shown once, in the first start's log, and by the command ever after.
+          docker logs xsime > "$RUNNER_TEMP/container.log" 2>&1
+          grep -Eq '注册码: [A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$' "$RUNNER_TEMP/container.log"
+          code="$(docker exec xsime xsime-server code)"
+          [[ "$code" =~ ^[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$ ]]
+          fresh="$(docker exec xsime xsime-server code --new)"
+          [[ "$fresh" =~ ^[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$ && "$fresh" != "$code" ]]
+          docker restart xsime > /dev/null
+          up=no
+          for attempt in $(seq 30); do
+            if curl -fs http://127.0.0.1:18862/healthz > /dev/null; then up=yes; break; fi
+            sleep 1
+          done
+          if [ "$up" != yes ]; then echo "the container did not start again"; docker logs xsime; exit 1; fi
+          if docker logs --since 20s xsime 2>&1 | grep -q "$fresh"; then echo "the code is in the log of a later start"; exit 1; fi
+          # A copy, and a second one that must not write over the first.
+          docker exec xsime xsime-server backup /data/copy.db
+          if docker exec xsime xsime-server backup /data/copy.db; then echo "a copy was written over"; exit 1; fi

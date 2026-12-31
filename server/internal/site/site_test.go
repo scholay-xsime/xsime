@@ -17,7 +17,9 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -32,6 +34,15 @@ type world struct {
 	origin string
 	dir    string
 	server *httptest.Server
+	// Behind a proxy whose X-Forwarded-For is believed.
+	proxied bool
+}
+
+// The arithmetic of a password is meant to be slow. The tests make hundreds of
+// keys and say nothing about how long one takes, so here it is quick.
+func TestMain(m *testing.M) {
+	rounds = 1000
+	os.Exit(m.Run())
 }
 
 func start(t *testing.T, registration string) *world {
@@ -52,8 +63,16 @@ func (w *world) open(registration string) {
 		w.t.Fatal(err)
 	}
 	w.t.Cleanup(func() { db.Close() })
-	w.site = New(config.Config{Origin: w.origin, DataDir: w.dir, Registration: registration}, db)
+	w.site = New(config.Config{Origin: w.origin, DataDir: w.dir, Registration: registration, TrustProxy: w.proxied}, db)
 	w.server.Config.Handler = w.site.Handler()
+}
+
+// count answers a question about the data that has a number for an answer.
+func (w *world) count(query string, values ...any) (n int) {
+	w.site.mu.Lock()
+	defer w.site.mu.Unlock()
+	w.site.one(query, values, &n)
+	return
 }
 
 // later moves the server's clock on.
@@ -182,9 +201,9 @@ func expect(t *testing.T, what string, got, want any) {
 
 func TestWhoMayRegister(t *testing.T) {
 	w := start(t, "code")
-	code, err := w.site.RegistrationCode()
-	if err != nil || len(code) != 14 {
-		t.Fatalf("code %q: %v", code, err)
+	code, made, err := w.site.RegistrationCode()
+	if err != nil || len(code) != 14 || !made {
+		t.Fatalf("code %q, made %v: %v", code, made, err)
 	}
 	b := w.browser()
 	one := map[string]any{"email": "One@Example.test", "password": password}
@@ -206,9 +225,21 @@ func TestWhoMayRegister(t *testing.T) {
 
 	// The same code after a restart; and a server that is closed takes nobody.
 	w.open("closed")
-	again, _ := w.site.RegistrationCode()
+	again, made, _ := w.site.RegistrationCode()
 	expect(t, "the code is kept", again, code)
+	expect(t, "and is not made again", made, false)
 	expect(t, "closed", w.browser().post("/api/account/register", map[string]any{"email": "three@example.test", "password": password, "code": code}).code(), "account_registration_closed")
+
+	// A code that went further than it should is replaced; the one before makes no more accounts.
+	w.open("code")
+	fresh, err := w.site.NewRegistrationCode()
+	if err != nil || len(fresh) != 14 || fresh == code {
+		t.Fatalf("a new code %q: %v", fresh, err)
+	}
+	b = w.browser()
+	expect(t, "the old code", b.post("/api/account/register", map[string]any{"email": "four@example.test", "password": password, "code": code}).code(), "account_registration_code")
+	expect(t, "the new code", b.post("/api/account/register", map[string]any{"email": "four@example.test", "password": password, "code": fresh}).status, 201)
+	expect(t, "who was there stays", b.w.count("SELECT COUNT(*) FROM accounts"), 2)
 }
 
 func TestAPageOfAnotherSiteChangesNothing(t *testing.T) {
@@ -289,6 +320,7 @@ func TestTokensRunOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	expect(t, "after ninety days", w.refresh(renewed.text("refreshToken")).code(), "account_grant_invalid")
+	expect(t, "nothing is kept of its tokens", w.count("SELECT COUNT(*) FROM refresh")+w.count("SELECT COUNT(*) FROM signins"), 0)
 	list, _ := w.site.Accounts()
 	expect(t, "the account stays", len(list), 1)
 }
@@ -393,6 +425,13 @@ func TestTheOwnersCommands(t *testing.T) {
 	if err := w.site.Backup(copyTo); err != nil {
 		t.Fatal(err)
 	}
+	// A copy is never written over another: the second of a day would destroy the first.
+	if err := w.site.Backup(copyTo); err == nil || !strings.Contains(err.Error(), "there already") {
+		t.Errorf("a second copy to the same file: %v", err)
+	}
+	if err := w.site.Backup(filepath.Join(filepath.Dir(copyTo), "copy-2.db")); err != nil {
+		t.Errorf("a second copy under another name: %v", err)
+	}
 	db, err := Open(context.Background(), copyTo)
 	if err != nil {
 		t.Fatal(err)
@@ -409,4 +448,233 @@ func TestTheOwnersCommands(t *testing.T) {
 	expect(t, "its tokens are dead", w.app("GET", "/api/account/me", tokens.text("accessToken"), nil).code(), "account_token_invalid")
 	list, _ = w.site.Accounts()
 	expect(t, "nobody left", len(list), 0)
+}
+
+// device signs an app in on the page and registers a device for it. It returns the tokens and the device's id.
+func (b *browser) device() (answer, string) {
+	b.w.t.Helper()
+	tokens := b.signIn()
+	_, key, _ := ed25519.GenerateKey(rand.Reader)
+	if a := b.w.app("POST", "/api/account/device", tokens.text("accessToken"), map[string]any{"signedRecord": b.w.record(key, 1)}); a.status != 201 {
+		b.w.t.Fatalf("device: %v", a)
+	}
+	return tokens, identity.DeviceID(key.Public().(ed25519.PublicKey))
+}
+
+// Two accounts on one server are two households: neither reaches anything of the other's.
+func TestOneAccountDoesNotReachAnother(t *testing.T) {
+	w := start(t, "open")
+	a, b := w.account("one@example.test"), w.account("two@example.test")
+	a1, _ := a.device()
+	a2, a2ID := a.device()
+	b1, b1ID := b.device()
+	token := func(of answer) string { return of.text("accessToken") }
+
+	// Devices.
+	theirs := w.app("GET", "/api/account/devices", token(b1), nil).body["devices"].([]any)
+	expect(t, "the other sees its own device only", len(theirs), 1)
+	expect(t, "which is its own", theirs[0].(map[string]any)["deviceId"], b1ID)
+	// The answer is the contract's: nothing was removed, for the account has no such device.
+	expect(t, "removing a device of the first", w.app("POST", "/api/account/devices/remove", token(b1), map[string]any{"deviceId": a2ID}).body["removed"], false)
+	expect(t, "which is still there", len(w.app("GET", "/api/account/devices", token(a1), nil).body["devices"].([]any)), 2)
+	expect(t, "and still signed in", w.app("GET", "/api/account/me", token(a2), nil).status, 200)
+
+	// Envelopes.
+	expect(t, "sending to a device of the first", w.app("POST", "/api/relay/send", token(b1), map[string]any{"to": a2ID, "id": random(16), "ciphertext": "AQID"}).code(), "relay_recipient_unknown")
+	expect(t, "the first to its own", w.app("POST", "/api/relay/send", token(a1), map[string]any{"to": a2ID, "id": random(16), "ciphertext": "AQID"}).body["stored"], true)
+	expect(t, "the first to the other's", w.app("POST", "/api/relay/send", token(a1), map[string]any{"to": b1ID, "id": random(16), "ciphertext": "AQID"}).code(), "relay_recipient_unknown")
+	waiting := w.app("GET", "/api/relay/inbox", token(a2), nil).body["envelopes"].([]any)
+	expect(t, "one waits", len(waiting), 1)
+	receipt := waiting[0].(map[string]any)["receipt"]
+	expect(t, "nothing waits for the other", len(w.app("GET", "/api/relay/inbox", token(b1), nil).body["envelopes"].([]any)), 0)
+	for who, tokens := range map[string]answer{"the other account": b1, "the device that sent it": a1} {
+		expect(t, who+" acknowledges it", w.app("POST", "/api/relay/ack", token(tokens), map[string]any{"receipts": []any{receipt}}).body["deleted"], float64(0))
+	}
+	expect(t, "it still waits", len(w.app("GET", "/api/relay/inbox", token(a2), nil).body["envelopes"].([]any)), 1)
+	expect(t, "for the one it is for", w.app("POST", "/api/relay/ack", token(a2), map[string]any{"receipts": []any{receipt}}).body["deleted"], float64(1))
+
+	// Objects.
+	write := func(tokens answer, entry map[string]any) map[string]any {
+		entry["collection"], entry["id"] = "phrases", "p1"
+		return w.app("POST", "/api/storage/write", token(tokens), map[string]any{"epoch": 1, "writes": []any{entry}}).body["results"].([]any)[0].(map[string]any)
+	}
+	expect(t, "the first writes", write(a1, map[string]any{"base": 0, "ciphertext": "AQ"})["version"], float64(1))
+	expect(t, "the other sees nothing", len(w.app("GET", "/api/storage/changes", token(b1), nil).body["changes"].([]any)), 0)
+	expect(t, "cannot delete it", write(b1, map[string]any{"base": 1, "deleted": true})["error"], "storage_conflict")
+	expect(t, "and writes its own under the same name", write(b1, map[string]any{"base": 0, "ciphertext": "Ag"})["version"], float64(1))
+	mine := w.app("GET", "/api/storage/changes", token(a2), nil).body["changes"].([]any)
+	expect(t, "the first's is as it was", mine[0].(map[string]any)["ciphertext"], "AQ")
+	expect(t, "emptying the other's", w.app("POST", "/api/storage/reset", token(b1), map[string]any{"epoch": 1}).status, 201)
+	expect(t, "leaves the first's", len(w.app("GET", "/api/storage/changes", token(a2), nil).body["changes"].([]any)), 1)
+
+	// Deleting one account leaves the other whole.
+	expect(t, "the other goes", w.app("POST", "/api/account/delete", token(b1), map[string]any{"password": password}).body["deleted"], true)
+	expect(t, "the first's devices", len(w.app("GET", "/api/account/devices", token(a1), nil).body["devices"].([]any)), 2)
+	expect(t, "and object", w.count("SELECT COUNT(*) FROM objects"), 1)
+}
+
+// from is a browser that reaches the server through its proxy from that address.
+func (w *world) from(address string) *browser {
+	jar, _ := cookiejar.New(nil)
+	b := &browser{w: w, client: &http.Client{Jar: jar, Transport: forwarded(address)}}
+	b.csrf = b.get("/api/account/session").text("csrf")
+	return b
+}
+
+type forwarded string
+
+func (f forwarded) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	// What the caller claims comes first; the proxy appends what it saw.
+	r.Header.Set("X-Forwarded-For", "192.0.2.99, "+string(f))
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+// Strangers who know an address cannot keep its owner out, and cannot guess for long either.
+func TestGuessingAPassword(t *testing.T) {
+	w := &world{t: t, dir: t.TempDir(), proxied: true}
+	w.server = httptest.NewUnstartedServer(nil)
+	w.origin = "http://" + w.server.Listener.Addr().String()
+	w.open("open")
+	w.server.Start()
+	t.Cleanup(w.server.Close)
+	w.from("198.51.100.1").post("/api/account/register", map[string]any{"email": "one@example.test", "password": password})
+
+	guess := func(b *browser, with string) string {
+		return b.post("/api/account/sign-in", map[string]any{"email": "one@example.test", "password": with}).code()
+	}
+	stranger := w.from("203.0.113.5")
+	for n := 1; n <= 10; n++ {
+		expect(t, "guess "+strconv.Itoa(n), guess(stranger, "guess "+strconv.Itoa(n)), "account_wrong_credentials")
+	}
+	expect(t, "the eleventh from there", guess(stranger, "guess 11"), "account_rate_limited")
+	expect(t, "even the right one, from there", guess(stranger, password), "account_rate_limited")
+	expect(t, "the owner, from home", guess(w.from("198.51.100.1"), password), "")
+
+	// One line at home has a whole /64 of IPv6 addresses: all of them count as one place.
+	for n := 1; n <= 10; n++ {
+		expect(t, "from address "+strconv.Itoa(n), guess(w.from("2001:db8:7:7::"+strconv.Itoa(n)), "guess"), "account_wrong_credentials")
+	}
+	expect(t, "an eleventh address of that line", guess(w.from("2001:db8:7:7:ffff::1"), "guess"), "account_rate_limited")
+	expect(t, "the line next door", guess(w.from("2001:db8:7:8::1"), "guess"), "account_wrong_credentials")
+
+	// From many places: a hundred at one address in a quarter of an hour, then nobody.
+	w.site.limits.Reset()
+	for n := 0; n < 100; n++ {
+		if code := guess(w.from("203.0.113."+strconv.Itoa(n)), "guess"); code != "account_wrong_credentials" {
+			t.Fatalf("place %d: %s", n, code)
+		}
+	}
+	expect(t, "the hundred and first place", guess(w.from("198.51.100.200"), "guess"), "account_rate_limited")
+	w.later(16 * time.Minute)
+	w.site.limits.Reset() // the limiter keeps real time; the quarter of an hour is over
+	expect(t, "later", guess(w.from("198.51.100.1"), password), "")
+}
+
+// Where a caller comes from, as the limits count it.
+func TestWhereACallerComesFrom(t *testing.T) {
+	plain, proxied := New(config.Config{Origin: "http://localhost"}, nil), New(config.Config{Origin: "http://localhost", TrustProxy: true}, nil)
+	ask := func(s *Site, remote string, forwarded ...string) string {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.RemoteAddr = remote
+		for _, one := range forwarded {
+			r.Header.Add("X-Forwarded-For", one)
+		}
+		return s.address(r)
+	}
+	expect(t, "directly", ask(plain, "198.51.100.7:4000"), "198.51.100.7")
+	expect(t, "a header nobody asked for", ask(plain, "198.51.100.7:4000", "203.0.113.9"), "198.51.100.7")
+	expect(t, "behind the proxy", ask(proxied, "127.0.0.1:4000", "203.0.113.9"), "203.0.113.9")
+	expect(t, "what the caller claimed comes first", ask(proxied, "127.0.0.1:4000", "10.9.9.9, 203.0.113.9"), "203.0.113.9")
+	expect(t, "in two headers", ask(proxied, "127.0.0.1:4000", "10.9.9.9", "203.0.113.9"), "203.0.113.9")
+	expect(t, "not an address", ask(proxied, "127.0.0.1:4000", "10.9.9.9, somebody"), "127.0.0.1")
+	expect(t, "an empty header", ask(proxied, "127.0.0.1:4000", ""), "127.0.0.1")
+	expect(t, "no header", ask(proxied, "127.0.0.1:4000"), "127.0.0.1")
+	expect(t, "IPv6 is its network", ask(plain, "[2001:db8:1:2:aaaa:bbbb:cccc:dddd]:4000"), "2001:db8:1:2::/64")
+	expect(t, "through the proxy too", ask(proxied, "127.0.0.1:4000", "2001:db8:1:2::9"), "2001:db8:1:2::/64")
+	expect(t, "with a zone", ask(plain, "[fe80::1%eth0]:4000"), "fe80::/64")
+	expect(t, "IPv4 written as IPv6", ask(plain, "[::ffff:198.51.100.7]:4000"), "198.51.100.7")
+}
+
+// What strangers can make the server do without an account is bounded.
+func TestWhatStrangersCost(t *testing.T) {
+	w := start(t, "open")
+	b := w.account("one@example.test")
+	tokens := b.signIn()
+
+	// Looking at a page leaves nothing behind.
+	for n := 0; n < 300; n++ {
+		w.browser()
+	}
+	expect(t, "visits kept: the one that is signed in", w.count("SELECT COUNT(*) FROM visits"), 1)
+	// A cookie somebody made up is a visit like any other, signed in to nothing.
+	made := w.browser()
+	expect(t, "nobody", made.get("/api/account/session").body["signedIn"], false)
+	expect(t, "signing out", b.post("/api/account/sign-out", nil).status, 201)
+	expect(t, "leaves no visit", w.count("SELECT COUNT(*) FROM visits"), 0)
+	expect(t, "and the page can go on", b.post("/api/account/sign-in", map[string]any{"email": "one@example.test", "password": password}).status, 201)
+
+	// An account keeps its twenty most recent browsers.
+	for n := 0; n < 25; n++ {
+		w.site.limits.Reset()
+		w.browser().post("/api/account/sign-in", map[string]any{"email": "one@example.test", "password": password})
+	}
+	expect(t, "browsers kept", w.count("SELECT COUNT(*) FROM visits"), 20)
+	expect(t, "the latest among them", b.get("/api/account/session").body["signedIn"], false)
+
+	// While both places for a password's arithmetic are taken, a third asker is
+	// told to come back, and every device goes on being answered meanwhile.
+	w.site.limits.Reset()
+	w.site.patience = 50 * time.Millisecond
+	w.site.hashers <- struct{}{}
+	w.site.hashers <- struct{}{}
+	began := time.Now()
+	expect(t, "a third password", w.browser().post("/api/account/sign-in", map[string]any{"email": "one@example.test", "password": password}).code(), "account_rate_limited")
+	expect(t, "a device meanwhile", w.app("GET", "/api/account/me", tokens.text("accessToken"), nil).status, 200)
+	if took := time.Since(began); took > 5*time.Second {
+		t.Errorf("waited %v", took)
+	}
+	<-w.site.hashers
+	<-w.site.hashers
+	expect(t, "afterwards", w.browser().post("/api/account/sign-in", map[string]any{"email": "one@example.test", "password": password}).status, 201)
+
+	// A password of megabytes is not hashed whole, and is wrong.
+	expect(t, "a very long password", w.browser().post("/api/account/sign-in", map[string]any{"email": "one@example.test", "password": strings.Repeat("x", 1<<20)}).code(), "account_wrong_credentials")
+}
+
+// Deleting never fails for want of room, and cannot be used to fill the server either.
+func TestDeletionMarksAreBounded(t *testing.T) {
+	w := start(t, "open")
+	tokens := w.account("one@example.test").signIn()
+	maxMarks = 3
+	t.Cleanup(func() { maxMarks = maxObjects })
+	write := func(entries ...any) []any {
+		return w.app("POST", "/api/storage/write", tokens.text("accessToken"), map[string]any{"epoch": 1, "writes": entries}).body["results"].([]any)
+	}
+	entry := func(id string, base int, deleted bool) map[string]any {
+		e := map[string]any{"collection": "phrases", "id": id, "base": base}
+		if deleted {
+			e["deleted"] = true
+		} else {
+			e["ciphertext"] = "AQ"
+		}
+		return e
+	}
+	expect(t, "deleting what was never there", write(entry("never", 0, true))[0].(map[string]any)["error"], "storage_invalid")
+	expect(t, "leaves no mark", w.count("SELECT COUNT(*) FROM objects"), 0)
+	for n := 1; n <= 5; n++ {
+		id := "p" + strconv.Itoa(n)
+		results := write(entry(id, 0, false), entry(id, 1, true))
+		expect(t, id+" deleted", results[1].(map[string]any)["version"], float64(2))
+	}
+	expect(t, "marks kept", w.count("SELECT COUNT(*) FROM objects WHERE deleted = 1"), 3)
+	// Changes 1 to 10 were made; the marks of p1 and p2 (changes 2 and 4) went early.
+	changes := func(after string) answer {
+		return w.app("GET", "/api/storage/changes?after="+after, tokens.text("accessToken"), nil)
+	}
+	expect(t, "whoever stands before a mark that went reads again", changes("3").code(), "storage_cursor_expired")
+	expect(t, "whoever stands after them goes on", changes("4").status, 200)
+	expect(t, "from the start", len(changes("0").body["changes"].([]any)), 3)
+	// A mark may be written over, and deleted again, as often as its owner likes: it stays one row.
+	expect(t, "over a mark", write(entry("p5", 2, false))[0].(map[string]any)["version"], float64(3))
 }

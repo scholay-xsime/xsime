@@ -20,9 +20,10 @@ import (
 
 const usage = `xsime-server            run the server
 xsime-server code       show the registration code
+xsime-server code --new replace the registration code; the old one stops working
 xsime-server accounts   list the accounts
 xsime-server password ADDRESS   give an account a new password
-xsime-server backup FILE        copy all data to a new file
+xsime-server backup FILE        copy all data to a new file (FILE must not exist)
 `
 
 func main() {
@@ -57,7 +58,13 @@ func run(arguments []string) error {
 	case command == "":
 		return serve(ctx, cfg, s)
 	case command == "code" && len(arguments) == 1:
-		code, err := s.RegistrationCode()
+		code, _, err := s.RegistrationCode()
+		if err == nil {
+			fmt.Println(code)
+		}
+		return err
+	case command == "code" && len(arguments) == 2 && arguments[1] == "--new":
+		code, err := s.NewRegistrationCode()
 		if err == nil {
 			fmt.Println(code)
 		}
@@ -88,13 +95,21 @@ func serve(ctx context.Context, cfg *config.Config, s *site.Site) error {
 	if cfg.Practice {
 		slog.Warn("XSIME_PRACTICE=on: the /local routes let anybody on this machine play the owner. For tests only.")
 	}
+	// The first draft of this server kept its data in xsime.db and spoke a protocol
+	// no app ever used. Nothing of it is read; whoever ran it is told, not left to wonder.
+	if _, err := os.Stat(filepath.Join(cfg.DataDir, "xsime.db")); err == nil {
+		slog.Warn("xsime.db in the data folder is from an earlier draft of this server and is not read: accounts made with it have to be registered again. Delete the file when you no longer need it. / 数据目录里的 xsime.db 来自这个服务器更早的草稿版本，现在不再读取：当时的账号需要重新注册。确认不需要后可以删掉这个文件。")
+	}
 	if cfg.Registration == "code" {
-		code, err := s.RegistrationCode()
+		code, made, err := s.RegistrationCode()
 		if err != nil {
 			return err
 		}
-		// Shown to whoever starts the server, who gives it to the people they let in.
-		fmt.Fprintf(os.Stderr, "\n  Registration code / 注册码: %s\n\n", code)
+		// Shown once, when it is made, to whoever starts the server. Logs are kept
+		// and passed around; a code in every start's log would go with them.
+		if made {
+			fmt.Fprintf(os.Stderr, "\n  Registration code / 注册码: %s\n  Shown this once. Later: xsime-server code / 只显示这一次，以后用 xsime-server code 查看\n\n", code)
+		}
 	}
 	go s.Run(ctx.Done())
 

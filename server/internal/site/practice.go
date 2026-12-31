@@ -29,7 +29,7 @@ func (s *Site) practiceRoutes(mux *http.ServeMux) {
 	}))
 	mux.HandleFunc("POST /local/sign-out", byEmail(func(_ *call, id int64) any {
 		s.endSignInsOf(id)
-		s.exec("UPDATE visits SET account = NULL WHERE account = ?", id)
+		s.exec("DELETE FROM visits WHERE account = ?", id)
 		return map[string]any{"signedOut": true}
 	}))
 	mux.HandleFunc("POST /local/counts/clear", s.handle(func(*call) (any, *refusal) {

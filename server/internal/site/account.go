@@ -1,6 +1,8 @@
 package site
 
 import (
+	"bytes"
+	"crypto/hmac"
 	"crypto/pbkdf2"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -25,6 +27,8 @@ const (
 	accessSeconds  = 3600
 	refreshDays    = 90
 	maxSignIns     = 20
+	maxVisits      = 20
+	maxPassword    = 256
 	passwordRounds = 600_000
 	// A refresh token that was used up may, for this long, be a late request of
 	// the app's own. After that, showing it again means somebody copied it.
@@ -70,29 +74,52 @@ func (a *account) described() map[string]any {
 	return map[string]any{"email": a.email, "identities": []any{}, "membership": membership, "improve": false}
 }
 
+// rounds is passwordRounds, except in this package's own tests.
+var rounds = passwordRounds
+
 func passwordHash(password string, salt []byte) []byte {
-	key, err := pbkdf2.Key(sha256.New, password, salt, passwordRounds, 32)
+	key, err := pbkdf2.Key(sha256.New, password, salt, rounds, 32)
 	if err != nil {
 		panic(err)
 	}
 	return key
 }
 
-// hasPassword also does the work for an account that is not there, so that the
-// time an answer takes says nothing.
-func (s *Site) hasPassword(id int64, password string) bool {
-	salt, stored := []byte("no such account."), []byte{}
-	found := id != 0 && s.one("SELECT salt, password FROM accounts WHERE id = ?", args(id), &salt, &stored)
-	return subtle.ConstantTimeCompare(passwordHash(password, salt), stored) == 1 && found
+// saltOf is the salt an account's password was hashed with. The arithmetic is
+// also done for an account that is not there, with a salt of its own, so that
+// the time an answer takes says nothing.
+func (s *Site) saltOf(id int64) []byte {
+	salt := []byte("no such account.")
+	if id != 0 {
+		s.one("SELECT salt FROM accounts WHERE id = ?", args(id), &salt)
+	}
+	return salt
 }
 
-func (s *Site) setPassword(id int64, password string) {
+// isPassword says whether key, made with salt, is the account's password now.
+// The salt is compared too: the password may have changed since it was read.
+func (s *Site) isPassword(id int64, salt, key []byte) bool {
+	var now, stored []byte
+	found := id != 0 && s.one("SELECT salt, password FROM accounts WHERE id = ?", args(id), &now, &stored)
+	return subtle.ConstantTimeCompare(key, stored) == 1 && found && bytes.Equal(salt, now)
+}
+
+func newSalt() []byte {
 	salt, _ := decode(random(16))
-	s.exec("UPDATE accounts SET salt = ?, password = ? WHERE id = ?", salt, passwordHash(password, salt), id)
+	return salt
 }
 
 func goodPassword(password string) bool {
-	return utf8.RuneCountInString(password) >= 8 && len(password) <= 256
+	return utf8.RuneCountInString(password) >= 8 && len(password) <= maxPassword
+}
+
+// tried cuts a password somebody offers to the longest one an account can have:
+// a longer one is wrong anyway, and megabytes are not worth hashing.
+func tried(password string) string {
+	if len(password) > maxPassword+1 {
+		return password[:maxPassword+1]
+	}
+	return password
 }
 
 // normalEmail is the address in lowercase, or empty when it is not one.
@@ -114,46 +141,81 @@ func (s *Site) cookieName() string {
 	return "xsime-visit"
 }
 
+// csrfOf is the value a page must send back with what it changes. It is made
+// from the browser's cookie and a secret of this server, so a browser that has
+// only looked at a page costs the server nothing to remember.
+func (s *Site) csrfOf(cookie string) string {
+	if s.pageSecret == nil {
+		var kept string
+		if !s.one("SELECT value FROM meta WHERE name = 'page-secret'", nil, &kept) {
+			kept = random(32)
+			s.exec("INSERT INTO meta (name, value) VALUES ('page-secret', ?)", kept)
+		}
+		s.pageSecret = []byte(kept)
+	}
+	mac := hmac.New(sha256.New, s.pageSecret)
+	mac.Write([]byte(cookie))
+	return b64.EncodeToString(mac.Sum(nil)[:18])
+}
+
+// visitOf is the browser a request comes from, by its cookie. There is a row
+// for it only while somebody is signed in there.
 func (s *Site) visitOf(r *http.Request) *visit {
 	cookie, err := r.Cookie(s.cookieName())
-	if err != nil {
+	if err != nil || len(cookie.Value) < 32 || len(cookie.Value) > 64 {
 		return nil
 	}
-	v := &visit{token: hashOf(cookie.Value)}
-	var id *int64
-	if !s.one("SELECT csrf, account FROM visits WHERE token = ? AND expires > ?", args(v.token, s.nowMs()), &v.csrf, &id) {
-		return nil
-	}
-	if id != nil {
-		v.account = s.accountByID(*id)
+	v := &visit{token: hashOf(cookie.Value), csrf: s.csrfOf(cookie.Value)}
+	var id int64
+	if s.one("SELECT account FROM visits WHERE token = ? AND expires > ?", args(v.token, s.nowMs()), &id) {
+		v.account = s.accountByID(id)
 	}
 	return v
 }
 
-// page is a route a page of this server calls: the browser's cookie says who it
-// is, and anything that changes something must come from this server's own page.
+// fromPage finds the visit, and for anything that changes something makes sure
+// it comes from this server's own page.
+func (s *Site) fromPage(c *call) *refusal {
+	c.visit = s.visitOf(c.r)
+	if c.r.Method == http.MethodPost {
+		if c.visit == nil || c.r.Header.Get("Origin") != s.cfg.Origin ||
+			subtle.ConstantTimeCompare([]byte(c.r.Header.Get("X-RSSD-CSRF")), []byte(c.visit.csrf)) != 1 {
+			return refuse(http.StatusForbidden, "account_page_expired", "Open the page again.")
+		}
+	}
+	return nil
+}
+
+// page is a route a page of this server calls: the browser's cookie says who it is.
 func (s *Site) page(next route) http.HandlerFunc {
 	return s.handle(func(c *call) (any, *refusal) {
-		c.visit = s.visitOf(c.r)
-		if c.r.Method == http.MethodPost {
-			if c.visit == nil || c.r.Header.Get("Origin") != s.cfg.Origin ||
-				subtle.ConstantTimeCompare([]byte(c.r.Header.Get("X-RSSD-CSRF")), []byte(c.visit.csrf)) != 1 {
-				return nil, refuse(http.StatusForbidden, "account_page_expired", "Open the page again.")
-			}
+		if no := s.fromPage(c); no != nil {
+			return nil, no
 		}
 		return next(c)
 	})
 }
 
+// slowPage is a page's route with a password in it; see `slow`.
+func (s *Site) slowPage(first func(c *call) ([]hashing, *refusal), then func(c *call, keys [][]byte) (any, *refusal)) http.HandlerFunc {
+	return s.slow(func(c *call) ([]hashing, *refusal) {
+		if no := s.fromPage(c); no != nil {
+			return nil, no
+		}
+		return first(c)
+	}, func(c *call, keys [][]byte) (any, *refusal) {
+		// Who is signed in on the page may have changed while the keys were made.
+		if no := s.fromPage(c); no != nil {
+			return nil, no
+		}
+		return then(c, keys)
+	})
+}
+
 func (s *Site) session(c *call) (any, *refusal) {
 	if c.visit == nil {
-		// Every browser that comes without a cookie gets a row: not more of them than people could be.
-		if !s.allow("visit "+s.address(c.r), 120, time.Hour) {
-			return nil, refuse(http.StatusTooManyRequests, "account_rate_limited", "Too many requests. Try again later.")
-		}
 		token := random(32)
-		c.visit = &visit{token: hashOf(token), csrf: random(24)}
-		s.exec("INSERT INTO visits (token, csrf, expires) VALUES (?, ?, ?)", c.visit.token, c.visit.csrf, s.nowMs()+visitDays*day)
+		c.visit = &visit{token: hashOf(token), csrf: s.csrfOf(token)}
 		http.SetCookie(c.w, &http.Cookie{Name: s.cookieName(), Value: token, Path: "/", MaxAge: visitDays * 86400, HttpOnly: true, Secure: s.secure, SameSite: http.SameSiteLaxMode})
 	}
 	answer := s.visitState(c.visit)
@@ -170,21 +232,37 @@ func (s *Site) visitState(v *visit) map[string]any {
 	return map[string]any{"signedIn": true, "account": v.account.described()}
 }
 
+// enter signs the browser in. An account keeps its 20 most recent browsers.
 func (s *Site) enter(v *visit, id int64) map[string]any {
-	s.exec("UPDATE visits SET account = ? WHERE token = ?", id, v.token)
+	s.exec("INSERT OR REPLACE INTO visits (token, csrf, account, expires) VALUES (?, '', ?, ?)", v.token, id, s.nowMs()+visitDays*day)
+	s.exec("DELETE FROM visits WHERE account = ? AND token NOT IN (SELECT token FROM visits WHERE account = ? ORDER BY expires DESC, rowid DESC LIMIT ?)", id, id, maxVisits)
 	v.account = s.accountByID(id)
 	return s.visitState(v)
 }
 
-func (s *Site) register(c *call) (any, *refusal) {
+func tooMany() *refusal {
+	return refuse(http.StatusTooManyRequests, "account_rate_limited", "Too many attempts. Try again later.")
+}
+
+func (s *Site) taken(email string) *refusal {
+	if s.one("SELECT 1 FROM accounts WHERE email = ?", args(email), new(int)) {
+		return refuse(http.StatusConflict, "account_email_taken", "This address has an account already.")
+	}
+	return nil
+}
+
+func (s *Site) register(c *call) ([]hashing, *refusal) {
 	if s.cfg.Registration == "closed" {
 		return nil, refuse(http.StatusForbidden, "account_registration_closed", "This server takes no new accounts.")
 	}
 	if !s.allow("register "+s.address(c.r), 10, time.Hour) {
-		return nil, refuse(http.StatusTooManyRequests, "account_rate_limited", "Too many attempts. Try again later.")
+		return nil, tooMany()
 	}
-	if s.cfg.Registration == "code" && subtle.ConstantTimeCompare([]byte(strings.ToUpper(strings.TrimSpace(c.text("code")))), []byte(s.registrationCode())) != 1 {
-		return nil, refuse(http.StatusForbidden, "account_registration_code", "The registration code is not correct.")
+	if s.cfg.Registration == "code" {
+		code, _ := s.registrationCode()
+		if subtle.ConstantTimeCompare([]byte(strings.ToUpper(strings.TrimSpace(c.text("code")))), []byte(code)) != 1 {
+			return nil, refuse(http.StatusForbidden, "account_registration_code", "The registration code is not correct.")
+		}
 	}
 	email, password := normalEmail(c.text("email")), c.text("password")
 	if email == "" {
@@ -193,58 +271,87 @@ func (s *Site) register(c *call) (any, *refusal) {
 	if !goodPassword(password) {
 		return nil, refuse(http.StatusBadRequest, "account_weak_password", "The password needs at least 8 characters.")
 	}
-	if s.one("SELECT 1 FROM accounts WHERE email = ?", args(email), new(int)) {
-		return nil, refuse(http.StatusConflict, "account_email_taken", "This address has an account already.")
+	if no := s.taken(email); no != nil {
+		return nil, no
 	}
-	id := s.insert("INSERT INTO accounts (email, tag, salt, password, created) VALUES (?, ?, x'', x'', ?)", email, random(18), s.nowMs())
-	s.setPassword(id, password)
+	c.salts = [][]byte{newSalt()}
+	return []hashing{{password, c.salts[0]}}, nil
+}
+
+func (s *Site) registered(c *call, keys [][]byte) (any, *refusal) {
+	email := normalEmail(c.text("email"))
+	// Somebody else may have taken the address while the key was made.
+	if no := s.taken(email); no != nil {
+		return nil, no
+	}
+	id := s.insert("INSERT INTO accounts (email, tag, salt, password, created) VALUES (?, ?, ?, ?, ?)", email, random(18), c.salts[0], keys[0], s.nowMs())
 	return s.enter(c.visit, id), nil
 }
 
-func (s *Site) signIn(c *call) (any, *refusal) {
-	email := normalEmail(c.text("email"))
-	if !s.allow("sign-in "+s.address(c.r), 30, 15*time.Minute) || !s.allow("sign-in to "+email, 10, 15*time.Minute) {
-		return nil, refuse(http.StatusTooManyRequests, "account_rate_limited", "Too many attempts. Try again later.")
+// signIn counts attempts three ways. From one place: 30 in a quarter of an
+// hour, whatever the address. At one address from one place: 10. At one address
+// from everywhere: 100, which is what stops a guesser with many places, and is
+// far more than strangers who know the address can use up to keep its owner out.
+func (s *Site) signIn(c *call) ([]hashing, *refusal) {
+	email, from := normalEmail(c.text("email")), s.address(c.r)
+	if !s.allow("sign-in "+from, 30, 15*time.Minute) || !s.allow("sign-in to "+email+" "+from, 10, 15*time.Minute) ||
+		!s.allow("sign-in to "+email, 100, 15*time.Minute) {
+		return nil, tooMany()
 	}
-	var id int64
-	s.one("SELECT id FROM accounts WHERE email = ?", args(email), &id)
-	if !s.hasPassword(id, c.text("password")) {
+	s.one("SELECT id FROM accounts WHERE email = ?", args(email), &c.account)
+	c.salts = [][]byte{s.saltOf(c.account)}
+	return []hashing{{tried(c.text("password")), c.salts[0]}}, nil
+}
+
+func (s *Site) signedIn(c *call, keys [][]byte) (any, *refusal) {
+	if !s.isPassword(c.account, c.salts[0], keys[0]) {
 		return nil, refuse(http.StatusBadRequest, "account_wrong_credentials", "The address or the password is not correct.")
 	}
-	return s.enter(c.visit, id), nil
+	return s.enter(c.visit, c.account), nil
 }
 
 func (s *Site) signOut(c *call) (any, *refusal) {
-	s.exec("UPDATE visits SET account = NULL WHERE token = ?", c.visit.token)
+	s.exec("DELETE FROM visits WHERE token = ?", c.visit.token)
 	return map[string]any{"signedIn": false, "account": nil}, nil
 }
 
 // password changes the password, and signs every app and every other browser out.
-func (s *Site) password(c *call) (any, *refusal) {
+func (s *Site) password(c *call) ([]hashing, *refusal) {
 	if c.visit.account == nil {
 		return nil, refuse(http.StatusUnauthorized, "account_sign_in_required", "Sign in first.")
-	}
-	id := c.visit.account.id
-	if no := s.checkPassword(id, c.text("current")); no != nil {
-		return nil, no
 	}
 	if !goodPassword(c.text("password")) {
 		return nil, refuse(http.StatusBadRequest, "account_weak_password", "The password needs at least 8 characters.")
 	}
-	s.setPassword(id, c.text("password"))
-	s.endSignInsOf(id)
-	s.exec("DELETE FROM visits WHERE account = ? AND token <> ?", id, c.visit.token)
+	work, no := s.passwordOf(c, c.visit.account.id, c.text("current"))
+	if no != nil {
+		return nil, no
+	}
+	c.salts = append(c.salts, newSalt())
+	return append(work, hashing{c.text("password"), c.salts[1]}), nil
+}
+
+func (s *Site) passwordChanged(c *call, keys [][]byte) (any, *refusal) {
+	if c.visit.account == nil || c.visit.account.id != c.account {
+		return nil, refuse(http.StatusUnauthorized, "account_sign_in_required", "Sign in first.")
+	}
+	if !s.isPassword(c.account, c.salts[0], keys[0]) {
+		return nil, refuse(http.StatusBadRequest, "account_wrong_password", "The password is not correct.")
+	}
+	s.exec("UPDATE accounts SET salt = ?, password = ? WHERE id = ?", c.salts[1], keys[1], c.account)
+	s.endSignInsOf(c.account)
+	s.exec("DELETE FROM visits WHERE account = ? AND token <> ?", c.account, c.visit.token)
 	return s.visitState(c.visit), nil
 }
 
-func (s *Site) checkPassword(id int64, password string) *refusal {
+// passwordOf is the first half of asking somebody who is signed in for their
+// password again: at most ten times in a quarter of an hour.
+func (s *Site) passwordOf(c *call, id int64, password string) ([]hashing, *refusal) {
 	if !s.allow("password of "+strconv.FormatInt(id, 10), 10, 15*time.Minute) {
-		return refuse(http.StatusTooManyRequests, "account_rate_limited", "Too many attempts. Try again later.")
+		return nil, tooMany()
 	}
-	if !s.hasPassword(id, password) {
-		return refuse(http.StatusBadRequest, "account_wrong_password", "The password is not correct.")
-	}
-	return nil
+	c.account, c.salts = id, [][]byte{s.saltOf(id)}
+	return []hashing{{tried(password), c.salts[0]}}, nil
 }
 
 var challengeShape = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
@@ -482,7 +589,7 @@ func (s *Site) endSignInsOf(owner int64) {
 }
 
 // deleteAccount is asked by a page or by an app. Either way the password is asked again.
-func (s *Site) deleteAccount(c *call) (any, *refusal) {
+func (s *Site) deleteAccount(c *call) ([]hashing, *refusal) {
 	var a *account
 	if c.r.Header.Get("Authorization") != "" {
 		in, no := s.authenticate(c.r)
@@ -498,10 +605,14 @@ func (s *Site) deleteAccount(c *call) (any, *refusal) {
 		}
 		a = c.visit.account
 	}
-	if no := s.checkPassword(a.id, c.text("password")); no != nil {
-		return nil, no
+	return s.passwordOf(c, a.id, c.text("password"))
+}
+
+func (s *Site) accountDeleted(c *call, keys [][]byte) (any, *refusal) {
+	if !s.isPassword(c.account, c.salts[0], keys[0]) {
+		return nil, refuse(http.StatusBadRequest, "account_wrong_password", "The password is not correct.")
 	}
-	s.removeAccount(a.id)
+	s.removeAccount(c.account)
 	return map[string]any{"deleted": true, "signedIn": false, "account": nil}, nil
 }
 
@@ -515,26 +626,31 @@ func (s *Site) removeAccount(id int64) {
 
 func (s *Site) accountRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/account/session", s.page(s.session))
-	mux.HandleFunc("POST /api/account/register", s.page(s.register))
-	mux.HandleFunc("POST /api/account/sign-in", s.page(s.signIn))
+	mux.HandleFunc("POST /api/account/register", s.slowPage(s.register, s.registered))
+	mux.HandleFunc("POST /api/account/sign-in", s.slowPage(s.signIn, s.signedIn))
 	mux.HandleFunc("POST /api/account/sign-out", s.page(s.signOut))
-	mux.HandleFunc("POST /api/account/password", s.page(s.password))
+	mux.HandleFunc("POST /api/account/password", s.slowPage(s.password, s.passwordChanged))
 	mux.HandleFunc("POST /api/account/authorize/check", s.page(s.authorizeCheck))
 	mux.HandleFunc("POST /api/account/authorize", s.page(s.authorize))
 	mux.HandleFunc("POST /api/account/token", s.handle(s.token))
 	mux.HandleFunc("POST /api/account/token/revoke", s.handle(s.revoke))
 	mux.HandleFunc("GET /api/account/me", s.client(s.me))
-	mux.HandleFunc("POST /api/account/delete", s.handle(s.deleteAccount))
+	mux.HandleFunc("POST /api/account/delete", s.slow(s.deleteAccount, s.accountDeleted))
 }
 
-// registrationCode is what somebody needs to make an account here. It is made at
-// the first start and kept with the data.
-func (s *Site) registrationCode() string {
-	var code string
-	if !s.one("SELECT value FROM meta WHERE name = 'registration-code'", nil, &code) {
-		raw := strings.ToUpper(strings.NewReplacer("-", "X", "_", "Y").Replace(random(9)))
-		code = raw[:4] + "-" + raw[4:8] + "-" + raw[8:12]
-		s.exec("INSERT INTO meta (name, value) VALUES ('registration-code', ?)", code)
+// registrationCode is what somebody needs to make an account here. It is made
+// when it is first asked for and kept with the data; made says this was that time.
+func (s *Site) registrationCode() (code string, made bool) {
+	if s.one("SELECT value FROM meta WHERE name = 'registration-code'", nil, &code) {
+		return code, false
 	}
+	return s.newRegistrationCode(), true
+}
+
+// newRegistrationCode replaces the code. The one before stops working at once.
+func (s *Site) newRegistrationCode() string {
+	raw := strings.ToUpper(strings.NewReplacer("-", "X", "_", "Y").Replace(random(9)))
+	code := raw[:4] + "-" + raw[4:8] + "-" + raw[8:12]
+	s.exec("INSERT OR REPLACE INTO meta (name, value) VALUES ('registration-code', ?)", code)
 	return code
 }

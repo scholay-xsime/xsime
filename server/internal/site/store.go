@@ -238,6 +238,9 @@ func (s *Site) tidy() {
 	for _, id := range over {
 		s.endSignIn(id, "signed_out", false)
 	}
+	// A refresh token that has run out is refused whether its row is there or not.
+	// One that was used up stays until then: shown again, it says the token was copied.
+	s.exec("DELETE FROM refresh WHERE expires <= ?", now)
 	// Deletion marks are kept 90 days. Whoever stands before one that went has to
 	// read everything again, so the account remembers how far the cleared ones reach.
 	old := now - tombstoneDays*day

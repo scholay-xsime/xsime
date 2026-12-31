@@ -9,15 +9,13 @@
 </head>
 <body data-page="authorize">
 <main>
-<p class="brand">犀术IME <span data-zh="自建服务器" data-en="· a server of one's own">自建服务器</span></p>
+<p class="brand">犀术IME <span data-zh="自建服务器" data-en="· a server of one's own">自建服务器</span> <span id="server"></span></p>
 <div id="content" hidden>
 <form id="enter">
 <h1 id="enter-title"></h1>
-<p id="enter-note" class="note"></p>
 <label><span data-zh="邮箱" data-en="E-mail">邮箱</span><input id="email" type="email" autocomplete="username" required></label>
 <label><span data-zh="密码" data-en="Password">密码</span><input id="password" type="password" autocomplete="current-password" required minlength="8"></label>
-<label id="code-row" hidden><span data-zh="注册码" data-en="Registration code">注册码</span><input id="code" type="text" autocomplete="off" autocapitalize="characters"></label>
-<p id="code-note" class="note" hidden data-zh="注册码在服务器的启动日志里，也可以问搭这台服务器的人。" data-en="The code is in the server’s start-up log. Ask whoever runs this server.">注册码在服务器的启动日志里，也可以问搭这台服务器的人。</p>
+<label id="code-row" hidden><span data-zh="注册码（向搭这台服务器的人要）" data-en="Registration code (from whoever runs this server)">注册码（向搭这台服务器的人要）</span><input id="code" type="text" autocomplete="off" autocapitalize="characters"></label>
 <button id="submit" type="submit"></button>
 <p><button id="switch" type="button" class="link"></button></p>
 </form>
