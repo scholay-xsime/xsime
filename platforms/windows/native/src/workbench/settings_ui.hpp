@@ -35,6 +35,8 @@ struct SettingsUiCallbacks {
   std::function<void(HWND, ui::ThemeId)> open_lexicon;
   std::function<bool(const std::string&, HWND, ui::ThemeId)> open_plugin;
   std::function<void()> open_capsule, open_mailbox;
+  // A host pinned on the rail was chosen: 缓冲区, 胶囊 or 信箱.
+  std::function<void(ui::Host)> open_host;
   std::function<void()> move_buffer_to_screen;
   std::function<bool(std::string*)> restart_broker;
   std::function<bool(unsigned)> open_maintenance_location;
@@ -138,6 +140,7 @@ class SettingsUiHost {
        plugin_next_ = nullptr, plugin_page_ = nullptr;
   std::size_t plugin_offset_ = 0;
   HWND peripheral_open_ = nullptr;
+  HWND host_tips_ = nullptr;
   HWND clipboard_recording_ = nullptr;
   HWND cloud_status_ = nullptr;
   std::array<HWND, 3> cloud_actions_{};

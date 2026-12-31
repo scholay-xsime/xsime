@@ -346,7 +346,7 @@ void MessageView::Impl::Draw(Panel& p, HDC dc) {
   const auto role = p.item.role == "user"    ? L"你"
                     : p.item.role == "note"  ? L"本地备注"
                     : p.item.role == "inbox" ? L"收件"
-                    : p.item.role == "empty" ? L"Mailbox"
+                    : p.item.role == "empty" ? L"信箱"
                                              : L"助手";
   paint.Text(role, paint.R(16, 12, 100, 22), 12, c.text, FW_SEMIBOLD);
   auto meta =
@@ -625,9 +625,9 @@ void MessageView::Update(const std::string& conversation,
       if (!p->item.image.empty()) p->image = Thumbnail(p->item.image, 900);
       const std::array<std::pair<MessageAction, const wchar_t*>, 7> actions{
           {{MessageAction::Copy, L"复制"},
-           {MessageAction::Stage, L"加入 Buffer"},
+           {MessageAction::Stage, L"加入缓冲区"},
            {MessageAction::Phone, p->item.phone.c_str()},
-           {MessageAction::Save, L"存入 Capsule"},
+           {MessageAction::Save, L"存入胶囊"},
            {MessageAction::OpenImage, L"打开图片"},
            {MessageAction::SaveImage, L"保存图片"},
            {MessageAction::Ignore, L"忽略"}}};

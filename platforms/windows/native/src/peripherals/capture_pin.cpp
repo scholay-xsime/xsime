@@ -85,7 +85,7 @@ struct PinBoard::Impl {
     else if (action == kOriginal) Zoom(target, 1 / target.scale, at);
     else if (action == kLock) {
       SetLocked(target, true);
-      actions.notify(L"已锁定 · 在 Capsule 捕获的“更多”里解锁");
+      actions.notify(L"已锁定 · 在胶囊「捕获」的“更多”里解锁");
     } else if (action == kClose) Remove(id);
     else if (action > kOpacity) Fade(target, (action - kOpacity) * 255 / 100);
   }

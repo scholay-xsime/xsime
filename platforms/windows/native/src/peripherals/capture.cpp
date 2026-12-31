@@ -1104,7 +1104,7 @@ struct CaptureWindows::Impl {
     status =
         L"拖动标注或裁剪 · Ctrl+Z 撤销 · Ctrl+Y 重做 · Ctrl+S 保存 · 可随时改回原图";
     if (!editor) {
-      editor = Make(L"Rimes.Capture.Editor", L"Capsule · 截图编辑",
+      editor = Make(L"Rimes.Capture.Editor", L"胶囊 · 截图编辑",
                     WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, WS_EX_APPWINDOW,
                     CW_USEDEFAULT, CW_USEDEFAULT, 1040, 720);
       for (const auto& each : kTools) Button(editor, each.id, each.label);
@@ -1188,7 +1188,7 @@ struct CaptureWindows::Impl {
     dirty = false;
     if (pins) pins->Update(record.at("id"), rendered);
     ShowCard(record);
-    status = L"已保存 · 可从 Capsule 或堆栈再次编辑";
+    status = L"已保存 · 可从胶囊或堆栈再次编辑";
     if (changed) changed();
     LayoutEditor();
   }

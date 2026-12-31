@@ -8,6 +8,7 @@
 #include "candidate_strip.hpp"
 #include "icons.hpp"
 #include "fluent_icons.hpp"
+#include "host_rail.hpp"
 #include "theme.hpp"
 #include "../core/product_brand.hpp"
 
@@ -42,7 +43,7 @@ inline int SettingsNavIndex(SettingsPage page) {
       kSettingsNavOrder.end(), page) - kSettingsNavOrder.begin());
 }
 inline const wchar_t* const kSettingsPageTitles[] = {
-    L"输入法", L"外观", L"Buffer", L"连接器", L"插件", L"维护", L"并击", L"Capsule", L"Mailbox", L"打字测速", L"统计", rimes::branding::Name(), L"账号"};
+    L"输入法", L"外观", L"缓冲区", L"连接器", L"插件", L"维护", L"并击", L"胶囊", L"信箱", L"打字测速", L"统计", rimes::branding::Name(), L"账号"};
 inline constexpr FluentIcon kSettingsPageIcons[] = {
     FluentIcon::kKeyboard, FluentIcon::kPalette, FluentIcon::kBuffer, FluentIcon::kConnector,
     FluentIcon::kPlugin, FluentIcon::kMaintenance, FluentIcon::kChord, FluentIcon::kCapsule,
@@ -58,10 +59,10 @@ inline const wchar_t* const kSettingsSubpageLabels[][6] = {
     {L"主题", L"尺寸"},
     {L"快捷键", L"行为", L"窗口与全局快捷键"},
     {L"AI 模型", L"本地网关"},
-    {L"全部", L"缓冲插件", L"Capsule 插件", L"Mailbox 插件", L"内置扩展"},
+    {L"全部", L"缓冲区插件", L"胶囊插件", L"信箱插件", L"内置扩展"},
     {L"版本", L"诊断"},
     {L"isaac2026", L"键位与预览"},
-    {L"Capsule"},
+    {L"胶囊"},
     {L"工作区", L"说明"},
     {L"文章跟打", L"成绩"},
     {L"每日", L"热力图"},
@@ -69,6 +70,9 @@ inline const wchar_t* const kSettingsSubpageLabels[][6] = {
     {L"账号", L"我的设备", L"设置同步"},
 };
 inline int SettingsTabCount(SettingsPage page) { return page == SettingsPage::kCapsule ? 1 : page == SettingsPage::kHome || page == SettingsPage::kAccount ? 3 : page == SettingsPage::kPlugins ? 5 : page == SettingsPage::kBuffer ? 3 : 2; }
+
+// Hit identities of the pinned hosts on the rail, after every other range.
+inline constexpr int kSettingsHostHit = 700;
 
 struct SettingsHomeLink {
   const wchar_t* title;
@@ -80,7 +84,7 @@ inline constexpr SettingsHomeLink kSettingsHomeLinks[] = {
     {L"xsime.com", L"访问 {brand} 官网，了解产品与项目动态。", L"打开官网", L"https://xsime.com"},
     {L"pm@scholay.com", L"反馈使用体验、问题或合作想法。", L"写邮件", L"mailto:pm@scholay.com"},
     {L"scholay-xsime / xsime", L"查看源码、提交问题或参与改进。", L"查看源码", L"https://github.com/scholay-xsime/xsime"},
-    {L"从这里了解 {brand}", L"输入法、Buffer、Capsule 与 Mailbox 的功能和安装说明。", L"阅读 README", L"https://github.com/scholay-xsime/xsime/blob/main/README.md"},
+    {L"从这里了解 {brand}", L"输入法、缓冲区、胶囊与信箱的功能和安装说明。", L"阅读 README", L"https://github.com/scholay-xsime/xsime/blob/main/README.md"},
     {L"Apache License 2.0", L"查看 {brand} 的开源许可原文。", L"查看完整许可", L"https://github.com/scholay-xsime/xsime/blob/main/LICENSE"},
 };
 inline const SettingsHomeLink* HomeLink(int subpage) {
@@ -88,11 +92,13 @@ inline const SettingsHomeLink* HomeLink(int subpage) {
 }
 
 struct SettingsMetrics {
-  int client_width_dip = 980;
+  // The page list is the icon rail every host window shares, so the window is
+  // narrower than it was by what the old 160 DIP list took: the content keeps its size.
+  int client_width_dip = 884;
   int client_height_dip = 680;
-  int min_client_width_dip = 860;
+  int min_client_width_dip = 764;
   int min_client_height_dip = 600;
-  int sidebar_width_dip = 160;
+  int sidebar_width_dip = 64;
   int sidebar_pad_x_dip = 12;
   int sidebar_header_y_dip = 16;
   int sidebar_row_y_dip = 36;
@@ -102,7 +108,7 @@ struct SettingsMetrics {
   int sidebar_font_dip = 12;
   int subpage_bar_height_dip = 46;
   int heading_band_height_dip = 0;
-  int body_origin_x_dip = 184;
+  int body_origin_x_dip = 88;
   int body_origin_y_dip = 64;
   int body_max_width_dip = 650;
   int choice_card_height_dip = 68;
@@ -163,7 +169,7 @@ inline bool SettingsPageAvailable(const SettingsDraft& draft, SettingsPage page)
 }
 
 struct SettingsLayout {
-  float width_dip = 980;
+  float width_dip = 884;
   float height_dip = 680;
   DipRect sidebar{};
   DipRect divider{};
@@ -173,6 +179,9 @@ struct SettingsLayout {
   DipRect body{};
   DipRect status_bar{};
   std::array<DipRect, kSettingsPageCount> nav{};
+  // The four hosts pinned over the pages, and the name over the 内置扩展 pages.
+  std::array<DipRect, kHostCount> hosts{};
+  DipRect rail_separator{}, nav_group{};
   std::vector<DipRect> scheme_cards;
   std::vector<DipRect> theme_cards;
   std::vector<DipRect> theme_details;
@@ -234,17 +243,25 @@ struct SettingsLayout {
                  static_cast<float>(m.body_origin_x_dip) + body_w,
                  height_dip - 16.0f};
 
-  const float pad = static_cast<float>(m.sidebar_pad_x_dip);
-  float ny = static_cast<float>(m.sidebar_row_y_dip);
+  // Pages share the rail's rows; a page that is not offered has no row at all.
+  std::vector<SettingsPage> shown;
+  int group_before = -1;
   for (const auto page : kSettingsNavOrder) {
-    const auto i = static_cast<int>(page);
-    if (page == SettingsPage::kChord) ny += 28;
     if (!SettingsPageAvailable(draft, page)) continue;
-    layout.nav[static_cast<std::size_t>(i)] = {
-        pad, ny, side_w - pad,
-        ny + static_cast<float>(m.sidebar_row_height_dip)};
-    ny += static_cast<float>(m.sidebar_row_height_dip + m.sidebar_row_gap_dip);
+    if (group_before < 0 && (page == SettingsPage::kChord || page == SettingsPage::kTyping ||
+                             page == SettingsPage::kStatistics))
+      group_before = static_cast<int>(shown.size());
+    shown.push_back(page);
   }
+  HostRailMetrics rail_metrics;
+  rail_metrics.width_dip = m.sidebar_width_dip;
+  rail_metrics.bottom_dip = 18;  // the last row ends above the content's own bottom edge
+  const auto rail = LayoutHostRail(height_dip, static_cast<int>(shown.size()), group_before, false, rail_metrics);
+  layout.hosts = rail.hosts;
+  layout.rail_separator = rail.separator;
+  layout.nav_group = rail.group;
+  for (std::size_t i = 0; i < shown.size(); ++i)
+    layout.nav[static_cast<std::size_t>(shown[i])] = rail.pages[i];
 
   float tab_x = layout.content.left + 24.0f;
   for (int i = 0; i < SettingsTabCount(draft.page); ++i) {
@@ -378,6 +395,8 @@ struct SettingsLayout {
     return r.width() > 0 && r.height() > 0 && r.contains(x, y);
   };
   if (hit(layout.theme_popover)) return 600;
+  for (std::size_t i = 0; i < layout.hosts.size(); ++i)
+    if (hit(layout.hosts[i])) return kSettingsHostHit + static_cast<int>(i);
   for (std::size_t i = 0; i < layout.theme_details.size(); ++i)
     if (hit(layout.theme_details[i])) return 400 + static_cast<int>(i);
   for (std::size_t i = 0; i < layout.nav.size(); ++i)

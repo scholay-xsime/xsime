@@ -695,7 +695,7 @@ void MailWorkspace(const std::filesystem::path& root) {
           "opening a message reads it without sending anything to Buffer");
     SendMessageW(view.Handle(), WM_COMMAND, MAKEWPARAM(1023, BN_CLICKED), 0);
     Check(staged.size() == 1 && staged[0] == "Hello\nworld" &&
-              view.Inspect().at("feedback").get<std::string>().find("Buffer") != std::string::npos,
+              view.Inspect().at("feedback").get<std::string>().find("缓冲区") != std::string::npos,
           "加入 Buffer stages exactly the opened text on explicit action");
     view.ShowCompose(true, false);
     state = view.Inspect();
@@ -1784,6 +1784,150 @@ void WhenOpen(std::function<void()> action) {
   while_open = std::move(action);
   SetTimer(nullptr, 0, 250, WhileOpen);
 }
+// 胶囊 and 信箱 are of one family with 设置: the same rail in each. At every
+// scale nothing lies over anything else and nothing leaves its window.
+void HostWindows(const std::filesystem::path& root, const std::filesystem::path& output) {
+  struct Rail {
+    float height;
+    int pages, group;
+    bool footer;
+    int bottom;
+  };
+  // 胶囊 and 信箱 at their smallest, 设置 at its smallest with and without an account, then larger.
+  for (const auto& shape : {Rail{430, 5, -1, true, 8}, Rail{500, 4, -1, true, 8}, Rail{600, 13, 10, false, 18},
+                            Rail{600, 12, 9, false, 18}, Rail{680, 13, 10, false, 18}, Rail{1600, 13, 10, false, 18}}) {
+    ui::HostRailMetrics metrics;
+    metrics.bottom_dip = shape.bottom;
+    const auto rail = ui::LayoutHostRail(shape.height, shape.pages, shape.group, shape.footer, metrics);
+    Check(static_cast<int>(rail.pages.size()) == shape.pages, "the rail has a row for every page");
+    std::vector<ui::DipRect> boxes(rail.hosts.begin(), rail.hosts.end());
+    boxes.insert(boxes.end(), rail.pages.begin(), rail.pages.end());
+    if (shape.footer) boxes.push_back(rail.footer);
+    if (shape.group >= 0) boxes.push_back(rail.group);
+    for (std::size_t i = 0; i < boxes.size(); ++i) {
+      const auto& one = boxes[i];
+      Check(one.width() > 0 && one.height() > 0 && one.left >= 0 && one.top >= 0 &&
+                one.right <= rail.rail.right && one.bottom <= shape.height,
+            "everything on the rail is inside it");
+      for (std::size_t j = 0; j < i; ++j) {
+        const auto& other = boxes[j];
+        Check(one.left >= other.right || other.left >= one.right || one.top >= other.bottom ||
+                  other.top >= one.bottom,
+              "nothing on the rail lies over anything else");
+      }
+    }
+    for (const auto& page : rail.pages)
+      Check(page.height() >= 30 && page.top > rail.separator.bottom,
+            "a page keeps room for its icon and its name, below the hosts");
+  }
+
+  Store store(root);
+  FixtureImage(store);
+  store.Save({{"module", "notes"}, {"kind", "bullet"}, {"title", "周末的小计划"},
+              {"summary", "把重要的事情留在手边"}, {"body", "- 整理阅读笔记\r\n- 给项目补充示例"}});
+  store.Save({{"module", "temporary"}, {"kind", "text"}, {"title", "复制的一句话"},
+              {"body", "顶上选去哪，左边选用什么，右边是内容。"}});
+  store.Save({{"module", "inbox"}, {"title", "设计评审记录"}, {"body", "对齐交互后，检查窄窗口、主题和焦点变化。"},
+              {"format", "plain"}, {"kind", "text"}, {"source_name", "手机"}, {"unread", true}, {"review", "pending"}});
+  workbench::Runtime runtime;
+  peripherals::Windows windows(runtime, root, {},
+                               ClipboardSource{[] { return DWORD{1}; }, [] { return false; },
+                                               [](HWND) { return ClipboardContent{}; }});
+  std::vector<ui::Host> asked;
+  windows.SetHostNavigation([&](ui::Host chosen) { asked.push_back(chosen); });
+  Microsoft::WRL::ComPtr<IWICImagingFactory> imaging;
+  Check(SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&imaging))), "imaging");
+  const auto pictures = output.empty() ? root / L"pictures" : output;
+  std::filesystem::create_directories(pictures);
+  const auto text = [](HWND control) {
+    wchar_t value[256]{};
+    GetWindowTextW(control, value, 256);
+    return std::wstring(value);
+  };
+  const auto box = [](HWND window, int id) {
+    RECT r{};
+    GetWindowRect(GetDlgItem(window, id), &r);
+    MapWindowPoints(nullptr, window, reinterpret_cast<POINT*>(&r), 2);
+    return r;
+  };
+  const auto shown = [](HWND window, int id) { return IsWindowVisible(GetDlgItem(window, id)) != FALSE; };
+  const auto press = [](HWND window, int id) { SendMessageW(window, WM_COMMAND, MAKEWPARAM(id, BN_CLICKED), 0); };
+  constexpr int kPage = 300, kHost = 320, kPlugins = 212;
+  for (const unsigned scale : {96U, 144U, 192U}) {
+    windows.FixScale(scale);
+    // CaptureUI also refuses controls that overlap or leave the window.
+    const auto picture = [&](HWND window, int width, int height, const std::wstring& name) {
+      SizeClient(window, MulDiv(width, scale, 96), MulDiv(height, scale, 96));
+      Pump(windows);
+      CaptureUI(window, pictures / (L"hosts-" + name + L"-" + std::to_wstring(scale) + L".png"), imaging.Get());
+    };
+    windows.Manage(false);
+    const auto capsule = windows.Handle(false);
+    Check(capsule && shown(capsule, kPlugins), "胶囊 opens as a window of its own");
+    picture(capsule, 940, 660, L"capsule");
+    picture(capsule, 620, 430, L"capsule-smallest");
+    windows.Open(Module::Inbox);
+    const auto mailbox = windows.Handle(true);
+    Check(mailbox != nullptr, "信箱 opens");
+    picture(mailbox, 1000, 700, L"mailbox");
+    picture(mailbox, 680, 500, L"mailbox-smallest");
+    // One rail: the hosts and the first page stand at the same place in both.
+    for (int i = 0; i < ui::kHostCount; ++i) {
+      const auto here = box(capsule, kHost + i), there = box(mailbox, kHost + i);
+      Check(EqualRect(&here, &there) && shown(capsule, kHost + i) && shown(mailbox, kHost + i) &&
+                text(GetDlgItem(mailbox, kHost + i)) == ui::kHostNames[i],
+            "the same four hosts are pinned at the same place in 胶囊 and 信箱");
+    }
+    const auto notes = box(capsule, kPage + static_cast<int>(Module::Notes)),
+               inbox = box(mailbox, kPage + static_cast<int>(Module::Inbox));
+    Check(notes.left == inbox.left && notes.right == inbox.right && notes.bottom - notes.top == inbox.bottom - inbox.top &&
+              notes.right <= MulDiv(64, scale, 96),
+          "the pages of 胶囊 and 信箱 are rows of one rail");
+    windows.Open(Module::Chat);
+    picture(mailbox, 1000, 700, L"mailbox-chat");
+    windows.Open(Module::Mail);
+    picture(mailbox, 1000, 700, L"mailbox-mail");
+    windows.Open(Module::Temporary);
+    picture(capsule, 940, 208, L"capsule-strip");
+  }
+  windows.PreviewTheme(ui::ThemeId::kDay);
+  windows.FixScale(96);
+  windows.Manage(false);
+  const auto capsule = windows.Handle(false);
+  SizeClient(capsule, 940, 660);
+  Pump(windows);
+  CaptureUI(capsule, pictures / L"hosts-capsule-day-96.png", imaging.Get());
+  windows.Open(Module::Inbox);
+  const auto mailbox = windows.Handle(true);
+  SizeClient(mailbox, 1000, 700);
+  Pump(windows);
+  CaptureUI(mailbox, pictures / L"hosts-mailbox-day-96.png", imaging.Get());
+
+  // The names, and where each pinned host leads.
+  Check(text(capsule).ends_with(L"胶囊") && text(mailbox).ends_with(L"信箱"), "the windows carry the names of their hosts");
+  Check(text(GetDlgItem(capsule, kPage + static_cast<int>(Module::Temporary))) == L"剪贴板" &&
+            text(GetDlgItem(mailbox, kPage + static_cast<int>(Module::Inbox))) == L"收件",
+        "the pages are named 剪贴板 and 收件");
+  press(mailbox, kHost + static_cast<int>(ui::Host::kMailbox));
+  press(capsule, kHost + static_cast<int>(ui::Host::kCapsule));
+  Check(asked.empty() && IsWindowVisible(mailbox) && IsWindowVisible(capsule), "the host a window is of leads nowhere");
+  press(mailbox, kHost + static_cast<int>(ui::Host::kSettings));
+  press(capsule, kHost + static_cast<int>(ui::Host::kBuffer));
+  Check(asked == std::vector{ui::Host::kSettings, ui::Host::kBuffer}, "设置 and 缓冲区 are asked of the program around the windows");
+  SendMessageW(capsule, WM_CLOSE, 0, 0);
+  SendMessageW(mailbox, WM_CLOSE, 0, 0);
+  Check(!IsWindowVisible(capsule) && !IsWindowVisible(mailbox), "both windows close");
+  windows.OpenHost(ui::Host::kMailbox);
+  Check(IsWindowVisible(mailbox) && !IsWindowVisible(capsule), "信箱 opens alone from another host");
+  press(mailbox, kHost + static_cast<int>(ui::Host::kCapsule));
+  Check(IsWindowVisible(capsule) && shown(capsule, kPlugins) && IsWindowVisible(mailbox),
+        "胶囊 opens from 信箱 as a window of its own, and 信箱 stays");
+  SendMessageW(mailbox, WM_CLOSE, 0, 0);
+  press(capsule, kHost + static_cast<int>(ui::Host::kMailbox));
+  Check(IsWindowVisible(mailbox), "信箱 opens from 胶囊");
+  windows.FixScale(0);
+  runtime.Stop();
+}
 // What is on the screen is what every button is about, whatever arrives.
 void Selection(const std::filesystem::path& root) {
   workbench::Runtime runtime;
@@ -1825,7 +1969,7 @@ void Selection(const std::filesystem::path& root) {
   const auto first = arrive("First");
   Check(shown() == L"收件箱" && store.Get(first).value("unread", false), "what arrives is not opened by itself");
   WhenOpen([] {
-    if (const auto question = FindWindowW(L"#32770", L"Capsule")) EndDialog(question, IDYES);
+    if (const auto question = FindWindowW(L"#32770", L"胶囊")) EndDialog(question, IDYES);
   });
   press(202);
   if (while_open) std::exchange(while_open, {});
@@ -1864,7 +2008,7 @@ void Selection(const std::filesystem::path& root) {
   press(241);
   WhenOpen([&] {
     third = arrive("Third");
-    if (const auto question = FindWindowW(L"#32770", L"Capsule")) EndDialog(question, IDYES);
+    if (const auto question = FindWindowW(L"#32770", L"胶囊")) EndDialog(question, IDYES);
   });
   press(202);
   Check(!there(first) && there(second) && !third.empty() && there(third), "what was asked about is deleted, and nothing else");
@@ -3164,6 +3308,13 @@ int wmain(int argc, wchar_t** argv) {
                       std::wstring(argv[1]) == L"--capsule-navigation-native")) {
       CapsuleNavigation(root / L"capsule-navigation", std::wstring(argv[1]) == L"--capsule-navigation-native");
       std::cout << "PASS: Capsule mouse navigation in detached and borrowed modes" << std::endl;
+      std::filesystem::remove_all(root);
+      CoUninitialize();
+      return 0;
+    }
+    if (argc >= 2 && std::wstring(argv[1]) == L"--hosts") {
+      HostWindows(root / L"hosts", argc == 3 ? std::filesystem::path(argv[2]) : std::filesystem::path{});
+      std::cout << "PASS: the host windows share one rail at 100%, 150% and 200%" << std::endl;
       std::filesystem::remove_all(root);
       CoUninitialize();
       return 0;

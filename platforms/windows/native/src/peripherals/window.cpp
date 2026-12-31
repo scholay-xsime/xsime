@@ -15,6 +15,8 @@
 #include <future>
 #include <map>
 
+#include "../core/product_brand.hpp"
+#include "../ui/host_rail.hpp"
 #include "../ui/theme.hpp"
 #include "../ui/layered_frame.hpp"
 #include "../workbench/codex_cli.hpp"
@@ -98,10 +100,15 @@ enum Control {
   Cite,
   CopyCite,
   ToPhone,
-  Nav = 300
+  Nav = 300,
+  // 缓冲区, 胶囊, 信箱 and 设置 pinned at the top of the rail.
+  HostNav = 320
 };
 // The 「邮箱」 workspace window inside the Mailbox pane (below FilterButton).
 constexpr int kMailPane = 239;
+// The list column of the 胶囊 manager, beside the rail.
+int ManagerListWidth(int width) { return std::clamp(width * 28 / 100, 200, 326); }
+constexpr int kManagerListLeft = 78;
 std::wstring Text(HWND w) {
   const auto n = GetWindowTextLengthW(w);
   std::wstring value(static_cast<std::size_t>(n) + 1, L'\0');
@@ -299,6 +306,10 @@ struct Windows::Impl {
   }
   unsigned long long gateway_revision = 0;
   workbench::PhoneSending phones;
+  // 缓冲区 and 设置 belong to the program around these windows.
+  std::function<void(ui::Host)> open_host;
+  void OpenHost(Pane& from, ui::Host);
+  unsigned fixed_dpi = 0;  // for pictures at a scale this computer's screen does not have
   // Which of them, where there are several.
   // By value: what the caller took it from can be gone when the menu closes.
   void SendToPhone(HWND from, std::string text, std::string title, std::string except);
@@ -473,7 +484,7 @@ void Windows::Impl::Pane::Create() {
       WS_EX_COMPOSITED |
           (mail ? WS_EX_APPWINDOW
                 : WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST),
-      wc.lpszClassName, mail ? L"XSIME · Mailbox" : L"XSIME · Capsule",
+      wc.lpszClassName, rimes::branding::Text(mail ? L"{brand} · 信箱" : L"{brand} · 胶囊").c_str(),
       (mail ? WS_OVERLAPPEDWINDOW : WS_POPUP | WS_THICKFRAME) | WS_CLIPCHILDREN,
       mail ? CW_USEDEFAULT : opening_monitor.rcWork.left + 16,
       mail ? CW_USEDEFAULT : opening_monitor.rcWork.top + 16, 1000, 700,
@@ -526,7 +537,7 @@ void Windows::Impl::Pane::Create() {
   }
   make(Status, L"STATIC", L"", SS_LEFT);
   make(Preview, L"STATIC", L"", SS_OWNERDRAW);
-  make(Cards, L"STATIC", L"Capsule 内容", SS_OWNERDRAW | SS_NOTIFY);
+  make(Cards, L"STATIC", L"胶囊内容", SS_OWNERDRAW | SS_NOTIFY);
   make(Scrim, L"STATIC", L"关闭列表", SS_OWNERDRAW | SS_NOTIFY);
   make(Heading, L"STATIC", L"", SS_OWNERDRAW);
   make(Subtitle, L"STATIC", L"", SS_OWNERDRAW);
@@ -539,7 +550,7 @@ void Windows::Impl::Pane::Create() {
            {Save, L"保存"},
            {Remove, L"删除"},
            {Copy, L"复制"},
-           {Stage, L"加入 Buffer"},
+           {Stage, L"加入缓冲区"},
            {Import, L"导入文件"},
            {Archive, L"归档"},
            {Send, L"发送"},
@@ -552,7 +563,7 @@ void Windows::Impl::Pane::Create() {
            {Start, L"启动终端"},
            {End, L"结束"},
            {Receive, L"收取文件"},
-           {ToCapsule, L"存入 Capsule"},
+           {ToCapsule, L"存入胶囊"},
            {Folder, L"工作目录"},
            {Passcode, L"修改查看口令"},
            {Paste, L"从剪贴板"},
@@ -576,13 +587,15 @@ void Windows::Impl::Pane::Create() {
   for (int i = mail ? static_cast<int>(kMailboxFirst) : 0;
        i < (mail ? static_cast<int>(kModuleCount) : 5); ++i)
     make(Nav + i, L"BUTTON", kModuleNames[i], BS_OWNERDRAW);
+  for (int i = 0; i < ui::kHostCount; ++i)
+    make(HostNav + i, L"BUTTON", ui::kHostNames[i], BS_OWNERDRAW);
   AddClipboardFormatListener(hwnd);
   tooltip = CreateWindowExW(
       WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr,
       WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX, CW_USEDEFAULT, CW_USEDEFAULT,
       CW_USEDEFAULT, CW_USEDEFAULT, hwnd, nullptr, wc.hInstance, nullptr);
   for (auto [id, child] : controls)
-    if (id >= New && id < FilterButton) {
+    if ((id >= New && id < FilterButton) || (id >= HostNav && id < HostNav + ui::kHostCount)) {
       tooltips[child] = Text(child);
       TOOLINFOW info{sizeof(info)};
       info.uFlags = TTF_IDISHWND | TTF_SUBCLASS;
@@ -595,7 +608,7 @@ void Windows::Impl::Pane::Create() {
     MailView::Options mail_options;
     mail_options.root = host.store.Root() / L"mail";
     MailView::Callbacks mail_callbacks;
-    // Mail text moves into Buffer only from the explicit 「加入 Buffer」 action.
+    // Mail text moves into Buffer only from the explicit 「加入缓冲区」 action.
     mail_callbacks.stage = [this](const std::string& text) {
       return host.store.Enabled(Module::Mail) && !host.protected_session &&
              host.runtime.StageExternal(text);
@@ -645,7 +658,7 @@ void Windows::Impl::Pane::Create() {
 }
 void Windows::Impl::Pane::Theme() {
   const auto old_dpi = dpi;
-  dpi = GetDpiForWindow(hwnd);
+  dpi = host.fixed_dpi ? host.fixed_dpi : GetDpiForWindow(hwnd);
   if (!dpi) dpi = 96;
   theme = host.CurrentTheme();
   const auto& p = ui::Palette(theme);
@@ -790,16 +803,29 @@ void Windows::Impl::Pane::Layout() {
             vertical ? 18 : 24);
     }
   };
+  // The rail every host window shares: the hosts on top, this window's pages
+  // below them, its plug-ins at the foot.
+  auto rail = [&](int first, int last) {
+    int count = 0;
+    for (int i = first; i < last; ++i)
+      if (host.store.Enabled(static_cast<Module>(i))) ++count;
+    const auto shared = ui::LayoutHostRail(static_cast<float>(h), count, -1, true);
+    const auto at = [&](int id, const ui::DipRect& r) {
+      place(id, static_cast<int>(r.left), static_cast<int>(r.top),
+            static_cast<int>(r.right) - static_cast<int>(r.left),
+            static_cast<int>(r.bottom) - static_cast<int>(r.top));
+    };
+    for (int i = 0; i < ui::kHostCount; ++i)
+      at(HostNav + i, shared.hosts[static_cast<std::size_t>(i)]);
+    std::size_t row = 0;
+    for (int i = first; i < last; ++i)
+      if (host.store.Enabled(static_cast<Module>(i))) at(Nav + i, shared.pages[row++]);
+    at(Modules, shared.footer);
+  };
   SetRectEmpty(&editor_rect);
   SetRectEmpty(&composer_rect);
   if (mail && module == Module::Mail) {
-    int y = 64;
-    for (int i = static_cast<int>(kMailboxFirst); i < static_cast<int>(kModuleCount); ++i)
-      if (host.store.Enabled(static_cast<Module>(i))) {
-        place(Nav + i, 8, y, 48, 56);
-        y += 64;
-      }
-    place(Modules, 18, h - 40, 28, 28);
+    rail(static_cast<int>(kMailboxFirst), static_cast<int>(kModuleCount));
     place(kMailPane, 64, 0, w - 64, h);
   } else if (mail) {
     const auto l = appearance::Mail(w, module, sidebar_hidden, drawer);
@@ -808,13 +834,7 @@ void Windows::Impl::Pane::Layout() {
         (w - 64 >= 920 ? !inspector_hidden : inspector_drawer);
     const bool inspector_overlay = inspector && w - 64 < 920;
     const int right = w - (inspector && !inspector_overlay ? 240 : 0);
-    int y = 64;
-    for (int i = static_cast<int>(kMailboxFirst); i < static_cast<int>(kModuleCount); ++i)
-      if (host.store.Enabled(static_cast<Module>(i))) {
-        place(Nav + i, 8, y, 48, 56);
-        y += 64;
-      }
-    place(Modules, 18, h - 40, 28, 28);
+    rail(static_cast<int>(kMailboxFirst), static_cast<int>(kModuleCount));
     const int x = l.main_left + 16, width = right - x - 16;
     const int action_width = module == Module::Terminal ? 96 : 128;
     place(renaming ? Title : Heading, x, 14, width - action_width - 12, 24);
@@ -919,22 +939,14 @@ void Windows::Impl::Pane::Layout() {
     if (editor) place(Back, 14, 16, 28, 22);
     int x = 12, width = w - 24, top = 52;
     if (!editor) {
-      int y = 66;
-      for (int i = 0; i < 5; ++i)
-        if (host.store.Enabled(static_cast<Module>(i))) {
-          place(Nav + i, 22, y, 102, 26);
-          y += 29;
-          if (i == static_cast<int>(module)) {
-            filters_at(30, y, 86, true);
-            y += static_cast<int>(kinds.size()) * 21 + 6;
-          }
-        }
-      place(Modules, 24, h - 76, 98, 28);
-      const int lw = std::clamp(w * 24 / 100, 170, 286);
-      place(Search, 148, 60, lw - 46, 24);
-      place(New, 142 + lw - 28, 58, 28, 28);
-      place(List, 142, 98, lw, h - 136);
-      x = 142 + lw + 27;
+      // The pages are on the rail; what narrows a page stands over its list.
+      rail(0, 5);
+      const int lw = ManagerListWidth(w), lx = kManagerListLeft;
+      place(Search, lx + 6, 60, lw - 46, 24);
+      place(New, lx + lw - 28, 58, 28, 28);
+      filters_at(lx, 96, lw, false);
+      place(List, lx, 126, lw, h - 164);
+      x = lx + lw + 27;
       width = w - x - 14;
       top = 56;
     }
@@ -956,7 +968,8 @@ void Windows::Impl::Pane::Layout() {
     if (module != Module::Passwords && module != Module::Resources &&
         (!selected.contains("asset") || selected.value("kind", "") == "text"))
       place(Stage, inner + 72, h - 80, 28, 28);
-    place(Status, 14, h - 26, w - 28, 18);
+    place(Status, editor ? 14 : kManagerListLeft, h - 26,
+          w - 14 - (editor ? 14 : kManagerListLeft), 18);
   }
   // Hide only departed controls: hiding and showing the focused native edit on
   // every layout aborts IME composition and makes the first chord disappear.
@@ -985,8 +998,7 @@ void Windows::Impl::Pane::Paint(HDC dc) {
   if (mail) {
     const auto l = Mail(w, module, sidebar_hidden, drawer);
     p.Fill(p.R(0, 0, 64, h), c.sidebar);
-    p.Text(L"M", p.R(8, 16, 48, 28), 22, c.accent, FW_SEMIBOLD,
-           DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    p.Fill(p.R(12, 66, 40, 1), c.border);
     if (module == Module::Mail) return;  // MailView paints its own surface.
     if (l.list_visible) {
       p.Fill(p.R(64, 0, l.list_width, h), c.sidebar);
@@ -1013,11 +1025,17 @@ void Windows::Impl::Pane::Paint(HDC dc) {
              c.sidebar, 12);
     }
   } else {
-    p.Text(capsule_mode == 2 ? L"编辑" : L"Capsule",
-           p.R(capsule_mode == 2 ? 52 : 14, 12, 90, 30), 15, c.text, FW_BOLD,
-           DT_SINGLELINE | DT_VCENTER, true);
+    // Beside the rail in the manager; the quick strip and the editor have none.
+    const int title_left = capsule_mode == 2 ? 52 : capsule_mode == 1 ? kManagerListLeft : 14;
+    if (capsule_mode == 1) {
+      p.Fill(p.R(0, 0, 64, h), c.sidebar);
+      p.Fill(p.R(64, 0, 1, h), c.border);
+      p.Fill(p.R(12, 66, 40, 1), c.border);
+    }
+    p.Text(capsule_mode == 2 ? L"编辑" : L"胶囊", p.R(title_left, 12, 60, 30), 15,
+           c.text, FW_BOLD, DT_SINGLELINE | DT_VCENTER);
     if (capsule_mode != 2)
-      p.Text(std::to_wstring(rows.size()), p.R(94, 14, 32, 26), 10,
+      p.Text(std::to_wstring(rows.size()), p.R(title_left + 40, 14, 32, 26), 10,
              c.secondary);
     if (capsule_mode == 0 && IsWindowVisible(C(Search))) {
       RECT search{};
@@ -1027,13 +1045,12 @@ void Windows::Impl::Pane::Paint(HDC dc) {
       p.Fill(search, c.field, 5);
     }
     if (capsule_mode == 1) {
-      const int lw = std::clamp(w * 24 / 100, 170, 286);
-      for (auto box : {p.R(14, 56, 118, h - 94), p.R(142, 98, lw, h - 136)}) {
-        p.Fill(box, c.sidebar, 6);
-        p.Stroke(box, c.border);
-      }
-      p.Fill(p.R(142 + lw + 12, 56, 1, h - 94), c.border);
-      p.Fill(p.R(142, 56, lw - 36, 32), c.field, 6);
+      const int lw = ManagerListWidth(w), lx = kManagerListLeft;
+      const auto box = p.R(lx, 126, lw, h - 164);
+      p.Fill(box, c.sidebar, 6);
+      p.Stroke(box, c.border);
+      p.Fill(p.R(lx + lw + 12, 56, 1, h - 94), c.border);
+      p.Fill(p.R(lx, 56, lw - 36, 32), c.field, 6);
     }
     if (!IsRectEmpty(&editor_rect)) {
       auto e = editor_rect;
@@ -1062,6 +1079,29 @@ void Windows::Impl::Pane::DrawButton(DRAWITEMSTRUCT* d) {
             h = MulDiv(d->rcItem.bottom, 96, dpi);
   const bool nav = id >= Nav && id < Nav + static_cast<int>(kModuleCount),
              filter_button = id >= FilterButton && id < FilterButton + 6;
+  // On the rail the hosts and the pages are drawn as in every host window.
+  const bool host_nav = id >= HostNav && id < HostNav + ui::kHostCount,
+             rail_nav = nav && (mail || capsule_mode == 1);
+  if (host_nav || rail_nav) {
+    const auto& palette = ui::Palette(theme);
+    p.Fill(d->rcItem, c.sidebar);
+    ui::HostRailState state;
+    state.hot = hover_control == d->hwndItem || (d->itemState & ODS_SELECTED) != 0;
+    state.focused = (d->itemState & ODS_FOCUS) != 0;
+    if (host_nav) {
+      state.selected = id - HostNav == static_cast<int>(mail ? ui::Host::kMailbox : ui::Host::kCapsule);
+      ui::DrawHostRailHost(d->hDC, d->rcItem, dpi, palette, static_cast<ui::Host>(id - HostNav), state);
+      return;
+    }
+    state.selected = id - Nav == static_cast<int>(module);
+    std::size_t unread = 0;
+    if (id == Nav + static_cast<int>(Module::Inbox)) unread = unread_count;
+    if (id == Nav + static_cast<int>(Module::Mail) && mail_view)
+      unread = static_cast<std::size_t>((std::max)(0, mail_view->UnreadCount()));
+    ui::DrawHostRailPage(d->hDC, d->rcItem, dpi, palette, FluentGlyph(ModuleGlyph(static_cast<Module>(id - Nav))),
+                         Text(d->hwndItem), state, unread);
+    return;
+  }
   bool active = nav && id - Nav == static_cast<int>(module);
   if (id >= InspectorTab && id < InspectorTab + 3)
     active = id - InspectorTab == inspector_tab;
@@ -1073,7 +1113,8 @@ void Windows::Impl::Pane::DrawButton(DRAWITEMSTRUCT* d) {
   const bool disabled = (d->itemState & ODS_DISABLED) != 0;
   const bool primary = id == Send || id == Save;
   const bool icon_only =
-      (mail && (id == Modules || id == New || id == Sidebar || id == Save ||
+      id == Modules ||
+      (mail && (id == New || id == Sidebar || id == Save ||
                 id == Edit || id == Archive || id == More || id == End ||
                 id == Inspector || id == CloseInspector || id == CloseList)) ||
       (!mail && (id == Close || id == More || id == Copy || id == Stage ||
@@ -1085,7 +1126,7 @@ void Windows::Impl::Pane::DrawButton(DRAWITEMSTRUCT* d) {
                id == Send)
                   ? c.sidebar
                   : c.background)
-           : (capsule_mode == 0 || id == Manager || id == Close || id == Back
+           : (capsule_mode == 0 || id == Manager || id == Close || id == Back || filter_button
                   ? c.background
                   : c.sidebar);
   p.Fill(d->rcItem, base);
@@ -1094,7 +1135,7 @@ void Windows::Impl::Pane::DrawButton(DRAWITEMSTRUCT* d) {
   if (primary && !disabled)
     p.Fill(d->rcItem, c.accent, 6);
   else if (active || pressed || hot)
-    p.Fill(d->rcItem, c.selection, nav && mail ? 8 : 5);
+    p.Fill(d->rcItem, c.selection, 5);
   else if (!plain) {
     p.Fill(d->rcItem, c.field, 6);
     p.Stroke(d->rcItem, c.border);
@@ -1168,25 +1209,7 @@ void Windows::Impl::Pane::DrawButton(DRAWITEMSTRUCT* d) {
       default:
         break;
     }
-  if (nav && mail) {
-    Icon(p, glyph, p.R(15, 9, 18, 18), active ? c.accent : c.secondary);
-    p.Text(Text(d->hwndItem), p.R(0, 33, 48, 16), 11,
-           active ? c.accent : c.secondary, active ? FW_SEMIBOLD : FW_NORMAL,
-           DT_CENTER | DT_SINGLELINE | DT_VCENTER);
-    if (id == Nav + static_cast<int>(Module::Inbox) ||
-        id == Nav + static_cast<int>(Module::Mail)) {
-      const std::size_t unread =
-          id == Nav + static_cast<int>(Module::Inbox) ? unread_count
-          : mail_view ? static_cast<std::size_t>((std::max)(0, mail_view->UnreadCount()))
-                      : 0;
-      if (unread) {
-        p.Fill(p.R(30, 5, 16, 14), c.accent, 7);
-        p.Text(unread > 9 ? L"9+" : std::to_wstring(unread), p.R(30, 5, 16, 14),
-               9, ui::Palette(theme).dark ? 0x1E2620 : 0xFFFFFF, FW_SEMIBOLD,
-               DT_CENTER | DT_SINGLELINE | DT_VCENTER);
-      }
-    }
-  } else if (icon_only)
+  if (icon_only)
     Icon(p, glyph, p.R((w - 18) / 2, (h - 18) / 2, 18, 18), color);
   else {
     const bool show_icon =
@@ -1200,7 +1223,7 @@ void Windows::Impl::Pane::DrawButton(DRAWITEMSTRUCT* d) {
                            : 12,
            color, active || primary ? FW_SEMIBOLD : FW_NORMAL,
            DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS |
-               ((show_icon || (!mail && filter_button)) ? DT_LEFT : DT_CENTER));
+               ((show_icon || (!mail && capsule_mode == 0 && filter_button)) ? DT_LEFT : DT_CENTER));
   }
   if (d->itemState & ODS_FOCUS) {
     auto focus = d->rcItem;
@@ -1345,7 +1368,7 @@ void Windows::Impl::Pane::PaintCards(DRAWITEMSTRUCT* d) {
     p.Text(Wide(selected.value("title", "")), p.R(12, 36, 182, 22), 13, c.text,
            FW_SEMIBOLD);
     p.Text(module == Module::Passwords ? L"空格显示 · Ctrl+C 复制"
-                                       : L"↑↓ 选择 · Enter 加入 Buffer",
+                                       : L"↑↓ 选择 · Enter 加入缓冲区",
            p.R(12, 66, 182, 44), 10, c.secondary, FW_NORMAL, DT_WORDBREAK);
     if (module == Module::Passwords && !gate.Authorized()) {
       const int slot = (std::min)(56, (w - 246) / 4);
@@ -1474,7 +1497,7 @@ void Windows::Impl::Pane::ItemMenu() {
       !selected.empty() && (module != Module::Passwords || gate.Authorized()));
   if (module != Module::Passwords && module != Module::Resources &&
       (!selected.contains("asset") || selected.value("kind", "") == "text"))
-    add(Stage, L"加入 Buffer", !selected.empty());
+    add(Stage, L"加入缓冲区", !selected.empty());
   if (PhoneText()) {
     const auto offer = host.phones.Offer();
     if (!offer.phones.empty()) add(ToPhone, offer.title.c_str(), offer.allowed);
@@ -1482,7 +1505,7 @@ void Windows::Impl::Pane::ItemMenu() {
   if (selected.contains("asset") || module == Module::Resources)
     add(Asset, L"打开附件", !selected.empty());
   if (module == Module::Temporary || module == Module::Inbox)
-    add(ToCapsule, L"存入 Capsule", !selected.empty());
+    add(ToCapsule, L"存入胶囊", !selected.empty());
   if (module == Module::Capture)
     add(ToCapsule, selected.value("temporaryCapture", false) ? L"永久保留" : L"已永久保留",
         selected.value("temporaryCapture", false));
@@ -1662,14 +1685,14 @@ void Windows::Impl::Pane::MessageAct(MessageItem item,
       if (module == Module::Inbox &&
           MessageBoxW(
               hwnd,
-              (L"将这条消息加入 Buffer？\n\n" + Wide(item.body.substr(0, 2000)))
+              (L"将这条消息加入缓冲区？\n\n" + Wide(item.body.substr(0, 2000)))
                   .c_str(),
               L"检查收件内容", MB_OKCANCEL | MB_ICONQUESTION) != IDOK)
         return;
       if (!host.runtime.StageExternal(item.body, module == Module::Chat && item.role == "assistant"))
-        throw std::runtime_error("Buffer 正在投递或容量不足，内容未改变。");
+        throw std::runtime_error("缓冲区正在投递或容量不足，内容未改变。");
       if (module == Module::Inbox) Review(id, "accepted");
-      StatusText("已加入 Buffer；在目标输入框重新绑定后发送。");
+      StatusText("已加入缓冲区；在目标输入框重新绑定后发送。");
       break;
     case MessageAction::Phone:
       host.SendToPhone(hwnd, item.body,
@@ -1678,13 +1701,13 @@ void Windows::Impl::Pane::MessageAct(MessageItem item,
       break;
     case MessageAction::Save:
       if (!host.store.Enabled(Module::Notes))
-        throw std::runtime_error("请先启用 Capsule 笔记。");
+        throw std::runtime_error("请先启用胶囊的笔记。");
       host.store.Save(
           {{"module", "notes"},
            {"kind", item.format == "markdown" ? "markdown" : "text"},
            {"title", selected.value("title", "消息")},
            {"body", item.body}});
-      StatusText("这条消息已存入 Capsule。");
+      StatusText("这条消息已存入胶囊。");
       break;
     case MessageAction::OpenImage:
       if (std::filesystem::is_regular_file(item.image))
@@ -1725,7 +1748,7 @@ bool Windows::Impl::Pane::Leave() {
     StoreDraft();
     return true;
   }
-  const auto choice = MessageBoxW(hwnd, L"保存当前条目的修改？", L"Capsule",
+  const auto choice = MessageBoxW(hwnd, L"保存当前条目的修改？", L"胶囊",
                                   MB_YESNOCANCEL | MB_ICONQUESTION);
   if (choice == IDCANCEL) return false;
   if (choice == IDYES) SaveRecord();
@@ -2212,6 +2235,10 @@ void Windows::Impl::Pane::Act(int id) {
     Open(static_cast<Module>(id - Nav));
     return;
   }
+  if (id >= HostNav && id < HostNav + ui::kHostCount) {
+    host.OpenHost(*this, static_cast<ui::Host>(id - HostNav));
+    return;
+  }
   if (id != Modules && !host.store.Enabled(module)) {
     Lock();
     ShowWindow(hwnd, SW_HIDE);
@@ -2233,7 +2260,7 @@ void Windows::Impl::Pane::Act(int id) {
       if (borrowed) {
         if (!host.runtime.SendPeripheral(text))
           throw std::runtime_error(
-              "请先完成组字，或重新唤出 Capsule 绑定输入框。");
+              "请先完成组字，或重新唤出胶囊绑定输入框。");
         StatusText("正在插入…");
       } else {
         Act(Copy);
@@ -2367,7 +2394,7 @@ void Windows::Impl::Pane::Act(int id) {
         // What the question is about, whatever arrives while it is open.
         const std::string about = selected.at("id");
         const std::uint64_t revision = selected.at("revision");
-        if (MessageBoxW(hwnd, L"删除此条目？原始文件会保留。", L"Capsule",
+        if (MessageBoxW(hwnd, L"删除此条目？原始文件会保留。", L"胶囊",
                         MB_YESNO | MB_ICONQUESTION) != IDYES)
           break;
         host.store.Erase(about, revision);
@@ -2394,12 +2421,12 @@ void Windows::Impl::Pane::Act(int id) {
       if (mail && module == Module::Inbox) {
         const auto preview = Wide(text.substr(0, 2000));
         if (MessageBoxW(hwnd,
-                        (L"将下面的内容暂存到 Buffer？\n\n" + preview).c_str(),
+                        (L"将下面的内容暂存到缓冲区？\n\n" + preview).c_str(),
                         L"检查收件内容", MB_OKCANCEL | MB_ICONQUESTION) != IDOK)
           break;
       }
       if (!host.runtime.StageExternal(text, by_ai))
-        throw std::runtime_error("Buffer 正在投递或容量不足，内容未改变。");
+        throw std::runtime_error("缓冲区正在投递或容量不足，内容未改变。");
       if (!mail) {
         host.runtime.ReleasePeripheral();
         borrowed = false;
@@ -2629,7 +2656,7 @@ void Windows::Impl::Pane::Act(int id) {
       Json value;
       if (!host.store.Enabled(selected.contains("asset") ? Module::Capture
                                                          : Module::Notes))
-        throw std::runtime_error("请先在 Capsule 启用目标模块。");
+        throw std::runtime_error("请先在胶囊启用目标模块。");
       if (!mail && selected.contains("clipboard") && !dirty && !detail) {
         value = selected;
         value.erase("id"); value.erase("revision"); value.erase("promoted");
@@ -2645,7 +2672,7 @@ void Windows::Impl::Pane::Act(int id) {
                                  {"title", selected.value("title", "收件内容")},
                                  {"body", text}});
       }
-      StatusText("已独立保存到 Capsule。");
+      StatusText("已独立保存到胶囊。");
       break;
     }
     case Folder: {
@@ -3255,6 +3282,8 @@ LRESULT CALLBACK Windows::Impl::Pane::Proc(HWND hwnd, UINT message, WPARAM wp,
             static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_EXSTYLE)),
             self->dpi);
         p->ptMinTrackSize = {r.right - r.left, r.bottom - r.top};
+        // A picture at a larger scale can be larger than this screen.
+        if (self->host.fixed_dpi) p->ptMaxTrackSize = {8192, 8192};
         if (!self->mail && self->capsule_mode == 0)
           p->ptMaxTrackSize.y = r.bottom - r.top;
         return 0;
@@ -3685,6 +3714,18 @@ void Windows::Impl::Pane::BorrowedInput() {
   host.runtime.PublishPeripheralCaret(caret);
   InvalidateRect(C(Search), nullptr, TRUE);
 }
+// One of the hosts pinned on the rail. The window it is chosen in stays open.
+void Windows::Impl::OpenHost(Pane& from, ui::Host chosen) {
+  if (chosen == (from.mail ? ui::Host::kMailbox : ui::Host::kCapsule)) return;
+  if (chosen == ui::Host::kMailbox) {
+    if (const auto module = store.MailboxSelection()) Open(*module);
+  } else if (chosen == ui::Host::kCapsule) {
+    // As a window of its own: the quick strip belongs to the box being typed in.
+    if (const auto module = store.CapsuleSelection()) Open(*module, 1);
+  } else if (open_host) {
+    open_host(chosen);
+  }
+}
 void Windows::Impl::Manage(Pane& pane) {
   auto menu = CreatePopupMenu();
   const int start = pane.mail ? static_cast<int>(kMailboxFirst) : 0,
@@ -4069,6 +4110,17 @@ void Windows::SetPhoneSending(workbench::PhoneSending phones) {
   impl_->phones = std::move(phones);
   if (impl_->mailbox && impl_->mailbox->hwnd) impl_->mailbox->RenderTranscript({});
 }
+void Windows::SetHostNavigation(std::function<void(ui::Host)> open) { impl_->open_host = std::move(open); }
+void Windows::OpenHost(ui::Host chosen) {
+  if (impl_->protected_session) return;
+  if (chosen == ui::Host::kMailbox) Open(true);
+  else if (chosen == ui::Host::kCapsule) Manage(false);
+}
+void Windows::FixScale(unsigned dpi) {
+  impl_->fixed_dpi = dpi;
+  for (auto* pane : {impl_->capsule.get(), impl_->mailbox.get()})
+    if (pane && pane->hwnd) { pane->Theme(); pane->Layout(); }
+}
 void Windows::InboxChanged() {
   if (impl_->mailbox && impl_->mailbox->hwnd) impl_->mailbox->Refresh();
 }
@@ -4170,26 +4222,26 @@ bool Windows::HandleMessage(MSG* m) {
 }
 CloudSync::State Windows::CloudState() const { return impl_->cloud.Current(); }
 void Windows::ChooseCloudFolder(HWND owner) {
-  const auto folder = SelectFolder(owner, L"选择 Capsule 云端同步文件夹");
+  const auto folder = SelectFolder(owner, L"选择胶囊云端同步文件夹");
   if (folder.empty()) return;
   try {
     try {
       impl_->cloud.Choose(folder);
     } catch (const capsule_sync::Failure& failure) {
       if (failure.code != capsule_sync::Error::NotCloudManaged) throw;
-      if (MessageBoxW(owner, (Wide(failure.what()) + L"\n\n仍要使用这个文件夹吗？").c_str(), L"Capsule 云端同步",
+      if (MessageBoxW(owner, (Wide(failure.what()) + L"\n\n仍要使用这个文件夹吗？").c_str(), L"胶囊云端同步",
               MB_OKCANCEL | MB_DEFBUTTON2 | MB_ICONQUESTION) != IDOK) return;
       impl_->cloud.Choose(folder, true);
     }
   } catch (const std::exception& error) {
-    MessageBoxW(owner, Wide(error.what()).c_str(), L"Capsule 云端同步", MB_OK | MB_ICONWARNING);
+    MessageBoxW(owner, Wide(error.what()).c_str(), L"胶囊云端同步", MB_OK | MB_ICONWARNING);
   }
 }
 void Windows::StopCloudSync(HWND owner) {
-  if (MessageBoxW(owner, L"停用 Capsule 云端自动同步？\n\n这只会移除本机同步配置，不会删除本机或云端文件夹中的内容。", L"Capsule 云端同步",
+  if (MessageBoxW(owner, L"停用胶囊云端自动同步？\n\n这只会移除本机同步配置，不会删除本机或云端文件夹中的内容。", L"胶囊云端同步",
           MB_OKCANCEL | MB_ICONQUESTION) != IDOK) return;
   try { impl_->cloud.Disable(); }
-  catch (const std::exception& error) { MessageBoxW(owner, Wide(error.what()).c_str(), L"Capsule 云端同步", MB_OK | MB_ICONWARNING); }
+  catch (const std::exception& error) { MessageBoxW(owner, Wide(error.what()).c_str(), L"胶囊云端同步", MB_OK | MB_ICONWARNING); }
 }
 void Windows::SyncCloudNow() { impl_->cloud.SyncNow(); }
 MailView* Windows::MailWorkspace() const {

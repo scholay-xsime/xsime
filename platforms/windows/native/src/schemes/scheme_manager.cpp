@@ -367,7 +367,7 @@ struct Manager {
       }
       Refresh();
       Message(action == 2 ? L"已删除方案包，学习记录保留。"
-                          : L"选择已保存。请保存 Buffer 内容，从托盘退出"
+                          : L"选择已保存。请保存缓冲区内容，从托盘退出"
                             L"输入法，再打开设置或切换输入法使其生效。");
     } catch (const std::exception &e) {
       Message(Wide(e.what()));

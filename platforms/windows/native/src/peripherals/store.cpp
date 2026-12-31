@@ -424,7 +424,7 @@ Json Store::Save(Json value, std::uint64_t expected) {
       std::end(kModuleIds))
     throw std::runtime_error("未知内容模块。");
   if (module == kModuleIds[static_cast<unsigned>(Module::Mail)])
-    throw std::runtime_error("邮件不保存为 Capsule 或 Mailbox 条目。");
+    throw std::runtime_error("邮件不保存为胶囊或信箱条目。");
   if (value.value("title", "").empty() ||
       value.value("title", "").size() > 1024 ||
       value.value("body", "").size() > kTextLimit ||

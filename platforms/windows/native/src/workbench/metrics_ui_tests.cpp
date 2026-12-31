@@ -528,7 +528,7 @@ int Run(const std::filesystem::path& output) {
   // Minimum-size connector scrolling, disabled gateway and its retained client tab.
   host.OpenPage(nullptr,ui::SettingsPage::kApi,0,true);
   const auto dpi = GetDpiForWindow(host.hwnd());
-  RECT compact{0,0,MulDiv(860,dpi,96),MulDiv(600,dpi,96)};
+  RECT compact{0,0,MulDiv(764,dpi,96),MulDiv(600,dpi,96)};
   AdjustWindowRectExForDpi(&compact,WS_OVERLAPPEDWINDOW,FALSE,0,dpi);
   SetWindowPos(host.hwnd(),nullptr,0,0,compact.right-compact.left,compact.bottom-compact.top,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
   SendMessageW(GetDlgItem(host.hwnd(),6002),BM_CLICK,0,0); Pump(host);

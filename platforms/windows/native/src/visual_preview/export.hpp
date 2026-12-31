@@ -120,7 +120,7 @@ inline void ExportAccount(const std::filesystem::path& directory, IWICImagingFac
     callbacks.account.view = [&view] { return view; };
     workbench::SettingsUiHost settings(callbacks);
     settings.OpenPage(nullptr, ui::SettingsPage::kAccount, 0, false);
-    RECT outer{0, 0, MulDiv(980, dpi, 96), MulDiv(680, dpi, 96)};
+    RECT outer{0, 0, MulDiv(ui::SettingsMetrics{}.client_width_dip, dpi, 96), MulDiv(680, dpi, 96)};
     AdjustWindowRectExForDpi(&outer, WS_OVERLAPPEDWINDOW, FALSE, 0, dpi);
     RECT place{0, 0, outer.right - outer.left, outer.bottom - outer.top};
     settings.FixScale(dpi);
@@ -187,7 +187,7 @@ inline void ExportDevices(const std::filesystem::path& directory, IWICImagingFac
     callbacks.account.view = [&view = view] { return view; };
     workbench::SettingsUiHost settings(callbacks);
     settings.OpenPage(nullptr, ui::SettingsPage::kAccount, tab, false);
-    RECT outer{0, 0, MulDiv(980, dpi, 96), MulDiv(680, dpi, 96)};
+    RECT outer{0, 0, MulDiv(ui::SettingsMetrics{}.client_width_dip, dpi, 96), MulDiv(680, dpi, 96)};
     AdjustWindowRectExForDpi(&outer, WS_OVERLAPPEDWINDOW, FALSE, 0, dpi);
     settings.FixScale(dpi);
     SetWindowPos(settings.hwnd(), nullptr, 0, 0, outer.right - outer.left, outer.bottom - outer.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
@@ -301,9 +301,7 @@ inline int Export(const std::filesystem::path& directory) {
         return entries;
       };
       workbench::SettingsUiHost settings(callbacks);
-      for (const auto page : ui::kSettingsNavOrder) {
-        for (int subpage=0;subpage<ui::SettingsTabCount(page);++subpage) {
-        settings.OpenPage(nullptr, page, subpage, false);
+      const auto save = [&](const std::wstring& name) {
         RECT rect{}; GetClientRect(settings.hwnd(), &rect); Canvas canvas(rect.right, rect.bottom);
         SendMessageW(settings.hwnd(), WM_PRINTCLIENT, reinterpret_cast<WPARAM>(canvas.dc), PRF_CLIENT);
         for (HWND child = GetWindow(settings.hwnd(), GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT)) {
@@ -329,8 +327,25 @@ inline int Export(const std::filesystem::path& directory) {
           }
           RestoreDC(canvas.dc, saved);
         }
-        canvas.Save(directory / (L"settings-" + std::to_wstring(theme) + L"-" + std::to_wstring(static_cast<int>(page)) + L"-" + std::to_wstring(subpage) + L".png"), imaging.Get());
+        canvas.Save(directory / (name + L".png"), imaging.Get());
+      };
+      for (const auto page : ui::kSettingsNavOrder) {
+        for (int subpage=0;subpage<ui::SettingsTabCount(page);++subpage) {
+          settings.OpenPage(nullptr, page, subpage, false);
+          save(L"settings-" + std::to_wstring(theme) + L"-" + std::to_wstring(static_cast<int>(page)) + L"-" + std::to_wstring(subpage));
         }
+      }
+      // The rail of the host windows at the scales this computer's screen does not
+      // have, at the usual size and at the smallest the window can take.
+      if (theme < 2) for (const unsigned scale : {96U, 144U, 192U}) for (const bool smallest : {false, true}) {
+        const ui::SettingsMetrics sizes;
+        RECT outer{0, 0, MulDiv(smallest ? sizes.min_client_width_dip : sizes.client_width_dip, scale, 96),
+                   MulDiv(smallest ? sizes.min_client_height_dip : sizes.client_height_dip, scale, 96)};
+        AdjustWindowRectExForDpi(&outer, WS_OVERLAPPEDWINDOW, FALSE, 0, scale);
+        settings.FixScale(scale);
+        SetWindowPos(settings.hwnd(), nullptr, 0, 0, outer.right - outer.left, outer.bottom - outer.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        settings.OpenPage(nullptr, ui::SettingsPage::kPlugins, 4, false);
+        save(L"hosts-settings-" + std::to_wstring(theme) + L"-" + std::to_wstring(scale) + (smallest ? L"-smallest" : L""));
       }
     }
     ExportAccount(directory, imaging.Get());

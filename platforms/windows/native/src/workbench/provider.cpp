@@ -423,8 +423,8 @@ bool LoadSettings(Settings* value, std::string* error) {
         if (!occupied) { *modifiers[i] = choice; restored = true; break; }
       }
       if (!restored) {
-        Fail(error, i == 0 ? "旧 Buffer 快捷键与 Mailbox 冲突，B 键默认组合均已占用；原设置文件已保留。"
-                            : "旧发送快捷键与 Mailbox 冲突，Enter 默认组合均已占用；原设置文件已保留。");
+        Fail(error, i == 0 ? "旧缓冲区快捷键与信箱冲突，B 键默认组合均已占用；原设置文件已保留。"
+                            : "旧发送快捷键与信箱冲突，Enter 默认组合均已占用；原设置文件已保留。");
         return false;
       }
     }

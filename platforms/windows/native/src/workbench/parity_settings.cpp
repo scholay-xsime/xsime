@@ -401,7 +401,7 @@ void ParitySettings::Create(HWND parent, const Settings &settings, ConnectorUiSe
   p.Button(6056, L"复制配置");
   p.Add(6057, L"EDIT", L"", WS_TABSTOP | ES_MULTILINE | ES_READONLY | WS_VSCROLL);
   p.Button(6058, L"复制环境变量");
-  p.Label(6150, L"允许本机智能体通过 MCP / HTTP 推送内容至 Mailbox，等待确认后上屏。\n配置仅指向 127.0.0.1；预览不会读取或显示真实令牌。");
+  p.Label(6150, L"允许本机智能体通过 MCP / HTTP 推送内容至信箱，等待确认后上屏。\n配置仅指向 127.0.0.1；预览不会读取或显示真实令牌。");
   p.Label(6151, L""); p.Label(6152, L"配置预览（令牌已脱敏）");
   p.Label(6153, L""); p.Label(6154, L"");
   p.ShowGateway();

@@ -205,7 +205,7 @@ int main() {
     auto retained_overlap = global_loaded;
     std::string overlap_error;
     Check(!LoadSettings(&retained_overlap, &overlap_error) && SameSettings(retained_overlap, global_loaded) &&
-        overlap_error.find("Buffer") != std::string::npos && overlap_error.find("Mailbox") != std::string::npos,
+        overlap_error.find("缓冲区") != std::string::npos && overlap_error.find("信箱") != std::string::npos,
         "exhausted legacy defaults report the affected action and preserve the trusted configuration");
     {
       std::ifstream original(test.path());

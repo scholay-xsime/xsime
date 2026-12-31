@@ -80,56 +80,31 @@ inline void PaintSettingsShell(HDC dc, const SettingsLayout& layout,
 
   FillRectColor(dc, client, ToColorRef(p.settings_background));
 
-  FillRectColor(dc, px(layout.sidebar), ToColorRef(p.settings_background));
+  // The rail every host window shares: the four hosts pinned on top, this
+  // window's pages below. The native caption already owns the “设置” title.
+  FillHostRail(dc, px(layout.sidebar), p);
   RECT side_divider = px(layout.divider);
   side_divider.right = side_divider.left + 1;
   FillRectColor(dc, side_divider, ToColorRef(p.settings_separator));
-
-  SetBkMode(dc, TRANSPARENT);
-  HGDIOBJ old = SelectObject(dc, fonts.sidebar ? fonts.sidebar : GetStockObject(DEFAULT_GUI_FONT));
-  SetTextColor(dc, ToColorRef(p.text_muted));
-  // The native caption already owns the gear and “设置” title.
-
-  RECT extension_header = px({12, layout.nav[5].bottom + 6, 148, layout.nav[5].bottom + 28});
-  DrawTextW(dc, L"扩展", -1, &extension_header, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+  FillRectColor(dc, px(layout.rail_separator), ToColorRef(p.settings_separator));
+  for (int i = 0; i < kHostCount; ++i) {
+    HostRailState state;
+    state.selected = i == static_cast<int>(Host::kSettings);
+    state.hot = draft.hover == kSettingsHostHit + i;
+    DrawHostRailHost(dc, px(layout.hosts[static_cast<std::size_t>(i)]), dpi, p, static_cast<Host>(i), state);
+  }
+  if (layout.nav_group.height() > 0) DrawHostRailGroup(dc, px(layout.nav_group), dpi, p, L"内置扩展");
   for (int i = 0; i < kSettingsPageCount; ++i) {
     if (!SettingsPageAvailable(draft, static_cast<SettingsPage>(i))) continue;
-    const auto row = px(layout.nav[static_cast<std::size_t>(i)]);
-    const bool selected = static_cast<int>(draft.page) == i;
-    if (selected) {
-      FillRoundRect(dc, row, MulDiv(8, static_cast<int>(dpi), 96),
-                    ToColorRef(Blend(p.settings_background, p.accent, 0.16f)));
-    } else if (draft.hover == i) {
-      FillRoundRect(dc, row, MulDiv(8, static_cast<int>(dpi), 96),
-                    ToColorRef(p.surface_tertiary));
-    }
-    if (draft.keyboard_focus && draft.focus == i) {
-      HPEN focus_pen =
-          CreatePen(PS_SOLID, (std::max)(1, MulDiv(1, static_cast<int>(dpi), 96)),
-                    ToColorRef(p.accent));
-      HGDIOBJ old_pen = SelectObject(dc, focus_pen);
-      HGDIOBJ old_br = SelectObject(dc, GetStockObject(NULL_BRUSH));
-      RoundRect(dc, row.left, row.top, row.right, row.bottom,
-                MulDiv(8, static_cast<int>(dpi), 96),
-                MulDiv(8, static_cast<int>(dpi), 96));
-      SelectObject(dc, old_br);
-      SelectObject(dc, old_pen);
-      DeleteObject(focus_pen);
-    }
-    RECT icon = row;
-    icon.left += MulDiv(6, static_cast<int>(dpi), 96);
-    icon.right = icon.left + MulDiv(18, static_cast<int>(dpi), 96);
-    icon.top += (row.bottom - row.top - MulDiv(18, static_cast<int>(dpi), 96)) / 2;
-    icon.bottom = icon.top + MulDiv(18, static_cast<int>(dpi), 96);
-    DrawFluentIcon(dc, kSettingsPageIcons[i], icon,
-                  ToColorRef(selected ? p.text_primary : p.text_secondary));
-    SelectObject(dc, fonts.sidebar);
-    SetTextColor(dc, ToColorRef(selected ? p.text_primary : p.text_secondary));
-    RECT text = row;
-    text.left = icon.right + MulDiv(8, static_cast<int>(dpi), 96);
-    DrawTextW(dc, kSettingsPageTitles[i], -1, &text,
-              DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    HostRailState state;
+    state.selected = static_cast<int>(draft.page) == i;
+    state.hot = draft.hover == i;
+    state.focused = draft.keyboard_focus && draft.focus == i;
+    DrawHostRailPage(dc, px(layout.nav[static_cast<std::size_t>(i)]), dpi, p, kSettingsPageIcons[i],
+                     kSettingsPageTitles[i], state);
   }
+  SetBkMode(dc, TRANSPARENT);
+  HGDIOBJ old = SelectObject(dc, fonts.sidebar ? fonts.sidebar : GetStockObject(DEFAULT_GUI_FONT));
 
   // Subpage bar + divider
   FillRectColor(dc, px(layout.subpage_bar), ToColorRef(p.settings_background));
@@ -359,12 +334,12 @@ inline void PaintSettingsShell(HDC dc, const SettingsLayout& layout,
     SetTextColor(dc, ToColorRef(p.text_secondary));
     RECT help = px(layout.body);
     help.bottom = help.top + MulDiv(24, static_cast<int>(dpi), 96);
-    DrawTextW(dc, L"唤出 / 收起 Buffer（全局，默认 Alt+Shift+B）", -1, &help,
+    DrawTextW(dc, L"唤出 / 收起缓冲区（全局，默认 Alt+Shift+B）", -1, &help,
               DT_LEFT | DT_WORDBREAK);
     help = px({layout.body.left, layout.body.top + 64, layout.body.right, layout.body.top + 88});
-    DrawTextW(dc, L"发送内容（仅 Buffer 捕获时，默认 Alt+Shift+Enter）", -1, &help,
+    DrawTextW(dc, L"发送内容（仅缓冲区捕获时，默认 Alt+Shift+Enter）", -1, &help,
               DT_LEFT | DT_WORDBREAK);
-    const wchar_t* titles[] = {L"上一个缓冲插件（默认 Alt+Shift+↑）", L"下一个缓冲插件（默认 Alt+Shift+↓）"};
+    const wchar_t* titles[] = {L"上一个缓冲区插件（默认 Alt+Shift+↑）", L"下一个缓冲区插件（默认 Alt+Shift+↓）"};
     for (int i = 0; i < 2; ++i) {
       help = px({layout.body.left, layout.plugin_edit[i].top - 28, layout.body.right, layout.plugin_edit[i].top - 6});
       DrawTextW(dc, titles[i], -1, &help, DT_LEFT | DT_WORDBREAK);
@@ -372,7 +347,7 @@ inline void PaintSettingsShell(HDC dc, const SettingsLayout& layout,
   } else if (draft.page == SettingsPage::kBuffer && draft.subpage == 2) {
     SelectObject(dc, fonts.body);
     SetTextColor(dc, ToColorRef(p.text_secondary));
-    const wchar_t* titles[] = {L"唤出 / 关闭设置（全局）", L"唤出 / 关闭 Capsule（全局）", L"直接框选截图（全局）"};
+    const wchar_t* titles[] = {L"唤出 / 关闭设置（全局）", L"唤出 / 关闭胶囊（全局）", L"直接框选截图（全局）"};
     for (int i = 0; i < 3; ++i) {
       RECT label = px({layout.body.left, layout.global_edit[i].top - 26, layout.body.right, layout.global_edit[i].top - 3});
       DrawTextW(dc, titles[i], -1, &label, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
@@ -407,11 +382,11 @@ inline void PaintSettingsShell(HDC dc, const SettingsLayout& layout,
     SelectObject(dc, fonts.body); SetTextColor(dc, ToColorRef(p.text_secondary));
     RECT note = px({layout.body.left,layout.body.top,layout.body.right,layout.body.top+145});
     DrawTextW(dc, draft.page == SettingsPage::kCapsule
-      ? L"唤出后即可搜索和选择卡片，点击快捷栏外取消并关闭。\n双击使用卡片，复制按钮只复制并关闭。\n\n自动记录默认开启，支持文字、图片和文件；暂停期间不收录，恢复后只记录新的复制。\n\n唤出与框选截图快捷键可在 Buffer › 窗口与全局快捷键修改。录屏、取字和贴图在捕获卡片的“更多”里。"
-      : L"终端、对话、收件和邮箱在独立工作区中管理。邮箱用 IMAP 授权码收发邮件，授权码只保存在 Windows 凭据管理器。\n\nAlt+Shift+M 打开 Mailbox；窗口内“模块”可启停工作区。关闭窗口保留终端；只有“结束”或退出输入法才停止进程。", -1, &note, DT_LEFT | DT_WORDBREAK);
+      ? L"唤出后即可搜索和选择卡片，点击快捷栏外取消并关闭。\n双击使用卡片，复制按钮只复制并关闭。\n\n自动记录默认开启，支持文字、图片和文件；暂停期间不收录，恢复后只记录新的复制。\n\n唤出与框选截图快捷键可在缓冲区 › 窗口与全局快捷键修改。录屏、取字和贴图在捕获卡片的“更多”里。"
+      : L"终端、对话、收件和邮箱在独立工作区中管理。邮箱用 IMAP 授权码收发邮件，授权码只保存在 Windows 凭据管理器。\n\nAlt+Shift+M 打开信箱；窗口内“模块”可启停工作区。关闭窗口保留终端；只有“结束”或退出输入法才停止进程。", -1, &note, DT_LEFT | DT_WORDBREAK);
     if (draft.page == SettingsPage::kCapsule) {
       RECT cleanup = px({layout.body.left,layout.body.top+256,layout.body.right,layout.body.top+374});
-      DrawTextW(dc, L"自动清理\n临时历史最多 200 条、合计 1 GiB，超限优先清理较早使用的条目及无引用附件。\n新截图临时历史保留 30 天，合计最多 10 GiB。\n收藏、手动导入和正在使用的图片不会自动删除；旧版未标记来源的捕获保留。",
+      DrawTextW(dc, L"自动清理\n剪贴板历史最多 200 条、合计 1 GiB，超限优先清理较早使用的条目及无引用附件。\n新截图临时历史保留 30 天，合计最多 10 GiB。\n收藏、手动导入和正在使用的图片不会自动删除；旧版未标记来源的捕获保留。",
           -1, &cleanup, DT_LEFT | DT_WORDBREAK);
     }
   } else if (draft.page == SettingsPage::kPlugins || draft.page == SettingsPage::kTyping || draft.page == SettingsPage::kStatistics) {
@@ -428,7 +403,7 @@ inline void PaintSettingsShell(HDC dc, const SettingsLayout& layout,
     DrawTextW(dc, text.c_str(), -1, &about, DT_LEFT | DT_WORDBREAK);
     if (draft.page == SettingsPage::kAbout && draft.subpage == 0) {
       RECT note = px({layout.body.left, layout.body.top + 212, layout.body.right, layout.body.top + 302});
-      DrawTextW(dc, L"重启会结束临时任务并清空临时 Buffer；学习词库、设置与收藏保留。\n已打开应用中的输入法 DLL 需由该应用重新加载。\n重新安装请运行可信的 XSIME 安装包；此处暂不提供自动重装。", -1, &note, DT_LEFT | DT_WORDBREAK);
+      DrawTextW(dc, L"重启会结束临时任务并清空临时缓冲区；学习词库、设置与收藏保留。\n已打开应用中的输入法 DLL 需由该应用重新加载。\n重新安装请运行可信的 XSIME 安装包；此处暂不提供自动重装。", -1, &note, DT_LEFT | DT_WORDBREAK);
     }
   }
 
