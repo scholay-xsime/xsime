@@ -55,6 +55,9 @@ final class KeyButton extends Button {
         if(this.functional==functional && this.compact==compact && this.accent==accent) return;
         this.functional=functional; this.compact=compact; this.accent=accent; updateTextColors(); invalidate();
     }
+    /** A capsule that is a switch: an outline while off, filled with the accent while on or pressed. */
+    void pill(boolean value) { if(pill!=value) { pill=value; updateTextColors(); invalidate(); } }
+    private boolean pill;
     void classic(boolean value) { if(classic!=value) { classic=value; updateTextColors(); invalidate(); } }
     void flat(boolean value) { if(flat!=value) { flat=value; updateTextColors(); invalidate(); } }
     private boolean systemCaps() { return (palette.system || flat) && !classic; }
@@ -107,11 +110,11 @@ final class KeyButton extends Button {
     }
     private void updateTextColors() {
         if(palette==null) return;
-        int selectedInk=systemCaps() && !accent && !shortcut?palette.ink:palette.accentInk;
+        int selectedInk=systemCaps() && !accent && !shortcut && !pill?palette.ink:palette.accentInk;
         setTextColor(new ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},
                 new int[]{android.R.attr.state_pressed,android.R.attr.state_selected},new int[]{android.R.attr.state_pressed},
                 new int[]{android.R.attr.state_selected},new int[]{}},
-                new int[]{plain?palette.ink:(palette.ink&0xFFFFFF)|0x66000000,(!systemCaps() || accent || shortcut)?palette.pressedSelectedInk:palette.accentInk,
+                new int[]{plain?palette.ink:(palette.ink&0xFFFFFF)|0x66000000,(!systemCaps() || accent || shortcut || pill)?palette.pressedSelectedInk:palette.accentInk,
                     palette.accentInk,selectedInk,palette.ink}));
     }
     void font(int size) { setAutoSizeTextTypeUniformWithConfiguration(10,size,1,android.util.TypedValue.COMPLEX_UNIT_SP); }
@@ -188,7 +191,14 @@ final class KeyButton extends Button {
         }
         boolean pressed=isPressed(),selected=isSelected(); int alpha=isEnabled()?255:102;
         float radius=(compact?3:7.15f)*density;
-        if(shortcut) {
+        if(pill) {
+            float line=density, inset=line/2; cap.set(x+inset,y+inset,x+width-inset,y+height-inset); float round=cap.height()/2;
+            if(pressed || selected) { paint.setColor(palette.accent); paint.setAlpha(alpha); canvas.drawRoundRect(cap,round,round,paint); }
+            else {
+                paint.setColor((palette.ink&0xffffff)|0x73000000); if(!isEnabled()) paint.setAlpha(Math.round(paint.getAlpha()*0.4f));
+                paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(line); canvas.drawRoundRect(cap,round,round,paint); paint.setStyle(Paint.Style.FILL);
+            }
+        } else if(shortcut) {
             cap.set(x,y,x+width,y+height);
             paint.setColor(pressed || selected?palette.accent:(palette.ink&0xffffff)|(palette.dark?0x1a000000:0x10000000));
             if(!isEnabled()) paint.setAlpha(Math.round(paint.getAlpha()*0.4f));

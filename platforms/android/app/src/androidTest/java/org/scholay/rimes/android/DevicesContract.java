@@ -342,6 +342,37 @@ class DevicesContract extends UserAccountContract {
         press("keyboard.entry.buffer"); until("the Buffer off",() -> !selected("keyboard.entry.buffer") && key("keyboard.pet.buffer")==null);
         for(CapsuleNotes.Note note:store.load()) store.remove(note.id);
     }
+    /** The rule of the items once more with the column of tools unfolded: 收件, 剪贴板 and 笔记, Buffer on and off. It starts and ends with the Buffer off and the column folded away. */
+    private void itemsBesideTheColumn(String text,String add,String commit) throws Exception {
+        CapsuleNotes store=new CapsuleNotes(context); for(CapsuleNotes.Note old:store.load()) store.remove(old.id); String note="笔记里的一句",clip="剪贴板里的另一句",next=context.getString(R.string.insert_next),back=context.getString(R.string.backspace);
+        check(store.add(null,note,System.currentTimeMillis())==CapsuleNotes.Result.SAVED,"a note to use");
+        instrumentation.runOnMainSync(() -> context.getSystemService(android.content.ClipboardManager.class).setPrimaryClip(android.content.ClipData.newPlainText("",clip)));
+        press("keyboard.entry.buffer"); until("the Buffer",() -> selected("keyboard.entry.buffer") && key("keyboard.buffer.tool")!=null); press("keyboard.buffer.tool"); until("the column unfolded",() -> key("keyboard.tools")!=null);
+        press("keyboard.entry.capsule"); press("keyboard.capsule.item.clipboard"); until("the clipboard",() -> selected("keyboard.capsule.item.clipboard")); press(context.getString(R.string.clipboard_collect)); until("collected",() -> key("keyboard.clipboard.entry")!=null);
+        press("keyboard.entry.keyboard"); until("the keys beside the column",() -> key("keyboard.capsule")==null && key("keyboard.tools")!=null && key("q")!=null);
+        String[] names={"收件","剪贴板","笔记"},rows={"keyboard.devices.text","keyboard.clipboard.entry","keyboard.notes.entry"},texts={text,clip,note};
+        for(int i=0;i<3;i++) {
+            final int at=i; String before=written(); Work open=() -> { press(at==0?"keyboard.entry.mailbox":"keyboard.entry.capsule"); if(at>0) press(at==1?"keyboard.capsule.item.clipboard":"keyboard.capsule.item.notes"); until("the list "+names[at],() -> key(rows[at])!=null); };
+            // Buffer on, column unfolded: a tap adds to the Buffer, and the keys come back beside the column.
+            open.run(); check(key("keyboard.tools")==null && selected("keyboard.entry.buffer") && String.valueOf(key(rows[at]).getContentDescription()).startsWith(add),names[at]+": the panel has the room of the column, and a tap is said to add");
+            press(rows[at]); until(names[at]+": added to the Buffer",() -> key(rows[at])==null && key("keyboard.tools")!=null && key("q")!=null && key(next).isEnabled()); check(written().equals(before) && selected("keyboard.entry.keyboard"),names[at]+": nothing went into the app, and the column is there again");
+            for(int n=0;n<6 && key(next).isEnabled();n++) press(back); until("the Buffer is empty",() -> !key(next).isEnabled());
+            // Buffer on: the menu puts it into the app, once; the column stays.
+            open.run(); hold(rows[at]); until("the menu",() -> key("keyboard.item.menu.other")!=null && key(commit)!=null); press("keyboard.item.menu.other");
+            until(names[at]+": into the app",() -> written().equals(before+texts[at]) && key(rows[at])==null && key("keyboard.tools")!=null); SystemClock.sleep(300); check(written().equals(before+texts[at]) && !key(next).isEnabled() && selected("keyboard.entry.buffer"),names[at]+": once, and nothing in the Buffer");
+            // Buffer off: no column; a tap puts it into the app, once.
+            press("keyboard.entry.buffer"); until("the Buffer off",() -> !selected("keyboard.entry.buffer") && key("keyboard.tools")==null && key("keyboard.buffer.tool")==null);
+            open.run(); check(String.valueOf(key(rows[at]).getContentDescription()).startsWith(commit),names[at]+": without the Buffer a tap is said to go into the app"); press(rows[at]);
+            until(names[at]+": into the app",() -> written().equals(before+texts[at]+texts[at]) && key(rows[at])==null); SystemClock.sleep(300); check(written().equals(before+texts[at]+texts[at]) && !selected("keyboard.entry.buffer") && key("keyboard.tools")==null,names[at]+": once, the Buffer stays off, and no column comes");
+            // Buffer off: the menu turns the Buffer on, and the column is unfolded as it was left.
+            open.run(); hold(rows[at]); until("the menu",() -> key("keyboard.item.menu.other")!=null && key(add)!=null); press("keyboard.item.menu.other");
+            until(names[at]+": the Buffer on, with the column",() -> selected("keyboard.entry.buffer") && key(rows[at])==null && key("keyboard.tools")!=null && key("q")!=null && key(next).isEnabled()); check(written().equals(before+texts[at]+texts[at]),names[at]+": and nothing more went into the app");
+            for(int n=0;n<6 && key(next).isEnabled();n++) press(back); until("the Buffer is empty",() -> !key(next).isEnabled());
+        }
+        press("keyboard.entry.capsule"); press("keyboard.capsule.item.clipboard"); until("the clipboard",() -> key("keyboard.clipboard.entry")!=null); press(context.getString(R.string.clipboard_delete)); until("deleted",() -> key("keyboard.clipboard.entry")==null);
+        press("keyboard.entry.keyboard"); until("the keys",() -> key("keyboard.tools")!=null && key("q")!=null); press("keyboard.tools.item.collapse"); until("folded away",() -> key("keyboard.tools")==null);
+        press("keyboard.entry.buffer"); until("the Buffer off",() -> !selected("keyboard.entry.buffer")); for(CapsuleNotes.Note left:store.load()) store.remove(left.id);
+    }
     boolean hasKeyboardTests() { return Build.VERSION.SDK_INT>=29; }
     private void keyboard() throws Exception {
         if(!hasKeyboardTests()) return;
@@ -368,6 +399,17 @@ class DevicesContract extends UserAccountContract {
             for(String letter:new String[]{"q","p","m"}) check(touched(letter),"the finger finds "+letter+" beside the column");
             until("letters are being written",() -> key("keyboard.entries")==null); press(context.getString(R.string.backspace)); press(context.getString(R.string.backspace)); press(context.getString(R.string.backspace));
             until("the letters are gone",() -> key("keyboard.entries")!=null && selected("keyboard.entry.buffer"));
+            // The other layouts beside the column: numbers, symbols, nine keys, chord keys.
+            press("数字与字母"); until("the numbers",() -> key("q")==null && key("1")!=null && key("keyboard.tools")!=null); picture("16-keyboard-buffer-numbers"); check(touched("1"),"the finger finds 1 beside the column");
+            until("a digit in the Buffer",() -> key(context.getString(R.string.insert_next)).isEnabled()); press(context.getString(R.string.backspace)); until("gone again",() -> !key(context.getString(R.string.insert_next)).isEnabled());
+            press("符号页"); until("the symbols",() -> key("keyboard.tools")!=null); SystemClock.sleep(300); picture("16-keyboard-buffer-symbols");
+            press("数字与字母"); until("the letters",() -> key("q")!=null);
+            KeyboardSettings layouts=new KeyboardSettings(context); String layoutBefore=layouts.snapshot().layout;
+            try {
+                instrumentation.runOnMainSync(() -> layouts.setLayout("nineKey")); until("nine keys",() -> key("q")==null && key("keyboard.tools")!=null && key("数字与字母")!=null); SystemClock.sleep(300); picture("16-keyboard-buffer-nine");
+                instrumentation.runOnMainSync(() -> layouts.setLayout("orthogonal")); SystemClock.sleep(800); until("the chord keys",() -> key("q")==null && key("keyboard.tools")!=null && key("keyboard.entries")!=null); SystemClock.sleep(300); picture("16-keyboard-buffer-chord");
+            } finally { instrumentation.runOnMainSync(() -> layouts.setLayout(layoutBefore)); }
+            until("the letters again",() -> key("q")!=null && key("keyboard.tools")!=null && selected("keyboard.tools.item."));
             press("缓冲区插件：翻译"); until("the tool in use",() -> selected("keyboard.tools.item.translate") && !selected("keyboard.tools.item.") && key("keyboard.tools")!=null); picture("16-keyboard-buffer-tool");
             press("keyboard.entry.buffer"); until("the Buffer off",() -> !selected("keyboard.entry.buffer") && selected("keyboard.entry.keyboard") && key("keyboard.tools")==null && key("q").getWidth()==full);
             press("keyboard.entry.buffer"); until("the tool is remembered",() -> selected("keyboard.entry.buffer") && selected("keyboard.tools.item.translate"));
@@ -421,6 +463,7 @@ class DevicesContract extends UserAccountContract {
             press("keyboard.entry.capsule"); until("the entry",() -> key("keyboard.clipboard.entry")!=null); press(context.getString(R.string.clipboard_delete)); until("deleted",() -> key("keyboard.clipboard.entry")==null);
             press("keyboard.entry.keyboard"); until("the keys",() -> key("keyboard.capsule")==null && key("q")!=null); press("keyboard.entry.buffer"); until("the Buffer off",() -> !selected("keyboard.entry.buffer"));
             notesInTheKeyboard(text,add,commit);
+            itemsBesideTheColumn(text,add,commit);
             instrumentation.runOnMainSync(() -> context.getSystemService(android.content.ClipboardManager.class).clearPrimaryClip());
             // The service hangs. Every key goes on.
             CountDownLatch hold=new CountDownLatch(1); site.hold=hold; account.refreshDevices(); SystemClock.sleep(200); openInbox(); check(EngineWorker.QUEUE.submit(() -> true).get(2,TimeUnit.SECONDS),"typing goes on while the service does not answer"); press("keyboard.devices.close"); hold.countDown(); site.hold=null;

@@ -168,7 +168,9 @@ With nothing being composed, the candidate row holds a switch and a selector. Wh
 user composes, candidates take the row as before, with the pet at its left and the mark
 of the Buffer at its right.
 
-- **缓冲区** (Buffer) at the left is a switch, filled while the Buffer is on. The Buffer
+- **缓冲区** (Buffer) at the left is a switch, drawn as a capsule: an outline while the Buffer
+  is off, filled while it is on and then showing the picture of the tool in use. A thin divider
+  stands between it and the places. The Buffer
   is a layer above the lower area and not a place: a tap turns it on or off and changes
   nothing below; a hold turns it on and opens the Buffer's and its plug-ins' settings.
   The mark of the Buffer beside the candidates toggles the same layer.

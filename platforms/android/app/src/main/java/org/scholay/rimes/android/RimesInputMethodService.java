@@ -1764,7 +1764,7 @@ public final class RimesInputMethodService extends InputMethodService {
         boolean following=associationsShown() && idle && !panelOpen; if(following) idle=false;
         boolean usable=!privateField && !directOnly;
         entries.setVisibility(idle?View.VISIBLE:View.GONE);
-        entries.render(theme,selectedEntry(),buffer.isEnabled(),bufferButton.isEnabled(),usable && !busyVisible() && pluginSelectableWhenIdle(),usable && devices().offersInbox()?devices().account().inbox().unread():0);
+        entries.render(theme,selectedEntry(),buffer.isEnabled(),activePlugin==null?null:PluginShortcutBar.icon(activePlugin),bufferButton.isEnabled(),usable && !busyVisible() && pluginSelectableWhenIdle(),usable && devices().offersInbox()?devices().account().inbox().unread():0);
         // While candidates have the row it is as it was: the pet, and the mark of the Buffer.
         layoutButton.setVisibility(idle || buffer.isEnabled()?View.GONE:View.VISIBLE); bufferButton.setVisibility(idle?View.GONE:View.VISIBLE);
         candidateScroll.setVisibility(!matrixExpanded && heldPreview==null && !idle?View.VISIBLE:View.GONE); chordReadout.setVisibility(heldPreview==null?View.GONE:View.VISIBLE);

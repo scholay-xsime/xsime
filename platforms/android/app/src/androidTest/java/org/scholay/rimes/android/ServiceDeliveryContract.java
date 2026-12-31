@@ -600,6 +600,28 @@ final class ServiceDeliveryContract {
                 check(a.getLeft()>q.getLeft() && a.getLeft()<q.getRight() && a.getTop()>=q.getBottom()-1,"at "+dp+" dp the second row keeps its offset");
                 check(q.getWidth()>=Math.round(26*density),"at "+dp+" dp a letter is still "+q.getWidth()/density+" dp wide");
             }
+            // The other layouts have the same room beside the column: numbers, symbols, nine keys, and the chord keys.
+            View chords=(View)get(service,"chords"),footer=(View)get(service,"chordFooter");
+            for(String mode:new String[]{"numbers","symbols","nineKey","orthogonal","splitOrthogonal","qwerty"}) {
+                boolean chord=mode.contains("rthogonal"); set(service,"numeric",mode.equals("numbers") || mode.equals("symbols")); set(service,"symbols",mode.equals("symbols"));
+                set(service,"layout",mode.equals("numbers") || mode.equals("symbols")?"qwerty":mode); invoke(service,"rebuildKeys",new Class<?>[0]); invoke(service,"render",new Class<?>[0]);
+                for(int dp:new int[]{393,360,320}) {
+                    int width=Math.round(dp*density); layout(root,width); View surface=chord?chords:keys; String where=mode+" at "+dp+" dp: ";
+                    check(shown(tools) && shown(surface) && shown(chord?keys:chords)==false && tools.getLeft()==0 && tools.getHeight()==container.getHeight(),where+"the column stands beside this layout too, as high as it");
+                    check(surface.getLeft()==tools.getWidth()+Math.round(2*density) && surface.getLeft()+surface.getWidth()==container.getWidth() && surface.getHeight()==container.getHeight(),where+"the keys begin beside the column and end where they ended");
+                    if(chord) { check(shown(footer) && footer.getLeft()==container.getLeft() && footer.getWidth()==container.getWidth(),where+"the row under the chord keys keeps the whole width"); continue; }
+                    check(!shown(footer),where+"no chord row under ordinary keys");
+                    java.util.List<View> cells=new java.util.ArrayList<>(); for(int i=0;i<keys.getChildCount();i++) if(keys.getChildAt(i).getVisibility()==View.VISIBLE) cells.add(keys.getChildAt(i));
+                    int least=Integer.MAX_VALUE,most=0,narrow=Integer.MAX_VALUE; boolean inside=true,apart=true;
+                    for(View cell:cells) {
+                        least=Math.min(least,cell.getLeft()); most=Math.max(most,cell.getRight()); narrow=Math.min(narrow,cell.getWidth()); inside&=cell.getLeft()>=0 && cell.getRight()<=keys.getWidth()+1 && cell.getTop()>=0 && cell.getBottom()<=keys.getHeight()+1;
+                        for(View other:cells) if(other!=cell && other.getTop()<cell.getBottom()-1 && cell.getTop()<other.getBottom()-1 && other.getLeft()<cell.getRight()-1 && cell.getLeft()<other.getRight()-1) apart=false;
+                    }
+                    check(cells.size()>=12 && inside && apart,where+"every key lies inside the narrower area, and none over another");
+                    check(least<=Math.round(2*density) && most>=keys.getWidth()-Math.round(2*density),where+"the rows use the whole width that is left");
+                    check(narrow>=Math.round(22*density),where+"the narrowest key is still "+narrow/density+" dp wide");
+                }
+            }
             keyNamed(keys,"p").performClick();
             });
             engineIdle(instrumentation);

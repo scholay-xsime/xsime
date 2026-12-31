@@ -35,12 +35,12 @@ final class KeyboardEntriesContract {
         String[] ids={"buffer","keyboard","capsule","mailbox"}; int[] titles={R.string.entry_buffer,R.string.entry_keyboard,R.string.entry_capsule,R.string.entry_mailbox};
         KeyboardEntryBar.Entry[] order={KeyboardEntryBar.Entry.BUFFER,KeyboardEntryBar.Entry.KEYBOARD,KeyboardEntryBar.Entry.CAPSULE,KeyboardEntryBar.Entry.MAILBOX};
         // The switch of the Buffer, and apart from it one track with the three places.
-        check(bar.getChildCount()==2 && bar.getChildAt(0)==bar.button(KeyboardEntryBar.Entry.BUFFER) && "keyboard.entries.places".equals(bar.getChildAt(1).getTag()) && ((ViewGroup)bar.getChildAt(1)).getChildCount()==3,"the switch of the Buffer, then the three places in one track");
+        check(bar.getChildCount()==3 && bar.getChildAt(0)==bar.button(KeyboardEntryBar.Entry.BUFFER) && "keyboard.entries.divider".equals(bar.findViewWithTag("keyboard.entries.divider").getTag()) && bar.getChildAt(2)==bar.findViewWithTag("keyboard.entries.places") && ((ViewGroup)bar.getChildAt(2)).getChildCount()==3,"the switch of the Buffer, a divider, then the three places in one track");
         // 352 dp is a 360 dp phone, 310 dp one of 320 dp: every name stays whole.
         for(int wide:new int[]{352,310}) {
             int width=Math.round(wide*density); FrameLayout parent=fixture(context,bar,width,height);
             for(KeyboardTheme theme:new KeyboardTheme[]{KeyboardTheme.ALL[0],KeyboardTheme.ALL[KeyboardTheme.ALL.length-1]}) for(KeyboardEntryBar.Entry place:KeyboardEntryBar.Entry.PLACES) for(boolean buffer:new boolean[]{false,true}) {
-                bar.render(theme,place,buffer,true,true,0); layout(parent,width,height); int on=0,left=-1; View track=bar.getChildAt(1);
+                bar.render(theme,place,buffer,null,true,true,0); layout(parent,width,height); int on=0,left=-1; View track=bar.getChildAt(2);
                 for(int i=0;i<4;i++) {
                     KeyButton key=bar.button(order[i]); int x=i==0?key.getLeft():track.getLeft()+key.getLeft();
                     check(("keyboard.entry."+ids[i]).equals(key.getTag()) && context.getString(titles[i]).contentEquals(key.getText()),"entry "+i+" is "+ids[i]+", in the agreed order");
@@ -51,45 +51,65 @@ final class KeyboardEntriesContract {
                 }
                 check(on==1 && bar.button(KeyboardEntryBar.Entry.BUFFER).isSelected()==buffer,"exactly one place is selected, and the switch says whether the Buffer is on");
                 check(track.getLeft()-bar.button(KeyboardEntryBar.Entry.BUFFER).getRight()>=Math.round(8*density),"the switch stands apart from the places");
+                View line=bar.findViewWithTag("keyboard.entries.divider"); check(line.getWidth()>=1 && line.getWidth()<=Math.round(1.5f*density) && line.getLeft()>bar.button(KeyboardEntryBar.Entry.BUFFER).getRight() && line.getRight()<track.getLeft() && line.getHeight()<height,"a thin divider stands between the switch and the places");
+                if(wide==352) check(capsule(parent,width,height,bar.button(KeyboardEntryBar.Entry.BUFFER),buffer,theme.palette(context)),"the switch is a capsule: an outline while off, filled while on");
                 String said=String.valueOf(bar.button(KeyboardEntryBar.Entry.BUFFER).getContentDescription());
                 check(said.endsWith(context.getString(buffer?R.string.entry_buffer_on:R.string.entry_buffer_off)),"TalkBack hears whether the Buffer is on");
                 if(wide==352) {
                     check(differs(parent,width,height,bar,theme,place,buffer,bar.button(place),place==KeyboardEntryBar.Entry.KEYBOARD?KeyboardEntryBar.Entry.CAPSULE:KeyboardEntryBar.Entry.KEYBOARD,buffer),"the selected place is painted differently");
                     check(differs(parent,width,height,bar,theme,place,buffer,bar.button(KeyboardEntryBar.Entry.BUFFER),place,!buffer),"the switch is painted differently on and off");
-                    check(!differs(parent,width,height,bar,theme,place,buffer,bar.getChildAt(1),place,!buffer),"the switch changes nothing in the places");
+                    check(!differs(parent,width,height,bar,theme,place,buffer,bar.getChildAt(2),place,!buffer),"the switch changes nothing in the places");
                 }
             }
             parent.removeAllViews();
         }
-        try { bar.render(KeyboardTheme.ALL[0],KeyboardEntryBar.Entry.BUFFER,true,true,true,0); check(false,"the Buffer is not a place"); } catch(IllegalArgumentException expected) { check(true,"the Buffer is not a place"); }
+        // On, the switch shows the tool in use; off, and for the plain Buffer, its own picture.
+        { int width=Math.round(352*density); FrameLayout parent=fixture(context,bar,width,height); KeyboardTheme theme=KeyboardTheme.ALL[0]; View key=bar.button(KeyboardEntryBar.Entry.BUFFER);
+          bar.render(theme,KeyboardEntryBar.Entry.KEYBOARD,true,null,true,true,0); layout(parent,width,height); Bitmap plain=picture(parent,width,height);
+          bar.render(theme,KeyboardEntryBar.Entry.KEYBOARD,true,KeyboardIcon.TRANSLATE,true,true,0); layout(parent,width,height); Bitmap tool=picture(parent,width,height);
+          int changed=0,outside=0; for(int y=0;y<height;y++) for(int x=0;x<width;x++) if(plain.getPixel(x,y)!=tool.getPixel(x,y)) { changed++; if(x>=key.getRight()) outside++; }
+          check(changed>0 && outside==0,"the switch shows the tool in use, and nothing else changes for it"); plain.recycle();
+          bar.render(theme,KeyboardEntryBar.Entry.KEYBOARD,false,KeyboardIcon.TRANSLATE,true,true,0); layout(parent,width,height); Bitmap offTool=picture(parent,width,height);
+          bar.render(theme,KeyboardEntryBar.Entry.KEYBOARD,false,null,true,true,0); layout(parent,width,height); Bitmap off=picture(parent,width,height);
+          check(off.sameAs(offTool),"switched off it shows the Buffer's own picture whatever the tool"); tool.recycle(); off.recycle(); offTool.recycle(); parent.removeAllViews(); }
+        try { bar.render(KeyboardTheme.ALL[0],KeyboardEntryBar.Entry.BUFFER,true,null,true,true,0); check(false,"the Buffer is not a place"); } catch(IllegalArgumentException expected) { check(true,"the Buffer is not a place"); }
         int width=Math.round(352*density); FrameLayout parent=fixture(context,bar,width,height);
         // Tap and hold are told to the service, once each.
-        bar.render(KeyboardTheme.ALL[0],KeyboardEntryBar.Entry.KEYBOARD,false,true,true,0);
+        bar.render(KeyboardTheme.ALL[0],KeyboardEntryBar.Entry.KEYBOARD,false,null,true,true,0);
         for(int i=0;i<4;i++) { bar.button(order[i]).performClick(); bar.button(order[i]).performLongClick(); }
         check(taps.equals(java.util.Arrays.asList(ids)) && holds.equals(java.util.Arrays.asList(ids)),"each entry reports its tap and its hold");
         // A field without a Buffer: only 键盘 answers.
-        bar.render(KeyboardTheme.ALL[0],KeyboardEntryBar.Entry.KEYBOARD,false,false,false,0); taps.clear(); holds.clear();
+        bar.render(KeyboardTheme.ALL[0],KeyboardEntryBar.Entry.KEYBOARD,false,null,false,false,0); taps.clear(); holds.clear();
         for(int i=0;i<4;i++) { check(bar.button(order[i]).isEnabled()==(i==1),"a private field leaves only 键盘"); bar.button(order[i]).performClick(); bar.button(order[i]).performLongClick(); }
         check(taps.equals(java.util.Collections.singletonList("keyboard")) && holds.equals(java.util.Collections.singletonList("keyboard")),"a disabled entry does nothing");
         // The Buffer may be denied while the panels are not, and the other way round.
-        bar.render(KeyboardTheme.ALL[0],KeyboardEntryBar.Entry.KEYBOARD,false,true,false,0);
+        bar.render(KeyboardTheme.ALL[0],KeyboardEntryBar.Entry.KEYBOARD,false,null,true,false,0);
         check(bar.button(KeyboardEntryBar.Entry.BUFFER).isEnabled() && !bar.button(KeyboardEntryBar.Entry.CAPSULE).isEnabled() && !bar.button(KeyboardEntryBar.Entry.MAILBOX).isEnabled(),"胶囊 and 信箱 wait while the Buffer may open");
         // Unread texts: a dot, and words for TalkBack.
-        KeyButton mailbox=bar.button(KeyboardEntryBar.Entry.MAILBOX); String name=context.getString(R.string.entry_mailbox); int from=bar.getChildAt(1).getLeft()+mailbox.getLeft();
-        bar.render(KeyboardTheme.ALL[0],KeyboardEntryBar.Entry.KEYBOARD,false,true,true,0); layout(parent,width,height); Bitmap quiet=picture(parent,width,height);
-        bar.render(KeyboardTheme.ALL[0],KeyboardEntryBar.Entry.KEYBOARD,false,true,true,3); layout(parent,width,height); Bitmap marked=picture(parent,width,height);
+        KeyButton mailbox=bar.button(KeyboardEntryBar.Entry.MAILBOX); String name=context.getString(R.string.entry_mailbox); int from=bar.getChildAt(2).getLeft()+mailbox.getLeft();
+        bar.render(KeyboardTheme.ALL[0],KeyboardEntryBar.Entry.KEYBOARD,false,null,true,true,0); layout(parent,width,height); Bitmap quiet=picture(parent,width,height);
+        bar.render(KeyboardTheme.ALL[0],KeyboardEntryBar.Entry.KEYBOARD,false,null,true,true,3); layout(parent,width,height); Bitmap marked=picture(parent,width,height);
         check(context.getString(R.string.entry_mailbox_unread,name,3).contentEquals(mailbox.getContentDescription()),"unread texts are counted for TalkBack");
         int changed=0,outside=0; for(int y=0;y<height;y++) for(int x=0;x<width;x++) if(quiet.getPixel(x,y)!=marked.getPixel(x,y)) { changed++; if(x<from || y>height/2) outside++; }
         check(changed>0 && outside==0,"the dot is drawn in the corner of 信箱 and nowhere else"); quiet.recycle(); marked.recycle();
-        bar.render(KeyboardTheme.ALL[0],KeyboardEntryBar.Entry.KEYBOARD,false,true,true,0); check(name.contentEquals(mailbox.getContentDescription()),"read texts take the dot away");
+        bar.render(KeyboardTheme.ALL[0],KeyboardEntryBar.Entry.KEYBOARD,false,null,true,true,0); check(name.contentEquals(mailbox.getContentDescription()),"read texts take the dot away");
+    }
+    /** The corners of a capsule are empty, its inside is filled only while on, and off it has a line at its edge. */
+    private boolean capsule(FrameLayout parent,int width,int height,View button,boolean on,KeyboardTheme.Palette palette) {
+        Bitmap now=picture(parent,width,height); int left=button.getLeft(),top=button.getTop(),right=button.getRight()-1,bottom=button.getBottom()-1,middle=(top+bottom)/2;
+        int corner=now.getPixel(left+1,top+1),inside=now.getPixel(left+button.getHeight()/2,top+Math.round(4*parent.getResources().getDisplayMetrics().density)),edge=now.getPixel(left,middle)|now.getPixel(left+1,middle)|now.getPixel(left+2,middle)|now.getPixel(left+3,middle),other=now.getPixel(right-1,bottom-1);
+        // Inside, away from the icon and the name: the fill while on, nothing while off.
+        // The fixture has no background: what is not drawn stays empty.
+        boolean round=corner==0 && other==0,filled=inside!=0,line=edge!=0;
+        now.recycle(); return round && line && filled==on;
     }
     /** Whether the pixels of one part of the row change between two states of it. The row is left in the first. */
     private boolean differs(FrameLayout parent,int width,int height,KeyboardEntryBar bar,KeyboardTheme theme,KeyboardEntryBar.Entry place,boolean buffer,View part,KeyboardEntryBar.Entry otherPlace,boolean otherBuffer) {
         Bitmap now=picture(parent,width,height);
-        bar.render(theme,otherPlace,otherBuffer,true,true,0); layout(parent,width,height); Bitmap then=picture(parent,width,height);
+        bar.render(theme,otherPlace,otherBuffer,null,true,true,0); layout(parent,width,height); Bitmap then=picture(parent,width,height);
         int[] at=new int[2]; int x0=part.getLeft(),y0=part.getTop(); for(View up=(View)part.getParent();up!=bar && up!=null;up=(View)up.getParent()) { x0+=up.getLeft(); y0+=up.getTop(); }
         int changed=0; for(int y=y0;y<y0+part.getHeight();y++) for(int x=x0;x<x0+part.getWidth();x++) if(now.getPixel(x,y)!=then.getPixel(x,y)) changed++;
-        now.recycle(); then.recycle(); bar.render(theme,place,buffer,true,true,0); layout(parent,width,height); return changed>0;
+        now.recycle(); then.recycle(); bar.render(theme,place,buffer,null,true,true,0); layout(parent,width,height); return changed>0;
     }
     private void ribbon(Context context) {
         float density=context.getResources().getDisplayMetrics().density; List<String> chosen=new ArrayList<>();
