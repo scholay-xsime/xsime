@@ -1977,23 +1977,36 @@ final class KeyboardViewController: UIInputViewController {
         // first attachment, rotation and presentations that only change the height.
         updateHeight()
     }
+    #if KEYBOARD_LAYOUT_TESTS
+    /// Passes over the whole keyboard. A layout that asks for itself again never stops counting.
+    private(set) var developmentLayoutPasses = 0
+    #endif
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        #if KEYBOARD_LAYOUT_TESTS
+        developmentLayoutPasses += 1
+        #endif
         let rows = layoutRows(width: view.bounds.width)
         // Apple's standard keys end about 2 pt lower than a flat 5 pt inset puts ours (3x measurements).
         var y = view.bounds.height - (surface.usesStandardLayout ? 3 : 5)
         // Measured from Apple's portrait keyboard: keys sit 6.5 pt from each side.
         let scale = max(1, traitCollection.displayScale)
         let keyMargin: CGFloat = view.bounds.width > 600 ? 5 : (6.5 * scale).rounded(.up) / scale
+        // The rows keep their heights, so the keyboard keeps its own: with the Buffer on one line, the rows
+        // between it and the keys move up by the line it gave up, and the panel takes that room.
+        // Each view gets its frame once in a pass. A frame set and then corrected is two changes of size,
+        // and each asks for another pass: in a host that never ends, and the system ends the keyboard.
+        let compact = compactBuffer, lift = compact ? topUnit + Self.topGap : 0
         for (item, rowHeight) in rows.reversed() {
             let margin = item === surface ? keyMargin : 5
-            y -= rowHeight; item.frame = CGRect(x: margin, y: y, width: max(0, view.bounds.width - 2 * margin), height: rowHeight); y -= item === bottom && compactTypingKeys ? 1 : 4
-        }
-        let compact = compactBuffer, lift = compact ? topUnit + Self.topGap : 0
-        if compact {
-            // The rows keep their heights, so the keyboard does not: the Buffer gives up a line and what is under it moves up.
-            bufferPanel.frame.size.height = topUnit
-            for (item, _) in rows where item !== bufferPanel && item !== surface && item !== bottom { item.frame.origin.y -= lift }
+            y -= rowHeight
+            var frame = CGRect(x: margin, y: y, width: max(0, view.bounds.width - 2 * margin), height: rowHeight)
+            if compact {
+                if item === bufferPanel { frame.size.height = topUnit }
+                else if item !== surface && item !== bottom { frame.origin.y -= lift }
+            }
+            item.frame = frame
+            y -= item === bottom && compactTypingKeys ? 1 : 4
         }
         // The prompt floats over the middle of the keys; it owns no row.
         let promptWidth = view.bounds.width - 40
@@ -2010,22 +2023,17 @@ final class KeyboardViewController: UIInputViewController {
             // Send above the settings key. AI plugins put Run beside it.
             statusLight.frame = CGRect(x: 0, y: 0, width: unit, height: unit)
             insertionSlot.frame = CGRect(x: width - unit, y: 0, width: unit, height: unit)
-            toolButton.frame = CGRect(x: 0, y: side, width: unit, height: unit)
-            settingsButton.frame = CGRect(x: width - unit, y: side, width: unit, height: unit)
+            // With a panel over the keys the Buffer is one line: [tool] [input] [Run] [settings] [Send].
+            toolButton.frame = CGRect(x: 0, y: compact ? 0 : side, width: unit, height: unit)
+            settingsButton.frame = compact ? CGRect(x: width - unit - side, y: 0, width: unit, height: unit) : CGRect(x: width - unit, y: side, width: unit, height: unit)
             runButton.frame = settingsButton.frame.offsetBy(dx: -side, dy: 0)
             let runWidth: CGFloat = runButton.isHidden ? 0 : side
             let bottomLine = CGRect(x: side, y: side, width: max(0, width - 2 * side - runWidth), height: unit)
             // Default sends what you type, so the input line sits beside Send and the typing
             // readout drops below it. Plugins send their output, which stays on top.
-            if isDefaultBuffer { source.frame = topLine; result.frame = bottomLine } else { result.frame = topLine; source.frame = bottomLine }
             result.isHidden = compact
-            if compact {
-                // One line: [tool] [input] [Run] [settings] [Send].
-                toolButton.frame = CGRect(x: 0, y: 0, width: unit, height: unit)
-                settingsButton.frame = insertionSlot.frame.offsetBy(dx: -side, dy: 0)
-                runButton.frame = settingsButton.frame.offsetBy(dx: -side, dy: 0)
-                source.frame = CGRect(x: side, y: 0, width: max(0, width - 3 * side - runWidth), height: unit)
-            }
+            if compact { source.frame = CGRect(x: side, y: 0, width: max(0, width - 3 * side - runWidth), height: unit) }
+            else if isDefaultBuffer { source.frame = topLine; result.frame = bottomLine } else { result.frame = topLine; source.frame = bottomLine }
             typingStats.frame = CGRect(x: 8, y: 0, width: max(0, result.bounds.width - 16), height: unit)
             aiMark.frame = compact ? .zero : CGRect(x: result.frame.maxX - aiMark.reservedWidth, y: result.frame.minY, width: aiMark.reservedWidth, height: unit)
             // The hold line lives on the input box alone, clipped to its rounded corners.
@@ -2046,8 +2054,9 @@ final class KeyboardViewController: UIInputViewController {
         fitCornerKeys(topRow: rows.first?.0)
         // Settings cover the keys only, so the Buffer lines stay visible while choosing.
         let panelHeight = panel.bounds.height
-        panel.frame = (bottom.isHidden ? surface.frame : surface.frame.union(bottom.frame)).insetBy(dx: -5, dy: 0)
-        panel.frame.origin.y -= lift; panel.frame.size.height += lift
+        var cover = (bottom.isHidden ? surface.frame : surface.frame.union(bottom.frame)).insetBy(dx: -5, dy: 0)
+        cover.origin.y -= lift; cover.size.height += lift
+        panel.frame = cover
         // What a panel shows is cut to its height.
         if panelOpen, panel.bounds.height != panelHeight { renderPanel() }
         for extra in extraPanels { extra.frame = bottom.isHidden ? surface.frame : surface.frame.union(bottom.frame) }

@@ -230,6 +230,37 @@ import XCTest
         XCTAssertEqual(try XCTUnwrap(controller.developmentPanel).frame.minY, keys.minY, accuracy: 0.5)
     }
 
+    /// On a phone the system ended the keyboard when 胶囊 opened. A pass over the keyboard gave the panel one
+    /// frame and then corrected it; in a host each such change of size asks for the next pass, the passes
+    /// never end, and the keyboard never answers the host again. A window in a test stops by itself, so
+    /// this counts what must not happen at all: a keyboard at rest, laid out again, moves and resizes nothing.
+    func testLayingOutAKeyboardAtRestChangesNoFrame() throws {
+        for start in ["typing", "buffer", "tool"] {
+            for entry in [KeyboardEntry.capsule, .mailbox, .keyboard] {
+                let (window, controller) = host(); defer { window.isHidden = true }
+                if start != "typing" { controller.developmentBuffer(start == "tool" ? "草稿" : "", plugin: start == "tool"); window.layoutIfNeeded() }
+                entry == .keyboard ? controller.developmentEntries.onHold?(.keyboard) : controller.developmentEntries.button(entry).sendActions(for: .touchUpInside)
+                window.layoutIfNeeded(); controller.view.layoutIfNeeded()
+                let panel = try XCTUnwrap(controller.developmentPanel, "\(start) \(entry)")
+                let v = controller.layoutViews, controls = controller.developmentPluginControls
+                let watched: [(String, UIView)] = [("panel", panel), ("buffer", v.buffer), ("input", v.source), ("output", v.result), ("keys", v.keys),
+                    ("row", try XCTUnwrap(controller.developmentEntries.superview)), ("tool", controls.tool), ("settings", controls.settings), ("run", controls.run)]
+                var changes: [String] = []
+                let observers = watched.flatMap { name, view in
+                    [view.layer.observe(\.bounds, options: [.old, .new]) { _, change in if change.oldValue != change.newValue { changes.append("\(name) size") } },
+                     view.layer.observe(\.position, options: [.old, .new]) { _, change in if change.oldValue != change.newValue { changes.append("\(name) place") } }]
+                }
+                for _ in 0..<2 {
+                    let before = controller.developmentLayoutPasses
+                    controller.view.setNeedsLayout(); controller.view.layoutIfNeeded()
+                    XCTAssertGreaterThan(controller.developmentLayoutPasses, before)
+                }
+                observers.forEach { $0.invalidate() }
+                XCTAssertEqual(changes, [], "\(start) \(entry)")
+            }
+        }
+    }
+
     func testWhatIsSelectedLooksTheSameOnEntriesRibbonAndChips() throws {
         let (window, controller) = host(); defer { window.isHidden = true }
         let entry = controller.developmentEntries.button(.keyboard)
