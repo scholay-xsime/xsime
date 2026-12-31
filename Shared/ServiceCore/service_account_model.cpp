@@ -97,8 +97,8 @@ std::string Kept(const std::string& address) {
 } // namespace
 
 ServiceAccountModel::ServiceAccountModel(std::shared_ptr<ServiceAccount> account, std::string address, std::string device_name, Listener listener, WallClock now,
-                                         std::string official)
-    : account_(std::move(account)), device_name_(std::move(device_name)), official_(Kept(official)), listener_(std::move(listener)), now_(std::move(now)) {
+                                         std::string official, service_address::PlainHttp plain)
+    : account_(std::move(account)), device_name_(std::move(device_name)), official_(Kept(official)), plain_(plain), listener_(std::move(listener)), now_(std::move(now)) {
     state_.address = Kept(address);
     state_.is_official = state_.address == official_;
 }
@@ -449,7 +449,7 @@ bool ServiceAccountModel::UseServer(const std::string& text) {
     const Visits::Visit visit(visits_);
     std::string next;
     try {
-        next = Trimmed(text).empty() ? official_ : service_address::Normalize(text);
+        next = Trimmed(text).empty() ? official_ : service_address::Normalize(text, plain_);
     } catch (const ServiceError& refusal) {
         Change([&](ServiceAccountState& state) {
             if (!state.busy) state.error = refusal;

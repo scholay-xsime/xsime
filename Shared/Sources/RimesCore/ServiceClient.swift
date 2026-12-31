@@ -33,6 +33,8 @@ public struct ServiceError: Error, Equatable {
     }
 
     public static let invalidAddress = ServiceError(status: 0, code: "invalid_address", message: "The service address must be an HTTPS address, or an address on this device or network.")
+    /// An address the rule takes, on a platform that reaches it only by HTTPS.
+    public static let addressNeedsHTTPS = ServiceError(status: 0, code: "address_needs_https", message: "On this device the service address must be an HTTPS address.")
     public static let badResponse = ServiceError(status: 0, code: "bad_response", message: "The service sent an unexpected response.")
     /// The user closed the sign-in page or chose not to agree.
     public static let signInCancelled = ServiceError(status: 0, code: "sign_in_cancelled", message: "Sign-in was cancelled.")
