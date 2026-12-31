@@ -266,17 +266,6 @@ void SettingsUiHost::Open(HWND owner, bool visible) {
   for (const auto id : {5112, 6000, 6007, 6011, 6023, 6032})
     SetWindowSubclass(GetDlgItem(hwnd_, id), ComboProcedure, 1, reinterpret_cast<DWORD_PTR>(this));
   SetWindowSubclass(GetDlgItem(hwnd_, 6070), ConnectorScrollProcedure, 1, reinterpret_cast<DWORD_PTR>(this));
-  // The pinned hosts are icons only: each says its name when pointed at.
-  host_tips_ = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX,
-      CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, hwnd_, nullptr, wc.hInstance, nullptr);
-  for (int i = 0; host_tips_ && i < ui::kHostCount; ++i) {
-    TOOLINFOW tip{sizeof(tip)};
-    tip.uFlags = TTF_SUBCLASS;
-    tip.hwnd = hwnd_;
-    tip.uId = static_cast<UINT_PTR>(i) + 1;
-    tip.lpszText = const_cast<wchar_t*>(ui::kHostNames[i]);
-    SendMessageW(host_tips_, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&tip));
-  }
   ready_ = true;
   SetTimer(hwnd_, 11, 500, nullptr);
   Relayout();
@@ -446,8 +435,17 @@ bool SettingsUiHost::HandleDialogMessage(MSG* message) {
         SetFocus(hwnd_);
         InvalidateRect(hwnd_, nullptr, FALSE);
       };
+      // The top row of the four hosts comes before the page list.
+      const int own_host = ui::kSettingsHostHit + static_cast<int>(ui::Host::kSettings);
       if (GetFocus() == hwnd_) {
         const int current = draft_.focus;
+        if (current >= ui::kSettingsHostHit) {
+          if (!back) focus_shell(sidebar);
+          else if (!controls.empty()) SetFocus(controls.back());
+          else focus_shell(grid >= 200 && grid < 204 ? 400 + grid - 200 : grid);
+          return true;
+        }
+        if (back && current < ui::kSettingsPageCount) { focus_shell(own_host); return true; }
         if (!back) {
           if (current < ui::kSettingsPageCount && grid != sidebar) focus_shell(grid);
           else if (current >= 200 && current < 204) focus_shell(400 + current - 200);
@@ -464,7 +462,7 @@ bool SettingsUiHost::HandleDialogMessage(MSG* message) {
       }
       if (!controls.empty() && GetFocus() ==
           (back ? controls.front() : controls.back())) {
-        focus_shell(back ? (grid >= 200 && grid < 204 ? 400 + grid - 200 : grid) : sidebar);
+        focus_shell(back ? (grid >= 200 && grid < 204 ? 400 + grid - 200 : grid) : own_host);
         return true;
       }
     }
@@ -667,7 +665,7 @@ void SettingsUiHost::UpdateCloud() {
     text(cloud_actions_[0], folder.chosen ? L"更换文件夹…" : L"选择云端文件夹…");
   }
   const auto left = layout_.body.left;
-  auto top = layout_.body.top + 392;
+  auto top = layout_.body.top + 104;
   // A state that names files can need more than the two usual lines.
   auto height = 48.f;
   if (shown) {
@@ -789,13 +787,6 @@ void SettingsUiHost::Relayout() {
   const float height = static_cast<float>(client.bottom) * 96.0f /
                        static_cast<float>(dpi_);
   layout_ = ui::LayoutSettings(width, height, draft_);
-  for (int i = 0; host_tips_ && i < ui::kHostCount; ++i) {
-    TOOLINFOW tip{sizeof(tip)};
-    tip.hwnd = hwnd_;
-    tip.uId = static_cast<UINT_PTR>(i) + 1;
-    tip.rect = DipToPx(layout_.hosts[static_cast<std::size_t>(i)], dpi_);
-    SendMessageW(host_tips_, TTM_NEWTOOLRECTW, 0, reinterpret_cast<LPARAM>(&tip));
-  }
   ThemeEdits();
 
   const bool input = draft_.page == ui::SettingsPage::kInput && draft_.subpage == 1;
@@ -901,11 +892,11 @@ void SettingsUiHost::Relayout() {
   const bool capsule = draft_.page == ui::SettingsPage::kCapsule;
   if (capsule && callbacks_.load_clipboard_recording)
     clipboard_recording_enabled_ = callbacks_.load_clipboard_recording();
-  Place(clipboard_recording_, {layout_.body.left,layout_.body.top+154,layout_.body.right,layout_.body.top+186}, dpi_, capsule);
+  Place(clipboard_recording_, {layout_.body.left,layout_.body.top,layout_.body.right,layout_.body.top+32}, dpi_, capsule);
   EnableWindow(clipboard_recording_, static_cast<bool>(callbacks_.save_clipboard_recording));
   SendMessageW(clipboard_recording_, WM_SETFONT, reinterpret_cast<WPARAM>(fonts_.body), TRUE);
   UpdateCloud();
-  const auto peripheral_y = layout_.body.top + (capsule ? 204 : 150);
+  const auto peripheral_y = layout_.body.top + (capsule ? 48 : 0);
   Place(peripheral_open_, {layout_.body.left,peripheral_y,layout_.body.left+220,peripheral_y+34}, dpi_, peripheral);
   SendMessageW(peripheral_open_, WM_SETFONT, reinterpret_cast<WPARAM>(fonts_.body), TRUE);
   const auto* home_link = static_cast<const ui::SettingsHomeLink*>(nullptr);
@@ -1676,6 +1667,12 @@ LRESULT CALLBACK SettingsUiHost::Procedure(HWND hwnd, UINT message,
           wparam == VK_RIGHT) {
         auto& focus = self->draft_.focus;
         if (focus < 0) focus = static_cast<int>(self->draft_.page);
+        if (focus >= ui::kSettingsHostHit && focus < ui::kSettingsHostHit + ui::kHostCount) {
+          const int step = (wparam == VK_DOWN || wparam == VK_RIGHT) ? 1 : ui::kHostCount - 1;
+          focus = ui::kSettingsHostHit + (focus - ui::kSettingsHostHit + step) % ui::kHostCount;
+          InvalidateRect(hwnd, nullptr, FALSE);
+          return 0;
+        }
         if (focus < ui::kSettingsPageCount) {
           auto index = ui::SettingsNavIndex(static_cast<ui::SettingsPage>(focus));
           do {
@@ -1733,7 +1730,6 @@ LRESULT CALLBACK SettingsUiHost::Procedure(HWND hwnd, UINT message,
       self->schemes_button_ = self->imported_label_ = self->input_habits_ = nullptr;
       self->lexicon_button_ = nullptr;
       self->peripheral_open_ = self->home_action_ = self->home_document_ = nullptr;
-      self->host_tips_ = nullptr;
       self->home_links_ = {};
       self->clipboard_recording_ = self->cloud_status_ = nullptr;
       self->cloud_actions_ = {};

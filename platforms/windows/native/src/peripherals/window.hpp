@@ -31,6 +31,8 @@ class Windows {
   void ClipboardChanged();
   // Where a text can be sent to one of the user's phones. Again whenever that changes.
   void SetPhoneSending(workbench::PhoneSending);
+  // How a text sent from 信箱 › 手机 fared: `from` is the window it was sent from.
+  void PhoneNote(HWND from, const std::wstring& text);
   void InboxChanged();  // something has arrived
   // The hosts pinned on the rail of each window. 缓冲区 and 设置 are opened by
   // the program around these windows, 胶囊 and 信箱 here.

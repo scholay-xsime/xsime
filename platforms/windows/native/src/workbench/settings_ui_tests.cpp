@@ -1560,32 +1560,43 @@ void TestPeerHostsAndPluginKinds() {
   host.Close();
 }
 
-// 设置 has the rail of the other host windows: the four hosts pinned above its pages.
+// 设置 has what the other host windows have: the four hosts by name in the top
+// row, its pages on the rail under it.
 void TestHostRail() {
-  for (const bool account : {false, true}) for (const auto& [width, height] : {std::pair{764.0f, 600.0f}, std::pair{884.0f, 680.0f}, std::pair{1600.0f, 1200.0f}}) {
+  for (const bool account : {false, true}) for (const auto& [width, height] : {std::pair{764.0f, 634.0f}, std::pair{884.0f, 714.0f}, std::pair{1600.0f, 1200.0f}}) {
     ui::SettingsDraft draft;
     draft.account = account;
     const auto layout = ui::LayoutSettings(width, height, draft);
-    std::vector<ui::DipRect> boxes(layout.hosts.begin(), layout.hosts.end());
+    const auto apart = [](const std::vector<ui::DipRect>& boxes, const ui::DipRect& within) {
+      for (std::size_t i = 0; i < boxes.size(); ++i) {
+        const auto& one = boxes[i];
+        if (one.width() <= 0 || one.height() < 14 || one.left < within.left || one.top < within.top ||
+            one.right > within.right || one.bottom > within.bottom) return false;
+        for (std::size_t j = 0; j < i; ++j)
+          if (!(one.left >= boxes[j].right || boxes[j].left >= one.right || one.top >= boxes[j].bottom || boxes[j].top >= one.bottom))
+            return false;
+      }
+      return true;
+    };
+    std::vector<ui::DipRect> pages;
     for (const auto page : ui::kSettingsNavOrder)
-      if (ui::SettingsPageAvailable(draft, page)) boxes.push_back(layout.nav[static_cast<std::size_t>(page)]);
-    if (layout.nav_group.width() > 0) boxes.push_back(layout.nav_group);
-    bool apart = true, inside = true;
-    for (std::size_t i = 0; i < boxes.size(); ++i) {
-      const auto& one = boxes[i];
-      inside = inside && one.width() > 0 && one.height() >= 14 && one.left >= 0 && one.top >= 0 &&
-               one.right <= layout.sidebar.right && one.bottom <= height;
-      for (std::size_t j = 0; j < i; ++j)
-        apart = apart && (one.left >= boxes[j].right || boxes[j].left >= one.right ||
-                          one.top >= boxes[j].bottom || boxes[j].top >= one.bottom);
-    }
-    Check(apart && inside, "hosts, pages and the group name on the settings rail neither overlap nor leave it");
-    Check(layout.sidebar.width() == 64 && layout.body.left >= layout.sidebar.right,
-          "the settings rail is 64 wide and the content begins to its right");
+      if (ui::SettingsPageAvailable(draft, page)) pages.push_back(layout.nav[static_cast<std::size_t>(page)]);
+    if (layout.nav_group.width() > 0) pages.push_back(layout.nav_group);
+    Check(apart(pages, layout.sidebar), "pages and the group name on the settings rail neither overlap nor leave it");
+    Check(apart({layout.hosts.begin(), layout.hosts.end()}, layout.host_bar),
+          "the four hosts in the top row neither overlap nor leave it");
+    const auto shared = ui::LayoutHostBar(width);
+    Check(layout.host_bar.top == 0 && layout.host_bar.height() == ui::kHostBarHeight && layout.sidebar.top == layout.host_bar.bottom &&
+              layout.content.top == layout.host_bar.bottom && layout.sidebar.width() == 64 && layout.body.left >= layout.sidebar.right,
+          "the top row is over everything; the rail is 64 wide and the content begins to its right");
     for (int i = 0; i < ui::kHostCount; ++i) {
       const auto& box = layout.hosts[static_cast<std::size_t>(i)];
+      const auto& same = shared.hosts[static_cast<std::size_t>(i)];
+      Check(box.left == same.left && box.top == same.top && box.right == same.right && box.bottom == same.bottom &&
+                (i == 0 || box.left > layout.hosts[static_cast<std::size_t>(i - 1)].left),
+            "the hosts stand where they stand in every host window, in the same order");
       Check(ui::HitTestSettings(layout, (box.left + box.right) / 2, (box.top + box.bottom) / 2) == ui::kSettingsHostHit + i,
-            "each pinned host is its own hit target");
+            "each host in the top row is its own hit target");
     }
   }
   std::vector<ui::Host> asked;
@@ -1611,8 +1622,35 @@ void TestHostRail() {
     asked.clear();
     for (const auto& box : layout.hosts) click(box);
     Check(asked == std::vector{ui::Host::kBuffer, ui::Host::kCapsule, ui::Host::kMailbox},
-          "缓冲区, 胶囊 and 信箱 open from the settings rail; 设置 is where one already is");
+          "缓冲区, 胶囊 and 信箱 open from the top row; 设置 is where one already is");
     Check(IsWindowVisible(window), "settings stays open when another host is opened from it");
+  }
+  // By keyboard: back from the page list to the top row, along it, and into a host.
+  host.FixScale(0);
+  host.OpenPage(nullptr, ui::SettingsPage::kAbout, 0, true);
+  asked.clear();
+  SetFocus(window);
+  const auto key = [&](WPARAM code, bool shift = false) {
+    BYTE keys[256]{};
+    GetKeyboardState(keys);
+    keys[VK_SHIFT] = shift ? 0x80 : 0;
+    SetKeyboardState(keys);
+    MSG message{window, WM_KEYDOWN, code, 0};
+    if (code != VK_TAB || !host.HandleDialogMessage(&message)) SendMessageW(window, WM_KEYDOWN, code, 0);
+    keys[VK_SHIFT] = 0;
+    SetKeyboardState(keys);
+  };
+  if (GetFocus() == window) {
+    key(VK_TAB, true);
+    key(VK_LEFT);
+    key(VK_SPACE);
+    Check(asked == std::vector{ui::Host::kMailbox}, "Shift+Tab reaches the top row, the arrows move along it, Space opens the host");
+    key(VK_RIGHT);
+    key(VK_SPACE);
+    Check(asked.size() == 1, "设置 itself leads nowhere from the keyboard either");
+    key(VK_TAB);
+    key(VK_DOWN);
+    Check(asked.size() == 1, "Tab goes on to the page list");
   }
   host.FixScale(0);
   host.Close();

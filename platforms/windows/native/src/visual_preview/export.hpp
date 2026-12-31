@@ -120,7 +120,7 @@ inline void ExportAccount(const std::filesystem::path& directory, IWICImagingFac
     callbacks.account.view = [&view] { return view; };
     workbench::SettingsUiHost settings(callbacks);
     settings.OpenPage(nullptr, ui::SettingsPage::kAccount, 0, false);
-    RECT outer{0, 0, MulDiv(ui::SettingsMetrics{}.client_width_dip, dpi, 96), MulDiv(680, dpi, 96)};
+    RECT outer{0, 0, MulDiv(ui::SettingsMetrics{}.client_width_dip, dpi, 96), MulDiv(ui::SettingsMetrics{}.client_height_dip, dpi, 96)};
     AdjustWindowRectExForDpi(&outer, WS_OVERLAPPEDWINDOW, FALSE, 0, dpi);
     RECT place{0, 0, outer.right - outer.left, outer.bottom - outer.top};
     settings.FixScale(dpi);
@@ -187,7 +187,7 @@ inline void ExportDevices(const std::filesystem::path& directory, IWICImagingFac
     callbacks.account.view = [&view = view] { return view; };
     workbench::SettingsUiHost settings(callbacks);
     settings.OpenPage(nullptr, ui::SettingsPage::kAccount, tab, false);
-    RECT outer{0, 0, MulDiv(ui::SettingsMetrics{}.client_width_dip, dpi, 96), MulDiv(680, dpi, 96)};
+    RECT outer{0, 0, MulDiv(ui::SettingsMetrics{}.client_width_dip, dpi, 96), MulDiv(ui::SettingsMetrics{}.client_height_dip, dpi, 96)};
     AdjustWindowRectExForDpi(&outer, WS_OVERLAPPEDWINDOW, FALSE, 0, dpi);
     settings.FixScale(dpi);
     SetWindowPos(settings.hwnd(), nullptr, 0, 0, outer.right - outer.left, outer.bottom - outer.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
@@ -344,7 +344,7 @@ inline int Export(const std::filesystem::path& directory) {
         AdjustWindowRectExForDpi(&outer, WS_OVERLAPPEDWINDOW, FALSE, 0, scale);
         settings.FixScale(scale);
         SetWindowPos(settings.hwnd(), nullptr, 0, 0, outer.right - outer.left, outer.bottom - outer.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
-        settings.OpenPage(nullptr, ui::SettingsPage::kPlugins, 4, false);
+        settings.OpenPage(nullptr, ui::SettingsPage::kCapsule, 0, false);
         save(L"hosts-settings-" + std::to_wstring(theme) + L"-" + std::to_wstring(scale) + (smallest ? L"-smallest" : L""));
       }
     }

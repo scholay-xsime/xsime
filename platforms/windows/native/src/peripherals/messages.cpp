@@ -204,6 +204,17 @@ void MessageView::Impl::Format(Panel& p) {
   SendMessageW(p.body, WM_SETREDRAW, FALSE, 0);
   SendMessageW(p.body, EM_SETBKGNDCOLOR, 0, Color(bg));
   SetWindowTextW(p.body, L"");
+  // Sizes follow the scale this view is drawn at, as everything around the text
+  // does: the control says what 12 of these pixels are in its own unit, whatever
+  // scale it takes the screen to have.
+  LONG base = 180;
+  if (font) {
+    SendMessageW(p.body, WM_SETFONT, reinterpret_cast<WPARAM>(font), FALSE);
+    CHARFORMAT2W usual{sizeof(usual)};
+    usual.dwMask = CFM_SIZE;
+    SendMessageW(p.body, EM_GETCHARFORMAT, SCF_DEFAULT, reinterpret_cast<LPARAM>(&usual));
+    if ((usual.dwMask & CFM_SIZE) && usual.yHeight >= 60 && usual.yHeight <= 1440) base = usual.yHeight;
+  }
   p.links.clear();
   std::string source = p.item.body;
   if (p.item.format == "json") {
@@ -219,9 +230,10 @@ void MessageView::Impl::Format(Panel& p) {
                CFM_BACKCOLOR | CFM_LINK;
     f.dwEffects = (span.bold ? CFE_BOLD : 0) | (span.italic ? CFE_ITALIC : 0) |
                   (!span.link.empty() ? CFE_LINK : 0);
-    f.yHeight = span.heading ? (span.heading == 1 ? 210 : 195)
-                : span.code  ? 173
-                             : 180;
+    f.yHeight = MulDiv(span.heading ? (span.heading == 1 ? 210 : 195)
+                       : span.code  ? 173
+                                    : 180,
+                       base, 180);
     f.crTextColor = Color(!span.link.empty() ? colors.accent
                           : span.quote       ? colors.secondary
                                              : colors.text);

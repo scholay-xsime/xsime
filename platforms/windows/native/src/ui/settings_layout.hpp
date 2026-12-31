@@ -63,15 +63,15 @@ inline const wchar_t* const kSettingsSubpageLabels[][6] = {
     {L"版本", L"诊断"},
     {L"isaac2026", L"键位与预览"},
     {L"胶囊"},
-    {L"工作区", L"说明"},
+    {L"信箱"},
     {L"文章跟打", L"成绩"},
     {L"每日", L"热力图"},
     {rimes::branding::Name(), L"README", L"License"},
     {L"账号", L"我的设备", L"设置同步"},
 };
-inline int SettingsTabCount(SettingsPage page) { return page == SettingsPage::kCapsule ? 1 : page == SettingsPage::kHome || page == SettingsPage::kAccount ? 3 : page == SettingsPage::kPlugins ? 5 : page == SettingsPage::kBuffer ? 3 : 2; }
+inline int SettingsTabCount(SettingsPage page) { return page == SettingsPage::kCapsule || page == SettingsPage::kMailbox ? 1 : page == SettingsPage::kHome || page == SettingsPage::kAccount ? 3 : page == SettingsPage::kPlugins ? 5 : page == SettingsPage::kBuffer ? 3 : 2; }
 
-// Hit identities of the pinned hosts on the rail, after every other range.
+// Hit identities of the four hosts in the top row, after every other range.
 inline constexpr int kSettingsHostHit = 700;
 
 struct SettingsHomeLink {
@@ -95,9 +95,10 @@ struct SettingsMetrics {
   // The page list is the icon rail every host window shares, so the window is
   // narrower than it was by what the old 160 DIP list took: the content keeps its size.
   int client_width_dip = 884;
-  int client_height_dip = 680;
+  // Taller by the top row of the four hosts, for the same reason.
+  int client_height_dip = 680 + kHostBarHeight;
   int min_client_width_dip = 764;
-  int min_client_height_dip = 600;
+  int min_client_height_dip = 600 + kHostBarHeight;
   int sidebar_width_dip = 64;
   int sidebar_pad_x_dip = 12;
   int sidebar_header_y_dip = 16;
@@ -179,9 +180,10 @@ struct SettingsLayout {
   DipRect body{};
   DipRect status_bar{};
   std::array<DipRect, kSettingsPageCount> nav{};
-  // The four hosts pinned over the pages, and the name over the 内置扩展 pages.
+  // The top row of the four hosts, and the name over the 内置扩展 pages.
+  DipRect host_bar{}, host_line{};
   std::array<DipRect, kHostCount> hosts{};
-  DipRect rail_separator{}, nav_group{};
+  DipRect nav_group{};
   std::vector<DipRect> scheme_cards;
   std::vector<DipRect> theme_cards;
   std::vector<DipRect> theme_details;
@@ -228,18 +230,24 @@ struct SettingsLayout {
   layout.height_dip = height_dip;
 
   const float side_w = static_cast<float>(m.sidebar_width_dip);
-  layout.sidebar = {0, 0, side_w, height_dip};
-  layout.divider = {side_w, 0, side_w + 1.0f, height_dip};
-  layout.content = {side_w + 1.0f, 0, width_dip, height_dip};
-  layout.subpage_bar = {layout.content.left, 0, layout.content.right,
-                        static_cast<float>(m.subpage_bar_height_dip)};
+  // Everything stands under the top row of the four hosts.
+  const auto bar = LayoutHostBar(width_dip);
+  const float top = bar.bar.bottom;
+  layout.host_bar = bar.bar;
+  layout.host_line = bar.line;
+  layout.hosts = bar.hosts;
+  layout.sidebar = {0, top, side_w, height_dip};
+  layout.divider = {side_w, top, side_w + 1.0f, height_dip};
+  layout.content = {side_w + 1.0f, top, width_dip, height_dip};
+  layout.subpage_bar = {layout.content.left, top, layout.content.right,
+                        top + static_cast<float>(m.subpage_bar_height_dip)};
   layout.heading = {layout.content.left, layout.subpage_bar.bottom,
                     layout.content.right,
                     layout.subpage_bar.bottom +
                         static_cast<float>(m.heading_band_height_dip)};
   const float body_w = SettingsBodyWidth(width_dip, m);
   layout.body = {static_cast<float>(m.body_origin_x_dip),
-                 static_cast<float>(m.body_origin_y_dip),
+                 top + static_cast<float>(m.body_origin_y_dip),
                  static_cast<float>(m.body_origin_x_dip) + body_w,
                  height_dip - 16.0f};
 
@@ -255,10 +263,9 @@ struct SettingsLayout {
   }
   HostRailMetrics rail_metrics;
   rail_metrics.width_dip = m.sidebar_width_dip;
+  rail_metrics.top_dip = static_cast<int>(top);
   rail_metrics.bottom_dip = 18;  // the last row ends above the content's own bottom edge
   const auto rail = LayoutHostRail(height_dip, static_cast<int>(shown.size()), group_before, false, rail_metrics);
-  layout.hosts = rail.hosts;
-  layout.rail_separator = rail.separator;
   layout.nav_group = rail.group;
   for (std::size_t i = 0; i < shown.size(); ++i)
     layout.nav[static_cast<std::size_t>(shown[i])] = rail.pages[i];
@@ -270,10 +277,10 @@ struct SettingsLayout {
       text_width += *c == L' ' ? 3.5f : *c < 128 ? 6.5f : 11.0f;
     const float tab_width = (std::max)(44.0f, 20.0f + text_width);
     layout.subpage_tabs[static_cast<std::size_t>(i)] = {
-        tab_x, 12, tab_x + tab_width, 34};
+        tab_x, top + 12, tab_x + tab_width, top + 34};
     tab_x += tab_width;
   }
-  layout.status_bar = {tab_x + 16, 8, layout.content.right - 12, 38};
+  layout.status_bar = {tab_x + 16, top + 8, layout.content.right - 12, top + 38};
 
   const float gap = static_cast<float>(m.choice_gap_dip);
   if (draft.page == SettingsPage::kHome) {
@@ -381,8 +388,8 @@ struct SettingsLayout {
     const auto& anchor = layout.theme_details[static_cast<std::size_t>(draft.theme_detail)];
     const float left = (std::clamp)(anchor.right - 260.0f,
                                     layout.content.left + 12.0f, width_dip - 272.0f);
-    const float top = (std::min)(anchor.bottom + 8.0f, layout.body.bottom - 148.0f);
-    layout.theme_popover = {left, top, left + 260.0f, top + 136.0f};
+    const float below = (std::min)(anchor.bottom + 8.0f, layout.body.bottom - 148.0f);
+    layout.theme_popover = {left, below, left + 260.0f, below + 136.0f};
   }
   return layout;
 }

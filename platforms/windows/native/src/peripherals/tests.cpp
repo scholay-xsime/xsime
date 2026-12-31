@@ -1794,19 +1794,19 @@ void HostWindows(const std::filesystem::path& root, const std::filesystem::path&
     int bottom;
   };
   // 胶囊 and 信箱 at their smallest, 设置 at its smallest with and without an account, then larger.
-  for (const auto& shape : {Rail{430, 5, -1, true, 8}, Rail{500, 4, -1, true, 8}, Rail{600, 13, 10, false, 18},
-                            Rail{600, 12, 9, false, 18}, Rail{680, 13, 10, false, 18}, Rail{1600, 13, 10, false, 18}}) {
+  for (const auto& shape : {Rail{464, 5, -1, true, 8}, Rail{534, 5, -1, true, 8}, Rail{634, 13, 10, false, 18},
+                            Rail{634, 12, 9, false, 18}, Rail{714, 13, 10, false, 18}, Rail{1600, 13, 10, false, 18}}) {
     ui::HostRailMetrics metrics;
     metrics.bottom_dip = shape.bottom;
     const auto rail = ui::LayoutHostRail(shape.height, shape.pages, shape.group, shape.footer, metrics);
     Check(static_cast<int>(rail.pages.size()) == shape.pages, "the rail has a row for every page");
-    std::vector<ui::DipRect> boxes(rail.hosts.begin(), rail.hosts.end());
-    boxes.insert(boxes.end(), rail.pages.begin(), rail.pages.end());
+    Check(rail.rail.top == ui::kHostBarHeight, "the rail begins under the top row of the hosts");
+    auto boxes = rail.pages;
     if (shape.footer) boxes.push_back(rail.footer);
     if (shape.group >= 0) boxes.push_back(rail.group);
     for (std::size_t i = 0; i < boxes.size(); ++i) {
       const auto& one = boxes[i];
-      Check(one.width() > 0 && one.height() > 0 && one.left >= 0 && one.top >= 0 &&
+      Check(one.width() > 0 && one.height() > 0 && one.left >= 0 && one.top >= rail.rail.top &&
                 one.right <= rail.rail.right && one.bottom <= shape.height,
             "everything on the rail is inside it");
       for (std::size_t j = 0; j < i; ++j) {
@@ -1817,8 +1817,38 @@ void HostWindows(const std::filesystem::path& root, const std::filesystem::path&
       }
     }
     for (const auto& page : rail.pages)
-      Check(page.height() >= 30 && page.top > rail.separator.bottom,
-            "a page keeps room for its icon and its name, below the hosts");
+      Check(page.height() >= 30, "a page keeps room for its icon and its name");
+  }
+  for (const float width : {620.0f, 764.0f, 1600.0f}) {
+    const auto row = ui::LayoutHostBar(width);
+    for (int i = 0; i < ui::kHostCount; ++i) {
+      const auto& one = row.hosts[static_cast<std::size_t>(i)];
+      Check(one.left >= 0 && one.top >= 0 && one.right <= width && one.bottom <= row.bar.bottom && one.width() >= 40 &&
+                (i == 0 || one.left >= row.hosts[static_cast<std::size_t>(i - 1)].right),
+            "the four hosts stand in the top row, in their order, clear of one another");
+    }
+  }
+  // 信箱 › 手机: what the page says in each state.
+  {
+    workbench::PhoneOffer offer;
+    auto page = workbench::ShowPhonePage(offer);
+    Check(page.rows.empty() && !page.note.empty() && !page.allowed && !workbench::CanSendToPhone(page, 0, L"text"),
+          "nobody signed in: one line, and nothing to send to");
+    offer.signed_in = true;
+    const auto signed_out = page.note;
+    page = workbench::ShowPhonePage(offer);
+    Check(page.rows.empty() && page.note == L"还没有配对的手机。" && page.note != signed_out, "no paired phone is said in one line");
+    offer.phones = {{"1", "我的 iPhone", "iPhone · 已配对"}, {"2", "Pixel", "Android · 已配对"}};
+    page = workbench::ShowPhonePage(offer);
+    Check(page.rows.size() == 2 && page.rows[0] == L"我的 iPhone · iPhone · 已配对" && !page.allowed && !page.note.empty() &&
+              !workbench::CanSendToPhone(page, 0, L"text"),
+          "without a membership the phones are listed and nothing is sent");
+    offer.allowed = true;
+    page = workbench::ShowPhonePage(offer);
+    Check(page.allowed && page.note.empty() && workbench::CanSendToPhone(page, 1, L"text") &&
+              !workbench::CanSendToPhone(page, 1, L"") && !workbench::CanSendToPhone(page, 1, L" \r\n\t") &&
+              !workbench::CanSendToPhone(page, -1, L"text") && !workbench::CanSendToPhone(page, 2, L"text"),
+          "a text with something in it goes to a phone of the list, and nothing else does");
   }
 
   Store store(root);
@@ -1835,6 +1865,24 @@ void HostWindows(const std::filesystem::path& root, const std::filesystem::path&
                                                [](HWND) { return ClipboardContent{}; }});
   std::vector<ui::Host> asked;
   windows.SetHostNavigation([&](ui::Host chosen) { asked.push_back(chosen); });
+  struct Sent { std::string text, title, phone; HWND from; };
+  std::vector<Sent> sent;
+  const auto phones = [&](bool signed_in, bool allowed, int count) {
+    workbench::PhoneSending sending;
+    sending.offer = [=](const std::string&) {
+      workbench::PhoneOffer offer;
+      offer.signed_in = signed_in;
+      offer.allowed = allowed;
+      if (count > 0) offer.phones.push_back({"1", "我的 iPhone", "iPhone · 已配对"});
+      if (count > 1) offer.phones.push_back({"2", "Pixel", "Android · 已配对，目前没有登录这个账号"});
+      return offer;
+    };
+    sending.send = [&](HWND from, std::string text, std::string title, const workbench::Phone& phone) {
+      sent.push_back({std::move(text), std::move(title), phone.id, from});
+    };
+    windows.SetPhoneSending(std::move(sending));
+  };
+  phones(true, true, 2);
   Microsoft::WRL::ComPtr<IWICImagingFactory> imaging;
   Check(SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&imaging))), "imaging");
   const auto pictures = output.empty() ? root / L"pictures" : output;
@@ -1852,7 +1900,8 @@ void HostWindows(const std::filesystem::path& root, const std::filesystem::path&
   };
   const auto shown = [](HWND window, int id) { return IsWindowVisible(GetDlgItem(window, id)) != FALSE; };
   const auto press = [](HWND window, int id) { SendMessageW(window, WM_COMMAND, MAKEWPARAM(id, BN_CLICKED), 0); };
-  constexpr int kPage = 300, kHost = 320, kPlugins = 212;
+  constexpr int kPage = 300, kHost = 320, kPlugins = 212, kPhones = 330, kPhoneList = 331, kPhoneText = 332,
+                kPhoneTake = 333, kPhoneSend = 334, kPhoneNote = 335;
   for (const unsigned scale : {96U, 144U, 192U}) {
     windows.FixScale(scale);
     // CaptureUI also refuses controls that overlap or leave the window.
@@ -1865,25 +1914,40 @@ void HostWindows(const std::filesystem::path& root, const std::filesystem::path&
     const auto capsule = windows.Handle(false);
     Check(capsule && shown(capsule, kPlugins), "胶囊 opens as a window of its own");
     picture(capsule, 940, 660, L"capsule");
-    picture(capsule, 620, 430, L"capsule-smallest");
+    picture(capsule, 620, 430 + ui::kHostBarHeight, L"capsule-smallest");
     windows.Open(Module::Inbox);
     const auto mailbox = windows.Handle(true);
     Check(mailbox != nullptr, "信箱 opens");
     picture(mailbox, 1000, 700, L"mailbox");
-    picture(mailbox, 680, 500, L"mailbox-smallest");
+    picture(mailbox, 680, 500 + ui::kHostBarHeight, L"mailbox-smallest");
     // One rail: the hosts and the first page stand at the same place in both.
     for (int i = 0; i < ui::kHostCount; ++i) {
       const auto here = box(capsule, kHost + i), there = box(mailbox, kHost + i);
       Check(EqualRect(&here, &there) && shown(capsule, kHost + i) && shown(mailbox, kHost + i) &&
                 text(GetDlgItem(mailbox, kHost + i)) == ui::kHostNames[i],
-            "the same four hosts are pinned at the same place in 胶囊 and 信箱");
+            "the same four hosts stand at the same place in 胶囊 and 信箱");
+      const auto row = ui::LayoutHostBar(680);
+      Check(here.left == MulDiv(static_cast<int>(row.hosts[static_cast<std::size_t>(i)].left), scale, 96) &&
+                here.bottom <= MulDiv(ui::kHostBarHeight, scale, 96) &&
+                (i == 0 || here.left >= box(capsule, kHost + i - 1).right),
+            "in the top row, in their order, where 设置 has them too");
     }
     const auto notes = box(capsule, kPage + static_cast<int>(Module::Notes)),
                inbox = box(mailbox, kPage + static_cast<int>(Module::Inbox));
     Check(notes.left == inbox.left && notes.right == inbox.right && notes.bottom - notes.top == inbox.bottom - inbox.top &&
               notes.right <= MulDiv(64, scale, 96),
           "the pages of 胶囊 and 信箱 are rows of one rail");
+    // 手机 is a page of the rail, after 收件 and before 邮箱.
+    press(mailbox, kPhones);
+    picture(mailbox, 1000, 700, L"mailbox-phones");
+    picture(mailbox, 680, 500 + ui::kHostBarHeight, L"mailbox-phones-smallest");
+    const auto phone_row = box(mailbox, kPhones);
+    Check(shown(mailbox, kPhoneList) && shown(mailbox, kPhoneText) && shown(mailbox, kPhoneSend) &&
+              phone_row.top > box(mailbox, kPage + static_cast<int>(Module::Inbox)).top &&
+              phone_row.top < box(mailbox, kPage + static_cast<int>(Module::Mail)).top && phone_row.left == inbox.left,
+          "手机 stands on the rail between 收件 and 邮箱 and shows its own page");
     windows.Open(Module::Chat);
+    Check(!shown(mailbox, kPhoneList) && !shown(mailbox, kPhoneText), "another page takes the place of 手机");
     picture(mailbox, 1000, 700, L"mailbox-chat");
     windows.Open(Module::Mail);
     picture(mailbox, 1000, 700, L"mailbox-mail");
@@ -1903,7 +1967,67 @@ void HostWindows(const std::filesystem::path& root, const std::filesystem::path&
   Pump(windows);
   CaptureUI(mailbox, pictures / L"hosts-mailbox-day-96.png", imaging.Get());
 
-  // The names, and where each pinned host leads.
+  // 信箱 › 手机: the list, and a text to one of them.
+  const auto phone_list = GetDlgItem(mailbox, kPhoneList), phone_text = GetDlgItem(mailbox, kPhoneText),
+             phone_send = GetDlgItem(mailbox, kPhoneSend), phone_note = GetDlgItem(mailbox, kPhoneNote);
+  const auto row = [&](int index) {
+    wchar_t value[256]{};
+    SendMessageW(phone_list, LB_GETTEXT, static_cast<WPARAM>(index), reinterpret_cast<LPARAM>(value));
+    return std::wstring(value);
+  };
+  // As typing does: a multi-line field says nothing of a text that is set from outside.
+  const auto write = [&](const wchar_t* value) {
+    SetWindowTextW(phone_text, value);
+    SendMessageW(mailbox, WM_COMMAND, MAKEWPARAM(kPhoneText, EN_CHANGE), reinterpret_cast<LPARAM>(phone_text));
+  };
+  press(mailbox, kPhones);
+  Check(SendMessageW(phone_list, LB_GETCOUNT, 0, 0) == 2 && row(0) == L"我的 iPhone · iPhone · 已配对" &&
+            row(1).starts_with(L"Pixel · Android") && SendMessageW(phone_list, LB_GETCURSEL, 0, 0) == 0,
+        "the phones of the account are listed with what they are and how they stand");
+  Check(!IsWindowEnabled(phone_send), "nothing is sent while nothing is written");
+  press(mailbox, kPhoneSend);
+  Check(sent.empty(), "and pressing it sends nothing");
+  press(mailbox, kPhoneTake);
+  Check(!text(phone_note).empty() && text(phone_text).empty() && !IsWindowEnabled(phone_send),
+        "an empty 缓冲区 gives nothing, and says so in one line");
+  write(L"  \r\n ");
+  Check(!IsWindowEnabled(phone_send), "blanks are nothing either");
+  write(L"带给手机的一句话");
+  Check(IsWindowEnabled(phone_send), "a text can be sent");
+  SendMessageW(phone_list, LB_SETCURSEL, 1, 0);
+  SendMessageW(mailbox, WM_COMMAND, MAKEWPARAM(kPhoneList, LBN_SELCHANGE), reinterpret_cast<LPARAM>(phone_list));
+  press(mailbox, kPhoneSend);
+  Check(sent.size() == 1 && sent[0].phone == "2" && sent[0].text == "带给手机的一句话" && sent[0].title.empty() &&
+            sent[0].from == mailbox && !text(phone_note).empty(),
+        "sending hands the text once to the route every text to a phone takes, for the chosen phone");
+  windows.PhoneNote(mailbox, L"已发送到“Pixel”");
+  Check(text(phone_note) == L"已发送到“Pixel”", "how it fared is said in the one line of the page");
+  windows.PhoneNote(capsule, L"别处的事");
+  Check(text(phone_note) == L"已发送到“Pixel”", "what was sent from elsewhere is not said here");
+  phones(true, true, 2);
+  Check(SendMessageW(phone_list, LB_GETCURSEL, 0, 0) == 1 && text(phone_note) == L"已发送到“Pixel”",
+        "news of the phones keeps the chosen one and what was said");
+  phones(true, false, 2);
+  Check(!IsWindowEnabled(phone_send) && !IsWindowEnabled(GetDlgItem(mailbox, kPhoneTake)) && !text(phone_note).empty() &&
+            SendMessageW(phone_list, LB_GETCOUNT, 0, 0) == 2,
+        "without a membership the phones stay listed and nothing can be sent");
+  SizeClient(mailbox, 1000, 700);
+  Pump(windows);
+  CaptureUI(mailbox, pictures / L"hosts-mailbox-phones-members-day-96.png", imaging.Get());
+  phones(true, true, 0);
+  Check(SendMessageW(phone_list, LB_GETCOUNT, 0, 0) == 0 && text(phone_note) == L"还没有配对的手机。" && !IsWindowEnabled(phone_send),
+        "no paired phone");
+  phones(false, false, 0);
+  Check(!text(phone_note).empty() && text(phone_note) != L"还没有配对的手机。" && !IsWindowEnabled(phone_send), "not signed in");
+  CaptureUI(mailbox, pictures / L"hosts-mailbox-phones-signed-out-day-96.png", imaging.Get());
+  phones(true, true, 1);
+  Check(SendMessageW(phone_list, LB_GETCOUNT, 0, 0) == 1 && text(phone_note).empty() && IsWindowEnabled(phone_send),
+        "a phone that appears can be sent to at once");
+  press(mailbox, kPhoneSend);
+  Check(sent.size() == 2 && sent[1].phone == "1", "the only phone is the chosen one");
+  windows.Open(Module::Inbox);
+
+  // The names, and where each host of the top row leads.
   Check(text(capsule).ends_with(L"胶囊") && text(mailbox).ends_with(L"信箱"), "the windows carry the names of their hosts");
   Check(text(GetDlgItem(capsule, kPage + static_cast<int>(Module::Temporary))) == L"剪贴板" &&
             text(GetDlgItem(mailbox, kPage + static_cast<int>(Module::Inbox))) == L"收件",

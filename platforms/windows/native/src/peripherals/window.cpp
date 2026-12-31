@@ -101,8 +101,15 @@ enum Control {
   CopyCite,
   ToPhone,
   Nav = 300,
-  // 缓冲区, 胶囊, 信箱 and 设置 pinned at the top of the rail.
-  HostNav = 320
+  // 缓冲区, 胶囊, 信箱 and 设置 by name in the top row.
+  HostNav = 320,
+  // 信箱 › 手机: the phones of the account, and a text for one of them.
+  PhoneNav = 330,
+  PhoneList,
+  PhoneText,
+  PhoneTake,
+  PhoneSend,
+  PhoneLine
 };
 // The 「邮箱」 workspace window inside the Mailbox pane (below FilterButton).
 constexpr int kMailPane = 239;
@@ -375,6 +382,17 @@ struct Windows::Impl::Pane {
   std::string transcript_id;
   std::size_t unread_count = 0;
   int capsule_mode = 0;  // rail, manager, compact editor
+  // The top row of the four hosts, over the windows that have a rail. Everything
+  // else is laid out and painted under it, in its own coordinates.
+  int Bar() const { return mail || capsule_mode == 1 ? ui::kHostBarHeight : 0; }
+  void PaintContent(HDC);
+  // 手机 is a page of the rail and no module: nothing of it is stored.
+  bool phones_page = false, phone_state_note = false, phone_taken_by_ai = false;
+  std::vector<workbench::Phone> phone_rows;
+  std::string phone_chosen, phone_taken;
+  void ShowPhones();
+  void UpdatePhoneSend();
+  void PhoneAct(int id);
   void ApplyWindowRole();
   int card_offset = 0, hover_card = -1, detail_row = 0;
   int pressed_card = -1, pressed_action = 0;
@@ -589,13 +607,22 @@ void Windows::Impl::Pane::Create() {
     make(Nav + i, L"BUTTON", kModuleNames[i], BS_OWNERDRAW);
   for (int i = 0; i < ui::kHostCount; ++i)
     make(HostNav + i, L"BUTTON", ui::kHostNames[i], BS_OWNERDRAW);
+  if (mail) {
+    make(PhoneNav, L"BUTTON", L"手机", BS_OWNERDRAW);
+    make(PhoneList, L"LISTBOX", L"", LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_VSCROLL);
+    make(PhoneText, L"EDIT", L"", ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | WS_VSCROLL);
+    SendMessageW(C(PhoneText), EM_SETLIMITTEXT, 256 * 1024, 0);
+    make(PhoneTake, L"BUTTON", L"取缓冲区的文字", BS_OWNERDRAW);
+    make(PhoneSend, L"BUTTON", L"发送", BS_OWNERDRAW);
+    make(PhoneLine, L"STATIC", L"", SS_LEFT | SS_NOPREFIX);
+  }
   AddClipboardFormatListener(hwnd);
   tooltip = CreateWindowExW(
       WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr,
       WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX, CW_USEDEFAULT, CW_USEDEFAULT,
       CW_USEDEFAULT, CW_USEDEFAULT, hwnd, nullptr, wc.hInstance, nullptr);
   for (auto [id, child] : controls)
-    if ((id >= New && id < FilterButton) || (id >= HostNav && id < HostNav + ui::kHostCount)) {
+    if (id >= New && id < FilterButton) {
       tooltips[child] = Text(child);
       TOOLINFOW info{sizeof(info)};
       info.uFlags = TTF_IDISHWND | TTF_SUBCLASS;
@@ -778,10 +805,11 @@ void Windows::Impl::Pane::Mode(int mode) {
 void Windows::Impl::Pane::Layout() {
   RECT rect{};
   GetClientRect(hwnd, &rect);
+  const int bar = Bar();
   const int w = rect.right * 96 / static_cast<int>(dpi),
-            h = rect.bottom * 96 / static_cast<int>(dpi);
+            h = rect.bottom * 96 / static_cast<int>(dpi) - bar;
   std::set<int> visible;
-  auto place = [&](int id, int x, int y, int width, int height) {
+  auto put = [&](int id, int x, int y, int width, int height) {
     auto c = C(id);
     if (!c) return;
     visible.insert(id);
@@ -791,6 +819,8 @@ void Windows::Impl::Pane::Layout() {
         MulDiv(y + (std::max)(1, height), dpi, 96) - MulDiv(y, dpi, 96),
         SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
   };
+  // Under the top row of the hosts, where there is one.
+  auto place = [&](int id, int x, int y, int width, int height) { put(id, x, y + bar, width, height); };
   auto filters_at = [&](int x, int y, int width, bool vertical) {
     for (std::size_t i = 0; i < kinds.size(); ++i) {
       SetWindowTextW(C(FilterButton + static_cast<int>(i)), kinds[i].second);
@@ -803,28 +833,44 @@ void Windows::Impl::Pane::Layout() {
             vertical ? 18 : 24);
     }
   };
-  // The rail every host window shares: the hosts on top, this window's pages
-  // below them, its plug-ins at the foot.
+  // What every host window shares: the four hosts in the top row, this
+  // window's pages on the rail under it, its plug-ins at the foot.
   auto rail = [&](int first, int last) {
-    int count = 0;
-    for (int i = first; i < last; ++i)
-      if (host.store.Enabled(static_cast<Module>(i))) ++count;
-    const auto shared = ui::LayoutHostRail(static_cast<float>(h), count, -1, true);
+    const auto top_row = ui::LayoutHostBar(static_cast<float>(w));
+    for (int i = 0; i < ui::kHostCount; ++i) {
+      const auto& r = top_row.hosts[static_cast<std::size_t>(i)];
+      put(HostNav + i, static_cast<int>(r.left), static_cast<int>(r.top), static_cast<int>(r.width()),
+          static_cast<int>(r.height()));
+    }
+    std::vector<int> entries;
+    for (int i = first; i < last; ++i) {
+      // 手机 comes after 收件, before 邮箱.
+      if (mail && i == static_cast<int>(Module::Mail)) entries.push_back(PhoneNav);
+      if (host.store.Enabled(static_cast<Module>(i))) entries.push_back(Nav + i);
+    }
+    ui::HostRailMetrics metrics;
+    metrics.top_dip = 0;  // `place` already puts everything under the top row
+    const auto shared = ui::LayoutHostRail(static_cast<float>(h), static_cast<int>(entries.size()), -1, true, metrics);
     const auto at = [&](int id, const ui::DipRect& r) {
       place(id, static_cast<int>(r.left), static_cast<int>(r.top),
             static_cast<int>(r.right) - static_cast<int>(r.left),
             static_cast<int>(r.bottom) - static_cast<int>(r.top));
     };
-    for (int i = 0; i < ui::kHostCount; ++i)
-      at(HostNav + i, shared.hosts[static_cast<std::size_t>(i)]);
-    std::size_t row = 0;
-    for (int i = first; i < last; ++i)
-      if (host.store.Enabled(static_cast<Module>(i))) at(Nav + i, shared.pages[row++]);
+    for (std::size_t i = 0; i < entries.size(); ++i) at(entries[i], shared.pages[i]);
     at(Modules, shared.footer);
   };
   SetRectEmpty(&editor_rect);
   SetRectEmpty(&composer_rect);
-  if (mail && module == Module::Mail) {
+  if (mail && phones_page) {
+    rail(static_cast<int>(kMailboxFirst), static_cast<int>(kModuleCount));
+    const int x = 80, width = w - x - 16;
+    place(PhoneList, x, 60, width, 112);
+    composer_rect = {x, 184, x + width, h - 90};
+    place(PhoneText, x + 10, 192, width - 20, h - 290);
+    place(PhoneTake, x, h - 78, 150, 28);
+    place(PhoneSend, w - 104, h - 78, 88, 28);
+    place(PhoneLine, x, h - 38, width, 18);
+  } else if (mail && module == Module::Mail) {
     rail(static_cast<int>(kMailboxFirst), static_cast<int>(kModuleCount));
     place(kMailPane, 64, 0, w - 64, h);
   } else if (mail) {
@@ -988,17 +1034,45 @@ void Windows::Impl::Pane::Layout() {
   InvalidateRect(hwnd, nullptr, FALSE);
 }
 void Windows::Impl::Pane::Paint(HDC dc) {
-  using namespace appearance;
+  const int bar = MulDiv(Bar(), dpi, 96);
+  if (!bar) {
+    PaintContent(dc);
+    return;
+  }
+  // The top row of the hosts, then everything else under it.
   appearance::Paint p(dc, dpi);
   RECT r{};
   GetClientRect(hwnd, &r);
+  const auto c = appearance::Palette(theme, mail);
+  p.Fill(RECT{0, 0, r.right, bar}, c.sidebar);
+  p.Fill(RECT{0, bar - 1, r.right, bar}, c.border);
+  const int saved = SaveDC(dc);
+  OffsetViewportOrgEx(dc, 0, bar, nullptr);
+  PaintContent(dc);
+  RestoreDC(dc, saved);
+}
+void Windows::Impl::Pane::PaintContent(HDC dc) {
+  using namespace appearance;
+  appearance::Paint p(dc, dpi);
+  const int bar = MulDiv(Bar(), dpi, 96);
+  RECT r{};
+  GetClientRect(hwnd, &r);
+  r.bottom -= bar;
   const int w = MulDiv(r.right, 96, dpi), h = MulDiv(r.bottom, 96, dpi);
   const auto c = Palette(theme, mail);
   p.Fill(r, c.background);
   if (mail) {
     const auto l = Mail(w, module, sidebar_hidden, drawer);
     p.Fill(p.R(0, 0, 64, h), c.sidebar);
-    p.Fill(p.R(12, 66, 40, 1), c.border);
+    if (phones_page) {
+      p.Fill(p.R(64, 0, 1, h), c.border);
+      p.Text(L"手机", p.R(80, 16, 200, 28), 19, c.text, FW_SEMIBOLD);
+      if (!IsRectEmpty(&composer_rect))
+        p.Fill(p.R(composer_rect.left, composer_rect.top, composer_rect.right - composer_rect.left,
+                   composer_rect.bottom - composer_rect.top),
+               c.sidebar, 12);
+      return;
+    }
     if (module == Module::Mail) return;  // MailView paints its own surface.
     if (l.list_visible) {
       p.Fill(p.R(64, 0, l.list_width, h), c.sidebar);
@@ -1030,7 +1104,6 @@ void Windows::Impl::Pane::Paint(HDC dc) {
     if (capsule_mode == 1) {
       p.Fill(p.R(0, 0, 64, h), c.sidebar);
       p.Fill(p.R(64, 0, 1, h), c.border);
-      p.Fill(p.R(12, 66, 40, 1), c.border);
     }
     p.Text(capsule_mode == 2 ? L"编辑" : L"胶囊", p.R(title_left, 12, 60, 30), 15,
            c.text, FW_BOLD, DT_SINGLELINE | DT_VCENTER);
@@ -1041,6 +1114,7 @@ void Windows::Impl::Pane::Paint(HDC dc) {
       RECT search{};
       GetWindowRect(C(Search), &search);
       MapWindowPoints(nullptr, hwnd, reinterpret_cast<POINT*>(&search), 2);
+      OffsetRect(&search, 0, -bar);
       InflateRect(&search, p.S(4), p.S(4));
       p.Fill(search, c.field, 5);
     }
@@ -1064,6 +1138,7 @@ void Windows::Impl::Pane::Paint(HDC dc) {
           RECT child{};
           GetWindowRect(C(id), &child);
           MapWindowPoints(nullptr, hwnd, reinterpret_cast<POINT*>(&child), 2);
+          OffsetRect(&child, 0, -bar);
           InflateRect(&child, p.S(4), p.S(4));
           p.Fill(child, c.field, 5);
         }
@@ -1079,9 +1154,9 @@ void Windows::Impl::Pane::DrawButton(DRAWITEMSTRUCT* d) {
             h = MulDiv(d->rcItem.bottom, 96, dpi);
   const bool nav = id >= Nav && id < Nav + static_cast<int>(kModuleCount),
              filter_button = id >= FilterButton && id < FilterButton + 6;
-  // On the rail the hosts and the pages are drawn as in every host window.
+  // The hosts in the top row and the pages on the rail are drawn as in every host window.
   const bool host_nav = id >= HostNav && id < HostNav + ui::kHostCount,
-             rail_nav = nav && (mail || capsule_mode == 1);
+             rail_nav = (nav && (mail || capsule_mode == 1)) || id == PhoneNav;
   if (host_nav || rail_nav) {
     const auto& palette = ui::Palette(theme);
     p.Fill(d->rcItem, c.sidebar);
@@ -1090,10 +1165,15 @@ void Windows::Impl::Pane::DrawButton(DRAWITEMSTRUCT* d) {
     state.focused = (d->itemState & ODS_FOCUS) != 0;
     if (host_nav) {
       state.selected = id - HostNav == static_cast<int>(mail ? ui::Host::kMailbox : ui::Host::kCapsule);
-      ui::DrawHostRailHost(d->hDC, d->rcItem, dpi, palette, static_cast<ui::Host>(id - HostNav), state);
+      ui::DrawHostBarName(d->hDC, d->rcItem, dpi, palette, static_cast<ui::Host>(id - HostNav), state);
       return;
     }
-    state.selected = id - Nav == static_cast<int>(module);
+    if (id == PhoneNav) {
+      state.selected = phones_page;
+      ui::DrawHostRailPage(d->hDC, d->rcItem, dpi, palette, ui::FluentIcon::kPhone, Text(d->hwndItem), state);
+      return;
+    }
+    state.selected = !phones_page && id - Nav == static_cast<int>(module);
     std::size_t unread = 0;
     if (id == Nav + static_cast<int>(Module::Inbox)) unread = unread_count;
     if (id == Nav + static_cast<int>(Module::Mail) && mail_view)
@@ -1111,7 +1191,7 @@ void Windows::Impl::Pane::DrawButton(DRAWITEMSTRUCT* d) {
   const bool hot = hover_control == d->hwndItem,
              pressed = (d->itemState & ODS_SELECTED) != 0;
   const bool disabled = (d->itemState & ODS_DISABLED) != 0;
-  const bool primary = id == Send || id == Save;
+  const bool primary = id == Send || id == Save || id == PhoneSend;
   const bool icon_only =
       id == Modules ||
       (mail && (id == New || id == Sidebar || id == Save ||
@@ -1796,6 +1876,7 @@ void Windows::Impl::Pane::Lock() {
 void Windows::Impl::Pane::Open(Module m, std::optional<int> mode) {
   if (!hwnd) Create();
   if (!Leave()) return;
+  phones_page = false;
   // Finish the role and dimensions before the first visible frame.
   if (!mail && mode) Mode(*mode);
   if (module == m && !selected.empty() && host.store.Enabled(m)) {
@@ -2237,6 +2318,10 @@ void Windows::Impl::Pane::Act(int id) {
   }
   if (id >= HostNav && id < HostNav + ui::kHostCount) {
     host.OpenHost(*this, static_cast<ui::Host>(id - HostNav));
+    return;
+  }
+  if (id >= PhoneNav && id <= PhoneLine) {
+    PhoneAct(id);
     return;
   }
   if (id != Modules && !host.store.Enabled(module)) {
@@ -2733,6 +2818,18 @@ bool Windows::Impl::Pane::Key(MSG* m) {
   if (!hwnd || !IsWindowVisible(hwnd) ||
       (m->hwnd != hwnd && !IsChild(hwnd, m->hwnd)))
     return false;
+  if (phones_page) {
+    if (m->message != WM_KEYDOWN) return false;
+    if (m->wParam == VK_ESCAPE) {
+      PostMessageW(hwnd, WM_CLOSE, 0, 0);
+      return true;
+    }
+    if (m->wParam == VK_RETURN && (GetKeyState(VK_CONTROL) & 0x8000) && m->hwnd == C(PhoneText)) {
+      PhoneAct(PhoneSend);
+      return true;
+    }
+    return false;
+  }
   if (mail && module == Module::Mail && mail_view) {
     if (m->message == WM_KEYDOWN && m->wParam == VK_ESCAPE) {
       if (!mail_view->Back()) PostMessageW(hwnd, WM_CLOSE, 0, 0);
@@ -3276,6 +3373,7 @@ LRESULT CALLBACK Windows::Impl::Pane::Proc(HWND hwnd, UINT message, WPARAM wp,
                 : self->capsule_mode == 2 ? 300
                 : self->capsule_mode == 0 ? 208
                                           : 430;
+        h += self->Bar();
         RECT r{0, 0, MulDiv(w, self->dpi, 96), MulDiv(h, self->dpi, 96)};
         AdjustWindowRectExForDpi(
             &r, static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_STYLE)), FALSE,
@@ -3293,7 +3391,7 @@ LRESULT CALLBACK Windows::Impl::Pane::Proc(HWND hwnd, UINT message, WPARAM wp,
         if (hit != HTCLIENT || self->mail) return hit;
         POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
         ScreenToClient(hwnd, &pt);
-        if (pt.y < MulDiv(46, self->dpi, 96) &&
+        if (pt.y < MulDiv(46 + self->Bar(), self->dpi, 96) &&
             ChildWindowFromPointEx(hwnd, pt, CWP_SKIPINVISIBLE) == hwnd)
           return HTCAPTION;
         return HTCLIENT;
@@ -3364,6 +3462,13 @@ LRESULT CALLBACK Windows::Impl::Pane::Proc(HWND hwnd, UINT message, WPARAM wp,
         } else if ((id == Title || id == Summary || id == Body) &&
                    notification == EN_CHANGE)
           self->dirty = true;
+        else if (id == PhoneText && notification == EN_CHANGE)
+          self->UpdatePhoneSend();
+        else if (id == PhoneList && notification == LBN_SELCHANGE) {
+          const auto chosen = static_cast<std::size_t>(SendMessageW(self->C(PhoneList), LB_GETCURSEL, 0, 0));
+          if (chosen < self->phone_rows.size()) self->phone_chosen = self->phone_rows[chosen].id;
+          self->UpdatePhoneSend();
+        }
         else if (id >= New && notification == BN_CLICKED)
           self->Act(id);
         return 0;
@@ -3396,7 +3501,7 @@ LRESULT CALLBACK Windows::Impl::Pane::Proc(HWND hwnd, UINT message, WPARAM wp,
         }
         if (d->CtlID == Scrim) {
           const int saved = SaveDC(d->hDC);
-          OffsetViewportOrgEx(d->hDC, -p.S(64), 0, nullptr);
+          OffsetViewportOrgEx(d->hDC, -p.S(64), -p.S(self->Bar()), nullptr);
           self->Paint(d->hDC);
           RestoreDC(d->hDC, saved);
           for (int id : std::initializer_list<int>{
@@ -3409,7 +3514,7 @@ LRESULT CALLBACK Windows::Impl::Pane::Proc(HWND hwnd, UINT message, WPARAM wp,
               MapWindowPoints(nullptr, self->hwnd, reinterpret_cast<POINT*>(&r),
                               2);
               const int child_saved = SaveDC(d->hDC);
-              OffsetViewportOrgEx(d->hDC, r.left - p.S(64), r.top, nullptr);
+              OffsetViewportOrgEx(d->hDC, r.left - p.S(64), r.top - p.S(self->Bar()), nullptr);
               SendMessageW(self->C(id), WM_PRINT,
                            reinterpret_cast<WPARAM>(d->hDC),
                            PRF_CLIENT | PRF_ERASEBKGND);
@@ -3477,13 +3582,13 @@ LRESULT CALLBACK Windows::Impl::Pane::Proc(HWND hwnd, UINT message, WPARAM wp,
         const auto c = appearance::Palette(self->theme, self->mail);
         const auto id = GetDlgCtrlID(reinterpret_cast<HWND>(lp));
         const auto bg =
-            id == Status ? c.background
-            : (self->mail && (id == Compose || id == List ||
+            id == Status || id == PhoneLine ? c.background
+            : (self->mail && (id == Compose || id == List || id == PhoneText ||
                               id == InspectorList || id == InspectorBody))
                 ? c.sidebar
                 : c.field;
         auto dc = reinterpret_cast<HDC>(wp);
-        SetTextColor(dc, Color(id == Status ? c.secondary : c.text));
+        SetTextColor(dc, Color(id == Status || id == PhoneLine ? c.secondary : c.text));
         SetBkColor(dc, Color(bg));
         SetDCBrushColor(dc, Color(bg));
         return reinterpret_cast<LRESULT>(GetStockObject(DC_BRUSH));
@@ -3724,6 +3829,75 @@ void Windows::Impl::OpenHost(Pane& from, ui::Host chosen) {
     if (const auto module = store.CapsuleSelection()) Open(*module, 1);
   } else if (open_host) {
     open_host(chosen);
+  }
+}
+// 信箱 › 手机. What is written here is sent the way every other text is sent to a
+// phone, and is neither kept nor logged.
+void Windows::Impl::Pane::ShowPhones() {
+  const auto offer = host.phones.Offer();
+  const auto page = workbench::ShowPhonePage(offer);
+  const auto list = C(PhoneList);
+  SendMessageW(list, LB_RESETCONTENT, 0, 0);
+  phone_rows = offer.phones;
+  int chosen = phone_rows.empty() ? -1 : 0;
+  for (std::size_t i = 0; i < phone_rows.size(); ++i) {
+    SendMessageW(list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(page.rows[i].c_str()));
+    if (phone_rows[i].id == phone_chosen) chosen = static_cast<int>(i);
+  }
+  SendMessageW(list, LB_SETCURSEL, static_cast<WPARAM>(chosen), 0);
+  phone_chosen = chosen < 0 ? std::string{} : phone_rows[static_cast<std::size_t>(chosen)].id;
+  // What happened to a text stays until the state itself has something to say.
+  if (!page.note.empty() || phone_state_note) SetWindowTextW(C(PhoneLine), page.note.c_str());
+  phone_state_note = !page.note.empty();
+  UpdatePhoneSend();
+}
+void Windows::Impl::Pane::UpdatePhoneSend() {
+  const auto page = workbench::ShowPhonePage(host.phones.Offer());
+  const auto chosen = static_cast<int>(SendMessageW(C(PhoneList), LB_GETCURSEL, 0, 0));
+  EnableWindow(C(PhoneSend), host.phones.send && static_cast<std::size_t>(chosen) < phone_rows.size() &&
+                                 workbench::CanSendToPhone(page, chosen, Text(C(PhoneText))));
+  EnableWindow(C(PhoneTake), page.allowed);
+  InvalidateRect(C(PhoneSend), nullptr, FALSE);
+  InvalidateRect(C(PhoneTake), nullptr, FALSE);
+}
+void Windows::Impl::Pane::PhoneAct(int id) {
+  const auto note = [&](const wchar_t* text) {
+    phone_state_note = false;
+    SetWindowTextW(C(PhoneLine), text);
+  };
+  if (id == PhoneNav) {
+    if (phones_page || !Leave()) return;
+    phones_page = true;
+    drawer = inspector_drawer = false;
+    ShowPhones();
+    Layout();
+    SetFocus(C(PhoneText));
+    return;
+  }
+  if (!phones_page) return;
+  if (id == PhoneTake) {
+    std::optional<workbench::Runtime::OutgoingText> outgoing;
+    if (!host.protected_session) outgoing = host.runtime.TextForPhone();
+    if (!outgoing || outgoing->text.empty()) {
+      note(L"缓冲区里没有可以发送的文字。");
+      return;
+    }
+    phone_taken = outgoing->text;
+    phone_taken_by_ai = outgoing->by_ai;
+    SetWindowTextW(C(PhoneText), Wide(phone_taken).c_str());
+    note(L"");
+    UpdatePhoneSend();
+    return;
+  }
+  if (id == PhoneSend) {
+    const auto chosen = static_cast<std::size_t>(SendMessageW(C(PhoneList), LB_GETCURSEL, 0, 0));
+    const auto send = host.phones.send;
+    if (!IsWindowEnabled(C(PhoneSend)) || !send || chosen >= phone_rows.size()) return;
+    auto text = Utf8(Text(C(PhoneText)));
+    // A text an AI wrote says so on the phone as well, while it is still that text.
+    auto title = workbench::PhoneTitle({}, phone_taken_by_ai && text == phone_taken);
+    note(L"正在发送…");
+    send(hwnd, std::move(text), std::move(title), phone_rows[chosen]);
   }
 }
 void Windows::Impl::Manage(Pane& pane) {
@@ -4108,7 +4282,16 @@ void Windows::PreviewTheme(std::optional<ui::ThemeId> theme) {
 void Windows::ClipboardChanged() { impl_->ClipboardChanged(); }
 void Windows::SetPhoneSending(workbench::PhoneSending phones) {
   impl_->phones = std::move(phones);
-  if (impl_->mailbox && impl_->mailbox->hwnd) impl_->mailbox->RenderTranscript({});
+  if (impl_->mailbox && impl_->mailbox->hwnd) {
+    impl_->mailbox->RenderTranscript({});
+    if (impl_->mailbox->phones_page) impl_->mailbox->ShowPhones();
+  }
+}
+void Windows::PhoneNote(HWND from, const std::wstring& text) {
+  auto* pane = impl_->mailbox.get();
+  if (!pane || !pane->hwnd || pane->hwnd != from || !pane->phones_page) return;
+  pane->phone_state_note = false;
+  SetWindowTextW(pane->C(PhoneLine), text.c_str());
 }
 void Windows::SetHostNavigation(std::function<void(ui::Host)> open) { impl_->open_host = std::move(open); }
 void Windows::OpenHost(ui::Host chosen) {

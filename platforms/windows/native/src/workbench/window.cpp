@@ -665,6 +665,8 @@ void Window::DeviceTick() {
     // Only what the user did last is worth a word on the screen; 我的设备 lists the others.
     if (note.id != phone_sending) continue;
     phone_note.Show(Wide(note.text), theme, IsWindow(phone_from) ? phone_from : window, peripherals::ClipboardFeedback::About::kPhone);
+    // 信箱 › 手机 says it in its own line as well.
+    if (peripherals) peripherals->PhoneNote(phone_from, Wide(note.text));
     if (note.problem) MessageBeep(MB_OK);
   }
   if (devices.settings && GetTickCount64() >= settings_tick) {
