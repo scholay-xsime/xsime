@@ -254,12 +254,13 @@ public final class SetupActivity extends SettingsActivity {
     /** 插件: one page for every host, and only the hosts that hold something on Android. */
     private void hub() {
         boolean inbox=devices.offersInbox(); if(!inbox && segment.equals("inbox")) segment="buffer";
-        String[] ids=inbox?new String[]{"buffer","inbox","extensions"}:new String[]{"buffer","extensions"},labels=inbox?new String[]{t("缓冲区","Buffer"),t("信箱","Inbox"),t("内置扩展","Extensions")}:new String[]{t("缓冲区","Buffer"),t("内置扩展","Extensions")};
+        String[] ids=inbox?new String[]{"buffer","capsule","inbox","extensions"}:new String[]{"buffer","capsule","extensions"},labels=inbox?new String[]{t("缓冲区","Buffer"),t("胶囊","Capsule"),t("信箱","Inbox"),t("内置扩展","Extensions")}:new String[]{t("缓冲区","Buffer"),t("胶囊","Capsule"),t("内置扩展","Extensions")};
         java.util.function.Consumer<String> choose=id -> { segment=id; render(); };
         LinearLayout bar=column(); content.addView(bar); segments(bar,ids,labels,segment,"settings.segment.",choose);
         ((LinearLayout.LayoutParams)bar.getChildAt(0).getLayoutParams()).setMargins(0,0,0,0);
         sideSwipe=direction -> { int at=java.util.Arrays.asList(ids).indexOf(segment)+direction; if(at>=0 && at<ids.length) choose.accept(ids[at]); };
         if(segment.equals("inbox")) devices.inbox();
+        else if(segment.equals("capsule")) capsule();
         else if(segment.equals("extensions")) {
             link(group(),KeyboardIcon.PUZZLE,"plugins.extension",null);
             link(group(t("并击","Slide chords")),KeyboardIcon.SLIDERS,"chords",null);
@@ -269,6 +270,32 @@ public final class SetupActivity extends SettingsActivity {
             LinearLayout buffer=group(t("缓冲插件","Buffer plugins")); link(buffer,KeyboardIcon.PUZZLE,"plugins.buffer",null);
             link(buffer,KeyboardIcon.TRANSLATE,"translation",directionName(settings.getTranslationDirection()));
         }
+    }
+    /** 胶囊: the notes that the keyboard keeps, with adding, changing and deleting. They are on this phone only. */
+    private void capsule() {
+        CapsuleNotes store=new CapsuleNotes(this); java.util.List<CapsuleNotes.Note> notes=store.load();
+        LinearLayout list=group(t("笔记","Notes")); if(notes.isEmpty()) paragraph(list,t("还没有笔记","No notes yet"));
+        for(CapsuleNotes.Note note:notes) { String rest=note.preview(); row(list,KeyboardIcon.NOTE,note.heading(),rest.isEmpty()?null:rest,null,"settings.capsule.note",() -> editNote(store,note)); }
+        LinearLayout foot=column(); foot.setPadding(dp(16),0,dp(16),0); content.addView(foot); button(foot,t("新建笔记","New note"),"settings.capsule.add",false,() -> editNote(store,null));
+    }
+    private void editNote(CapsuleNotes store,CapsuleNotes.Note note) {
+        LinearLayout fields=column();
+        EditText name=aiField(fields,t("标题（可选）","Title (optional)"),note==null?"":note.title,"settings.capsule.title",false); name.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(CapsuleNotes.MAX_TITLE)});
+        EditText body=aiField(fields,t("文字","Text"),note==null?"":note.text,"settings.capsule.text",false); body.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(CapsuleNotes.MAX_TEXT)});
+        body.setSingleLine(false); body.setMinLines(4); body.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE); body.getLayoutParams().height=dp(160); body.setGravity(android.view.Gravity.TOP);
+        ScrollView scroll=new ScrollView(this); scroll.addView(fields);
+        android.app.AlertDialog.Builder builder=new android.app.AlertDialog.Builder(this).setTitle(t("笔记","Note")).setView(scroll).setNegativeButton(t("取消","Cancel"),null).setPositiveButton(t("保存","Save"),null);
+        if(note!=null) builder.setNeutralButton(t("删除","Delete"),(d,which) -> confirm(t("删除这条笔记？","Delete this note?"),t("删除后无法恢复。","This cannot be undone."),t("删除","Delete"),() -> { if(store.remove(note.id)!=CapsuleNotes.Result.SAVED) message(t("笔记暂时存不了","Notes cannot be saved now")); render(); }));
+        android.app.AlertDialog dialog=builder.create();
+        dialog.setOnShowListener(d -> dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String title=name.getText().toString(),text=body.getText().toString(); long now=System.currentTimeMillis();
+            CapsuleNotes.Result result=note==null?store.add(title,text,now):store.update(note.id,title,text,now);
+            // A note that the keyboard deleted meanwhile is kept as a new one, so that what was written is not lost.
+            if(result==CapsuleNotes.Result.INVALID && note!=null && CapsuleNotes.valid(text)) result=store.add(title,text,now);
+            if(result==CapsuleNotes.Result.SAVED) { dialog.dismiss(); render(); }
+            else message(result==CapsuleNotes.Result.FULL?t("笔记已满 200 条","Notes are full: 200"):result==CapsuleNotes.Result.INVALID?t("先写点文字","Write some text first"):t("笔记暂时存不了","Notes cannot be saved now"));
+        }));
+        dialog.show();
     }
     private void settingsPage() {
         LinearLayout schemes=group(t("输入方案","Input schemes"));
@@ -696,7 +723,8 @@ public final class SetupActivity extends SettingsActivity {
     }
     private void privacy() {
         LinearLayout input=group(t("输入与学习","Typing & learning")); paragraph(input,getString(R.string.privacy)+"\n\n"+getString(R.string.learning_detail));
-        LinearLayout clipboard=group(t("本地剪贴板","Local clipboard")); paragraph(clipboard,t("键盘设置里的“本地剪贴板”只在主动点“收录当前文字”后保存文字，不自动监听。最多 40 条、总共 128 KiB、单条 16 KiB，保存在本机私有且不参与备份的目录。可逐条删除或清空；点条目加入缓冲区，结果确认后再插入；当前若启用实时 AI 翻译，会自动翻译已确认的原文。密码和私密输入框禁用。长按左上宠物，在面板中打开“本地剪贴板”。","Hold the top-left pet and open Local clipboard in its panel. Only Collect current text saves a record; there is no monitoring. Up to 40 entries, 128 KiB total and 16 KiB each stay in private device-only storage, excluded from backup. Delete entries or clear history. Tapping an entry adds it to Buffer; enabled live AI translation automatically translates confirmed source. Insert the result explicitly when ready. Password and private fields disable this feature."));
+        LinearLayout clipboard=group(t("本地剪贴板","Local clipboard")); paragraph(clipboard,t("胶囊里的“剪贴板”只在主动点“收录当前文字”后保存文字，不自动监听。最多 40 条、总共 128 KiB、单条 16 KiB，保存在本机私有且不参与备份的目录。可逐条删除或清空；缓冲区开着时点条目加入缓冲区，结果确认后再插入；缓冲区关着时点条目直接上屏；当前若启用实时 AI 翻译，会自动翻译已确认的原文。密码和私密输入框禁用。在键盘上点“胶囊”打开。","Tap Capsule on the keyboard to open the clipboard. Only Collect current text saves a record; there is no monitoring. Up to 40 entries, 128 KiB total and 16 KiB each stay in private device-only storage, excluded from backup. Delete entries or clear history. Tapping an entry adds it to Buffer while Buffer is on, and inserts it into the app while Buffer is off; enabled live AI translation automatically translates confirmed source. Insert the result explicitly when ready. Password and private fields disable this feature."));
+        LinearLayout kept=group(t("胶囊笔记","Capsule notes")); paragraph(kept,t("胶囊里的“笔记”是你自己存下、留着再用的文字，最多 200 条，每条不超过缓冲区的上限。它们只在这台手机上，保存在本机私有且不参与备份的目录，不同步，也不发往任何地方；卸载应用会一并删除。","Notes in Capsule are texts you keep to use again: up to 200, each within the Buffer’s limit. They stay on this phone only, in private storage excluded from backup; they are not synced or sent anywhere, and uninstalling the app deletes them."));
         LinearLayout plugins=group(t("翻译与 AI","Translation & AI")); paragraph(plugins,t("翻译默认查阅本机 CC-CEDICT 词典。联网 AI 需在 AI 服务中配置并启用。实时翻译自动处理已确认的缓冲区原文；若开启 AI 翻译，会自动发送本次原文给已配置的服务，其他 AI 插件需点执行。只有主动点“粘贴剪贴板文字”才读取当前文字到缓冲区，不监听剪贴板，不读取联系人或完整输入历史。结果只有点发送后进入当前输入框。","Translation defaults to bundled CC-CEDICT lookup. Online AI requires explicit configuration and enabling. Live translation runs on confirmed Buffer input; enabling AI translation sends that source automatically to the configured provider. Other AI plugins require Run. An explicit Paste clipboard text tap reads the current text into Buffer; there is no clipboard monitoring, contacts or full typing-history access. Results enter the current field only after you insert them."));
         LinearLayout service=group(t("犀术账号与犀术AI","XSIME account & XSIME AI")); paragraph(service,t("使用犀术AI 时，你发送的内容由阿里云生成回答，对话保存在服务器上。在自己的设备之间传的文字和同步的设置，在设备上加密，服务器看不到内容。存什么、存多久，见《隐私说明》。","When you use XSIME AI, Alibaba Cloud generates the answer from what you send, and the conversation is kept on the server. Text sent between your devices and synced settings are encrypted on the device; the server cannot read them. See the privacy notice for what is kept and for how long."));
         row(service,null,t("《隐私说明》","Privacy notice"),null,null,"settings.privacy.service",() -> { if(!UserAccount.open(this,AccountPages.PRIVACY)) message(t("没有可用的浏览器","No browser is available.")); });

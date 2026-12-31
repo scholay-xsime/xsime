@@ -94,6 +94,9 @@ final class ServiceDeliveryContract {
         if(failure.get()!=null) throw new AssertionError("Service delivery contract failed",failure.get());
         try {
             contract.idleDeleteKeepsPluginButtons(instrumentation);
+            contract.entriesChooseWhere(instrumentation);
+            contract.keysBesideTheTools(instrumentation);
+            contract.checks+=CapsuleNotesContract.run(instrumentation);
             contract.runningMockPolicy(instrumentation);
             contract.atomicSettingsPair(instrumentation);
             contract.deferredSettingsPair(instrumentation);
@@ -541,13 +544,13 @@ final class ServiceDeliveryContract {
             Fixture fixture=new Fixture(true); reference.set(fixture);
             set(fixture.service,"engine",engine); set(fixture.service,"session",1L); set(fixture.service,"ready",true);
             fixture.service.onCreateInputView();
-            ViewGroup row=(ViewGroup)((PluginShortcutBar)get(fixture.service,"pluginShortcuts")).getChildAt(0);
-            check(row.getChildCount()==5 && (Boolean)invoke(fixture.service,"canSelectPlugin",new Class<?>[0]),"idle real plugin shortcuts start available");
-            for(int i=0;i<row.getChildCount();i++) check(row.getChildAt(i).isEnabled(),"idle plugin "+i+" is enabled before deletion");
+            KeyboardRibbon row=(KeyboardRibbon)get(fixture.service,"toolRibbon");
+            check(row.ids().size()==7 && (Boolean)invoke(fixture.service,"canSelectPlugin",new Class<?>[0]),"idle real plugin shortcuts start available");
+            for(int i=0;i<row.ids().size();i++) check(row.button(i).isEnabled(),"idle plugin "+i+" is enabled before deletion");
             invoke(fixture.service,"delete",new Class<?>[0]);
             check(fixture.buffer.text().isEmpty() && fixture.connection.attempts==0,"idle Buffer Delete removes its whole block without host commit");
             check((Integer)get(fixture.service,"pending")==0 && (Boolean)invoke(fixture.service,"canSelectPlugin",new Class<?>[0]),"idle Delete never enters pending or closes the plugin gate");
-            for(int i=0;i<row.getChildCount();i++) check(row.getChildAt(i).isEnabled(),"idle plugin "+i+" remains natively enabled after deletion");
+            for(int i=0;i<row.ids().size();i++) check(row.button(i).isEnabled(),"idle plugin "+i+" remains natively enabled after deletion");
             check(fixture.plugins.snapshot(fixture.buffer).status==PluginSession.Status.IDLE,"idle source deletion revokes previously ready generated output");
             fixture.buffer.setEnabled(false); fixture.connection.beforeCursor="A😀";
             invoke(fixture.service,"delete",new Class<?>[0]);
@@ -562,6 +565,170 @@ final class ServiceDeliveryContract {
         } finally { onMain(instrumentation,() -> { if(reference.get()!=null) reference.get().close(); }); engineIdle(instrumentation); }
     }
 
+    /** The Buffer's tools take a column from the keys: every key keeps its place in what is left, and types what it shows. */
+    private void keysBesideTheTools(Instrumentation instrumentation) throws Exception {
+        AtomicReference<Fixture> reference=new AtomicReference<>(); RecordingEngine engine=new RecordingEngine("");
+        engine.plan('q',new RimeEngine.Snapshot(true,"q","q",1,"",new String[]{"去"},new String[]{"qu"},0,0,true));
+        engine.plan('p',new RimeEngine.Snapshot(true,"qp","qp",2,"",new String[]{"其品"},new String[]{"qi pin"},0,0,true));
+        try {
+            onMain(instrumentation,() -> {
+            Fixture fixture=new Fixture(false); reference.set(fixture); RimesInputMethodService service=fixture.service;
+            set(service,"engine",engine); set(service,"session",1L); set(service,"ready",true);
+            View root=service.onCreateInputView(); float density=context.getResources().getDisplayMetrics().density;
+            ViewGroup keys=(ViewGroup)get(service,"keys"); View tools=root.findViewWithTag("keyboard.tools"),container=(View)keys.getParent();
+            KeyboardEntryBar bar=(KeyboardEntryBar)get(service,"entries");
+            check(KeyboardRibbon.columnDp(375)==40 && KeyboardRibbon.columnDp(376)==44 && KeyboardRibbon.columnDp(320)==40,"the column is 44 dp, and 40 dp on a keyboard of 375 dp or less");
+            View toolButton=root.findViewWithTag("keyboard.buffer.tool");
+            for(int dp:new int[]{393,360}) {
+                int width=Math.round(dp*density); layout(root,width); View q=keyNamed(keys,"q");
+                check(!shown(tools) && shown(toolButton) && keys.getLeft()==0 && keys.getWidth()==width-root.getPaddingLeft()-root.getPaddingRight() && Math.abs(q.getWidth()-keys.getWidth()/10f)<=1,"at "+dp+" dp the folded column leaves the keys their whole width");
+            }
+            keyNamed(keys,"q").performClick();
+            });
+            engineIdle(instrumentation);
+            onMain(instrumentation,() -> {
+            Fixture fixture=reference.get(); RimesInputMethodService service=fixture.service; View root=(View)get(service,"keyboard"); float density=context.getResources().getDisplayMetrics().density;
+            ViewGroup keys=(ViewGroup)get(service,"keys"); View tools=root.findViewWithTag("keyboard.tools"),container=(View)keys.getParent();
+            set(service,"snapshot",RimeEngine.Snapshot.EMPTY); set(service,"pending",0); invoke(service,"render",new Class<?>[0]);
+            root.findViewWithTag("keyboard.buffer.tool").performClick();
+            for(int dp:new int[]{393,360,320}) {
+                int width=Math.round(dp*density); layout(root,width);
+                check(shown(tools) && tools.getLeft()==0 && tools.getHeight()==container.getHeight() && keys.getLeft()==tools.getWidth()+Math.round(2*density),"at "+dp+" dp the column stands at the left, as high as the keys, and the keys begin beside it");
+                check(keys.getLeft()+keys.getWidth()==container.getWidth() && container.getWidth()==width-root.getPaddingLeft()-root.getPaddingRight(),"at "+dp+" dp the keys end where they ended");
+                View q=keyNamed(keys,"q"),p=keyNamed(keys,"p"),a=keyNamed(keys,"a");
+                check(q.getLeft()==0 && Math.abs(p.getRight()-keys.getWidth())<=1 && Math.abs(q.getWidth()-keys.getWidth()/10f)<=1 && Math.abs(p.getWidth()-q.getWidth())<=1,"at "+dp+" dp ten letters share the narrower row evenly");
+                check(a.getLeft()>q.getLeft() && a.getLeft()<q.getRight() && a.getTop()>=q.getBottom()-1,"at "+dp+" dp the second row keeps its offset");
+                check(q.getWidth()>=Math.round(26*density),"at "+dp+" dp a letter is still "+q.getWidth()/density+" dp wide");
+            }
+            // The other layouts have the same room beside the column: numbers, symbols, nine keys, and the chord keys.
+            View chords=(View)get(service,"chords"),footer=(View)get(service,"chordFooter");
+            for(String mode:new String[]{"numbers","symbols","nineKey","orthogonal","splitOrthogonal","qwerty"}) {
+                boolean chord=mode.contains("rthogonal"); set(service,"numeric",mode.equals("numbers") || mode.equals("symbols")); set(service,"symbols",mode.equals("symbols"));
+                set(service,"layout",mode.equals("numbers") || mode.equals("symbols")?"qwerty":mode); invoke(service,"rebuildKeys",new Class<?>[0]); invoke(service,"render",new Class<?>[0]);
+                for(int dp:new int[]{393,360,320}) {
+                    int width=Math.round(dp*density); layout(root,width); View surface=chord?chords:keys; String where=mode+" at "+dp+" dp: ";
+                    check(shown(tools) && shown(surface) && shown(chord?keys:chords)==false && tools.getLeft()==0 && tools.getHeight()==container.getHeight(),where+"the column stands beside this layout too, as high as it");
+                    check(surface.getLeft()==tools.getWidth()+Math.round(2*density) && surface.getLeft()+surface.getWidth()==container.getWidth() && surface.getHeight()==container.getHeight(),where+"the keys begin beside the column and end where they ended");
+                    if(chord) { check(shown(footer) && footer.getLeft()==container.getLeft() && footer.getWidth()==container.getWidth(),where+"the row under the chord keys keeps the whole width"); continue; }
+                    check(!shown(footer),where+"no chord row under ordinary keys");
+                    java.util.List<View> cells=new java.util.ArrayList<>(); for(int i=0;i<keys.getChildCount();i++) if(keys.getChildAt(i).getVisibility()==View.VISIBLE) cells.add(keys.getChildAt(i));
+                    int least=Integer.MAX_VALUE,most=0,narrow=Integer.MAX_VALUE; boolean inside=true,apart=true;
+                    for(View cell:cells) {
+                        least=Math.min(least,cell.getLeft()); most=Math.max(most,cell.getRight()); narrow=Math.min(narrow,cell.getWidth()); inside&=cell.getLeft()>=0 && cell.getRight()<=keys.getWidth()+1 && cell.getTop()>=0 && cell.getBottom()<=keys.getHeight()+1;
+                        for(View other:cells) if(other!=cell && other.getTop()<cell.getBottom()-1 && cell.getTop()<other.getBottom()-1 && other.getLeft()<cell.getRight()-1 && cell.getLeft()<other.getRight()-1) apart=false;
+                    }
+                    check(cells.size()>=12 && inside && apart,where+"every key lies inside the narrower area, and none over another");
+                    check(least<=Math.round(2*density) && most>=keys.getWidth()-Math.round(2*density),where+"the rows use the whole width that is left");
+                    check(narrow>=Math.round(22*density),where+"the narrowest key is still "+narrow/density+" dp wide");
+                }
+            }
+            keyNamed(keys,"p").performClick();
+            });
+            engineIdle(instrumentation);
+            onMain(instrumentation,() -> {
+            Fixture fixture=reference.get(); RimesInputMethodService service=fixture.service; View root=(View)get(service,"keyboard"); ViewGroup keys=(ViewGroup)get(service,"keys");
+            check(engine.processed.equals(java.util.Arrays.asList((int)'q',(int)'p')),"the keys type their own letters at their whole width and beside the column");
+            set(service,"snapshot",RimeEngine.Snapshot.EMPTY); set(service,"pending",0); invoke(service,"render",new Class<?>[0]);
+            KeyboardEntryBar bar=(KeyboardEntryBar)get(service,"entries"); bar.button(KeyboardEntryBar.Entry.BUFFER).performClick();
+            float density=context.getResources().getDisplayMetrics().density; int width=Math.round(360*density); layout(root,width);
+            check(!fixture.buffer.isEnabled() && keys.getLeft()==0 && keys.getWidth()==width-root.getPaddingLeft()-root.getPaddingRight() && Math.abs(keyNamed(keys,"q").getWidth()-keys.getWidth()/10f)<=1,"without the Buffer the keys have their whole width back");
+            set(service,"ready",false);
+            });
+        } finally { onMain(instrumentation,() -> { if(reference.get()!=null) reference.get().close(); }); engineIdle(instrumentation); }
+    }
+
+    /** The idle row with the real input view: the switch of the Buffer and its tools, 键盘 and the settings in their ribbon. 胶囊 and 信箱 need a shown keyboard and are checked with the devices. */
+    private void entriesChooseWhere(Instrumentation instrumentation) throws Exception {
+        AtomicReference<Fixture> reference=new AtomicReference<>(); RecordingEngine engine=new RecordingEngine("");
+        try {
+            onMain(instrumentation,() -> {
+            Fixture fixture=new Fixture(false); reference.set(fixture); RimesInputMethodService service=fixture.service;
+            set(service,"engine",engine); set(service,"session",1L); set(service,"ready",true);
+            View root=service.onCreateInputView(); KeyboardEntryBar bar=(KeyboardEntryBar)get(service,"entries");
+            KeyButton keyboard=bar.button(KeyboardEntryBar.Entry.KEYBOARD),bufferEntry=bar.button(KeyboardEntryBar.Entry.BUFFER),capsule=bar.button(KeyboardEntryBar.Entry.CAPSULE),mailbox=bar.button(KeyboardEntryBar.Entry.MAILBOX);
+            View pet=root.findViewWithTag("keyboard.pet.candidate"),settings=root.findViewWithTag("keyboard.settings"),plugin=root.findViewWithTag("keyboard.plugin"),keys=(View)get(service,"keys"),lower=(View)get(service,"bufferBottom");
+            KeyboardRibbon tools=(KeyboardRibbon)root.findViewWithTag("keyboard.tools"); View gear=root.findViewWithTag("keyboard.tools.settings"),toolButton=root.findViewWithTag("keyboard.buffer.tool");
+            check(root.findViewWithTag("keyboard.inbox")==null && root.findViewWithTag("keyboard.action.inbox")==null && root.findViewWithTag("keyboard.action.send")==null,"the old 信箱 button and the two actions of the pet's panel are gone");
+            check(root.findViewWithTag("keyboard.buffer.tools")==null && get(service,"toolRibbon")==tools,"the list of tools has left the Buffer's lower row");
+            // The fixture starts with an open Buffer that holds a sentence. The column of tools starts folded away.
+            check(shown(bar) && bufferEntry.isSelected() && keyboard.isSelected() && !capsule.isSelected() && !mailbox.isSelected() && !shown(pet) && !shown(tools) && shown(toolButton) && shown(keys),"an open Buffer fills its switch, and the place is 键盘; its tools are folded away behind their button");
+            check("缓冲区工具：缓冲区".contentEquals(toolButton.getContentDescription()) && !toolButton.isSelected() && !fixture.settings.bufferToolsOpen(),"the button names the plain Buffer");
+            toolButton.performClick(); check(shown(tools) && !shown(toolButton) && shown(keys) && fixture.settings.bufferToolsOpen(),"a tap unfolds the column beside the keys, hides the button, and is kept");
+            tool(root,"collapse").performClick(); check(!shown(tools) && shown(toolButton) && !fixture.settings.bufferToolsOpen() && "收起工具栏".contentEquals(tool(root,"collapse").getContentDescription()),"the chevron folds it away again, and that is kept");
+            invoke(service,"countKey",new Class<?>[0]); invoke(service,"render",new Class<?>[0]); check(!shown(tools),"typing never unfolds it");
+            toolButton.performClick(); invoke(service,"countKey",new Class<?>[0]); invoke(service,"render",new Class<?>[0]); check(shown(tools),"and never folds it");
+            check(tools.ids().equals(java.util.Arrays.asList("collapse","","translate","ask","polish","poem","art")) && tool(root,"").isSelected() && !tool(root,"translate").isSelected(),"the column holds the chevron, 缓冲区 and the tools in their order; 缓冲区 is the one in use");
+            check("缓冲区".contentEquals(tool(root,"").getContentDescription()) && "缓冲区插件：翻译".contentEquals(tool(root,"translate").getContentDescription()) && gear.getContentDescription().length()>0,"every item of the column has words for TalkBack");
+            bufferEntry.performClick();
+            check(!fixture.buffer.isEnabled() && keyboard.isSelected() && !bufferEntry.isSelected() && !shown(settings) && shown(keys) && !shown(tools) && !shown(toolButton),"the switch turns the Buffer off: plain typing, and neither the column nor its button");
+            keyboard.performClick();
+            check(shown(settings) && !shown(keys) && keyboard.isSelected() && (Boolean)get(service,"appearanceOpen"),"键盘 once more opens the keyboard's settings over the keys");
+            check(shown(root.findViewWithTag("keyboard.settings.item.pets")) && root.findViewWithTag("keyboard.settings.item.pets").isSelected() && !root.findViewWithTag("keyboard.settings.item.stats").isEnabled(),"the ribbon starts with the pets; no figures without the Buffer");
+            KeyboardAppearancePanel pages=(KeyboardAppearancePanel)get(service,"appearancePanel");
+            for(String page:new String[]{KeyboardAppearancePanel.KEYS,KeyboardAppearancePanel.MORE,KeyboardAppearancePanel.PETS}) {
+                View item=root.findViewWithTag("keyboard.settings.item."+page); item.performClick();
+                check(page.equals(pages.page()) && item.isSelected() && shown(settings),"the ribbon shows the page "+page);
+            }
+            check(shown(bar) && capsule.isEnabled() && mailbox.isEnabled(),"the entries stay above an open panel");
+            keyboard.performClick(); check(!shown(settings) && shown(keys) && keyboard.isSelected() && !fixture.buffer.isEnabled(),"the selected entry closes its panel");
+            keyboard.performLongClick(); check(shown(settings),"holding 键盘 opens the settings too");
+            bufferEntry.performClick(); check(shown(settings) && fixture.buffer.isEnabled() && bufferEntry.isSelected() && keyboard.isSelected() && !shown(tools) && get(service,"activePlugin")==null,"the switch turns the Buffer on above the settings, and changes nothing below");
+            keyboard.performClick(); check(!shown(settings) && shown(keys) && fixture.buffer.isEnabled() && bufferEntry.isSelected(),"键盘 closes the settings and leaves the Buffer as it is");
+            // The column switches tools, and the last one is remembered, also by a keyboard that starts anew.
+            check(shown(tools) && !shown(plugin),"the column is there as soon as the Buffer is over the keys");
+            tool(root,"translate").performClick(); check("translate".equals(get(service,"activePlugin")) && tool(root,"translate").isSelected() && !tool(root,"").isSelected() && shown(keys) && shown(tools),"a tap picks a tool, leaves the keys and leaves the column unfolded");
+            check("translate".equals(fixture.settings.bufferTool()),"the tool is kept for a keyboard that starts anew");
+            tool(root,"translate").performClick(); check("translate".equals(get(service,"activePlugin")),"the tool in use stays when tapped again");
+            bufferEntry.performClick(); check(!fixture.buffer.isEnabled() && get(service,"activePlugin")==null && !shown(tools) && shown(keys),"the switch puts the tool away with the Buffer, and the column with it");
+            bufferEntry.performClick(); check(fixture.buffer.isEnabled() && "translate".equals(get(service,"activePlugin")) && tool(root,"translate").isSelected(),"the Buffer opens with the tool it was last used with");
+            tool(root,"").performClick(); check(get(service,"activePlugin")==null && fixture.buffer.isEnabled() && tool(root,"").isSelected() && fixture.settings.bufferTool()==null,"缓冲区 in the column returns to the plain Buffer, and that is remembered too");
+            bufferEntry.performClick(); bufferEntry.performLongClick(); check(fixture.buffer.isEnabled() && get(service,"activePlugin")==null && shown(plugin) && shown(tools) && gear.isSelected() && keyboard.isSelected(),"holding the switch turns the Buffer on and opens its settings");
+            bufferEntry.performLongClick(); check(fixture.buffer.isEnabled() && shown(plugin),"held again, it stays on, with its settings");
+            gear.performClick(); check(!shown(plugin) && shown(keys) && fixture.buffer.isEnabled(),"the gear closes them");
+            fixture.preferences.edit().putString(KeyboardSettings.KEY_BUFFER_TOOL,"gone").apply(); bufferEntry.performClick(); bufferEntry.performClick();
+            check(fixture.buffer.isEnabled() && get(service,"activePlugin")==null,"a remembered tool that is no longer in the list is not brought back");
+            // Holding a tool opens its settings beside the same column; the gear opens and closes them.
+            tool(root,"poem").performLongClick();
+            check(shown(plugin) && shown(tools) && !shown(keys) && "poem".equals(get(service,"activePlugin")) && bufferEntry.isSelected() && gear.isSelected(),"holding a tool opens its settings, under 缓冲区 and beside the column");
+            check(tool(root,"poem").isSelected() && !tool(root,"translate").isSelected(),"the column marks the tool whose settings are shown");
+            check(!shown(shortcutBarOf((View)get(service,"pluginPanel"))),"the settings do not show the tools a second time");
+            tool(root,"art").performClick(); check("art".equals(get(service,"activePlugin")) && shown(plugin) && tool(root,"art").isSelected(),"the column changes the tool whose settings are shown");
+            gear.performClick(); check(!shown(plugin) && shown(keys) && "art".equals(get(service,"activePlugin")) && !gear.isSelected(),"the gear closes the settings and keeps the tool");
+            gear.performClick(); check(shown(plugin) && gear.isSelected(),"and opens them again");
+            keyboard.performClick(); check(!shown(plugin) && !shown(settings) && shown(keys) && "art".equals(get(service,"activePlugin")) && fixture.buffer.isEnabled(),"键盘 closes the settings and keeps the tool and the Buffer");
+            gear.performClick(); bufferEntry.performClick(); check(!fixture.buffer.isEnabled() && !shown(plugin) && shown(keys) && !shown(tools),"switched off, the Buffer takes its settings away with it");
+            bufferEntry.performClick(); check(fixture.buffer.isEnabled() && "art".equals(get(service,"activePlugin")) && shown(tools) && shown(keys),"and comes back with its tool and the unfolded column");
+            // Folded away, the button shows the tool; held, it opens the tool's settings with the column beside them.
+            tool(root,"collapse").performClick(); check(!shown(tools) && shown(toolButton) && toolButton.isSelected() && "缓冲区工具：画画".contentEquals(toolButton.getContentDescription()) && "art".equals(get(service,"activePlugin")),"folded away, the button shows the tool in use");
+            toolButton.performLongClick(); check(shown(plugin) && shown(tools) && !shown(toolButton) && !fixture.settings.bufferToolsOpen(),"holding the button opens the tool's settings; the column stands beside them without being unfolded for good");
+            gear.performClick(); check(!shown(plugin) && !shown(tools) && shown(toolButton) && shown(keys),"closing them leaves the keys their whole width");
+            toolButton.performClick();
+            keyboard.performLongClick(); check(shown(settings) && keyboard.isSelected() && fixture.buffer.isEnabled(),"the keyboard's settings open over an open Buffer");
+            check(!shown(lower) && !shown(tools),"an open panel takes the room of the Buffer's lower row and of the column");
+            keyboard.performClick(); check(!shown(settings) && fixture.buffer.isEnabled() && bufferEntry.isSelected() && shown(lower) && shown(tools),"and leave it open, with both, when they close");
+            // Candidates take the row over, as before.
+            set(service,"activePlugin",null); fixture.buffer.setEnabled(false);
+            set(service,"snapshot",new RimeEngine.Snapshot(true,"ni","ni",2,"",new String[]{"你"},new String[]{"ni"},0,0,true)); invoke(service,"render",new Class<?>[0]);
+            check(!shown(bar) && shown(pet),"while composing the row belongs to the candidates and the pet");
+            set(service,"snapshot",RimeEngine.Snapshot.EMPTY); invoke(service,"render",new Class<?>[0]); check(shown(bar) && !shown(pet) && keyboard.isSelected(),"and the entries return with the idle row");
+            // A field that may have no Buffer keeps 键盘 and its settings.
+            fixture.buffer.beginTarget(false); set(service,"privateField",true); invoke(service,"render",new Class<?>[0]);
+            check(shown(bar) && keyboard.isEnabled() && keyboard.isSelected() && !bufferEntry.isEnabled() && !capsule.isEnabled() && !mailbox.isEnabled(),"a private field offers 键盘 alone");
+            keyboard.performClick(); check(shown(settings),"and its settings"); keyboard.performClick(); check(!shown(settings) && !fixture.buffer.isEnabled(),"which close again");
+            set(service,"privateField",false); set(service,"ready",false);
+            });
+            engineIdle(instrumentation);
+        } finally { onMain(instrumentation,() -> { if(reference.get()!=null) reference.get().close(); }); engineIdle(instrumentation); }
+    }
+    private static View tool(View root,String id) { return root.findViewWithTag("keyboard.tools.item."+id); }
+    private static View keyNamed(ViewGroup surface,String name) { for(int i=0;i<surface.getChildCount();i++) if(name.contentEquals(String.valueOf(surface.getChildAt(i).getContentDescription()))) return surface.getChildAt(i); throw new AssertionError("no key "+name); }
+    private static void layout(View root,int width) { for(int i=0;i<2;i++) { root.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED)); root.layout(0,0,width,root.getMeasuredHeight()); } }
+    private static boolean shown(View view) { for(View v=view;v!=null;v=v.getParent() instanceof View?(View)v.getParent():null) if(v.getVisibility()!=View.VISIBLE) return false; return view!=null; }
+    private static View shortcutBarOf(View view) {
+        if(view instanceof PluginShortcutBar) return view;
+        if(view instanceof ViewGroup) for(int i=0;i<((ViewGroup)view).getChildCount();i++) { View found=shortcutBarOf(((ViewGroup)view).getChildAt(i)); if(found!=null) return found; }
+        return null;
+    }
     private static List<String> labels(ViewGroup keys) { List<String> all=new ArrayList<>(); for(int i=0;i<keys.getChildCount();i++) if(keys.getChildAt(i) instanceof KeyButton) all.add(String.valueOf(keys.getChildAt(i).getContentDescription())); return all; }
     private void ownLayout() throws Exception {
         try(Fixture fixture=new Fixture(false)) {

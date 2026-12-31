@@ -77,7 +77,8 @@ All devices belong to one account. What leaves is encrypted on the device.
   front. The keyboard asks once shortly after it appears, never before its keys
   work, and nothing it does waits for an answer.
 - The paper-plane key sends the Buffer to the computer once one is paired, and
-  inserts as before when none is. Holding it shows the computers. The Buffer is
+  inserts as before when none is. Holding it shows the computers, which is the
+  page 电脑 of 信箱. The Buffer is
   emptied only when the text was handed over; what was written behind it meanwhile
   stays, and so does everything if the text was edited. A text that is refused after
   its field was left comes back into the empty Buffer of the next field that may have
@@ -85,7 +86,8 @@ All devices belong to one account. What leaves is encrypted on the device.
 - A text that waits for a connection goes out when the network returns. `UserAccount`
   listens for that only while one waits.
 - A text that arrives is kept by [DeviceInbox](app/src/main/java/org/scholay/rimes/android/DeviceInbox.java)
-  in `no_backup`, one file each, until the user deletes it. In the keyboard a tap
+  in `no_backup`, one file each, until the user deletes it. In the keyboard the
+  entry 信箱 shows a red dot while one was not seen, and a tap on a text of its page 收件
   puts it into the Buffer; it never goes into an app by itself. The same text
   delivered twice is kept once.
 - [SyncedSettings](app/src/main/java/org/scholay/rimes/android/SyncedSettings.java)
@@ -123,8 +125,9 @@ leaves the own one at once; nothing is deleted.
 - Offline librime 1.17.0: simplified Pinyin, natural-code Shuangpin and Wubi 86.
   Default Pinyin; the last Chinese schema is remembered. English and numeric
   input remain available while Chinese resources initialize; failures show Retry.
-- The footer 中/英 control changes language. The candidate row's left settings icon opens
-  layout, Chinese schema and palette choices; its right layers icon toggles Buffer. There
+- The footer 中/英 control changes language. The idle candidate row holds the four
+  entries described under [The four entries](#the-four-entries): 键盘 opens layout, Chinese
+  schema and palette choices, and 缓冲区 switches the Buffer. There
   are nine candidates per page, with tap selection and previous/next buttons.
   Composing text is displayed through the host's `InputConnection` when Buffer
   is off, and in the Buffer input rail when it is on. Hosts that publish `TYPE_NULL`
@@ -155,12 +158,123 @@ leaves the own one at once; nothing is deleted.
   Android hosts may finish and retain the already displayed preedit in the *old*
   editor before disconnecting it. XSIME never replays it into the next editor.
 
+## The four entries
+
+One rule: the top row chooses the host, the left column chooses that host's plug-in or
+page, the right side is the content, and the paper plane sends away. A horizontal bar
+appears only for filters inside a page; no list of plug-ins stands in the top row.
+
+With nothing being composed, the candidate row holds a switch and a selector. While the
+user composes, candidates take the row as before, with the pet at its left and the mark
+of the Buffer at its right.
+
+- **缓冲区** (Buffer) at the left is a switch, drawn as a capsule: an outline while the Buffer
+  is off, filled while it is on and then showing the picture of the tool in use. A thin divider
+  stands between it and the places. The Buffer
+  is a layer above the lower area and not a place: a tap turns it on or off and changes
+  nothing below; a hold turns it on and opens the Buffer's and its plug-ins' settings.
+  The mark of the Buffer beside the candidates toggles the same layer.
+- **键盘 · 胶囊 · 信箱** (Keyboard, Capsule, Mailbox), set apart in one track, choose what
+  fills the lower area. Exactly one is selected.
+
+| Place | Tap | Tap again, or hold |
+|---|---|---|
+| 键盘 | the keys; closes whatever panel is open. Every new field starts here | the keyboard's settings, as a panel |
+| 胶囊 | a panel with the pages 剪贴板 (the local clipboard) and 笔记 (kept texts); it opens on the page it was left on | closes the panel, back to 键盘 |
+| 信箱 | a panel with the pages 收件 (texts that came) and 电脑 (the computers to send to, or what to do before one can) | closes the panel, back to 键盘 |
+
+Opening or closing a panel leaves the Buffer as it was. Without the Buffer a panel of
+胶囊 or 信箱 has the height the Buffer would take, so the keyboard is as high either way.
+
+What an item of 剪贴板, 笔记 or 收件 does depends on the Buffer:
+
+| | Tap | Hold: a menu with |
+|---|---|---|
+| Buffer on | adds the text to the Buffer | 直接上屏, then 存进胶囊 (a note: 编辑), 删除 |
+| Buffer off | puts the text into the app, once (上屏) | 加入缓冲区 (turns the Buffer on), then 存进胶囊 (a note: 编辑), 删除 |
+
+Only that tap or that menu item puts a text into the app; nothing that arrives or is
+collected is ever inserted by itself. Opening 收件 marks its texts read. On the page
+电脑, with the Buffer off, a tap on a computer turns the Buffer on with the keys, to write
+what is to be sent; with text in the Buffer it sends as before.
+
+### 胶囊 › 笔记
+
+缓冲区 is what is being typed now, 胶囊 what is kept and ready-made, 信箱 what comes in from
+outside. 笔记 are texts the user keeps to use again
+([CapsuleNotes](app/src/main/java/org/scholay/rimes/android/CapsuleNotes.java)).
+
+- **Storage.** One file, `capsule-notes/notes-v1.json`, in the app's `getNoBackupFilesDir()`,
+  beside the clipboard records and under the same rules: private to the app (directory 0700,
+  file 0600), on this phone only, left out of cloud backup and device transfer
+  (`allowBackup="false"`, and the data extraction rules exclude every domain), and deleted with
+  the app. No sync and no network in 1.2.3. Each note has an id, a text, an optional title
+  (80 characters), and the times it was made and last changed. At most 200 notes, each within the
+  Buffer's limit of 16,384 UTF-16 units. Writes are atomic (`AtomicFile`); a missing or damaged
+  file reads as no notes and is replaced by the next save; the 201st note is refused and none is
+  dropped for it; a text that is kept already moves to the front and is not kept twice.
+- **Keeping (存进胶囊).** In the menu of a held item of 剪贴板 or 收件; 存当前缓冲区文字 at the
+  top of the page 笔记, enabled while the Buffer holds text; and 存进胶囊 on 键盘's settings ›
+  更多操作, beside 清空缓冲区 and 全部插入. Keeping leaves the text where it was.
+- **Using.** The list shows the title, or the first line, and one line of the rest. Tap and
+  hold follow the table above.
+- **编辑.** The note's text is loaded into the Buffer, which must be empty (otherwise the
+  keyboard says 先清空缓冲区), and the panel closes. While it is being changed, the Buffer's
+  lower row has 存回笔记: it writes the Buffer's text back into the note and empties the Buffer;
+  nothing goes into the app. Switching the Buffer off, sending its text or changing the field
+  gives the change up and leaves the note as it was. Titles are changed in the app.
+- **In the app.** 插件 › 胶囊 lists the same notes, with 新建笔记, and a tap to change or
+  delete one.
+- An empty page shows one line, 还没有笔记, and the action that adds.
+
+Where everything went:
+
+| Before | Now |
+|---|---|
+| Pet in the idle row → panel with skins, layout, actions | 键盘, tapped while selected, or held |
+| Buffer mark in the idle row | the switch 缓冲区 |
+| Tool row above the Buffer (翻译, 快问, …) | the column beside the keys while the Buffer is on; folded away, the button at the left of the Buffer's lower row |
+| 插件 button → plug-in settings | the gear of that column; a held tool; the held switch 缓冲区 |
+| 信箱 button in the idle row | 信箱 › 收件 |
+| Held paper plane → computers | unchanged, and 信箱 › 电脑 |
+| Pet panel › 剪贴板 | 胶囊 › 剪贴板 |
+| Pet panel › 打字统计 | 键盘's settings › 打字统计 (with the Buffer on) |
+| Pet panel › emoji, Insert all, Clear Buffer, paste, keyboard picker | 键盘's settings › 更多操作 |
+| Picking a clipboard entry or a received text: always into the Buffer | into the Buffer while it is on, into the app while it is off; the other one in the held item's menu |
+
+- A panel covers the key surface and has a **ribbon**: a 44 dp column of icons at the
+  left, the selected one highlighted, each with a description for TalkBack, and the
+  content to its right. A host's own settings, where it has any, is a gear pinned at
+  the bottom of the column ([KeyboardRibbon](app/src/main/java/org/scholay/rimes/android/KeyboardRibbon.java)).
+- The keyboard's settings have the pages 宠物与皮肤, 键位与方案, 打字统计 and 更多操作
+  (emoji, Insert all, Clear Buffer, paste the clipboard into Buffer, the system keyboard picker).
+- While a panel of 键盘, 胶囊 or 信箱 is open under a Buffer that is on, the Buffer's lower
+  row is hidden and the panel has its height.
+- The Buffer's tools exist only while the Buffer is on and the lower area is the keys.
+  They are a column that the user unfolds and folds away; it
+  starts folded away, the choice is stored (`buffer_tools_open_v1`), and nothing but a tap
+  changes it. Folded away, the keys have the whole width and a button at the left of the
+  Buffer's lower row shows the tool in use: a tap unfolds the column, a hold opens that
+  tool's settings. Unfolded, the button is hidden and the column stands at the left of the
+  key area (44 dp; 40 dp on a screen of 375 dp or less; 2 dp from the keys): a chevron that
+  folds it away, 缓冲区 for the plain Buffer, then the user's tools in their order, and a
+  gear pinned at the bottom. Choosing a tool leaves it unfolded.
+  A tap picks a tool; holding a tool opens its settings in the place of the keys, with the
+  column still beside them; the gear opens and closes the settings of the tool in use, or
+  of all tools while the Buffer is plain. The keys are laid out in the width that is left,
+  every row in proportion (26 keys at 393 dp: 38.3 dp a key folded, 33.7 dp unfolded; at
+  360 dp: 35.0 and 30.8 dp). With a chord layout
+  the column stands beside the chord keys; the row of 123, Shift, Space, 中/英 and Return
+  below them keeps the whole width. The tool last used is stored (`buffer_tool_v1`, its
+  name only) and returns with the Buffer, also after the keyboard's process ended.
+- A field that may have no Buffer (passwords, private fields) offers 键盘 alone.
+
 ## Keyboard layouts and appearance
 
-The candidate-row settings icon, Buffer appearance button and Setup open the
-layout and appearance chooser. The layout and theme are stored with the existing
+The entry 键盘, the pet in the Buffer area (held) and Setup open the
+layout and appearance pages. The layout and theme are stored with the existing
 schema/learning preferences; changing colors does not settle composition or reset
-Buffer. The chooser also exposes schema selection, Clear Buffer and the system
+Buffer. The page 更多操作 also exposes Clear Buffer and the system
 keyboard picker. There is no persistent toolbar or separate 20 dp preedit row.
 A 28 dp status row appears only during preparation, failure or pending delivery.
 
@@ -216,20 +330,21 @@ independent of their hit areas. Nine-key Return spans two visible rows (98 / 69 
 - **18 palettes** mirror iOS: native, Rhino, hermit crab, kitten, puppy, piglet,
   dog, poodle, pig, rabbit, crab, penguin, fox, panda, turtle, octopus, frog and
   chick. Every palette has light/dark colors, functional caps and visible press
-  feedback. Palette names and colors are retained; controls use one pinned Lucide vector family. Tap the top-left pet to cycle through the 18 skins; hold it to open the pet chooser, then select Key layout & schema for input options. The animal skins move while the keyboard is open, with a coloured light while a plug-in works, finishes or fails; they stand still when the system animations are off. **宠物轮换** in the app chooses which of them take turns.
+  feedback. Palette names and colors are retained; controls use one pinned Lucide vector family. Tap the pet to cycle through the 18 skins; hold it to open the keyboard's settings at the pet chooser. The pet stands in the Buffer area, and at the left of the candidates while Buffer is off. The animal skins move while the keyboard is open, with a coloured light while a plug-in works, finishes or fails; they stand still when the system animations are off. **宠物轮换** in the app chooses which of them take turns.
 - **Buffer's two rows** match the iOS source/output positions: ordinary Buffer
   has source above statistics; a selected plugin has output above source. Send
-  stays at the upper right; settings, the optional Run button and plugin selector
-  occupy the lower row. The duplicate edit and close buttons have been removed; explicit paste and clear remain in the pet panel. Only one pet control is visible while Buffer is open. Long-press Send inserts all ordinary Buffer blocks.
+  stays at the upper right; the tool button (while the column of tools is folded away) and
+  the optional Run button occupy the lower row. The duplicate edit and close buttons have been removed; explicit paste and clear remain in the keyboard's settings, on the page 更多操作. Only one pet control is visible while Buffer is open. Long-press Send inserts all ordinary Buffer blocks.
   A confirmed block has its own rounded chip, and preedit stays in the active chip. Visual block gaps never become spaces in delivered text. Near
   the 16,384-unit limit only visible chips are drawn; unchanged confirmed blocks
   are not remeasured when composition changes. Target loss clears both drawing
   and accessibility projections.
 - Candidate refreshes reuse the keyboard surface. Candidates are plain text with
   press feedback, natural widths and horizontal scrolling. With no composition,
-  candidates or held chord, this row shows the five iOS Buffer plugin shortcuts:
-  翻译, 快问, 润色, 作诗 and 画画. Each is 68 × 30 dp with a 6 dp gap.
-  Tap enables Buffer and selects the plugin; tapping it again returns to ordinary
+  candidates or held chord, this row shows the four entries, each with its picture and
+  its name. The Buffer plugin shortcuts (翻译, 快问, 润色, 作诗 and 画画 by default) are
+  the icons of the column beside the keys while the Buffer is on.
+  A tap selects the plugin; 缓冲区, at the top of the column, returns to ordinary
   Buffer. Long-press opens its settings; switching keeps source blocks intact.
   Translation defaults to the bundled local Chinese–English dictionary. Configure
   an OpenAI-compatible provider in the main app for real AI and optional contextual AI translation;
@@ -334,13 +449,12 @@ UTF-16 units. Ordinary Buffer retains its existing next/all block delivery behav
 
 “Learn words on this device” in Setup is on by default. Rime candidate selections,
 including Buffer selections, update local user dictionaries. There is no complete
-input-history log, and learned words are never synchronized. Open Buffer and tap its paste button
-to explicitly read the current clipboard text; it is appended as a preserved block,
+input-history log, and learned words are never synchronized. In the keyboard's settings, 粘贴剪贴板文字 on the page 更多操作
+explicitly reads the current clipboard text; it is appended as a preserved block,
 without inserting into the host or running a plugin. Empty/non-text and over-capacity
 clips leave the draft intact. Composition, private fields, hidden keyboards and
 changed targets cannot read or apply a paste. There is no clipboard monitoring.
-The keyboard settings also offer **Local clipboard**, or hold the Buffer paste
-button to open it. **Collect current text** explicitly saves plain text in
+**Local clipboard** is the page 剪贴板 of the entry 胶囊. **Collect current text** explicitly saves plain text in
 `no_backup/text-clipboard/history-v1.json`: at most 40 entries, 16 KiB each and
 128 KiB total, exact duplicates move to the front and oldest entries are evicted.
 Entries can be deleted or cleared and tapped into Buffer; no AI or host insertion

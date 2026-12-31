@@ -1,5 +1,30 @@
 <resources>
     <string name="app_name">犀術IME</string>
+    <string name="capsule_notes">筆記</string>
+    <string name="capsule_keep">存進膠囊</string>
+    <string name="capsule_keep_buffer">存目前緩衝區文字</string>
+    <string name="capsule_kept">已存進膠囊</string>
+    <string name="capsule_full">筆記已滿 200 則</string>
+    <string name="capsule_notes_empty">還沒有筆記</string>
+    <string name="capsule_edit">編輯</string>
+    <string name="capsule_save_back">存回筆記</string>
+    <string name="capsule_saved_back">已存回筆記</string>
+    <string name="capsule_edit_busy">先清空緩衝區</string>
+    <string name="capsule_buffer_empty">緩衝區裡沒有文字</string>
+    <string name="capsule_unavailable">筆記暫時存不了</string>
+    <string name="capsule_note_gone">這則筆記已不在</string>
+    <string name="item_commit">直接上屏</string>
+    <string name="item_commit_failed">現在不能上屏</string>
+    <string name="item_delete">刪除</string>
+    <string name="entry_buffer_on">已開</string>
+    <string name="entry_buffer_off">已關</string>
+    <string name="entry_keyboard">鍵盤</string>
+    <string name="entry_buffer">緩衝區</string>
+    <string name="entry_capsule">膠囊</string>
+    <string name="entry_mailbox">信箱</string>
+    <string name="entry_mailbox_unread">%1$s，%2$d 條新的</string>
+    <string name="entry_keyboard_settings">再點一次或長按，打開鍵盤設定</string>
+    <string name="entry_buffer_tools">按住打開緩衝區和插件設定</string>
     <string name="typing_stats_empty">先在緩衝區打幾個字，再點這裡</string>
     <string name="typing_stats_failed">圖片產生失敗，請重試</string>
 </resources>

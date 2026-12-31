@@ -99,7 +99,23 @@ public final class RimesInputMethodService extends InputMethodService {
     private InputEpoch.Ticket deviceTicket;
     private InputConnection deviceTarget;
     private final java.util.Set<String> freshTexts=new java.util.HashSet<>();
-    private KeyButton inboxButton,inboxAction,sendAction;
+    /** Where the user is: the idle candidate row offers 键盘, 缓冲区, 胶囊 and 信箱, and each panel has its ribbon. */
+    private KeyboardEntryBar entries;
+    private KeyboardRibbon keyboardRibbon,capsuleRibbon,mailboxRibbon;
+    /** 胶囊 › 笔记. The list is read when 胶囊 opens and after each change, and forgotten when it closes. */
+    private CapsuleNotes notes; private CapsuleNotesPanel notesPanel; private List<CapsuleNotes.Note> noteList=java.util.Collections.emptyList();
+    private String capsulePage="clipboard";
+    /** The note whose text was loaded into the Buffer to be changed, until it is saved back or the Buffer is given up. */
+    private String editingNote; private KeyButton noteBack;
+    /** The Buffer's tools, in a column beside the keys for as long as 缓冲区 is where the user is. */
+    private KeyboardRibbon toolRibbon;
+    private KeyButton toolsGear,toolButton,statsItem;
+    /** The user unfolded the column; folded away, the keys have the whole width and a button in the Buffer's lower row shows the tool. */
+    private boolean toolsOpen;
+    private String shownTool;
+    /** What the column of tools takes from the width of the keys, in pixels. */
+    private int toolColumn;
+    private String ribbonTools;
     private boolean sending,sentMark;
     /** What is on its way to a computer. */
     private static final class Outgoing {
@@ -132,7 +148,6 @@ public final class RimesInputMethodService extends InputMethodService {
     private final Runnable statsTick=this::refreshStats;
     private InputEpoch.Ticket clipboardTicket;
     private InputConnection clipboardTarget;
-    private PluginShortcutBar pluginShortcuts;
     private BufferPluginPanel pluginPanel;
     private SpaceKeyTouch footerSpaceTouch;
     private int spaceCandidate=-1, deferredSpaceIndex=-1;
@@ -147,7 +162,7 @@ public final class RimesInputMethodService extends InputMethodService {
     private String pluginResultAuthorization;
     private boolean pluginSettingsOpen, renderedPluginMode;
     private LinearLayout bufferTop,bufferBottom;
-    private KeyButton bufferSettings,pluginButton,pluginRunButton;
+    private KeyButton pluginRunButton;
     private FrameLayout surfaceContainer;
     private KeyButton themeButton,layoutButton;
     private final List<KeyButton> chromeButtons=new ArrayList<>();
@@ -479,7 +494,7 @@ public final class RimesInputMethodService extends InputMethodService {
         cancelPlugin(); pluginSession.clear();
         // Clear the old composition before revoking its connection, never through the new target.
         if(target!=null && target==getCurrentInputConnection() && hostComposing) { target.setComposingText("",1); target.finishComposingText(); }
-        cancelChord(); appearanceOpen=false; pluginSettingsOpen=false; activePlugin=null; punctuationOpen=false;
+        cancelChord(); appearanceOpen=false; pluginSettingsOpen=false; activePlugin=null; punctuationOpen=false; editingNote=null;
         hostPreedit=""; target=null; hostComposing=false; composingStart=-1; selection=-1; selectionStart=-1;
         epoch.revoke(); pending=0; expectedSelections.clear(); snapshot=RimeEngine.Snapshot.EMPTY; retained=""; retainedResults.clear();
         if(outgoing!=null && buffer.beginsWith(outgoing.source)) outgoing.left=true;
@@ -771,10 +786,19 @@ public final class RimesInputMethodService extends InputMethodService {
         if(deferredSettingsPair!=null) { deferredSettingsPair=null; restoreSettings(); }
         resetEngine(); render();
     }
-    private boolean canPasteClipboard() {
-        return ownsTarget() && buffer.isEnabled() && buffer.isPermitted()
+    private boolean canPasteClipboard() { return panelFree() && buffer.isEnabled(); }
+    /** Whether a panel may act on this field now, with the Buffer or without it. */
+    private boolean panelFree() {
+        return ownsTarget() && buffer.isPermitted()
                 && !privateField && !directOnly && pending==0 && !snapshot.composing()
                 && retained.isEmpty() && (chords==null || !chords.isChordActive());
+    }
+    /** Puts a text of a panel into the app, once, on the tap that asked for it. Nothing goes through the Buffer. */
+    private boolean commitToHost(String text) {
+        InputConnection connection=target; if(!panelFree() || text.isEmpty()) return false;
+        int start=hostComposing?composingStart:Math.min(selectionStart,selection); expect(start<0?-1:start+text.length());
+        boolean accepted=connection.commitText(text,1); if(accepted) { hostComposing=false; composingStart=-1; }
+        return accepted;
     }
     private void pasteClipboard() {
         if(!isInputViewShown() || !canPasteClipboard()) return;
@@ -802,18 +826,17 @@ public final class RimesInputMethodService extends InputMethodService {
         if(!isInputViewShown() || !canSelectPlugin() || privateField || directOnly) return;
         cancelChord();
         if(pluginSession.snapshot(buffer).status==PluginSession.Status.RUNNING) invalidatePlugin();
-        if(!buffer.isEnabled()) buffer.setEnabled(true);
-        closeDevices(); clipboardTicket=epoch.issue(); clipboardTarget=target; clipboardOpen=true;
+        closeDevices(); closeStats(); clipboardTicket=epoch.issue(); clipboardTarget=target; clipboardOpen=true;
         appearanceOpen=false; pluginSettingsOpen=false;
-        clipboardHistory.clear(); clipboardHistory.restore(clipboardStore.load()); render();
+        clipboardHistory.clear(); clipboardHistory.restore(clipboardStore.load()); noteList=notes().load(); render();
     }
     private void closeClipboard() {
-        clipboardOpen=false; clipboardTicket=null; clipboardTarget=null; clipboardHistory.clear();
-        if(clipboardPanel!=null) clipboardPanel.redact();
+        clipboardOpen=false; clipboardTicket=null; clipboardTarget=null; clipboardHistory.clear(); noteList=java.util.Collections.emptyList();
+        if(clipboardPanel!=null) clipboardPanel.redact(); if(notesPanel!=null) notesPanel.redact();
     }
     private boolean clipboardCurrent() {
         return clipboardOpen && clipboardTicket!=null && epoch.current(clipboardTicket)
-                && clipboardTarget==target && canPasteClipboard();
+                && clipboardTarget==target && panelFree();
     }
     private void collectClipboard() {
         if(!isInputViewShown() || !clipboardCurrent()) return;
@@ -831,9 +854,15 @@ public final class RimesInputMethodService extends InputMethodService {
             saveClipboard(original);
         } catch(SecurityException denied) { notice(R.string.clipboard_unavailable); }
     }
-    private void selectClipboard(String id) {
+    /** A tap on an entry: into the Buffer while it is on, into the app while it is off. */
+    private void selectClipboard(String id) { useClipboard(id,buffer.isEnabled()); }
+    /** The other one of the two, from the menu of a held entry. */
+    private void otherClipboard(String id) { useClipboard(id,!buffer.isEnabled()); }
+    private void useClipboard(String id,boolean toBuffer) {
         if(!isInputViewShown() || !clipboardCurrent()) return;
         for(TextClipboardHistory.Entry entry:clipboardHistory.entries()) if(entry.id.equals(id)) {
+            if(!toBuffer) { if(commitToHost(entry.text)) closeClipboard(); else notice(R.string.item_commit_failed); render(); return; }
+            if(!buffer.isEnabled()) { toggleBuffer(); if(!buffer.isEnabled() || !clipboardCurrent()) return; }
             ExplicitClipboardImport.Outcome outcome=ExplicitClipboardImport.read(buffer,this::clipboardCurrent,() -> entry.text);
             if(outcome==ExplicitClipboardImport.Outcome.IMPORTED) { invalidatePlugin(); closeClipboard(); notice(R.string.clipboard_pasted); }
             else if(outcome==ExplicitClipboardImport.Outcome.TOO_LARGE) notice(R.string.buffer_limit);
@@ -865,23 +894,28 @@ public final class RimesInputMethodService extends InputMethodService {
         if(!isInputViewShown() || !canSelectPlugin() || privateField || directOnly) return;
         cancelChord(); closeClipboard(); closeDevices(); closeStats();
         if(list==DeviceList.INBOX && pluginSession.snapshot(buffer).status==PluginSession.Status.RUNNING) invalidatePlugin();
-        if(!buffer.isEnabled()) buffer.setEnabled(true);
         deviceTicket=epoch.issue(); deviceTarget=target; deviceList=list; appearanceOpen=false; pluginSettingsOpen=false;
         if(list==DeviceList.INBOX) { seeTexts(); refreshedAt=0; refreshDevices(); }
+        else { KeyboardDevices.Sending now=devices().sending(); if(now.ready() && now.computers.isEmpty()) { refreshedAt=0; refreshDevices(); } }
         render();
     }
     private void closeDevices() { deviceList=DeviceList.NONE; deviceTicket=null; deviceTarget=null; freshTexts.clear(); if(devicePanel!=null) devicePanel.redact(); }
-    private boolean devicesCurrent() { return deviceList!=DeviceList.NONE && deviceTicket!=null && epoch.current(deviceTicket) && deviceTarget==target && canPasteClipboard(); }
+    private boolean devicesCurrent() { return deviceList!=DeviceList.NONE && deviceTicket!=null && epoch.current(deviceTicket) && deviceTarget==target && panelFree(); }
     /** Whatever the open list shows has been seen. The dots stay until it is closed. */
     private void seeTexts() {
         if(deviceList!=DeviceList.INBOX) return; List<DeviceInbox.Item> shown=new ArrayList<>();
         for(DeviceInbox.Item item:devices().account().inbox().items()) if(item.fresh) { shown.add(item); freshTexts.add(item.id); }
         if(!shown.isEmpty()) devices().account().markSeen(shown);
     }
-    private void selectText(DeviceInbox.Item item) {
+    /** A tap on a text that came: into the Buffer while it is on, into the app while it is off. Opening the list has marked it read. */
+    private void selectText(DeviceInbox.Item item) { useText(item,buffer.isEnabled()); }
+    private void otherText(DeviceInbox.Item item) { useText(item,!buffer.isEnabled()); }
+    private void useText(DeviceInbox.Item item,boolean toBuffer) {
         if(!isInputViewShown() || !devicesCurrent()) return;
         if(devices().account().inbox().find(item.id)==null) { notice("这条已经删除了。"); return; }
         String text=devices().account().inbox().text(item); if(text==null) { notice("这条读不出来。"); return; }
+        if(!toBuffer) { if(commitToHost(text)) closeDevices(); else notice(R.string.item_commit_failed); render(); return; }
+        if(!buffer.isEnabled()) { toggleBuffer(); if(!buffer.isEnabled() || !devicesCurrent()) return; }
         ExplicitClipboardImport.Outcome outcome=ExplicitClipboardImport.read(buffer,this::devicesCurrent,() -> text);
         if(outcome==ExplicitClipboardImport.Outcome.IMPORTED) { invalidatePlugin(); closeDevices(); notice("已加入缓冲区，确认后再上屏"); }
         else if(outcome==ExplicitClipboardImport.Outcome.TOO_LARGE) notice(text.length()>BufferSession.MAX_CHARACTERS?"这段有 "+text.codePointCount(0,text.length())+" 字，缓冲区放不下。可以在 App 的“插件 → 信箱”里打开，复制全文。":getString(R.string.buffer_limit));
@@ -933,22 +967,84 @@ public final class RimesInputMethodService extends InputMethodService {
     /** Once the user has used, changed or deleted it, it is an ordinary text in the Buffer. */
     private void settleReturned() { if(returned!=null && !buffer.isCurrent(returned)) { devices().account().unsent.poll(); returned=null; } }
     private void renderDevices() {
-        KeyboardDevices.Sending now=devices().sending(); boolean ready=now.ready(),usable=!privateField && !directOnly; KeyButton plane=(KeyButton)insertNext;
+        KeyboardDevices.Sending now=devices().sending(); boolean ready=now.ready(); KeyButton plane=(KeyButton)insertNext;
         plane.icon(sentMark?KeyboardIcon.CHECK:KeyboardIcon.PAPER_PLANE); if(ready && sending) plane.setEnabled(false);
         plane.setContentDescription(!ready?getString(R.string.insert_next):now.direct==null?"发送到电脑":"发送到“"+now.direct.name+"”");
-        int unread=devices().account().inbox().unread(); boolean offers=usable && devices().offersInbox(); String count=unread==0?"":unread>99?"99+":String.valueOf(unread);
-        inboxButton.setVisibility(offers && (unread>0 || deviceList==DeviceList.INBOX) && pluginShortcuts.getVisibility()==View.VISIBLE?View.VISIBLE:View.GONE); setText(inboxButton,count); inboxButton.setSelected(deviceList==DeviceList.INBOX); inboxButton.setContentDescription(unread==0?"信箱":"信箱，"+unread+" 条新的"); inboxButton.setEnabled(!busyVisible() && pluginSelectableWhenIdle());
-        ((View)inboxAction.getParent()).setVisibility(offers?View.VISIBLE:View.GONE); setText(inboxAction,count.isEmpty()?"信箱":"信箱 "+count);
-        ((View)sendAction.getParent()).setVisibility(usable && now.kind!=KeyboardDevices.Sending.Kind.HIDDEN?View.VISIBLE:View.GONE); setText(sendAction,ready?"发送到电脑":"发送到电脑 · "+now.brief);
-        devicePanel.setVisibility(deviceList==DeviceList.NONE?View.GONE:View.VISIBLE); if(deviceList==DeviceList.NONE) return;
-        if(deviceList==DeviceList.COMPUTERS) devicePanel.computers(now.computers,now.direct,theme);
-        else { String trouble=devices().trouble(); boolean empty=devices().account().inbox().items().isEmpty(); devicePanel.inbox(devices().account().inbox(),freshTexts,trouble!=null?trouble:empty?devices().empty():"点一条加入缓冲区，不会自动上屏。",theme); }
-        devicePanel.bringToFront();
+        mailboxRibbon.setVisibility(deviceList==DeviceList.NONE?View.GONE:View.VISIBLE); if(deviceList==DeviceList.NONE) return;
+        mailboxRibbon.render(theme,deviceList==DeviceList.COMPUTERS?"computers":"inbox");
+        if(deviceList==DeviceList.COMPUTERS) devicePanel.computers(now.computers,now.direct,ready?now.computers.isEmpty()?KeyboardDevices.READING:"":now.kind==KeyboardDevices.Sending.Kind.HIDDEN?KeyboardDevices.SIGN_IN_FIRST:now.reason,theme);
+        else { String trouble=devices().trouble(); boolean empty=devices().account().inbox().items().isEmpty(); devicePanel.inbox(devices().account().inbox(),freshTexts,trouble!=null?trouble:empty?devices().empty():"",theme,buffer.isEnabled()); }
     }
-    private void sendActionTapped() {
-        KeyboardDevices.Sending now=devices().sending(); if(!now.ready()) { notice(now.reason); return; }
+    /** A computer picked on the page 电脑. Held from the plane key, the list is only there with something to send. */
+    private CapsuleNotes notes() { if(notes==null) notes=new CapsuleNotes(this); return notes; }
+    /** A page of 胶囊, from its ribbon. */
+    private void showCapsule(String page) { capsulePage=page; if(clipboardOpen) render(); else openClipboard(); }
+    /** 存进胶囊: keeps a text as a note. Says what happened; the text stays where it was. */
+    private boolean keepNote(String title,String text) {
+        if(!CapsuleNotes.valid(text)) { notice(R.string.capsule_buffer_empty); return false; }
+        CapsuleNotes.Result result=notes().add(title,text,System.currentTimeMillis());
+        notice(result==CapsuleNotes.Result.SAVED?R.string.capsule_kept:result==CapsuleNotes.Result.FULL?R.string.capsule_full:R.string.capsule_unavailable);
+        if(clipboardOpen) noteList=notes().load();
+        return result==CapsuleNotes.Result.SAVED;
+    }
+    /** The Buffer's text as it stands, kept as a note. Nothing leaves the Buffer. */
+    private void keepBuffer() {
+        if(!ownsTarget() || privateField || pending!=0 || snapshot.composing()) return;
+        keepNote(null,buffer.isEnabled()?buffer.text():""); render();
+    }
+    private void keepClipboard(String id) {
+        if(!clipboardCurrent()) return;
+        for(TextClipboardHistory.Entry entry:clipboardHistory.entries()) if(entry.id.equals(id)) { keepNote(null,entry.text); render(); return; }
+    }
+    private void keepText(DeviceInbox.Item item) {
+        if(!devicesCurrent()) return;
+        String text=devices().account().inbox().text(item); if(text==null) { notice("这条读不出来。"); return; }
+        DeviceInbox.Preview preview=devices().account().inbox().preview(item);
+        keepNote(preview==null || preview.title.length()>CapsuleNotes.MAX_TITLE?null:preview.title,text); render();
+    }
+    private CapsuleNotes.Note note(String id) { for(CapsuleNotes.Note note:noteList) if(note.id.equals(id)) return note; return null; }
+    /** A tap on a note: into the Buffer while it is on, into the app while it is off. */
+    private void selectNote(String id) { useNote(id,buffer.isEnabled()); }
+    private void otherNote(String id) { useNote(id,!buffer.isEnabled()); }
+    private void useNote(String id,boolean toBuffer) {
+        CapsuleNotes.Note note=note(id); if(!isInputViewShown() || !clipboardCurrent() || note==null) return;
+        if(!toBuffer) { if(commitToHost(note.text)) closeClipboard(); else notice(R.string.item_commit_failed); render(); return; }
+        if(!buffer.isEnabled()) { toggleBuffer(); if(!buffer.isEnabled() || !clipboardCurrent()) return; }
+        ExplicitClipboardImport.Outcome outcome=ExplicitClipboardImport.read(buffer,this::clipboardCurrent,() -> note.text);
+        if(outcome==ExplicitClipboardImport.Outcome.IMPORTED) { invalidatePlugin(); closeClipboard(); notice(R.string.clipboard_pasted); }
+        else if(outcome==ExplicitClipboardImport.Outcome.TOO_LARGE) notice(R.string.buffer_limit);
+        render();
+    }
+    /** 编辑: the note's text goes into an empty Buffer, where the keys change it; 存回笔记 in the Buffer's lower row writes it back. */
+    private void editNote(String id) {
+        CapsuleNotes.Note note=note(id); if(!isInputViewShown() || !clipboardCurrent() || note==null) return;
+        if(buffer.isEnabled() && buffer.blockCount()!=0) { notice(R.string.capsule_edit_busy); return; }
+        if(!buffer.isEnabled()) { toggleBuffer(); if(!buffer.isEnabled() || !clipboardCurrent()) return; }
+        ExplicitClipboardImport.Outcome outcome=ExplicitClipboardImport.read(buffer,this::clipboardCurrent,() -> note.text);
+        if(outcome==ExplicitClipboardImport.Outcome.IMPORTED) { invalidatePlugin(); closePanels(); editingNote=note.id; }
+        else if(outcome==ExplicitClipboardImport.Outcome.TOO_LARGE) notice(R.string.buffer_limit);
+        render();
+    }
+    /** 存回笔记: what the Buffer holds becomes the note's text, and the Buffer is emptied. Nothing goes into the app. */
+    private void saveNoteBack() {
+        if(editingNote==null || !ownsTarget() || !buffer.isEnabled() || pending!=0 || snapshot.composing()) return;
+        String text=buffer.text(); if(!CapsuleNotes.valid(text)) { notice(R.string.capsule_buffer_empty); return; }
+        CapsuleNotes.Result result=notes().update(editingNote,null,text,System.currentTimeMillis());
+        if(result==CapsuleNotes.Result.SAVED) { editingNote=null; clearBuffer(); notice(R.string.capsule_saved_back); }
+        else if(result==CapsuleNotes.Result.INVALID) { editingNote=null; notice(R.string.capsule_note_gone); }
+        else notice(R.string.capsule_unavailable);
+        render();
+    }
+    private void deleteNote(String id) {
+        if(!clipboardCurrent()) return;
+        if(notes().remove(id)!=CapsuleNotes.Result.SAVED) notice(R.string.capsule_unavailable);
+        if(id.equals(editingNote)) editingNote=null; noteList=notes().load(); render();
+    }
+    private void sendFromList(DeviceState.Device computer) {
+        // Without a Buffer there is nothing to send yet: it is turned on, with the keys, to write in.
+        if(!buffer.isEnabled()) { closePanels(); toggleBuffer(); render(); return; }
         if(buffer.blockCount()==0) { notice("先在缓冲区里写好字，再发送。"); return; } if(!insertNext.isEnabled()) return;
-        if(now.computers.isEmpty()) planeTapped(); else openDevices(DeviceList.COMPUTERS);
+        sendTo(computer);
     }
     private void deleteHostOrBuffer() {
         if(!ownsTarget()) return;
@@ -1054,7 +1150,12 @@ public final class RimesInputMethodService extends InputMethodService {
     private void toggleBuffer() {
         if(pending!=0 || snapshot.composing() || !retained.isEmpty()) return;
         cancelChord(); buffer.setEnabled(!buffer.isEnabled());
-        if(!buffer.isEnabled()) { cancelPlugin(); pluginSession.clear(); activePlugin=null; pluginSettingsOpen=false; }
+        if(!buffer.isEnabled()) { cancelPlugin(); pluginSession.clear(); activePlugin=null; pluginSettingsOpen=false; editingNote=null; }
+        else {
+            // It comes back with the tool it was last used with, kept across the keyboard's process; a tool that left the user's list is not brought back.
+            String tool=settings.bufferTool();
+            if(tool!=null && canSelectPlugin() && assistants.snapshot().entrance.contains(tool) && pluginInstalled(tool) && !(AssistantSettings.isPreset(tool) && assistants.snapshot().preset(tool)==null)) { activePlugin=tool; pluginSession.select(tool); }
+        }
         render();
     }
     /** The layout in use is a checked copy of its own; editing a draft never changes the keyboard. */
@@ -1083,11 +1184,7 @@ public final class RimesInputMethodService extends InputMethodService {
         settings.setTheme(KeyboardTheme.next(settings.getTheme(),settings.petRotation()).id);
     }
     private void toggleAppearance() {
-        closeClipboard(); closeDevices();
-        cancelChord();
-        pluginSettingsOpen=false; appearanceOpen=!appearanceOpen;
-        if(appearanceOpen) appearancePanel.showPets();
-        render();
+        if(appearanceOpen || statsOpen) leavePanel(); else openKeyboardSettings();
     }
     private final SpaceKeyTouch.Listener spaceListener=new SpaceKeyTouch.Listener() {
         public void begin() {
@@ -1304,11 +1401,14 @@ public final class RimesInputMethodService extends InputMethodService {
             return () -> { if(connection==target && epoch.current(ticket) && ownsTarget() && buffer.isCurrent(captured) && pending==0 && !snapshot.composing()) planeHeld(); };
         });
         LinearLayout details=new LinearLayout(this); bufferBottom=details; bufferRow.addView(details,new LinearLayout.LayoutParams(-1,dp(railHeight)));
-        bufferSettings=button(details,"设置",() -> openPluginSettings(activePlugin),0); fixedWidth(bufferSettings,32); gapRight(bufferSettings,4); bufferSettings.icon(KeyboardIcon.SLIDERS); bufferSettings.setContentDescription("缓冲区设置");
+        // With the column folded away this button shows the tool in use and unfolds the column; held, it opens the tool's settings.
+        toolButton=button(details,"工具",() -> setToolsOpen(true),0); fixedWidth(toolButton,32); gapRight(toolButton,4); toolButton.icon(KeyboardIcon.STACK_LAYERS); toolButton.appearance(false,false,true); toolButton.setTag("keyboard.buffer.tool"); shownTool=null;
+        toolButton.setOnLongClickListener(view -> { if(toolButton.isEnabled()) openPluginSettings(activePlugin); return true; });
         metrics=new TextView(this); metrics.setGravity(Gravity.CENTER); metrics.setSingleLine(true); metrics.setAutoSizeTextTypeUniformWithConfiguration(9,landscape()?13:14,1,android.util.TypedValue.COMPLEX_UNIT_SP); metrics.setPadding(dp(6),0,dp(6),0); metrics.setOnClickListener(v -> openStats());
         metrics.setTypeface(android.graphics.Typeface.create("sans-serif-medium",android.graphics.Typeface.NORMAL)); details.addView(metrics,new LinearLayout.LayoutParams(0,-1,1));
         pluginRunButton=button(details,"执行",this::runOrCancelPlugin,0); fixedWidth(pluginRunButton,32); gapLeft(pluginRunButton,4); pluginRunButton.icon(KeyboardIcon.PLAY);
-        pluginButton=button(details,"插件",() -> openPluginSettings(activePlugin),0); fixedWidth(pluginButton,32); gapLeft(pluginButton,4); pluginButton.icon(KeyboardIcon.GRID_9); pluginButton.setContentDescription("缓冲区插件设置");
+        // Only while a note is being changed in the Buffer.
+        noteBack=(KeyButton)button(details,getString(R.string.capsule_save_back),this::saveNoteBack,0); fixedWidth(noteBack,84); gapLeft(noteBack,4); noteBack.appearance(false,false,true); noteBack.setTag("keyboard.buffer.note"); noteBack.setVisibility(View.GONE);
         candidateRow=row(keyboard,32);
         layoutButton=button(candidateRow,theme.glyph,this::cycleTheme,0); fixedWidth(layoutButton,32); gapRight(layoutButton,4);
         layoutButton.setTag("keyboard.pet.candidate"); KeyboardPetButton.configure(layoutButton,this::cycleTheme,this::toggleAppearance);
@@ -1323,10 +1423,10 @@ public final class RimesInputMethodService extends InputMethodService {
         });
         center.addView(candidateMatrix,new FrameLayout.LayoutParams(-1,-1));
         candidateMatrix.setVisibility(View.GONE);
-        pluginShortcuts=new PluginShortcutBar(this,theme,new PluginShortcutBar.Listener() {
-            public void onPluginTap(String id) { selectPlugin(id); }
-            public void onPluginLongPress(String id) { openPluginSettings(id); }
-        }); center.addView(pluginShortcuts,new FrameLayout.LayoutParams(-1,-1)); chordReadout=new ChordPreview(this); center.addView(chordReadout,new FrameLayout.LayoutParams(-1,-1)); candidates.clear();
+        entries=new KeyboardEntryBar(this,new KeyboardEntryBar.Listener() {
+            public void onEntryTap(KeyboardEntryBar.Entry entry) { entryTapped(entry); }
+            public void onEntryHold(KeyboardEntryBar.Entry entry) { entryHeld(entry); }
+        }); center.addView(entries,new FrameLayout.LayoutParams(-1,-1)); chordReadout=new ChordPreview(this); center.addView(chordReadout,new FrameLayout.LayoutParams(-1,-1)); candidates.clear();
         for(int i=0;i<CANDIDATE_SLOTS;i++) {
             final int index=i; KeyButton candidate=button(strip,"",() -> candidateTapped(index),0);
             candidate.setLayoutParams(new LinearLayout.LayoutParams(-2,-1)); candidate.fontStyle(false,20,false); candidate.plain(true);
@@ -1340,8 +1440,6 @@ public final class RimesInputMethodService extends InputMethodService {
         expandCandidates=button(candidateRow,"⌃",this::toggleCandidateMatrix,0);
         fixedWidth(expandCandidates,32); expandCandidates.plain(true);
         expandCandidates.setTag("keyboard.candidates.expand");
-        inboxButton=button(candidateRow,"",() -> { if(deviceList==DeviceList.INBOX) { closeDevices(); render(); } else openDevices(DeviceList.INBOX); },0);
-        fixedWidth(inboxButton,48); gapLeft(inboxButton,4); inboxButton.fontStyle(false,13,true); inboxButton.appearance(false,true,true); inboxButton.icon(KeyboardIcon.INBOX,18,true); inboxButton.setTag("keyboard.inbox"); inboxButton.setVisibility(View.GONE);
         bufferButton=button(candidateRow,"▤",this::toggleBuffer,0);
         fixedWidth(bufferButton,32); gapLeft(bufferButton,4); ((KeyButton)bufferButton).appearance(false,false,true); ((KeyButton)bufferButton).icon(KeyboardIcon.STACK_LAYERS);
         spellingRow=new HorizontalScrollView(this); spellingRow.setHorizontalScrollBarEnabled(false); spellingRow.setTag("keyboard.nineKey.spellings"); spellingButtons.clear();
@@ -1362,35 +1460,59 @@ public final class RimesInputMethodService extends InputMethodService {
             public String description(ChordLayout.Action action) { return action==ChordLayout.Action.DELETE?getString(R.string.backspace):"表情"; }
             public boolean canRepeatDelete() { return RimesInputMethodService.this.canRepeatDelete(); }
         }); surfaceContainer.addView(chords,new FrameLayout.LayoutParams(-1,-1));
-        appearancePanel=new KeyboardAppearancePanel(this,this::chooseLayout,settings::setTheme,this::toggleAppearance);
+        boolean low=landscape(); int column=KeyboardRibbon.columnDp(getResources().getConfiguration().screenWidthDp);
+        // The Buffer's tools stand beside the keys: 缓冲区 itself, the user's tools in their order, and the gear of their settings.
+        toolRibbon=new KeyboardRibbon(this,"keyboard.tools",low,column); toolRibbon.opaque(false); ribbonTools=null; toolColumn=dp(column)+dp(2); toolsOpen=settings.bufferToolsOpen();
+        toolsGear=toolRibbon.settings("缓冲区插件设置",() -> { if(pluginSettingsOpen) { pluginSettingsOpen=false; render(); } else openPluginSettings(activePlugin); });
+        surfaceContainer.addView(toolRibbon,0,new FrameLayout.LayoutParams(dp(column),-1));
+        keyboardRibbon=new KeyboardRibbon(this,"keyboard.settings",low,column);
+        keyboardRibbon.item(KeyboardAppearancePanel.PETS,KeyboardIcon.PAW,"宠物与皮肤选项",() -> showSettings(KeyboardAppearancePanel.PETS));
+        keyboardRibbon.item(KeyboardAppearancePanel.KEYS,KeyboardIcon.KEYBOARD,"键位与方案",() -> showSettings(KeyboardAppearancePanel.KEYS));
+        statsItem=keyboardRibbon.item("stats",KeyboardIcon.CHART,"打字统计",this::openStats);
+        keyboardRibbon.item(KeyboardAppearancePanel.MORE,KeyboardIcon.SLIDERS,"更多操作",() -> showSettings(KeyboardAppearancePanel.MORE));
+        appearancePanel=keyboardRibbon.page(new KeyboardAppearancePanel(this,this::chooseLayout,settings::setTheme));
         appearancePanel.action("表情", "表情", () -> {
             appearanceOpen=false;
             settleAndSwitch(() -> { emoji=true; numeric=false; });
         });
         appearancePanel.schemes(schema,this::chooseSchema);
-        inboxAction=appearancePanel.action("信箱","信箱",KeyboardIcon.INBOX,() -> openDevices(DeviceList.INBOX)); inboxAction.setTag("keyboard.action.inbox");
-        sendAction=appearancePanel.action("发送到电脑","发送到电脑",KeyboardIcon.COMPUTER,this::sendActionTapped); sendAction.setTag("keyboard.action.send");
         appearancePanel.action("全部插入",getString(R.string.insert_all),() -> insert(true));
         appearancePanel.action("清空缓冲区",getString(R.string.clear),this::clearBuffer);
+        appearancePanel.action(getString(R.string.capsule_keep),getString(R.string.capsule_keep),this::keepBuffer);
         appearancePanel.action("粘贴剪贴板文字",getString(R.string.clipboard_paste),this::pasteClipboard);
-        appearancePanel.action("本地剪贴板",getString(R.string.clipboard_history),this::openClipboard);
         appearancePanel.action("系统键盘",getString(R.string.switch_keyboard),() -> { endTarget(); getSystemService(InputMethodManager.class).showInputMethodPicker(); });
-        surfaceContainer.addView(appearancePanel,new FrameLayout.LayoutParams(-1,-1));
-        clipboardPanel=new TextClipboardPanel(this,this::collectClipboard,this::selectClipboard,this::deleteClipboard,
-                this::clearClipboardHistory,() -> { closeClipboard(); render(); });
-        surfaceContainer.addView(clipboardPanel,new FrameLayout.LayoutParams(-1,-1));
-        devicePanel=new KeyboardDevicePanel(this,this::selectText,this::deleteText,this::sendTo,() -> { closeDevices(); render(); });
-        surfaceContainer.addView(devicePanel,new FrameLayout.LayoutParams(-1,-1));
-        pluginPanel=new BufferPluginPanel(this,new BufferPluginPanel.Listener() {
-            public void onPlugin(String id) { openPluginSettings(id); }
-            public void onDefaultBuffer() { cancelPlugin(); pluginSession.clear(); activePlugin=null; pluginSettingsOpen=false; render(); }
-            public void onClose() { pluginSettingsOpen=false; render(); }
-            public void onDirection(String direction) { settings.setTranslationDirection(direction); render(); }
-        }); surfaceContainer.addView(pluginPanel,new FrameLayout.LayoutParams(-1,-1));
-        statsPanel=new TypingStatsPanel(this,new TypingStatsPanel.Listener() {
+        statsPanel=keyboardRibbon.page(new TypingStatsPanel(this,new TypingStatsPanel.Listener() {
             public void insert(String text) { insertStats(text); }
             public void close() { closeStats(); render(); }
-        }); surfaceContainer.addView(statsPanel,new FrameLayout.LayoutParams(-1,-1));
+        }));
+        surfaceContainer.addView(keyboardRibbon,new FrameLayout.LayoutParams(-1,-1));
+        capsuleRibbon=new KeyboardRibbon(this,"keyboard.capsule",low,column);
+        capsuleRibbon.item("clipboard",KeyboardIcon.CLIPBOARD,getString(R.string.clipboard_history),() -> showCapsule("clipboard"));
+        capsuleRibbon.item("notes",KeyboardIcon.NOTE,getString(R.string.capsule_notes),() -> showCapsule("notes"));
+        clipboardPanel=capsuleRibbon.page(new TextClipboardPanel(this,this::collectClipboard,this::selectClipboard,this::otherClipboard,this::keepClipboard,this::deleteClipboard,
+                this::clearClipboardHistory,this::leavePanel));
+        notesPanel=capsuleRibbon.page(new CapsuleNotesPanel(this,new CapsuleNotesPanel.Listener() {
+            @Override public void select(String id) { selectNote(id); }
+            @Override public void other(String id) { otherNote(id); }
+            @Override public void edit(String id) { editNote(id); }
+            @Override public void remove(String id) { deleteNote(id); }
+            @Override public void keepBuffer() { RimesInputMethodService.this.keepBuffer(); }
+            @Override public void close() { leavePanel(); }
+        }));
+        surfaceContainer.addView(capsuleRibbon,new FrameLayout.LayoutParams(-1,-1));
+        mailboxRibbon=new KeyboardRibbon(this,"keyboard.mailbox",low,column);
+        mailboxRibbon.item("inbox",KeyboardIcon.INBOX,"收件",() -> openDevices(DeviceList.INBOX));
+        mailboxRibbon.item("computers",KeyboardIcon.COMPUTER,"电脑",() -> openDevices(DeviceList.COMPUTERS));
+        devicePanel=mailboxRibbon.page(new KeyboardDevicePanel(this,this::selectText,this::otherText,this::keepText,this::deleteText,this::sendFromList,this::leavePanel));
+        surfaceContainer.addView(mailboxRibbon,new FrameLayout.LayoutParams(-1,-1));
+        pluginPanel=new BufferPluginPanel(this,new BufferPluginPanel.Listener() {
+            public void onPlugin(String id) { openPluginSettings(id); }
+            public void onDefaultBuffer() { plainBuffer(); }
+            public void onClose() { pluginSettingsOpen=false; render(); }
+            public void onDirection(String direction) { settings.setTranslationDirection(direction); render(); }
+        }); pluginPanel.setTag("keyboard.plugin"); surfaceContainer.addView(pluginPanel,new FrameLayout.LayoutParams(-1,-1));
+        // The column beside it chooses among the same tools, so the panel's own row of them is not shown twice.
+        hideShortcuts(pluginPanel);
         pluginOutput=new BufferRail(this);
         renderedPluginMode=false;
         keyboard.addView(surfaceContainer,new LinearLayout.LayoutParams(-1,dp(KeyboardLayout.height(landscape()))));
@@ -1422,15 +1544,15 @@ public final class RimesInputMethodService extends InputMethodService {
         pluginName(id);
         if(!canSelectPlugin() || !pluginInstalled(id)) return;
         closeClipboard(); closeDevices();
-        cancelChord(); cancelPlugin(); if(!buffer.isEnabled()) buffer.setEnabled(true); activePlugin=id.equals(activePlugin)?null:id;
-        pluginSession.select(activePlugin);
+        closeStats(); cancelChord(); cancelPlugin(); if(!buffer.isEnabled()) buffer.setEnabled(true); activePlugin=id.equals(activePlugin)?null:id;
+        pluginSession.select(activePlugin); settings.setBufferTool(activePlugin);
         punctuationOpen=false; appearanceOpen=false; pluginSettingsOpen=false; render();
     }
     private void openPluginSettings(String id) {
         if(!canSelectPlugin()) return;
         closeClipboard(); closeDevices();
-        cancelChord(); if(!buffer.isEnabled()) buffer.setEnabled(true);
-        if(!java.util.Objects.equals(activePlugin,id)) cancelPlugin(); activePlugin=id; pluginSession.select(id);
+        closeStats(); cancelChord(); if(!buffer.isEnabled()) buffer.setEnabled(true);
+        if(!java.util.Objects.equals(activePlugin,id)) cancelPlugin(); activePlugin=id; pluginSession.select(id); settings.setBufferTool(id);
         appearanceOpen=false; pluginSettingsOpen=true; render();
     }
     private void cancelPlugin() {
@@ -1538,7 +1660,7 @@ public final class RimesInputMethodService extends InputMethodService {
     }
     private void closeDrainedBuffer() {
         if(buffer.blockCount()!=0 || !retainedResults.isEmpty()) return;
-        buffer.setEnabled(false); cancelPlugin(); pluginSession.clear(); activePlugin=null; pluginSettingsOpen=false;
+        buffer.setEnabled(false); cancelPlugin(); pluginSession.clear(); activePlugin=null; pluginSettingsOpen=false; editingNote=null;
     }
     private void chordControl(KeyboardLayout.Action action) {
         cancelChord();
@@ -1625,7 +1747,6 @@ public final class RimesInputMethodService extends InputMethodService {
         KeyboardTheme.Palette palette=theme.palette(this); keyboard.setBackgroundColor(palette.background);
         for(KeyButton button:chromeButtons) button.theme(theme);
         KeyboardPetButton.render(layoutButton,theme,appearanceOpen); KeyboardPetButton.act(layoutButton,theme,candidatePet,PetDrawable.State.IDLE);
-        layoutButton.setVisibility(buffer.isEnabled()?View.GONE:View.VISIBLE);
         KeyboardPetButton.render(themeButton,theme,appearanceOpen); KeyboardPetButton.act(themeButton,theme,bufferPet,petState());
 
         bufferButton.setContentDescription(getString(buffer.isEnabled()?R.string.buffer_on:R.string.buffer_off)); bufferButton.setSelected(buffer.isEnabled());
@@ -1637,9 +1758,15 @@ public final class RimesInputMethodService extends InputMethodService {
         if(!nineKeyVisible()) punctuationOpen=false;
         candidateRow.setVisibility(View.VISIBLE);
         boolean idle=!snapshot.composing() && snapshot.candidates.isEmpty() && heldPreview==null && chordPreview.isEmpty() && !chords.isChordActive() && !punctuationOpen;
-        boolean following=associationsShown() && idle; if(following) idle=false;
-        pluginShortcuts.setVisibility(idle && !privateField && !directOnly?View.VISIBLE:View.GONE);
-        pluginShortcuts.render(theme,buffer.isEnabled()?activePlugin:null,!busyVisible() && pluginSelectableWhenIdle(),this::pluginInstalled);
+        if(statsOpen && !countsTyping()) closeStats();
+        boolean panelOpen=appearanceOpen || pluginSettingsOpen || clipboardOpen || deviceList!=DeviceList.NONE || statsOpen;
+        // An open panel keeps the four entries above it: they are the way back.
+        boolean following=associationsShown() && idle && !panelOpen; if(following) idle=false;
+        boolean usable=!privateField && !directOnly;
+        entries.setVisibility(idle?View.VISIBLE:View.GONE);
+        entries.render(theme,selectedEntry(),buffer.isEnabled(),activePlugin==null?null:PluginShortcutBar.icon(activePlugin),bufferButton.isEnabled(),usable && !busyVisible() && pluginSelectableWhenIdle(),usable && devices().offersInbox()?devices().account().inbox().unread():0);
+        // While candidates have the row it is as it was: the pet, and the mark of the Buffer.
+        layoutButton.setVisibility(idle || buffer.isEnabled()?View.GONE:View.VISIBLE); bufferButton.setVisibility(idle?View.GONE:View.VISIBLE);
         candidateScroll.setVisibility(!matrixExpanded && heldPreview==null && !idle?View.VISIBLE:View.GONE); chordReadout.setVisibility(heldPreview==null?View.GONE:View.VISIBLE);
         chordReadout.render(heldPreview,theme,landscape());
         candidateMatrix.setVisibility(matrixExpanded?View.VISIBLE:View.GONE);
@@ -1701,15 +1828,29 @@ public final class RimesInputMethodService extends InputMethodService {
         pluginRunButton.setContentDescription(pluginState==PluginSession.Status.RUNNING?"取消执行":"translate".equals(activePlugin)?"重试翻译":"执行"+pluginName(activePlugin));
         pluginRunButton.icon(pluginState==PluginSession.Status.RUNNING?KeyboardIcon.STOP:KeyboardIcon.PLAY);
         pluginRunButton.setEnabled(plugin && pluginAllowed() && !busyVisible() && !snapshot.composing() && !chords.isChordActive() && buffer.blockCount()>0);
-        pluginButton.setSelected(plugin);
         insertNext.setEnabled(!busyVisible() && !snapshot.composing() && buffer.blockCount()>0 && !chords.isChordActive() && (!plugin || pluginState==PluginSession.Status.READY));
         retryButton.setVisibility(failed || !retained.isEmpty()?View.VISIBLE:View.GONE);
         boolean chord=chordVisible();
-        float width=(keyboard.getWidth()>0?keyboard.getWidth():getResources().getDisplayMetrics().widthPixels)-keyboard.getPaddingLeft()-keyboard.getPaddingRight();
+        // The Buffer's tools take a column from the keys, which keep their proportions in what is left. A panel of 键盘, 胶囊 or 信箱 has the whole width.
+        boolean wide=buffer.isEnabled() && (appearanceOpen || statsOpen || clipboardOpen || deviceList!=DeviceList.NONE),tools=buffer.isEnabled() && !wide && (toolsOpen || pluginSettingsOpen); int inset=tools?toolColumn:0;
+        float width=(keyboard.getWidth()>0?keyboard.getWidth():getResources().getDisplayMetrics().widthPixels)-keyboard.getPaddingLeft()-keyboard.getPaddingRight()-inset;
+        beside(keys,inset); beside(chords,inset); beside(pluginPanel,inset); toolRibbon.setVisibility(tools?View.VISIBLE:View.GONE);
+        if(buffer.isEnabled()) {
+            ribbonTools(); toolRibbon.render(theme,activePlugin==null?"":activePlugin); boolean free=!busyVisible() && pluginSelectableWhenIdle();
+            toolButton.setVisibility(tools?View.GONE:View.VISIBLE); toolButton.theme(theme); toolButton.icon(activePlugin==null?KeyboardIcon.STACK_LAYERS:PluginShortcutBar.icon(activePlugin)); if(toolButton.isSelected()!=(activePlugin!=null)) toolButton.setSelected(activePlugin!=null); if(toolButton.isEnabled()!=free) toolButton.setEnabled(free);
+            String tool=activePlugin==null?"":activePlugin; if(!tool.equals(shownTool)) { shownTool=tool; toolButton.setContentDescription("缓冲区工具："+(activePlugin==null?"缓冲区":toolName(activePlugin))); }
+            // The first item folds the column away, the second is 缓冲区 itself: both are always there.
+            for(int i=1;i<toolRibbon.ids().size();i++) { KeyButton item=toolRibbon.button(i); boolean on=free && (i==1 || pluginInstalled(toolRibbon.ids().get(i))); if(item.isEnabled()!=on) { if(!on) { item.cancelLongPress(); item.setPressed(false); } item.setEnabled(on); } }
+            if(toolsGear.isEnabled()!=free) toolsGear.setEnabled(free); if(toolsGear.isSelected()!=pluginSettingsOpen) toolsGear.setSelected(pluginSettingsOpen);
+        }
         float surfaceHeight=chord?chords.height(Math.max(1,width/getResources().getDisplayMetrics().density),"splitOrthogonal".equals(layout)):keys.desiredHeight(visibleMode());
-        if(statsOpen && !countsTyping()) closeStats();
-        boolean panelOpen=appearanceOpen || pluginSettingsOpen || clipboardOpen || deviceList!=DeviceList.NONE || statsOpen;
         if(chord && panelOpen) surfaceHeight+=landscape()?35:41;
+        // A panel of the keyboard, of 胶囊 or of 信箱 takes the room of the Buffer's lower row for as long as it is open.
+        int rail=landscape()?28:36,bufferHeight=dp(wide?rail:2*rail+4);
+        bufferBottom.setVisibility(wide?View.GONE:View.VISIBLE); if(wide) surfaceHeight+=rail+4;
+        // Without a Buffer a panel of 胶囊 or 信箱 has the height the Buffer would take, so that it is as high either way.
+        else if(!buffer.isEnabled() && (clipboardOpen || deviceList!=DeviceList.NONE)) surfaceHeight+=2*rail+8;
+        if(bufferRow.getLayoutParams().height!=bufferHeight) { bufferRow.getLayoutParams().height=bufferHeight; bufferRow.requestLayout(); }
         int desiredHeight=Math.round(surfaceHeight*getResources().getDisplayMetrics().density);
         if(surfaceContainer.getLayoutParams().height!=desiredHeight) { surfaceContainer.getLayoutParams().height=desiredHeight; surfaceContainer.requestLayout(); }
         keys.render(visibleMode(),chinesePages(),theme); keys.setVisibility(panelOpen || chord?View.GONE:View.VISIBLE);
@@ -1730,16 +1871,83 @@ public final class RimesInputMethodService extends InputMethodService {
         insertNext.setSelected(insertNext.isEnabled());
         if(!insertNext.isEnabled() && bufferSendTouch!=null) bufferSendTouch.cancel();
         if(appearanceOpen) appearancePanel.schemes(schema,this::chooseSchema);
-        appearancePanel.setVisibility(appearanceOpen?View.VISIBLE:View.GONE);
+        boolean keyboardSettings=appearanceOpen || statsOpen;
+        keyboardRibbon.setVisibility(keyboardSettings?View.VISIBLE:View.GONE);
+        appearancePanel.setVisibility(appearanceOpen && !statsOpen?View.VISIBLE:View.GONE); statsPanel.setVisibility(statsOpen?View.VISIBLE:View.GONE);
+        if(keyboardSettings) { keyboardRibbon.render(theme,statsOpen?"stats":appearancePanel.page()); statsItem.setEnabled(countsTyping()); }
         if(appearanceOpen) {
             appearancePanel.importedLayouts(importedScheme==null?null:importedScheme.layouts,importedScheme!=null);
             appearancePanel.render(importedScheme==null?layout:nineKeyEngine()?"nineKey":"qwerty",theme);
         }
-        statsPanel.setVisibility(statsOpen?View.VISIBLE:View.GONE); if(statsOpen) { statsPanel.theme(theme); statsPanel.bringToFront(); }
+        if(statsOpen) statsPanel.theme(theme);
         pluginPanel.setVisibility(pluginSettingsOpen?View.VISIBLE:View.GONE);
         if(pluginSettingsOpen) pluginPanel.render(theme,activePlugin,translationDirection);
-        clipboardPanel.setVisibility(clipboardOpen?View.VISIBLE:View.GONE);
-        if(clipboardOpen) { clipboardPanel.render(clipboardHistory.entries(),theme,true); clipboardPanel.bringToFront(); }
+        capsuleRibbon.setVisibility(clipboardOpen?View.VISIBLE:View.GONE);
+        if(clipboardOpen) {
+            boolean notesPage=capsulePage.equals("notes"); capsuleRibbon.render(theme,capsulePage); clipboardPanel.setVisibility(notesPage?View.GONE:View.VISIBLE); notesPanel.setVisibility(notesPage?View.VISIBLE:View.GONE);
+            if(notesPage) notesPanel.render(noteList,theme,buffer.isEnabled(),buffer.isEnabled() && buffer.blockCount()!=0 && pending==0 && !snapshot.composing());
+            else clipboardPanel.render(clipboardHistory.entries(),theme,true,buffer.isEnabled());
+        }
+        if(noteBack!=null) { boolean editing=editingNote!=null && buffer.isEnabled(); noteBack.setVisibility(editing?View.VISIBLE:View.GONE); if(editing) { noteBack.theme(theme); noteBack.setEnabled(buffer.blockCount()!=0); } }
+        // One panel at a time; the order of these views decides nothing.
+        if(keyboardSettings) keyboardRibbon.bringToFront(); else if(clipboardOpen) capsuleRibbon.bringToFront(); else if(deviceList!=DeviceList.NONE) mailboxRibbon.bringToFront();
+    }
+    // The four entries. The top row chooses where; a panel's ribbon chooses what; the plane key sends away.
+
+    /** Which of 键盘, 胶囊 and 信箱 fills the lower area. The Buffer is a layer above any of them. */
+    private KeyboardEntryBar.Entry selectedEntry() {
+        return deviceList!=DeviceList.NONE?KeyboardEntryBar.Entry.MAILBOX:clipboardOpen?KeyboardEntryBar.Entry.CAPSULE:KeyboardEntryBar.Entry.KEYBOARD;
+    }
+    private boolean panelOpen() { return appearanceOpen || pluginSettingsOpen || clipboardOpen || deviceList!=DeviceList.NONE || statsOpen; }
+    private void closePanels() { closeClipboard(); closeDevices(); closeStats(); appearanceOpen=false; pluginSettingsOpen=false; }
+    /** Closes the open panel and returns to the keys. The Buffer stays as it was. */
+    private void leavePanel() { closePanels(); render(); }
+    private void entryTapped(KeyboardEntryBar.Entry entry) {
+        if(chords!=null && chords.isChordActive()) return;
+        switch(entry) {
+            // The switch only turns the Buffer on or off; whatever fills the lower area stays.
+            case BUFFER: toggleBuffer(); break;
+            // 键盘 closes whatever is over the keys; with nothing over them it opens its settings.
+            case KEYBOARD: if(panelOpen()) leavePanel(); else openKeyboardSettings(); break;
+            case CAPSULE: if(clipboardOpen) leavePanel(); else openClipboard(); break;
+            case MAILBOX: if(deviceList!=DeviceList.NONE) leavePanel(); else openDevices(DeviceList.INBOX); break;
+        }
+    }
+    private void entryHeld(KeyboardEntryBar.Entry entry) {
+        if(chords!=null && chords.isChordActive()) return;
+        if(entry==KeyboardEntryBar.Entry.KEYBOARD) { if(!appearanceOpen) openKeyboardSettings(); }
+        else if(entry==KeyboardEntryBar.Entry.BUFFER) { if(!buffer.isEnabled()) toggleBuffer(); if(buffer.isEnabled()) openPluginSettings(activePlugin); }
+        else entryTapped(entry);
+    }
+    private void openKeyboardSettings() { closePanels(); cancelChord(); appearanceOpen=true; appearancePanel.showPets(); render(); }
+    private void showSettings(String page) { closeStats(); appearanceOpen=true; appearancePanel.show(page); render(); }
+    private void plainBuffer() { cancelPlugin(); pluginSession.clear(); activePlugin=null; settings.setBufferTool(null); pluginSettingsOpen=false; render(); }
+    /** A tap in the column of tools: the tool to work with, or, while the settings are open, the tool whose settings they are. */
+    private void toolTapped(String id) {
+        if(pluginSettingsOpen) openPluginSettings(id); else if(id==null) { if(activePlugin!=null && canSelectPlugin()) plainBuffer(); } else if(!id.equals(activePlugin)) selectPlugin(id);
+    }
+    /** The column holds 缓冲区 itself and the user's tools, in the order of their list. */
+    private void ribbonTools() {
+        String now=assistants.revision(); if(now.equals(ribbonTools)) return; ribbonTools=now; toolRibbon.clearItems();
+        toolRibbon.item("collapse",KeyboardIcon.CHEVRON_LEFT,"收起工具栏",() -> setToolsOpen(false));
+        toolRibbon.item("",KeyboardIcon.STACK_LAYERS,"缓冲区",() -> toolTapped(null));
+        for(String id:assistants.snapshot().entrance) toolRibbon.item(id,PluginShortcutBar.icon(id),"缓冲区插件："+toolName(id),() -> toolTapped(id),() -> openPluginSettings(id));
+    }
+    private String toolName(String id) { return AssistantSettings.isPreset(id) && assistants.snapshot().preset(id)==null?"":pluginName(id); }
+    /**
+     * Unfolds the column of tools beside the keys, or folds it away. Only a tap of the user's does this, and the tap has ended
+     * when it does: the click comes with the last finger's release, so no key moves under a finger.
+     */
+    private void setToolsOpen(boolean open) {
+        cancelChord(); toolsOpen=open; settings.setBufferToolsOpen(open); if(!open) pluginSettingsOpen=false; render();
+    }
+    /** Moves a view of the key area to the right of the column of tools, or back to the left edge. */
+    private static void beside(View view,int inset) {
+        FrameLayout.LayoutParams frame=(FrameLayout.LayoutParams)view.getLayoutParams(); if(frame.leftMargin!=inset) { frame.leftMargin=inset; view.requestLayout(); }
+    }
+    private static void hideShortcuts(View view) {
+        if(view instanceof PluginShortcutBar) { view.setVisibility(View.GONE); return; }
+        if(view instanceof android.view.ViewGroup) for(int i=0;i<((android.view.ViewGroup)view).getChildCount();i++) hideShortcuts(((android.view.ViewGroup)view).getChildAt(i));
     }
     private static void setText(TextView view,String value) {
         if(!android.text.TextUtils.equals(view.getText(),value)) view.setText(value);

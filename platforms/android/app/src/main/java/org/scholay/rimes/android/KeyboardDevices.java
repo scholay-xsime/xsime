@@ -34,7 +34,7 @@ class KeyboardDevices {
             for(int i=0;i<computers.size();i++) if(!computers.get(i).id.equals(other.computers.get(i).id) || !computers.get(i).name.equals(other.computers.get(i).name)) return false; return true;
         }
     }
-    static final String READING="正在读取设备…",PAIR_FIRST="还没有配对电脑。打开 犀术IME App，在“我的 → 我的设备”里扫码配对。";
+    static final String SIGN_IN_FIRST="登录后可以发送到自己的电脑。打开 犀术IME App，在“我的”里登录。",READING="正在读取设备…",PAIR_FIRST="还没有配对电脑。打开 犀术IME App，在“我的 → 我的设备”里扫码配对。";
 
     private final Context context; private final BuiltInAi note;
     private Sending known;

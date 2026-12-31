@@ -81,6 +81,13 @@ final class UpwardNumberContract {
         MotionEvent event=MotionEvent.obtain(down,SystemClock.uptimeMillis(),action,startX+dx*density,startY+dy*density,0);
         try { root.dispatchTouchEvent(event); } finally { event.recycle(); }
     }
+    private void pressedAtOnce(String text) {
+        findKey(text); int[] before=counts(); press();
+        // Ask before Android's 100 ms tap delay could have passed: the frame time is not what is tested here.
+        onMain(() -> { emit(MotionEvent.ACTION_CANCEL,0,0); down=SystemClock.uptimeMillis(); emit(MotionEvent.ACTION_DOWN,0,0);
+            check(key.isPressed(),"a key shows its press when the finger lands: "+text); emit(MotionEvent.ACTION_CANCEL,0,0); });
+        idle(); unchanged(before,"a canceled press types nothing: "+text);
+    }
     private void up(float dx,float dy) { onMain(() -> emit(MotionEvent.ACTION_UP,dx,dy)); idle(); }
     private void hold() { SystemClock.sleep(UpwardNumberTouch.HOLD_MILLIS+70); idle(); }
     private int[] counts() { int[] result={0,0}; onMain(() -> {result[0]=letters.size();result[1]=numbers.size();}); return result; }
@@ -241,6 +248,7 @@ final class UpwardNumberContract {
             render(); activity.setContentView(root);
         }); idle(); findKey("q");
         press(); up(0,0); onMain(() -> check(letters.equals(List.of("q")) && numbers.isEmpty(),"native tap remains one letter"));
+        pressedAtOnce("q");
         press(); hold(); up(0,0); onMain(() -> check(letters.size()==2 && numbers.isEmpty(),"holding without sliding still types one letter"));
         int[] rapid=counts(); press();
         onMain(() -> {

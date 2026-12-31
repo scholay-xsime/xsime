@@ -19,7 +19,7 @@ final class KeyboardAppearanceContract {
     static int run(Context context) {
         if(Looper.myLooper()!=Looper.getMainLooper()) throw new IllegalStateException("Appearance views require main");
         KeyboardAppearanceContract test=new KeyboardAppearanceContract();
-        test.pet(context); test.chooser(context); return test.checks;
+        test.pet(context); test.chooser(context); return test.checks+KeyboardEntriesContract.run(context);
     }
     private void pet(Context context) {
         KeyButton pet=new KeyButton(context),blank=new KeyButton(context);
@@ -69,10 +69,11 @@ final class KeyboardAppearanceContract {
     }
     private void chooser(Context context) {
         List<String> themes=new ArrayList<>(),layouts=new ArrayList<>(),schemas=new ArrayList<>();
-        AtomicInteger dismiss=new AtomicInteger(),clear=new AtomicInteger(),paste=new AtomicInteger();
-        KeyboardAppearancePanel panel=new KeyboardAppearancePanel(context,layouts::add,themes::add,dismiss::incrementAndGet);
+        AtomicInteger clear=new AtomicInteger(),paste=new AtomicInteger();
+        KeyboardAppearancePanel panel=new KeyboardAppearancePanel(context,layouts::add,themes::add);
         float density=context.getResources().getDisplayMetrics().density;
-        int width=Math.round(360*density),height=Math.round(206*density);
+        // The width that is left beside the ribbon of a 360 dp keyboard.
+        int width=Math.round((360-KeyboardRibbon.columnDp(360)-4)*density),height=Math.round(206*density);
         FrameLayout panelParent=fixture(context,panel,width,height);
         panel.schemes("rimes_pinyin",schemas::add);
         panel.action("清空缓冲区",context.getString(R.string.clear),clear::incrementAndGet);
@@ -87,15 +88,17 @@ final class KeyboardAppearanceContract {
             tile.performClick(); check(themes.get(themes.size()-1).equals(theme.id),"pet choice reports the exact palette ID");
             panel.render("qwerty",theme); layout(panelParent,width,height); check(tile.isSelected(),"the selected pet is highlighted");
         }
-        find(panel,"键位与方案").performClick();
+        check(find(panel,"键位与方案")==null && find(panel,"返回键盘")==null,"the ribbon chooses the page and the entries lead back: the panel has no tabs of its own");
+        panel.show(KeyboardAppearancePanel.KEYS);
         layout(panelParent,width,height);
-        check(visible(find(panel,"布局 26 键")) && !visible(find(panel,"配色 原生")),"layout tab switches pages");
+        check(visible(find(panel,"布局 26 键")) && !visible(find(panel,"配色 原生")) && !visible(findText(panel,"清空缓冲区")),"the page of keys shows keys only");
         find(panel,"布局 9 键").performClick(); check(layouts.equals(List.of("nineKey")),"nine-key choice remains reachable");
         find(panel,"中文方案 五笔").performClick(); check(schemas.equals(List.of("rimes_wubi")),"schema choice remains reachable");
+        panel.show(KeyboardAppearancePanel.MORE); layout(panelParent,width,height);
+        check(visible(findText(panel,"清空缓冲区")) && !visible(find(panel,"布局 26 键")) && !visible(find(panel,"配色 原生")),"the actions have a page of their own");
         findText(panel,"清空缓冲区").performClick(); findText(panel,"粘贴剪贴板文字").performClick();
         check(clear.get()==1 && paste.get()==1,"removed rail buttons remain explicit panel actions");
-        panel.showPets(); layout(panelParent,width,height); check(visible(find(panel,"配色 原生")),"a fresh open returns to pets");
-        find(panel,"返回键盘").performClick(); check(dismiss.get()==1,"return closes the panel without changing skin");
+        panel.showPets(); layout(panelParent,width,height); check(visible(find(panel,"配色 原生")) && KeyboardAppearancePanel.PETS.equals(panel.page()),"a fresh open returns to pets");
     }
     private static boolean visible(View view) {
         for(View current=view;current!=null;current=current.getParent() instanceof View?(View)current.getParent():null)

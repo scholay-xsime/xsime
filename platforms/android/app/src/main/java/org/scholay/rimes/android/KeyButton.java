@@ -55,6 +55,9 @@ final class KeyButton extends Button {
         if(this.functional==functional && this.compact==compact && this.accent==accent) return;
         this.functional=functional; this.compact=compact; this.accent=accent; updateTextColors(); invalidate();
     }
+    /** A capsule that is a switch: an outline while off, filled with the accent while on or pressed. */
+    void pill(boolean value) { if(pill!=value) { pill=value; updateTextColors(); invalidate(); } }
+    private boolean pill;
     void classic(boolean value) { if(classic!=value) { classic=value; updateTextColors(); invalidate(); } }
     void flat(boolean value) { if(flat!=value) { flat=value; updateTextColors(); invalidate(); } }
     private boolean systemCaps() { return (palette.system || flat) && !classic; }
@@ -70,6 +73,9 @@ final class KeyButton extends Button {
     /** A short word painted over the key while a gesture waits for its release; null removes it. */
     void notice(String value) { if(!java.util.Objects.equals(notice,value)) { notice=value; if(value!=null) announceForAccessibility(value); invalidate(); } }
     private String notice;
+    /** A small mark in the corner of a flat entry: something there was not seen yet. */
+    void dot(boolean value) { if(dot!=value) { dot=value; invalidate(); } }
+    private boolean dot;
     /** A moving picture in place of the label; the text stays for accessibility and as the still fallback. */
     void picture(android.graphics.drawable.Drawable value) {
         if(picture==value) return; if(picture!=null) { picture.setVisible(false,false); picture.setCallback(null); }
@@ -87,6 +93,13 @@ final class KeyButton extends Button {
         if(icon!=value) { iconDrawable=value==null?null:value.drawable(getContext()); iconTint=0; }
         icon=value; iconSize=sizeDp; iconWithText=withText; requestLayout(); invalidate();
     }
+    /** A small picture after the label of a glyph-and-label tile: what a second tap opens. Null removes it. */
+    void hint(KeyboardIcon value) {
+        if(hint==value) return; hint=value; hintDrawable=value==null?null:value.drawable(getContext()); hintTint=0; invalidate();
+    }
+    private KeyboardIcon hint;
+    private Drawable hintDrawable;
+    private int hintTint;
     void theme(KeyboardTheme theme) {
         int uiMode=getResources().getConfiguration().uiMode;
         if(currentTheme==theme && currentUiMode==uiMode) return;
@@ -97,11 +110,11 @@ final class KeyButton extends Button {
     }
     private void updateTextColors() {
         if(palette==null) return;
-        int selectedInk=systemCaps() && !accent && !shortcut?palette.ink:palette.accentInk;
+        int selectedInk=systemCaps() && !accent && !shortcut && !pill?palette.ink:palette.accentInk;
         setTextColor(new ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},
                 new int[]{android.R.attr.state_pressed,android.R.attr.state_selected},new int[]{android.R.attr.state_pressed},
                 new int[]{android.R.attr.state_selected},new int[]{}},
-                new int[]{plain?palette.ink:(palette.ink&0xFFFFFF)|0x66000000,(!systemCaps() || accent || shortcut)?palette.pressedSelectedInk:palette.accentInk,
+                new int[]{plain?palette.ink:(palette.ink&0xFFFFFF)|0x66000000,(!systemCaps() || accent || shortcut || pill)?palette.pressedSelectedInk:palette.accentInk,
                     palette.accentInk,selectedInk,palette.ink}));
     }
     void font(int size) { setAutoSizeTextTypeUniformWithConfiguration(10,size,1,android.util.TypedValue.COMPLEX_UNIT_SP); }
@@ -145,8 +158,23 @@ final class KeyButton extends Button {
             }
         }
     }
+    private boolean typingKey;
+    /** A key of the typing surface answers the finger when it lands. Every other button may be
+     *  the start of a scroll and answers when its click is certain. */
+    void typingKey() { typingKey=true; }
+    @Override public boolean dispatchTouchEvent(MotionEvent event) {
+        if(typingKey && event.getActionMasked()==MotionEvent.ACTION_DOWN && isEnabled()) tick();
+        return super.dispatchTouchEvent(event);
+    }
+    private void tick() { performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP); }
+    /** A held key acts again without a new touch. */
+    void repeatClick() { if(typingKey) tick(); performClick(); }
+    @Override public boolean performAccessibilityAction(int action,android.os.Bundle arguments) {
+        if(typingKey && action==android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK && isEnabled()) tick();
+        return super.performAccessibilityAction(action,arguments);
+    }
     // Accessibility clicks have no touch stream and remain a native, independent action.
-    @Override public boolean performClick() { performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP); return super.performClick(); }
+    @Override public boolean performClick() { if(!typingKey) tick(); return super.performClick(); }
     @Override protected void drawableStateChanged() { super.drawableStateChanged(); invalidate(); }
     @Override protected void onDraw(Canvas canvas) {
         // Single-line TextView centers its text in a horizontally scrolling layout.
@@ -163,7 +191,14 @@ final class KeyButton extends Button {
         }
         boolean pressed=isPressed(),selected=isSelected(); int alpha=isEnabled()?255:102;
         float radius=(compact?3:7.15f)*density;
-        if(shortcut) {
+        if(pill) {
+            float line=density, inset=line/2; cap.set(x+inset,y+inset,x+width-inset,y+height-inset); float round=cap.height()/2;
+            if(pressed || selected) { paint.setColor(palette.accent); paint.setAlpha(alpha); canvas.drawRoundRect(cap,round,round,paint); }
+            else {
+                paint.setColor((palette.ink&0xffffff)|0x73000000); if(!isEnabled()) paint.setAlpha(Math.round(paint.getAlpha()*0.4f));
+                paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(line); canvas.drawRoundRect(cap,round,round,paint); paint.setStyle(Paint.Style.FILL);
+            }
+        } else if(shortcut) {
             cap.set(x,y,x+width,y+height);
             paint.setColor(pressed || selected?palette.accent:(palette.ink&0xffffff)|(palette.dark?0x1a000000:0x10000000));
             if(!isEnabled()) paint.setAlpha(Math.round(paint.getAlpha()*0.4f));
@@ -188,6 +223,7 @@ final class KeyButton extends Button {
             paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(density*0.7f);
             canvas.drawRoundRect(cap,radius,radius,paint); paint.setStyle(Paint.Style.FILL);
         }
+        if(dot) { paint.setStyle(Paint.Style.FILL); paint.setColor(palette.dark?0xFFFF453A:0xFFFF3B30); canvas.drawCircle(x+width-7*density,y+7*density,3*density,paint); }
         // Draw the native button's label at the cap centre; the touch cell may include a gap.
         // Button text/content descriptions still provide native accessibility and keyboard focus.
         String text=getText().toString(); Paint textPaint=getPaint(); float originalSize=textPaint.getTextSize();
@@ -219,13 +255,20 @@ final class KeyButton extends Button {
             float glyphSize=Math.max(1,Math.min(iconSize*density,Math.min(availableWidth,availableHeight-2*density)));
             float gap=iconWithText && !text.isEmpty()?3*density:0;
             if(iconWithText && !text.isEmpty()) {
-                float scale=Math.min(1,Math.min(Math.max(1,availableWidth-glyphSize-gap)/Math.max(1,textWidth),availableHeight/(metrics.descent-metrics.ascent)));
+                // The label shrinks before anything is cut off.
+                float tail=hintDrawable==null?0:11*density;
+                float scale=Math.min(1,Math.min(Math.max(1,availableWidth-glyphSize-gap-tail)/Math.max(1,textWidth),availableHeight/(metrics.descent-metrics.ascent)));
                 if(scale<1) textPaint.setTextSize(originalSize*scale);
                 textWidth=textPaint.measureText(text); metrics=textPaint.getFontMetrics();
-                float left=x+(width-glyphSize-gap-textWidth)/2;
+                float left=x+(width-glyphSize-gap-textWidth-tail)/2;
                 drawIcon(canvas,left,centreY-glyphSize/2,glyphSize);
                 textPaint.setColor(getCurrentTextColor());
                 canvas.drawText(text,left+glyphSize+gap,centreY-(metrics.ascent+metrics.descent)/2,textPaint);
+                if(hintDrawable!=null) {
+                    int color=getCurrentTextColor(); if(hintTint!=color) { hintTint=color; hintDrawable.setTint(color); }
+                    float hx=left+glyphSize+gap+textWidth+2*density,hy=centreY-4.5f*density;
+                    hintDrawable.setBounds(Math.round(hx),Math.round(hy),Math.round(hx+9*density),Math.round(hy+9*density)); hintDrawable.draw(canvas);
+                }
             } else {
                 drawIcon(canvas,x+(width-glyphSize)/2,centreY-glyphSize/2,glyphSize);
             }
