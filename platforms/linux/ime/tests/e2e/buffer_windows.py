@@ -511,7 +511,15 @@ def places(desk, _service):
         desk.wait(lambda: capsule() != before, "胶囊 did not follow the press")
         if capsule():
             desk.picture("places-capsule")
+    # Leave as the other parts do: the host has the keys again and the Buffer is closed.
     desk.activate(desk.host_window)
+    desk.wait(lambda: desk.focus()[1] == desk.host_window, "the host did not get the keys back")
+    if desk.windows(WINDOW):
+        desk.key("alt+shift+b")
+        desk.wait(lambda: not desk.windows(WINDOW) or "已暂停" not in desk.texts(UI), "the Buffer stays paused")
+    if desk.windows(WINDOW):
+        desk.key("Escape")
+    desk.gone()
 
 
 def position(desk, service):
