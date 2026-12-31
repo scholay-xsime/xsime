@@ -14,18 +14,26 @@ enum KeyboardEntry: String, CaseIterable {
         case .mailbox: return L("信箱", "Mailbox")
         }
     }
+    /// Shown before the name in every state.
+    var symbol: String {
+        switch self {
+        case .keyboard: return "keyboard"
+        case .buffer: return "square.stack.3d.up"
+        case .capsule: return "capsule"
+        case .mailbox: return "tray"
+        }
+    }
 }
 
-/// One entry drawn as a key: its name, a small glyph after it while it is the selected one, and a dot
-/// for something new.
+/// One entry drawn as a key: its icon, its name, and a dot for something new.
 final class EntryCapButton: KeycapButton {
     private let dot = UIView()
     var showsDot = false { didSet { if oldValue != showsDot { dot.isHidden = !showsDot; setNeedsLayout() } } }
     override init(frame: CGRect) {
         super.init(frame: frame)
         titleLabel?.font = .systemFont(ofSize: 14, weight: .medium)
-        titleLabel?.adjustsFontSizeToFitWidth = true; titleLabel?.minimumScaleFactor = 0.75
-        setPreferredSymbolConfiguration(.init(pointSize: 10, weight: .semibold), forImageIn: .normal)
+        titleLabel?.adjustsFontSizeToFitWidth = true; titleLabel?.minimumScaleFactor = 0.7
+        setPreferredSymbolConfiguration(.init(pointSize: 11, weight: .medium), forImageIn: .normal)
         dot.backgroundColor = .systemRed; dot.isUserInteractionEnabled = false; dot.isHidden = true
         dot.layer.cornerRadius = 3; dot.accessibilityIdentifier = "keyboard.entry.dot"
         addSubview(dot)
@@ -42,10 +50,10 @@ final class EntryCapButton: KeycapButton {
         let textWidth = min(room, wanted)
         let textHeight = ceil(titleLabel?.font.lineHeight ?? 0)
         let x = cap.midX - (textWidth + spacing + glyph.width) / 2
-        titleLabel?.frame = CGRect(x: x, y: cap.midY - textHeight / 2, width: textWidth, height: textHeight)
-        imageView?.frame = CGRect(x: x + textWidth + spacing, y: cap.midY - glyph.height / 2, width: glyph.width, height: glyph.height)
-        // The dot sits at the name's upper right, clear of the glyph.
-        dot.frame = CGRect(x: min(cap.maxX - 9, x + textWidth + spacing + glyph.width + 1), y: cap.minY + 4, width: 6, height: 6)
+        imageView?.frame = CGRect(x: x, y: cap.midY - glyph.height / 2, width: glyph.width, height: glyph.height)
+        titleLabel?.frame = CGRect(x: x + glyph.width + spacing, y: cap.midY - textHeight / 2, width: textWidth, height: textHeight)
+        // The dot sits at the name's upper right.
+        dot.frame = CGRect(x: min(cap.maxX - 7, x + glyph.width + spacing + textWidth + 1), y: cap.minY + 4, width: 6, height: 6)
     }
 }
 
@@ -54,7 +62,7 @@ final class KeyboardEntryBar: UIView {
     struct Tool: Equatable { var symbol: String, title: String }
     private(set) var caps: [(entry: KeyboardEntry, button: EntryCapButton)] = []
     var onSelect: ((KeyboardEntry) -> Void)?
-    /// Holding 键盘 opens its settings; holding 缓冲区 opens the tool list.
+    /// Holding 键盘 opens its settings.
     var onHold: ((KeyboardEntry) -> Void)?
     var onPress: (() -> Void)?
     var selected = KeyboardEntry.keyboard { didSet { if oldValue != selected { refresh() } } }
@@ -74,7 +82,7 @@ final class KeyboardEntryBar: UIView {
             button.accessibilityIdentifier = "keyboard.entry.\(entry.rawValue)"
             button.addAction(UIAction { [weak self] _ in self?.onPress?() }, for: .touchDown)
             button.addAction(UIAction { [weak self] _ in self?.onSelect?(entry) }, for: .touchUpInside)
-            if entry == .keyboard || entry == .buffer {
+            if entry == .keyboard {
                 let hold = UILongPressGestureRecognizer(target: self, action: #selector(held(_:))); hold.minimumPressDuration = 0.45
                 button.addGestureRecognizer(hold)
             }
@@ -98,22 +106,21 @@ final class KeyboardEntryBar: UIView {
             button.isSelected = on
             button.accessibilityTraits = on ? [.button, .selected] : [.button]
             button.accessibilityLabel = entry.title; button.accessibilityValue = nil; button.accessibilityHint = nil
-            var glyph: String?
+            var glyph = entry.symbol
             switch entry {
             case .keyboard:
-                // The selected 键盘 opens its settings: the gear says so.
+                // The selected 键盘 opens its settings: the gear takes the icon's place and says so.
                 if on { glyph = "gearshape.fill" }
                 button.accessibilityHint = on ? L("再点一次打开键盘设置", "Tap again for keyboard settings") : L("按住打开键盘设置", "Hold for keyboard settings")
             case .buffer:
-                if on { glyph = tool?.symbol }
+                if on, let tool { glyph = tool.symbol }
                 button.accessibilityValue = on ? tool?.title : nil
-                button.accessibilityHint = L("按住选择工具", "Hold to choose a tool")
             case .capsule: break
             case .mailbox:
                 button.showsDot = unread > 0
                 if unread > 0 { button.accessibilityLabel = L("信箱，\(unread) 条新的", "Mailbox, \(unread) new") }
             }
-            button.setImage(glyph.flatMap { UIImage(systemName: $0) }, for: .normal)
+            button.setImage(UIImage(systemName: glyph), for: .normal)
         }
     }
     override func layoutSubviews() {
@@ -152,22 +159,28 @@ final class RibbonButton: UIControl {
     }
     required init?(coder: NSCoder) { fatalError() }
     override var isSelected: Bool { didSet { if oldValue != isSelected { apply() } } }
-    override var isHighlighted: Bool { didSet { alpha = isHighlighted ? 0.55 : 1 } }
+    override var isHighlighted: Bool { didSet { alpha = isHighlighted ? 0.55 : isEnabled ? 1 : 0.35 } }
+    override var isEnabled: Bool { didSet { if oldValue != isEnabled { alpha = isEnabled ? 1 : 0.35; apply() } } }
     override func tintColorDidChange() { super.tintColorDidChange(); apply() }
     private func apply() {
         let accent = tintColor ?? .systemBlue
         backgroundColor = isSelected ? accent : .clear
         icon.tintColor = isSelected ? selectedInk ?? KeyboardPalette.contrastingInk(on: accent) : .label
-        accessibilityTraits = isSelected ? [.button, .selected] : .button
+        var traits: UIAccessibilityTraits = isSelected ? [.button, .selected] : .button
+        if !isEnabled { traits.insert(.notEnabled) }
+        accessibilityTraits = traits
     }
     override func layoutSubviews() { super.layoutSubviews(); icon.frame = bounds }
 }
 
-/// The narrow left column of a panel: what the content on the right shows. A host's own settings, where
-/// it has any, is a gear pinned at the foot of the column.
-final class PanelRibbon: UIView {
+/// The narrow left column of a panel, and of the Buffer's keys: what the right side shows or works with.
+/// A host's own settings, where it has any, is a gear pinned at the foot of the column.
+final class PanelRibbon: UIView, UIGestureRecognizerDelegate {
     static let width: CGFloat = 44
     var onSelect: ((String) -> Void)?
+    /// Holding an item, where the column has a use for it; nil leaves the items without a hold.
+    var onHold: ((String) -> Void)? { didSet { for button in buttons { button.accessibilityHint = onHold == nil ? nil : holdHint } } }
+    var holdHint: String?
     var onSettings: (() -> Void)?
     var onPress: (() -> Void)?
     private let scroll = UIScrollView(), edge = UIView()
@@ -176,12 +189,14 @@ final class PanelRibbon: UIView {
     private var items: [RibbonItem] = [], settings: RibbonItem?
     private(set) var selected: String?
     var selectedInk: UIColor? { didSet { (buttons + [settingsButton].compactMap { $0 }).forEach { $0.selectedInk = selectedInk } } }
-    override init(frame: CGRect) {
+    private let identifier: String
+    init(frame: CGRect = .zero, identifier: String = "keyboard.panel.ribbon") {
+        self.identifier = identifier
         super.init(frame: frame)
         scroll.showsVerticalScrollIndicator = false; scroll.hideEdgeEffects()
         edge.backgroundColor = .separator; edge.isUserInteractionEnabled = false
         addSubview(scroll); addSubview(edge)
-        accessibilityIdentifier = "keyboard.panel.ribbon"
+        accessibilityIdentifier = identifier
     }
     required init?(coder: NSCoder) { fatalError() }
     func show(_ items: [RibbonItem], selected: String?, settings: RibbonItem? = nil) {
@@ -190,7 +205,10 @@ final class PanelRibbon: UIView {
             buttons.forEach { $0.removeFromSuperview() }
             buttons = items.map { item in
                 let button = RibbonButton(item); button.selectedInk = selectedInk
-                button.accessibilityIdentifier = "keyboard.panel.ribbon.\(item.id)"
+                button.accessibilityIdentifier = "\(identifier).\(item.id)"
+                let hold = UILongPressGestureRecognizer(target: self, action: #selector(held(_:))); hold.minimumPressDuration = 0.45; hold.delegate = self
+                button.addGestureRecognizer(hold)
+                button.accessibilityHint = onHold == nil ? nil : holdHint
                 button.addAction(UIAction { [weak self] _ in self?.onPress?() }, for: .touchDown)
                 button.addAction(UIAction { [weak self] _ in self?.onSelect?(item.id) }, for: .touchUpInside)
                 scroll.addSubview(button); return button
@@ -201,8 +219,8 @@ final class PanelRibbon: UIView {
             self.settings = settings
             settingsButton?.removeFromSuperview()
             settingsButton = settings.map { item in
-                let button = RibbonButton(item)
-                button.accessibilityIdentifier = "keyboard.panel.ribbon.settings"
+                let button = RibbonButton(item); button.selectedInk = selectedInk
+                button.accessibilityIdentifier = "\(identifier).settings"
                 button.addAction(UIAction { [weak self] _ in self?.onPress?() }, for: .touchDown)
                 button.addAction(UIAction { [weak self] _ in self?.onSettings?() }, for: .touchUpInside)
                 addSubview(button); return button
@@ -213,9 +231,24 @@ final class PanelRibbon: UIView {
         for button in buttons { button.isSelected = button.item.id == selected }
         setNeedsLayout()
     }
+    /// Items that cannot be chosen now stay in their places, dimmed.
+    func setEnabled(_ enabled: (String) -> Bool) {
+        for button in buttons { let on = enabled(button.item.id); if button.isEnabled != on { button.isEnabled = on } }
+    }
+    /// Without a use for a hold, a long touch is still a tap when it lifts.
+    override func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+        recognizer is UILongPressGestureRecognizer ? onHold != nil && (recognizer.view as? RibbonButton)?.isEnabled == true : super.gestureRecognizerShouldBegin(recognizer)
+    }
+    @objc private func held(_ recognizer: UILongPressGestureRecognizer) {
+        guard recognizer.state == .began, let onHold, let button = recognizer.view as? RibbonButton, button.isEnabled else { return }
+        // The finger is still down: lifting it must not also choose the item.
+        button.cancelTracking(with: nil); button.isHighlighted = false
+        onHold(button.item.id)
+    }
     override func layoutSubviews() {
         super.layoutSubviews()
-        let side: CGFloat = 36, x = (bounds.width - side) / 2
+        // A narrower column (the Buffer's on a small phone) keeps a margin beside its icons.
+        let side: CGFloat = min(36, max(24, bounds.width - 6)), x = (bounds.width - side) / 2
         // A short panel (landscape) squeezes the icons before it scrolls them.
         let roomy = bounds.height - (settingsButton == nil ? 0 : side + 8) >= CGFloat(buttons.count) * 32 + 4
         let gap: CGFloat = roomy ? 4 : 2

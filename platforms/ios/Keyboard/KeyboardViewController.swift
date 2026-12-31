@@ -184,10 +184,6 @@ final class KeyboardViewController: UIInputViewController {
         #endif
         return hasFullAccess
     }
-    /// Right of the input line: opens the Buffer/plugin settings panel.
-    private let settingsButton = KeycapButton()
-    /// Left of the input line: the Buffer's tool now, the plain Buffer or a plugin. It opens the tool list.
-    private let toolButton = KeycapButton()
     /// Left of the output line: display-only light for the output's state.
     private let statusLight = StatusLight()
     private var lastRunFailed = false
@@ -195,9 +191,16 @@ final class KeyboardViewController: UIInputViewController {
     private let languageRow = LanguagePairRow(), speakRow = PanelSwitchRow()
     /// The idle candidate row: where the keyboard is.
     private let entries = KeyboardEntryBar()
-    /// The Buffer's tool list. It takes the entries' place while it is open.
-    private let shortcuts = PluginShortcutBar()
-    private var toolListOpen = false
+    /// The Buffer's tools, in a column left of its keys: the plain Buffer, then the plugins of the quick
+    /// entrance. The gear at its foot opens the settings of the tool in use. The column takes width from
+    /// the keys, so it shows only while the user has it open; its first item puts it away.
+    private let bufferRibbon = PanelRibbon(identifier: "keyboard.buffer.ribbon")
+    private static let plainToolID = "buffer", collapseID = "collapse"
+    /// Left of the input line while the column is put away: the Buffer's tool now. A tap opens the column,
+    /// a hold the tool's settings.
+    private let toolButton = KeycapButton()
+    /// Whether the column of tools is open. Only its two keys change this, and it is kept between sessions.
+    private var toolsExpanded = UserDefaults.standard.bool(forKey: "buffer.toolsExpanded")
     /// The tool the Buffer had when it was last used. It comes back when the Buffer opens again.
     private var lastTool: String? = UserDefaults.standard.string(forKey: "buffer.lastTool")
     /// Buffer, plugin and keyboard settings, 胶囊 and 信箱, drawn over the keys.
@@ -464,7 +467,7 @@ final class KeyboardViewController: UIInputViewController {
         inputView?.allowsSelfSizing = true
         height = view.heightAnchor.constraint(equalToConstant: 0)
         height.identifier = "RIMES.keyboard.contentHeight"
-        for item in [bufferPanel, candidatePanel, spellingStrip, surface, bottom, voicePanel, handwritingPanel, status, panel] { view.addSubview(item) }
+        for item in [bufferPanel, candidatePanel, spellingStrip, bufferRibbon, surface, bottom, voicePanel, handwritingPanel, status, panel] { view.addSubview(item) }
         configureExtraSchemes()
         spellingStrip.isHidden = true
         spellingStrip.onSelect = { [weak self] spelling in self?.selectNineKeySpelling(spelling) }
@@ -472,10 +475,10 @@ final class KeyboardViewController: UIInputViewController {
         panel.onPress = { [weak self] in self?.surface.feedback.send(.press) }
         panel.onClose = { [weak self] in self?.closePanel() }
         panel.ribbon.onSelect = { [weak self] id in self?.turnRibbon(to: id) }
-        candidatePanel.addSubview(candidateStrip); candidatePanel.addSubview(backButton); candidatePanel.addSubview(handPreview); candidatePanel.addSubview(shortcuts); candidatePanel.addSubview(entries)
+        candidatePanel.addSubview(candidateStrip); candidatePanel.addSubview(backButton); candidatePanel.addSubview(handPreview); candidatePanel.addSubview(entries)
         typingStats.accessibilityIdentifier = "keyboard.buffer.metrics"
         typingStats.isUserInteractionEnabled = false
-        bufferPanel.addSubview(toolButton); bufferPanel.addSubview(insertionSlot); bufferPanel.addSubview(runButton); bufferPanel.addSubview(settingsButton); bufferPanel.addSubview(statusLight)
+        bufferPanel.addSubview(toolButton); bufferPanel.addSubview(insertionSlot); bufferPanel.addSubview(runButton); bufferPanel.addSubview(statusLight)
         statusLight.accessibilityIdentifier = "keyboard.buffer.status"
         // A tap moves to the next look among those chosen in settings.
         statusLight.onCycleSkin = { [weak self] in
@@ -485,23 +488,28 @@ final class KeyboardViewController: UIInputViewController {
             self.surface.feedback.send(.press); self.selectKeyboardTheme(next)
         }
         configureLanguageRows()
-        configure(settingsButton, "") { [weak self] in guard let self else { return }; self.panelOpen && self.selectedEntry == .buffer ? self.closePanel() : self.openSettings(for: self.selectedPlugin) }
-        settingsButton.symbol("slider.horizontal.3", label: L("插件与缓冲区设置", "Plugin and Buffer settings"))
-        settingsButton.accessibilityHint = L("打开插件与缓冲区设置", "Open plugin and Buffer settings")
         configure(runButton, "") { [weak self] in self?.runSelectedPlugin() }
         runButton.symbol("play.fill", label: L("执行插件", "Run plugin"))
-        shortcuts.onPress = { [weak self] in self?.surface.feedback.send(.press) }
-        shortcuts.onSelect = { [weak self] plugin in self?.pickTool(plugin) }
-        shortcuts.onSettings = { [weak self] plugin in self?.toolListOpen = false; self?.openSettings(for: plugin) }
+        bufferRibbon.isHidden = true
+        bufferRibbon.holdHint = L("按住打开它的设置", "Hold for its settings")
+        bufferRibbon.onPress = { [weak self] in
+            self?.surface.feedback.send(.press); self?.surface.cancel(); self?.insertButton.cancelPress(); self?.cancelDeletes()
+        }
+        bufferRibbon.onSelect = { [weak self] id in id == Self.collapseID ? self?.setToolsExpanded(false) : self?.pickTool(self?.tool(id)) }
+        configure(toolButton, "") { [weak self] in self?.setToolsExpanded(true) }
+        toolButton.accessibilityHint = L("展开工具栏；按住打开它的设置", "Show the tools. Hold for its settings.")
+        let toolHold = UILongPressGestureRecognizer(target: self, action: #selector(toolHeld(_:))); toolHold.minimumPressDuration = 0.45
+        toolButton.addGestureRecognizer(toolHold)
+        bufferRibbon.onHold = { [weak self] id in
+            guard id != Self.collapseID else { return }
+            self?.surface.feedback.send(.press); self?.openSettings(for: self?.tool(id))
+        }
+        bufferRibbon.onSettings = { [weak self] in self?.openSettings(for: self?.selectedPlugin) }
         entries.onPress = { [weak self] in
             self?.surface.feedback.send(.press); self?.surface.cancel(); self?.insertButton.cancelPress(); self?.cancelDeletes()
         }
         entries.onSelect = { [weak self] entry in self?.chooseEntry(entry) }
         entries.onHold = { [weak self] entry in self?.holdEntry(entry) }
-        configure(toolButton, "") { [weak self] in self?.toggleToolList() }
-        toolButton.accessibilityHint = L("选择工具；按住打开它的设置", "Choose a tool. Hold for its settings.")
-        let toolHold = UILongPressGestureRecognizer(target: self, action: #selector(toolHeld(_:))); toolHold.minimumPressDuration = 0.45
-        toolButton.addGestureRecognizer(toolHold)
         configure(backButton, "") { [weak self] in self?.backToEntries() }
         backButton.symbol("chevron.left", label: L("返回入口", "Back to entries"))
         insertButton.symbol("paperplane", label: L("插入下一块", "Insert next block"))
@@ -690,7 +698,7 @@ final class KeyboardViewController: UIInputViewController {
             button.accessibilityIdentifier = "keyboard.nineKey.\(id)"
         }
         status.font = .systemFont(ofSize: 13); status.numberOfLines = 3
-        for (item, id) in [(toolButton, "buffer.tool"), (runButton, "plugin.run"), (settingsButton, "buffer.settings"), (insertButton, "insert"), (sendButton, "send"), (stopButton, "stop"), (backButton, "entries.back"), (globe, "globe"), (spaceKey, "space"), (shiftButton, "shift"), (deleteButton, "delete"), (chordDelete, "delete.chord"), (bottomLanguage, "mode.bottom"), (enter, "enter")] {
+        for (item, id) in [(toolButton, "buffer.tool"), (runButton, "plugin.run"), (insertButton, "insert"), (sendButton, "send"), (stopButton, "stop"), (backButton, "entries.back"), (globe, "globe"), (spaceKey, "space"), (shiftButton, "shift"), (deleteButton, "delete"), (chordDelete, "delete.chord"), (bottomLanguage, "mode.bottom"), (enter, "enter")] {
             item.accessibilityIdentifier = "keyboard.\(id)"
         }
         NotificationCenter.default.addObserver(self, selector: #selector(hostResigned), name: .NSExtensionHostWillResignActive, object: nil)
@@ -853,7 +861,7 @@ final class KeyboardViewController: UIInputViewController {
         returnKey.cancelTracking(with: nil); pressedReturn = nil
         cancelDeletes(); shiftState = .off; punctuationOpen = false
         metrics.sampleMemory(); metrics.save()
-        consentThisSession.removeAll(); speaker.stop(); dictation.cancel(); voiceGroup = nil; handwriting.cancel(); handwritingPanel.reset(); tape.clear(); tapeCommitRequested = false; session.reset(); statsTimer?.invalidate(); statsTimer = nil; surface.retire(); cancelRequest(); engine.suspend(); snapshot = .init(); buffer = .init(); bufferEnabled = false; selectedPlugin = nil; panelOpen = false; toolListOpen = false; status.text = ""; refreshPluginMenu(); render()
+        consentThisSession.removeAll(); speaker.stop(); dictation.cancel(); voiceGroup = nil; handwriting.cancel(); handwritingPanel.reset(); tape.clear(); tapeCommitRequested = false; session.reset(); statsTimer?.invalidate(); statsTimer = nil; surface.retire(); cancelRequest(); engine.suspend(); snapshot = .init(); buffer = .init(); bufferEnabled = false; selectedPlugin = nil; panelOpen = false; status.text = ""; refreshPluginMenu(); render()
     }
     override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) { cancelDeletes(); insertButton.cancelPress(); surface.retire(); super.viewWillTransition(to: size, with: coordinator); coordinator.animate(alongsideTransition: { _ in self.resize() }) }
     override func textDidChange(_ textInput: UITextInput?) {
@@ -1469,7 +1477,7 @@ final class KeyboardViewController: UIInputViewController {
         }
         else if let target = currentDocument { _ = delivery.deleteBackward(target:target) }
     }
-    private func toggleBuffer() { closeClipboard(); cancelBufferImport(); pendingPaste = nil; breakAssociationChain(); stopDefaultAutoSend(); autoSuspended = false; autoAwaitingOrdinaryEdit = false; liveTyping.reset(); cancelDeletes(); surface.cancel(); settle(); bufferEnabled.toggle(); panelOpen = false; toolListOpen = false
+    private func toggleBuffer() { closeClipboard(); cancelBufferImport(); pendingPaste = nil; breakAssociationChain(); stopDefaultAutoSend(); autoSuspended = false; autoAwaitingOrdinaryEdit = false; liveTyping.reset(); cancelDeletes(); surface.cancel(); settle(); bufferEnabled.toggle(); panelOpen = false
         if !bufferEnabled { cancelRequest(); selectedPlugin = nil; refreshPluginMenu() }
         // The Buffer opens with the tool it had when it was last used.
         else if let tool = toolToRestore {
@@ -1583,7 +1591,7 @@ final class KeyboardViewController: UIInputViewController {
             // The legacy keyboard sits on an opaque container; the flat one on the host's translucent glass.
             view.backgroundColor = legacy ? theme.palette.background : .clear; view.tintColor = theme.palette.accent
             gapPlaceholder.backgroundColor = .clear; gapPlaceholder.ink = theme.palette.ink
-            panel.backgroundColor = theme.palette.background; panel.selectedInk = theme.palette.accentInk
+            panel.backgroundColor = theme.palette.background; panel.selectedInk = theme.palette.accentInk; bufferRibbon.selectedInk = theme.palette.accentInk
             handPreview.theme = theme
             punctuationList.theme = theme; punctuationList.legacyKey = legacy
             for (action, view) in standardFunctions {
@@ -1606,10 +1614,9 @@ final class KeyboardViewController: UIInputViewController {
                 button.titleLabel?.adjustsFontSizeToFitWidth = !usesChordLayout && action == .enter
                 button.titleLabel?.minimumScaleFactor = 0.7
             }
-            for button in [backButton, toolButton, settingsButton, insertButton, sendButton, stopButton, runButton, globe, chordDelete] { button.legacyKey = legacy; button.theme = theme }
+            for button in [backButton, toolButton, insertButton, sendButton, stopButton, runButton, globe, chordDelete] { button.legacyKey = legacy; button.theme = theme }
             for extra in extraPanels { extra.legacyKey = legacy; extra.theme = theme }
             toolButton.accentCap = true; insertButton.accentCap = true; sendButton.accentCap = true
-            shortcuts.theme = theme; shortcuts.legacyKey = legacy
             entries.theme = theme; entries.legacyKey = legacy
             candidateStrip.expandCap.theme = theme; candidateStrip.expandCap.legacyKey = legacy
         }
@@ -1627,36 +1634,30 @@ final class KeyboardViewController: UIInputViewController {
         handPreview.update(preview)
         handPreview.isHidden = preview == nil; candidateStrip.isHidden = preview != nil
     }
-    /// An empty candidate row shows the four entries, or the Buffer's tool list while that is open.
+    /// An empty candidate row shows the four entries.
     private func renderShortcuts() {
         let tapeChoosing = activeExtra != nil && !(tape.headCell?.candidates.isEmpty ?? true)
         let empty = snapshot.preedit.isEmpty && snapshot.candidates.isEmpty && !showingAssociations && !punctuationOpen && !surface.isChordActive && handPreview.isHidden && !tapeChoosing
         let choosing = handPreview.isHidden && !showingAssociations && (!snapshot.preedit.isEmpty || !snapshot.candidates.isEmpty || tapeChoosing)
-        // The tool list belongs to the open Buffer, and typing puts it away.
-        if toolListOpen && (!bufferEnabled || panelOpen || choosing) { toolListOpen = false }
         // Typing candidates get the whole row, with or without the candidate matrix. Anything else that
-        // fills it (associations, the nine-key symbols, the tool list) leaves the left corner to the key
-        // that brings the entries back.
-        let showsEntries = empty && !toolListOpen, showsBack = !choosing && !showsEntries && handPreview.isHidden
+        // fills it (associations, the nine-key symbols) leaves the left corner to the key that brings
+        // the entries back.
+        let showsEntries = empty, showsBack = !choosing && !showsEntries && handPreview.isHidden
         if entries.isHidden == showsEntries { entries.isHidden = !showsEntries }
         if backButton.isHidden == showsBack { backButton.isHidden = !showsBack }
         candidateStrip.controlInsets = showsBack ? .init(top: 0, left: topUnit + Self.topGap, bottom: 0, right: 0) : .zero
         entries.selected = selectedEntry; entries.unread = devices.unread
         entries.tool = bufferEnabled ? selectedPlugin.map { .init(symbol: $0.symbol, title: $0.title) } : nil
-        // The empty strip stays in place underneath, so the row keeps its reserved slot.
-        shortcuts.isHidden = !(empty && toolListOpen)
-        shortcuts.selected = selectedPlugin
-        for (plugin, button) in shortcuts.buttons {
-            let enabled = enabledShortcutPlugins.contains(plugin)
-            if button.isEnabled != enabled { button.isEnabled = enabled }
-        }
-        toolButton.isSelected = toolListOpen || selectedPlugin != nil
+        bufferRibbon.show(bufferTools, selected: selectedPlugin?.rawValue ?? Self.plainToolID,
+                          settings: RibbonItem(id: "settings", title: L("\(selectedPlugin?.title ?? KeyboardEntry.buffer.title) 设置", "\(selectedPlugin?.title ?? KeyboardEntry.buffer.title) settings"), symbol: "gearshape"))
+        toolButton.isSelected = selectedPlugin != nil
+        bufferRibbon.setEnabled { [weak self] id in id == Self.plainToolID || id == Self.collapseID || self?.enabledShortcutPlugins.contains { $0.rawValue == id } == true }
     }
     // MARK: Entries
     private func chooseEntry(_ entry: KeyboardEntry) {
         guard onscreen else { return }
         let current = selectedEntry
-        surface.cancel(); settle(); collapseCandidates(); toolListOpen = false
+        surface.cancel(); settle(); collapseCandidates()
         switch entry {
         case .keyboard:
             // The selected 键盘 opens its settings, and puts them away again.
@@ -1664,7 +1665,8 @@ final class KeyboardViewController: UIInputViewController {
             // From anywhere else it is plain typing: no panel, no Buffer.
             if bufferEnabled { toggleBuffer() } else { closePanel() }
         case .buffer:
-            if current == .buffer { panelOpen ? closePanel() : toggleToolList(); return }
+            // The selected 缓冲区 has its tools beside the keys; a tap only puts a panel away.
+            if current == .buffer { if panelOpen { closePanel() }; return }
             panelCameFromTyping = false
             if panelOpen { closePanel() }
             if !bufferEnabled { toggleBuffer() }
@@ -1678,42 +1680,50 @@ final class KeyboardViewController: UIInputViewController {
         }
     }
     private func holdEntry(_ entry: KeyboardEntry) {
-        guard onscreen else { return }
-        surface.feedback.send(.press)
-        switch entry {
-        case .keyboard: openKeyboardSettings()
-        case .buffer:
-            surface.cancel(); settle(); collapseCandidates()
-            if panelOpen { panelCameFromTyping = false; closePanel() }
-            if !bufferEnabled { toggleBuffer() }
-            guard bufferEnabled else { return }
-            toolListOpen = true; render()
-        case .capsule, .mailbox: break
-        }
+        guard onscreen, entry == .keyboard else { return }
+        surface.feedback.send(.press); openKeyboardSettings()
     }
-    private func toggleToolList() {
-        guard onscreen, bufferEnabled else { return }
-        if panelOpen { closePanel() }
-        surface.cancel(); settle(); breakAssociationChain(); collapseCandidates()
-        toolListOpen.toggle(); render()
+    /// What the Buffer's column shows: the plain Buffer, the quick entrance in the user's order, and the
+    /// tool in use when it is not on that list (every plugin is in the settings behind the gear).
+    private var bufferTools: [RibbonItem] {
+        var tools = KeyboardPlugin.entrance(in: config.assistantLibrary)
+        if let selectedPlugin, !tools.contains(selectedPlugin) { tools.append(selectedPlugin) }
+        return [RibbonItem(id: Self.collapseID, title: L("收起工具栏", "Hide the tools"), symbol: "chevron.left"),
+                RibbonItem(id: Self.plainToolID, title: KeyboardEntry.buffer.title, symbol: KeyboardEntry.buffer.symbol)]
+            + tools.map { RibbonItem(id: $0.rawValue, title: $0.title, symbol: $0.symbol) }
     }
-    /// A tool from the list. The one already in use gives way to the plain Buffer.
-    private func pickTool(_ plugin: KeyboardPlugin?) {
+    private func tool(_ id: String) -> KeyboardPlugin? { id == Self.plainToolID ? nil : allPlugins.first { $0.rawValue == id } }
+    /// Opens the column of tools or puts it away. Only its two keys call this, on a finger lifting from
+    /// them: the keys change width here, and must never do that under a finger that is typing.
+    private func setToolsExpanded(_ expanded: Bool) {
         guard onscreen, bufferEnabled else { return }
-        surface.cancel(); settle(); breakAssociationChain(); collapseCandidates()
-        let next = plugin == selectedPlugin ? nil : plugin
-        if next != selectedPlugin { selectPlugin(next) }
-        // A plugin that could not open leaves the list up, under the prompt that says why.
-        if selectedPlugin == next { toolListOpen = false }
+        surface.cancel(); settle(); cancelDeletes(); insertButton.cancelPress(); collapseCandidates()
+        // The key is on the one-line Buffer under a panel too: the column shows once the panel is away.
+        if panelOpen { panelCameFromTyping = false; closePanel() }
+        guard expanded != toolsExpanded else { return }
+        toolsExpanded = expanded
+        #if KEYBOARD_LAYOUT_TESTS
+        if !developmentPreferencesAreIsolated { UserDefaults.standard.set(expanded, forKey: "buffer.toolsExpanded") }
+        #else
+        UserDefaults.standard.set(expanded, forKey: "buffer.toolsExpanded")
+        #endif
         render()
+        UIAccessibility.post(notification: .layoutChanged, argument: expanded ? bufferRibbon.buttons.first { $0.isSelected } : toolButton)
     }
     @objc private func toolHeld(_ recognizer: UILongPressGestureRecognizer) {
         guard recognizer.state == .began else { return }
-        surface.feedback.send(.press); toolListOpen = false; openSettings(for: selectedPlugin)
+        surface.feedback.send(.press); openSettings(for: selectedPlugin)
+    }
+    /// A tool from the Buffer's column.
+    private func pickTool(_ plugin: KeyboardPlugin?) {
+        guard onscreen, bufferEnabled else { return }
+        surface.cancel(); settle(); breakAssociationChain(); collapseCandidates()
+        if plugin != selectedPlugin { selectPlugin(plugin) }
+        render()
     }
     /// The left corner key: the row goes back to the entries.
     private func backToEntries() {
-        if toolListOpen { toolListOpen = false } else if punctuationOpen { punctuationOpen = false } else { breakAssociationChain() }
+        if punctuationOpen { punctuationOpen = false } else { breakAssociationChain() }
         collapseCandidates(); render()
     }
     private func rememberTool(_ plugin: KeyboardPlugin?) {
@@ -1731,6 +1741,7 @@ final class KeyboardViewController: UIInputViewController {
     }
     private func renderBuffer() {
         bufferPanel.isHidden = !bufferEnabled
+        if bufferRibbon.isHidden == showsBufferRibbon { bufferRibbon.isHidden = !showsBufferRibbon }
         statusLight.isHidden = !bufferEnabled || !onscreen || compactBuffer
         defer { refreshMoreMenu(); refreshDefaultBuffer(); renderPanel(); refreshReturnKey() }
         guard bufferEnabled else {
@@ -1803,10 +1814,8 @@ final class KeyboardViewController: UIInputViewController {
         let written = selectedPlugin?.isAI == true && (buffer.generating || !buffer.pluginPending.isEmpty)
         aiMark.isHidden = !written
         result.trailingAccessoryWidth = written ? aiMark.reservedWidth : 0
-        toolButton.isHidden = !bufferEnabled
+        if toolButton.isHidden != (!bufferEnabled || toolsExpanded) { toolButton.isHidden = !bufferEnabled || toolsExpanded }
         insertionSlot.isHidden = !bufferEnabled
-        settingsButton.isHidden = !bufferEnabled
-        settingsButton.isSelected = panelOpen && selectedEntry == .buffer && pendingAIConsent == nil
         statusLight.skin = preferences.resolvedTheme
         statusLight.set(outputState)
         runButton.isHidden = !bufferEnabled || selectedPlugin?.isAI != true
@@ -1860,7 +1869,8 @@ final class KeyboardViewController: UIInputViewController {
         }
         // Orthogonal layout: fixed key widths, 1U being a column of the grid above. 123 and Return are 1.5U,
         // Shift and the language key 1U, and Space takes the rest; no width follows a label.
-        let rowWidth = max(0, width - 10)
+        // Beside the Buffer's column the keys have what is left of the width, and every row scales to it.
+        let keysWidth = max(1, width - 10 - keysInset(width: width)), rowWidth = keysWidth
         if compactTypingKeys {
             let unit = rowWidth / 10
             // Same order as the constraints: globe, 123, Shift, Delete (hidden here), language, Return.
@@ -1877,14 +1887,14 @@ final class KeyboardViewController: UIInputViewController {
         for extra in extraPanels { extra.showsGlobe = !globe.isHidden }
         bottom.isHidden = surface.usesManagedLayout && !needsInputModeSwitchKey
         let unit: CGFloat = landscape ? 28 : 30, bufferHeight = 2 * unit + Self.topGap
-        let customHeight = surface.usesCustomLayout ? surface.customLayout.map { CGFloat($0.geometry(width: Double(max(1, width - 10)), landscape: landscape).height) } : nil
+        let customHeight = surface.usesCustomLayout ? surface.customLayout.map { CGFloat($0.geometry(width: Double(keysWidth), landscape: landscape).height) } : nil
         let standardHeight = surface.usesStandardLayout ? StandardKeyboardGeometry.height(landscape: landscape, percent: landscape ? preferences.landscapeHeight : preferences.portraitHeight) : nil
         // Handwriting needs room to write: its pad over the keys is taller than the keys themselves.
         let writingRoom: CGFloat = activeExtra == .handwriting ? (landscape ? 30 : 110) : 0
         return [(bufferPanel, bufferHeight),
                 (candidatePanel, max(unit, candidateStrip.fittingHeight(width: max(0, width - 10)))),
                 (spellingStrip, 34),
-                (surface, writingRoom + (customHeight ?? standardHeight ?? KeyboardGeometry.height(layout: surface.chordLayout, chord: surface.chordMode, numeric: surface.numeric, emoji: surface.emojiMode, landscape: landscape, width: max(1, width - 10), profile: surface.profile))), (bottom, landscape ? 34 : 40)].filter { !$0.0.isHidden }
+                (surface, writingRoom + (customHeight ?? standardHeight ?? KeyboardGeometry.height(layout: surface.chordLayout, chord: surface.chordMode, numeric: surface.numeric, emoji: surface.emojiMode, landscape: landscape, width: keysWidth, profile: surface.profile))), (bottom, landscape ? 34 : 40)].filter { !$0.0.isHidden }
     }
     /// Everything `viewDidLayoutSubviews` places views from. A keystroke that changes none
     /// of it (most of them) needs no pass over the whole keyboard; see #184.
@@ -1893,6 +1903,7 @@ final class KeyboardViewController: UIInputViewController {
         var width: CGFloat
         var status: String?
         var buffer: Bool
+        var tools: Bool
         var defaultBuffer: Bool
         var run: Bool
         var extra: ExtraScheme?
@@ -1903,13 +1914,21 @@ final class KeyboardViewController: UIInputViewController {
         var candidates: Bool
     }
     private var laidOutState: LayoutState?
+    /// The Buffer's column of tools shows beside the keys, so not while a panel covers them.
+    private var showsBufferRibbon: Bool { bufferEnabled && toolsExpanded && !panelOpen }
+    /// 44 pt, like a panel's column; 40 pt on the narrower phones, where the keys need it more. The keys
+    /// keep their place under a panel: their height can follow their width, and the keyboard must not
+    /// change height because a panel opened.
+    private func bufferRibbonWidth(width: CGFloat) -> CGFloat { bufferEnabled && toolsExpanded ? (width <= 375 ? 40 : PanelRibbon.width) : 0 }
+    /// What the column takes from the keys: its width less the rows' own 5 pt margin, which it stands in.
+    private func keysInset(width: CGFloat) -> CGFloat { max(0, bufferRibbonWidth(width: width) - 5) }
     /// 胶囊, 信箱 and the keyboard settings need the room more than the Buffer needs its second line:
     /// while one of them is open the Buffer is its input line alone. Its own settings leave it whole,
     /// because what they change shows in that line.
     private var compactBuffer: Bool { bufferEnabled && panelOpen && (clipboardPresentation != nil || keyboardSettingsOpen) }
     private func layoutState(rows: [(UIView, CGFloat)]) -> LayoutState {
         LayoutState(rows: rows.map { "\(ObjectIdentifier($0.0).hashValue):\($0.1)" }, width: view.bounds.width,
-                    status: status.text, buffer: bufferEnabled, defaultBuffer: isDefaultBuffer, run: runButton.isHidden,
+                    status: status.text, buffer: bufferEnabled, tools: toolsExpanded, defaultBuffer: isDefaultBuffer, run: runButton.isHidden,
                     extra: activeExtra, panel: panelOpen, compact: compactBuffer, skin: skinState, candidates: candidateStrip.count > 0)
     }
     private func resize() {
@@ -1997,10 +2016,13 @@ final class KeyboardViewController: UIInputViewController {
         // Each view gets its frame once in a pass. A frame set and then corrected is two changes of size,
         // and each asks for another pass: in a host that never ends, and the system ends the keyboard.
         let compact = compactBuffer, lift = compact ? topUnit + Self.topGap : 0
+        let ribbonWidth = bufferRibbonWidth(width: view.bounds.width), inset = keysInset(width: view.bounds.width)
         for (item, rowHeight) in rows.reversed() {
             let margin = item === surface ? keyMargin : 5
+            // The key rows start right of the Buffer's column; the rows above them keep the full width.
+            let left = item === surface || item === bottom ? inset : 0
             y -= rowHeight
-            var frame = CGRect(x: margin, y: y, width: max(0, view.bounds.width - 2 * margin), height: rowHeight)
+            var frame = CGRect(x: margin + left, y: y, width: max(0, view.bounds.width - 2 * margin - left), height: rowHeight)
             if compact {
                 if item === bufferPanel { frame.size.height = topUnit }
                 else if item !== surface && item !== bottom { frame.origin.y -= lift }
@@ -2008,6 +2030,8 @@ final class KeyboardViewController: UIInputViewController {
             item.frame = frame
             y -= item === bottom && compactTypingKeys ? 1 : 4
         }
+        let keys = bottom.isHidden ? surface.frame : surface.frame.union(bottom.frame)
+        bufferRibbon.frame = CGRect(x: 0, y: keys.minY, width: ribbonWidth, height: keys.height)
         // The prompt floats over the middle of the keys; it owns no row.
         let promptWidth = view.bounds.width - 40
         let promptSize = status.sizeThatFits(CGSize(width: promptWidth, height: .greatestFiniteMagnitude))
@@ -2019,20 +2043,20 @@ final class KeyboardViewController: UIInputViewController {
             let unit = topUnit, side = unit + Self.topGap, width = bufferPanel.bounds.width
             let topLine = CGRect(x: side, y: 0, width: max(0, width - 2 * side), height: unit)
             typingStats.fontSize = landscape ? 11 : 12
-            // Left column: status light above the tool key, which opens the tool list. Right column:
-            // Send above the settings key. AI plugins put Run beside it.
+            // The upper line has the status light on its left and Send on its right. The lower line runs
+            // the whole width, less the tool key while the column of tools is put away, and Run for an AI plugin.
             statusLight.frame = CGRect(x: 0, y: 0, width: unit, height: unit)
             insertionSlot.frame = CGRect(x: width - unit, y: 0, width: unit, height: unit)
-            // With a panel over the keys the Buffer is one line: [tool] [input] [Run] [settings] [Send].
+            // With a panel over the keys the Buffer is one line: [tool] [input] [Run] [Send].
             toolButton.frame = CGRect(x: 0, y: compact ? 0 : side, width: unit, height: unit)
-            settingsButton.frame = compact ? CGRect(x: width - unit - side, y: 0, width: unit, height: unit) : CGRect(x: width - unit, y: side, width: unit, height: unit)
-            runButton.frame = settingsButton.frame.offsetBy(dx: -side, dy: 0)
+            let toolWidth: CGFloat = toolsExpanded ? 0 : side
+            runButton.frame = compact ? CGRect(x: width - unit - side, y: 0, width: unit, height: unit) : CGRect(x: width - unit, y: side, width: unit, height: unit)
             let runWidth: CGFloat = runButton.isHidden ? 0 : side
-            let bottomLine = CGRect(x: side, y: side, width: max(0, width - 2 * side - runWidth), height: unit)
+            let bottomLine = CGRect(x: toolWidth, y: side, width: max(0, width - toolWidth - runWidth), height: unit)
             // Default sends what you type, so the input line sits beside Send and the typing
             // readout drops below it. Plugins send their output, which stays on top.
             result.isHidden = compact
-            if compact { source.frame = CGRect(x: side, y: 0, width: max(0, width - 3 * side - runWidth), height: unit) }
+            if compact { source.frame = CGRect(x: toolWidth, y: 0, width: max(0, width - toolWidth - side - runWidth), height: unit) }
             else if isDefaultBuffer { source.frame = topLine; result.frame = bottomLine } else { result.frame = topLine; source.frame = bottomLine }
             typingStats.frame = CGRect(x: 8, y: 0, width: max(0, result.bounds.width - 16), height: unit)
             aiMark.frame = compact ? .zero : CGRect(x: result.frame.maxX - aiMark.reservedWidth, y: result.frame.minY, width: aiMark.reservedWidth, height: unit)
@@ -2047,19 +2071,19 @@ final class KeyboardViewController: UIInputViewController {
         backButton.frame = CGRect(x: 0, y: 0, width: unit, height: unit)
         handPreview.frame = CGRect(x: side, y: 0, width: max(0, candidatePanel.bounds.width - 2 * side), height: unit)
         entries.frame = CGRect(x: 0, y: 0, width: candidatePanel.bounds.width, height: unit)
-        shortcuts.frame = CGRect(x: side, y: 0, width: max(0, candidatePanel.bounds.width - side), height: unit)
         handPreview.landscape = landscape
         bottom.layoutIfNeeded()
         for button in [insertButton, sendButton, stopButton] { button.frame = insertionSlot.bounds }
         fitCornerKeys(topRow: rows.first?.0)
         // Settings cover the keys only, so the Buffer lines stay visible while choosing.
         let panelHeight = panel.bounds.height
-        var cover = (bottom.isHidden ? surface.frame : surface.frame.union(bottom.frame)).insetBy(dx: -5, dy: 0)
+        var cover = keys.insetBy(dx: -5, dy: 0)
+        cover.origin.x -= inset; cover.size.width += inset
         cover.origin.y -= lift; cover.size.height += lift
         panel.frame = cover
         // What a panel shows is cut to its height.
         if panelOpen, panel.bounds.height != panelHeight { renderPanel() }
-        for extra in extraPanels { extra.frame = bottom.isHidden ? surface.frame : surface.frame.union(bottom.frame) }
+        for extra in extraPanels { extra.frame = keys }
         applyExtraScheme()
         metrics.laidOut(width: view.bounds.width, height: view.bounds.height, requestedHeight: height.constant,
             containerHeight: Double(view.superview?.bounds.height ?? 0), topInset: Double(rows.first?.0.frame.minY ?? 0))
@@ -2745,19 +2769,8 @@ final class KeyboardViewController: UIInputViewController {
             cancelRequest(); buffer.invalidateResult(); selectedPlugin = nil; panelOpen = false
         }
         allPlugins = KeyboardPlugin.all(in: library)
-        shortcuts.setPlugins(KeyboardPlugin.entrance(in: library))
         enabledShortcutPlugins = Set(allPlugins.filter { pluginAuthorization($0.gateID) != nil })
-        // The tool list is the user's quick entrance. Plugins left off it stay reachable from a
-        // trailing overflow key of the same size, and all of them from the Buffer's settings.
-        let entrance = Set(KeyboardPlugin.entrance(in: library))
-        let others = allPlugins.filter { !entrance.contains($0) }
-        shortcuts.overflowMenu = others.isEmpty ? nil : UIMenu(children: others.map { plugin in
-            UIAction(title: plugin.title, image: UIImage(systemName: plugin.symbol), attributes: enabledShortcutPlugins.contains(plugin) ? [] : [.disabled], state: selectedPlugin == plugin ? .on : .off) { [weak self] _ in
-                self?.pickTool(plugin)
-            }
-        })
-        shortcuts.overflowSelected = selectedPlugin.map { !entrance.contains($0) } ?? false
-        toolButton.symbol(selectedPlugin?.symbol ?? "square.stack.3d.up", label: L("工具：\(selectedPlugin?.title ?? KeyboardEntry.buffer.title)", "Tool: \(selectedPlugin?.title ?? KeyboardEntry.buffer.title)"))
+        toolButton.symbol(selectedPlugin?.symbol ?? KeyboardEntry.buffer.symbol, label: L("工具：\(selectedPlugin?.title ?? KeyboardEntry.buffer.title)", "Tool: \(selectedPlugin?.title ?? KeyboardEntry.buffer.title)"))
         refreshMoreMenu()
     }
     private func selectPlugin(_ plugin: KeyboardPlugin?) {
@@ -2809,7 +2822,7 @@ final class KeyboardViewController: UIInputViewController {
         let presentation = ClipboardPresentation(target: target, revision: buffer.sourceRevision, plugin: selectedPlugin,
             wasAutoSuspended: autoSuspended, fullAccess: canReadClipboard, autoDelay: defaultDelay, showsInbox: inbox)
         collapseCandidates(); stopDefaultAutoSend(); autoSuspended = true
-        keyboardSettingsOpen = false; toolListOpen = false
+        keyboardSettingsOpen = false
         if !bufferEnabled { liveTyping.reset(); bufferEnabled = true }
         clipboardPresentation = presentation; clipboardMessage = ""
         if inbox {
@@ -3036,7 +3049,7 @@ final class KeyboardViewController: UIInputViewController {
         dismissAIConsent()
         closeClipboard(restoringAuto: plugin == selectedPlugin)
         surface.cancel(); settle(); cancelDeletes(); insertButton.cancelPress(); collapseCandidates()
-        keyboardSettingsOpen = false; panelCameFromTyping = false; toolListOpen = false
+        keyboardSettingsOpen = false; panelCameFromTyping = false
         if !bufferEnabled { stopDefaultAutoSend(); autoSuspended = false; liveTyping.reset(); bufferEnabled = true }
         if plugin != selectedPlugin { selectPlugin(plugin) }
         // Only if the plugin opened: a prompt says why when it did not.
@@ -3049,7 +3062,7 @@ final class KeyboardViewController: UIInputViewController {
         if panelOpen { panelCameFromTyping = false; closePanel() }
         surface.cancel(); settle(); cancelDeletes(); insertButton.cancelPress(); collapseCandidates(); breakAssociationChain()
         guard !hasComposition else { return }
-        toolListOpen = false; refreshMoreMenu()
+        refreshMoreMenu()
         panelOpen = true; keyboardSettingsOpen = true; render()
     }
     /// Puts the panel away. 胶囊 or 信箱 opened from plain typing and left unused goes back to plain typing.
@@ -3447,7 +3460,7 @@ final class KeyboardViewController: UIInputViewController {
                 try? officialPlugins?.bootstrap()
             }
         }
-        config = .init(); preferences = .init(); engine.traditional = false; lastTool = nil
+        config = .init(); preferences = .init(); engine.traditional = false; lastTool = nil; toolsExpanded = false
         importedSchemeSelection = nil; importedSchemeEnglish = false; importedSchemeLibrary = .init(); customLayoutSnapshot = nil
         refreshPluginMenu(); choose(.pinyin); render()
     }
@@ -3473,14 +3486,15 @@ final class KeyboardViewController: UIInputViewController {
     var developmentStandardFunctions: [StandardKeyControl: UIView] { standardFunctions }
     func developmentChord(_ text: String) { type(text, chord: true) }
     var developmentHandPreview: ChordHandPreviewView { handPreview }
-    var developmentShortcuts: PluginShortcutBar { shortcuts }
+    var developmentBufferRibbon: PanelRibbon { bufferRibbon }
     var developmentSelectedPlugin: KeyboardPlugin? { selectedPlugin }
-    var developmentPluginControls: (run: KeycapButton, tool: KeycapButton, settings: KeycapButton) { (runButton, toolButton, settingsButton) }
+    var developmentRunKey: KeycapButton { runButton }
+    var developmentToolKey: KeycapButton { toolButton }
+    var developmentToolsExpanded: Bool { toolsExpanded }
     var developmentEntries: KeyboardEntryBar { entries }
     var developmentSelectedEntry: KeyboardEntry { selectedEntry }
     /// The keyboard settings as a menu: the same entries the settings panel shows page by page.
     var developmentKeyboardMenu: UIMenu? { keyboardMenu }
-    var developmentToolListOpen: Bool { toolListOpen }
     func developmentTurnRibbon(_ id: String) { turnRibbon(to: id) }
     var developmentLastTool: String? { lastTool }
     func developmentHostResigned() { hostResigned() }
